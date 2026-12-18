@@ -56,6 +56,7 @@ from benchhand_core.env.probe import (
     run_probe,
 )
 from benchhand_core.recheck import limits
+from benchhand_core.record.evidence.paths import ClaimedRoot, ProbedEntry, claim_version_root
 
 __all__ = [
     "GIT_UNAVAILABLE",
@@ -82,6 +83,8 @@ _COMMIT_BYTES = 1024 * 1024
 """The most of a commit's raw text that is read. ``cat-file commit`` writes the message too, so the cap holds a
 long squash message; only the header, up to the first blank line, is parsed. A larger commit is refused."""
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_TREE_MODE = "040000"
+_LINK_MODE = "120000"
 _NO_REF = 1
 """``git rev-parse --verify -q`` ends with 1, and no output, for a name that isn't there."""
 
@@ -212,16 +215,27 @@ class RecheckGit:
             return refused.refusal
         return next((file for file in files if file.path == path), None)
 
-    def entry_mode(self, tree: str, path: str) -> str | None | GitRefusal:
-        """The mode of the entry `path` itself in `tree`, never followed or listed below (``040000`` for a folder,
-        ``120000`` for a symlink), or None when `tree` has no such entry. Verify chooses a sealed version's root
-        by this (`paths.claim_version_root`), as the reader does by lstat."""
+    def version_root(self, tree: str, version: str) -> ClaimedRoot | GitRefusal:
+        """The sealed root `tree` holds built `version` under, chosen by the reader's rule (`claim_version_root`),
+        each component probed by its entry mode, never followed: a symlink or a file on the `.benchhand/sealed/`
+        path claims that root and refuses the version, so neither stamp nor verify falls back to hw/."""
         try:
-            result = self._run(["ls-tree", "-z", tree, "--", path], _MAX_ENTRY_BYTES, "")
+            return claim_version_root(lambda path: self._probed(tree, path), version)
         except _Refused as refused:
             return refused.refusal
+
+    def _probed(self, tree: str, path: str) -> ProbedEntry:
+        mode = self._entry_mode(tree, path)
+        if mode is None:
+            return None
+        return "folder" if mode == _TREE_MODE else "link" if mode == _LINK_MODE else "file"
+
+    def _entry_mode(self, tree: str, path: str) -> str | None:
+        """The mode of the entry `path` itself in `tree`, not listed below (``040000`` for a folder, ``120000``
+        for a symlink), or None when `tree` has no such entry."""
+        result = self._run(["ls-tree", "-z", tree, "--", path], _MAX_ENTRY_BYTES, "")
         if result.returncode != 0:
-            return _unresolved().refusal
+            raise _unresolved()
         for entry in self._entries(result):
             fields, _, listed = entry.partition(b"\t")
             if listed.decode("utf-8", "surrogateescape") == path:

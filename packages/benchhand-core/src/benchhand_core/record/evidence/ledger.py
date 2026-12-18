@@ -282,7 +282,11 @@ def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement |
     ident = entry.get("id")
     found = citation_mismatch(entry, ctx.built.files)
     if found is None:
-        return _stale_citation(entry, index, ctx) or _unverified_bundle(entry, index)
+        return (
+            _stale_citation(entry, index, ctx)
+            or _unverified_bundle(entry, index)
+            or _unsealed_version_file(entry, index, ctx)
+        )
     finding = entry_finding("evidence.hash_mismatch", index, f"{ident} cites {found.message()}")
     shown = "does not match" if found.read is not None else "that does not read"
     return EntryJudgement("unknown", (f"{ident} cites a bundle manifest {shown}",), (finding,))
@@ -316,6 +320,27 @@ def _unverified_bundle(entry: JsonMap, index: int) -> EntryJudgement | None:
     data = {"code": "evidence.unverified_bundle", "severity": "warning", "path": EVIDENCE}
     finding = Finding.model_validate({**data, "pointer": f"/entries/{index}", "message": message})
     return EntryJudgement("unknown", (f"{ident} cites a sealed bundle no check verifies",), (finding,))
+
+
+_VERSIONS = tuple(f"{root}/versions/" for root in SEALED_ROOTS)
+
+
+def _unsealed_version_file(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """The refusal of an entry that rests on a file below a versions/<V>/ folder of either sealed root that the
+    reader didn't confirm against the built version's manifest (`BuiltVersion.sealed_version_files`), or None. A
+    file added to a version folder after sealing, or one of another version, hashes like any file, but no seal
+    holds it, so it earns no credit. A listed binary held as an LFS pointer is not confirmed byte for byte either."""
+    sealed = ctx.built.sealed_version_files
+    cited = _read_at([path for paths in entry_citations(entry) for path in paths], ctx)
+    found = next((p for p in cited if p.startswith(_VERSIONS) and p not in sealed), None)
+    if found is None:
+        return None
+    ident = entry.get("id")
+    message = (
+        f"{ident} cites {found}, which the sealed version's manifest doesn't list, so it earns no credit"
+    )
+    finding = entry_finding("evidence.unsealed_version_file", index, message)
+    return EntryJudgement("unknown", (f"{ident} cites a version file no seal holds",), (finding,))
 
 
 def _foreign_check(ident: object, index: int, cited: Sequence[str], label: str) -> EntryJudgement | None:

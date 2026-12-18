@@ -9,6 +9,7 @@ Every test reads with legacy_record off: a sealed bundle under .benchhand/sealed
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ from .test_evidence import (
     carried_entry,
     codes,
     ledger_entry,
+    run,
     statuses,
     write_ledger,
 )
@@ -199,3 +201,62 @@ def test_a_sealed_bundle_no_check_verifies_earns_no_credit(built: tuple[Path, st
     assert statuses(result)[READBACK]["result"] == "unknown"
     [finding] = [f for f in result["findings"] if f["code"] == "evidence.unverified_bundle"]
     assert (finding["severity"], finding["pointer"]) == ("warning", "/entries/0")
+
+
+def _version_artifact(root: Path, version_sha: str, path: str) -> dict[str, Any]:
+    """The qualified pass of `ledger_entry` resting on the one artifact `path`, a file of hw/versions/v1/, by its
+    sha256 as it stands."""
+    entry = ledger_entry(root, version_sha)
+    entry["artifacts"] = [{"path": path, "sha256": sha256(root / path)}]
+    return entry
+
+
+def test_a_file_copied_into_a_sealed_version_folder_after_sealing_earns_no_credit(
+    legacy_built: tuple[Path, str],
+) -> None:
+    """Review delta1 of #595, P1: readback.txt copied into hw/versions/v1/ after v1 was sealed and cited, with its
+    correct hash, as the only artifact of an otherwise qualified pass. The version's manifest doesn't list it, so
+    no seal holds it: the row is unknown with evidence.unsealed_version_file."""
+    root, version_sha = legacy_built
+    ledger_entry(root, version_sha)
+    copied = root / "hw/versions/v1/readback.txt"
+    copied.write_bytes((root / "design/docs/readback.txt").read_bytes())
+    write_ledger(root, _version_artifact(root, version_sha, "hw/versions/v1/readback.txt"))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.unsealed_version_file"]
+    assert (finding["severity"], finding["pointer"]) == ("error", "/entries/0")
+
+
+def test_a_file_the_sealed_version_lists_still_earns_credit(legacy_built: tuple[Path, str]) -> None:
+    """The same row resting on a file v1's manifest lists, whose bytes match the listed hash, is credited."""
+    root, version_sha = legacy_built
+    listed = sorted(json.loads((root / "hw/versions/v1/manifest.json").read_text(encoding="utf-8"))["files"])
+    write_ledger(root, _version_artifact(root, version_sha, f"hw/versions/v1/{listed[0]}"))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert "evidence.unsealed_version_file" not in codes(result)
+
+
+def test_a_bundle_added_to_the_new_roots_version_folder_after_sealing_earns_no_credit(
+    built: tuple[Path, str],
+) -> None:
+    """The rule holds under .benchhand/sealed/ too, where a row cites a sealed path by its bundle: a manifest.json
+    added below .benchhand/sealed/versions/v1/ after sealing is no file the version lists."""
+    root, version_sha = built
+    extra = root / ".benchhand/sealed/versions/v1/extra"
+    extra.mkdir()
+    (extra / "manifest.json").write_text("{}", encoding="utf-8")
+    bundle = {"path": extra.relative_to(root).as_posix(), "manifest_sha256": sha256(extra / "manifest.json")}
+    entry = ledger_entry(root, version_sha, bundle=bundle)
+    del entry["artifacts"]
+    write_ledger(root, entry)
+
+    result = assessed(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert "evidence.unsealed_version_file" in codes(result)

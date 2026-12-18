@@ -66,7 +66,7 @@ from benchhand_core.recheck.git import READ_LIMIT, GitRefusal, RecheckGit, Snaps
 from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.digest import MANIFEST
-from benchhand_core.record.evidence.paths import SEALED_ROOT, EntryProbe, ProbedEntry, claim_version_root
+from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.store import byte_limit, decision_from_text, document_from_text
@@ -348,25 +348,6 @@ def _binding_findings(
     return findings if version_stale is None else [*findings, version_stale]
 
 
-_TREE_MODE = "040000"
-_LINK_MODE = "120000"
-
-
-def _tree_probe(git: RecheckGit, tree: str) -> EntryProbe:
-    """What `tree` holds at a path, by its entry mode, never followed (`EntryProbe`). A read Git refuses stops the
-    verify with its finding."""
-
-    def probe(path: str) -> ProbedEntry:
-        mode = git.entry_mode(tree, path)
-        if isinstance(mode, GitRefusal):
-            raise _Stop(mode.finding())
-        if mode is None:
-            return None
-        return "folder" if mode == _TREE_MODE else "link" if mode == _LINK_MODE else "file"
-
-    return probe
-
-
 def _sealed_manifest(
     git: RecheckGit, snapshot: Snapshot, version: str
 ) -> tuple[str, TrackedFile | None | GitRefusal, str | None]:
@@ -376,7 +357,9 @@ def _sealed_manifest(
     version under neither is named under `.benchhand/sealed/`, with no blob."""
     if snapshot.tree is None:
         return f"{SEALED_ROOT}/versions/{version}/{MANIFEST}", None, None
-    claimed = claim_version_root(_tree_probe(git, snapshot.tree), version)
+    claimed = git.version_root(snapshot.tree, version)
+    if isinstance(claimed, GitRefusal):
+        raise _Stop(claimed.finding())
     path = f"{claimed.root}/versions/{version}/{MANIFEST}"
     if claimed.refused is not None:
         return path, None, claimed.refused

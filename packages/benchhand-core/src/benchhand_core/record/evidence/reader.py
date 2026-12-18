@@ -1081,6 +1081,7 @@ def _built_version(
         guideline_catalog_missing=catalog_missing,
         catalog_missing_subjects=affected,
         from_legacy=from_legacy,
+        sealed_version_files=frozenset({*checked.hashes, f"{root}/versions/{version}/{MANIFEST}"}),
     )
 
 

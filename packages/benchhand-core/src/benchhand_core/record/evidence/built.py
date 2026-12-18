@@ -125,6 +125,9 @@ class BuiltVersion:
     catalog_missing_subjects: frozenset[str] = frozenset()
     # the record is the prototype's under hw/ with no design/, so the acceptance inventory names its files there
     from_legacy: bool = False
+    # the built version's manifest.json and each file its manifest lists whose bytes matched the listed sha256: the
+    # only paths below a versions/<V>/ folder of either sealed root a ledger entry may rest on (`ledger`)
+    sealed_version_files: frozenset[str] = frozenset()
 
 
 class DigestRefusal(StrEnum):

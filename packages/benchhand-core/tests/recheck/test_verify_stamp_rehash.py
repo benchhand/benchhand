@@ -194,12 +194,14 @@ def test_a_link_or_file_on_the_new_roots_version_path_fails_verify_though_hw_hol
     assert [(finding.code, finding.path) for finding in verdict.findings] == [(STAMP_STALE, path)]
 
 
+@pytest.mark.parametrize("path", [".benchhand/sealed/versions/v1", ".benchhand"])
 def test_a_stamp_with_a_dangling_symlink_on_the_new_roots_version_path_is_refused(
-    sealed: Path, tmp_path: Path
+    sealed: Path, tmp_path: Path, path: str
 ) -> None:
-    """Stamping chooses the root by the same rule: the staged link claims `.benchhand/sealed/`, where v1 isn't
-    built, so no stamp is written from hw/'s v1."""
-    _stage_entry(sealed, tmp_path, ".benchhand/sealed/versions/v1", "120000")
+    """Stamping chooses the root by the same rule, probing the pinned tree: the staged link claims
+    `.benchhand/sealed/`, so no stamp is written from hw/'s v1. A link at `.benchhand` itself hides nothing the
+    sealed listing would show, so only the probe sees it (review delta1 of #595, P2)."""
+    _stage_entry(sealed, tmp_path, path, "120000")
 
     with ProjectLock.hold(sealed) as lock:
         assert not isinstance(stamp(sealed, lock, today=DAY), RecheckStamp)
