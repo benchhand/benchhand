@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "summary": {
-    "total": 2525,
+    "total": 2526,
     "by_kind": {
       "acceptance-scenario": 512,
       "design-plan": 32,
       "edge-case": 257,
-      "fr": 1052,
+      "fr": 1053,
       "register": 247,
       "sc": 185,
       "skill": 116,
@@ -80,7 +80,7 @@
         "stories": 8,
         "scenarios": 38,
         "edge_cases": 17,
-        "frs": 76,
+        "frs": 77,
         "scs": 14
       },
       "011": {
@@ -7376,8 +7376,8 @@
         "file": "specs/004-jobs/spec.md",
         "line": 331,
         "ref": "SC-009",
-        "text_sha256": "c8d08a471bd82bca8b004610072aacb5319005d4013392f7c51dc3d50a0bba28",
-        "text": "**SC-009**: The p95 of 1,000 `job_status` calls over a journal of 10,000 rows is under 200 ms on the CI runner, in a test shard that runs beside the other shards. Each call asks a fresh service for a job it didn't start, so the answer is read from the journal. Building the 10,000 rows is setup and is not timed. History, superseded by bhn-mol-zg6.8: \"A `status` call for a journaled job answers in under 200 ms with 10,000 entries in the journal.\"",
+        "text_sha256": "0e35f87304932fa323c515bf20f3471a83d3f0c8d200f0836dc5bc407a494129",
+        "text": "**SC-009**: The p95 of 1,000 `job_status` calls over a journal of 10,000 rows is under 200 ms on the CI runner, in a test shard that runs beside the other shards. Each call asks a fresh service for a job it didn't start, so the answer is read from the journal. Building the 10,000 rows is setup and is not timed.",
         "spec": "004"
       },
       "report_only": false
@@ -17666,11 +17666,24 @@
       "report_only": false
     },
     {
-      "id": "S010-FR-033",
+      "id": "S010-FR-077",
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
         "line": 300,
+        "ref": "FR-077",
+        "text_sha256": "d193ccab2c350d8cf564fb192a076e96b0e8d57f8bcce8bf830d73558fe4cf5a",
+        "text": "**FR-077**: `FreeCADPython.find()` MUST hand on the selection's status with the interpreter: `supported`, `deprecated` or `unlisted`. The host MUST keep that status for each `freecad` provider process, as it keeps `codeDigest`, and MUST report UNKNOWN for every verdict of an `unlisted` process, in a hook result and in a `cli/run` probe, even when the job succeeded. The downgrade belongs to the host, and the provider only reports. The rule MUST fail closed: a missing status, or one the host doesn't know, counts as `unlisted`. The manifest's `environment.kind` says whether a provider is a `freecad` one, never the presence of a selection: the host MUST refuse to start a `freecad` provider without a selection, with `infra.provider.environment_failed` and nothing spawned, MUST treat a `freecad` process without a selection as `unlisted`, and MUST leave the verdicts of any other kind as they are. In a `cli/run` probe the report's `verdict` MUST be `unknown` as well as the coverage. Each verdict the host downgrades MUST carry the finding `provider.freecad_unlisted` with the successful result, not as a failure, so the call and its job still succeed (FR-065). The reason MUST say that the selection isn't known to be supported or deprecated, and names `--allow-unsupported` only when the host knows it was used. (Lead ruling, 2026-12-03, review round 2 of spec 015, option A; spec 015 FR-052; bead `bhn-dfpt`, review round 1 of PR #606.)",
+        "spec": "010"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S010-FR-033",
+      "source": {
+        "kind": "fr",
+        "file": "specs/010-provider-runtime/spec.md",
+        "line": 301,
         "ref": "FR-033",
         "text_sha256": "db195b0512452462b7e5e8b7ef725c5ea7d49d8dd46d3a81f20164ea09aaefb8",
         "text": "**FR-033**: For `environment.kind = \"system\"`, the host MUST run the manifest's command as found, and MUST build no environment. A command that can't be started MUST give `provider-spawn-failed`, and the diagnostic MUST name the command (protocol §7, §10).",
@@ -17683,7 +17696,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 301,
+        "line": 302,
         "ref": "FR-034",
         "text_sha256": "ffc157ff26e57b310c3e143a0c04ade9ca9f26e258db15663e9eccb0efdb717e",
         "text": "**FR-034**: Environments MUST be disposable caches outside the design record. Deleting the environment of a provider that ships a lock MUST cost a rebuild from the same inputs. That rebuild MUST NOT change any result. A provider without a lock MAY resolve a different set on a rebuild. Its environment key then changes, and the host MUST report the new key. The stamp then shows the change, and the old result isn't claimed reproducible. Every built-in `uv` provider MUST ship a lock. A check in CI MUST refuse a built-in `uv` manifest without one. A lock stays optional for third-party providers (Constitution VI, lead decision 010-Q2, critique C6, and the catalogue's `provider-environments`, which retires the prototype's `clean_envs.py`).",
@@ -17696,7 +17709,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 302,
+        "line": 303,
         "ref": "FR-035",
         "text_sha256": "c8637dd2f025d684ad4810516cc83ec17f5b1cf73c4fe8aff57860c3c2065b3e",
         "text": "**FR-035**: A failed build MUST give `provider-environment-failed` with the end of the build tool's output, bounded as FR-073 says. That provider's hooks MUST report UNKNOWN coverage, and the other providers MUST keep working (protocol §10, RULE-05).",
@@ -17709,7 +17722,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 303,
+        "line": 304,
         "ref": "FR-036",
         "text_sha256": "ee5a9819f882ec8f6c4d45dfd5234a46b99384b6d66251a3bcc91d9f23590212",
         "text": "**FR-036**: On the first start, the host MUST warm the missing environments of the authorized providers (FR-074) in the background and in parallel, within the bounds of FR-075. The server MUST answer its client before the warm-up ends. The doctor report MUST be able to read, for each environment, its warm-up state, one of `missing`, `running`, `stopped` or `finished`, with its progress, and apart from that state its availability and its failure when it has one. Starting a warm-up while one runs MUST reuse the running one and report that it did (design plan §8 \"First start\", IR-209, edit-loop note gain 6, bead bhn-wav; spec 009 FR-024; ledger 009-M6; critique C5).",
@@ -17722,7 +17735,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 304,
+        "line": 305,
         "ref": "FR-037",
         "text_sha256": "7fadaeb4655ee2ca9d590f12e916fcdbe3e3b38984f87f997c844398cfb5094d",
         "text": "**FR-037**: A request for a provider whose environment build hasn't finished MUST wait for that build. The wait MUST NOT be charged to the hook's deadline, and is bounded by FR-075 instead (assumption A-8).",
@@ -17735,7 +17748,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 305,
+        "line": 306,
         "ref": "FR-038",
         "text_sha256": "e76a2d341eb56aded95d70329d7fdb5deda61ca0fe0cf1f7cb21c2a60ab58d75",
         "text": "**FR-038**: Only one build of an environment key MUST run at a time, across the servers on one machine. A second caller MUST wait for that build, within FR-075's lock-wait bound, and then use it (FR-030; edge case).",
@@ -17748,7 +17761,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 306,
+        "line": 307,
         "ref": "FR-039",
         "text_sha256": "532123785459e3c60a4ec34107b2dc9e489b25a56d7fe5efafb5340e3177121d",
         "text": "**FR-039**: The host MUST reuse a ready or prebuilt environment, such as one in the container image, only when its marker records the same complete key. A shared or prebuilt environment MUST NOT be changed after its build: the host refuses an `admin` subcommand of a provider whose environment is shared with another provider or prebuilt, with `provider.cli_admin_shared_env` (design plan D2 and §8; ADR-0026).",
@@ -17761,7 +17774,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 310,
+        "line": 311,
         "ref": "FR-040",
         "text_sha256": "c697b7fe5c551538166285661ac369e20f3323d8ea9f8be863ea270ddc105130",
         "text": "**FR-040**: The host and the core MUST NOT import a provider's code or any package of a provider's environment. A test MUST fail when the core's imports reach a CAD kernel, FreeCAD or a provider environment (Constitution III).",
@@ -17774,7 +17787,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 311,
+        "line": 312,
         "ref": "FR-041",
         "text_sha256": "82f6751d679992e8f03c93b0fab16a2b39fd02f5c169d3e322ed1e864b6f34df",
         "text": "**FR-041**: GPL and AGPL tools MUST run only inside a provider's process or a container, never in the host's process. The runtime MUST offer no way to load a provider in process (RULE-44, CAD-libraries D-17).",
@@ -17787,7 +17800,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 312,
+        "line": 313,
         "ref": "FR-071",
         "text_sha256": "073500b7bd5210820ebe5b144bef2c07b3aa0c38eb9c2ac4b67a4721b6863efb",
         "text": "**FR-071**: A provider's manifest MUST be able to list the pinned upstream files it needs, each with its URL and sha256. The URL MUST use spec 005's `Provider.Manifest.HttpsUrl` and the digest `Provider.Protocol.Sha256`, so the manifest has one URL rule. The environment builder MUST download each file into the provider's environment and check its sha256 before the provider is used. A mismatch or a failed download MUST fail the build with `provider-environment-failed`, and the file MUST NOT be used. benchhand MUST NOT rehost the file. The manifest contract gains the list as a minor change (RULE-44, CAD-libraries D-17, owner decision clarify 2026-11-28, A-16). The builder's own policy is FR-076.",
@@ -17800,7 +17813,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 316,
+        "line": 317,
         "ref": "FR-042",
         "text_sha256": "baa02c19e9d4b893886be02778cc5eb4082b4f168f93b3ad62072ed89b09e341",
         "text": "**FR-042**: The host MUST find the built-in providers that ship with the package, the providers listed in `benchhand.toml` and the providers that installed packages register. It MUST find a registered package's manifest from the package's installed metadata, without importing the package or its parent packages (design plan §6, FR-040). Finding a provider gives it no authority to run: FR-074 says which providers may run.",
@@ -17813,7 +17826,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 317,
+        "line": 318,
         "ref": "FR-043",
         "text_sha256": "19e8496dbef9b5043e688d1a05b1c00cdab5a5081102e31a6f45c8550e39d030",
         "text": "**FR-043**: Before it applies any name precedence, the host MUST drop a repeat of one manifest: two listings that resolve to the same manifest file, by their resolved path, count as one provider. When two providers have the same name, the host MUST use one of them by a stated precedence, and MUST give a finding that names both sources. When the tie is inside the winning source class, such as two listed manifests or two registered packages with one name, the host MUST refuse every tied provider, and the finding MUST name every conflicting source (assumption A-7; critique C7).",
@@ -17826,7 +17839,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 318,
+        "line": 319,
         "ref": "FR-044",
         "text_sha256": "7fb38b999815b88aa669713c4aea057e4f19bbf7fbbb416a0da29f2d6354f9be",
         "text": "**FR-044**: The provider settings of `benchhand.toml`, which are the provider list, the selection, `providers.env_passthrough` (FR-002) and the deadline overrides, MUST have one contract source in `contracts/`, with generated models (Constitution II, ADR-0017). Adding `providers.env_passthrough` is a minor bump of `provider/settings`, made in the PR that builds FR-002 (ADR-0026, cut 13).",
@@ -17839,7 +17852,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 319,
+        "line": 320,
         "ref": "FR-045",
         "text_sha256": "e991a0e5d4f6986dbac988066ea3ef8f001e8e92485c3d4c3eb1e168e90bbe88",
         "text": "**FR-045**: The host MUST offer an inspection that reads and validates every discovered manifest. It reports each provider's kinds, hooks, environment state (FR-036) and external needs, and each location that a project's file names and that isn't runnable, with its reason and the fix of FR-074. It starts no provider process, installs nothing, downloads nothing and builds no environment. The doctor report (item 25) presents it. (Protocol §7, design plan §8; ADR-0026.)",
@@ -17852,7 +17865,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 320,
+        "line": 321,
         "ref": "FR-046",
         "text_sha256": "38e4cfc94466fe381e84e1789de18e96dbfde0508c6b48c652b387dd3f3935a2",
         "text": "**FR-046**: The host MUST NOT verify a provider's content hash before it runs the provider. The protocol has no trust step (ADR-0013, ADR-0003, ADR-0026). A `PinnedManifest` entry's sha256 is ignored (009 FR-078).",
@@ -17865,7 +17878,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 321,
+        "line": 322,
         "ref": "FR-072",
         "text_sha256": "2cd7c804732c91572597440014b04a3eae21f67774c03d200d9647cbe749673f",
         "text": "**FR-072**: A policy provider's manifest MUST be able to name its contribution file, by a path inside the provider's package. The host MUST read that file without starting the provider. The manifest contract gains the field as a minor change when the first policy provider is planned, and Phase 2 doesn't need it (spec 001's plan, M13). The read MUST start no provider. The path MUST resolve inside the provider's package and name a regular file. The spec that adds the field MUST test each of those refusals, and that the read starts no process.",
@@ -17878,7 +17891,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 325,
+        "line": 326,
         "ref": "FR-047",
         "text_sha256": "ca736f1816cccfbd3e2352fb23d254004a6b5a7c9f32ec8dbfcfd552d7bc296f",
         "text": "**FR-047**: A tool whose provider call can run past about 30 s MUST return a job handle. Its execution mode is in its descriptor (spec 011). The job MUST be a spec 004 job whose work is one request on a connection that the host keeps open, and not a command that starts a provider of its own. The request MUST be that job's work through spec 004's `JobWork` seam, so a provider-backed job has the same lifecycle, cancel path and identity rules as every other job, and this spec depends on that seam. The work MUST name its provider through the seam's provider id, the provider's manifest name, which the job kind's registration approves, and MUST report exit status 0 for success and 1 for failure (spec 004 FR-054 and FR-058). The job's start MUST pass the spec 011 chain with the descriptor of the tool that runs it, and its idempotency key MUST follow spec 004. The job's result MUST pass the chain's finaliser that the starting call built (spec 011 FR-062) (ADR-0018, spec 011 FR-023, protocol §8, owner decision clarify 2026-11-28, lead decision 004-Q2).",
@@ -17891,7 +17904,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 326,
+        "line": 327,
         "ref": "FR-048",
         "text_sha256": "e143bde33e62778882ffb1675fcf29d9e7a4654ff2234101541b45707048f086",
         "text": "**FR-048**: A provider-backed job's progress MUST come from the request's `$/progress` notifications (protocol §5, `docs/architecture/data-flow.md` sequence b).",
@@ -17904,7 +17917,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 327,
+        "line": 328,
         "ref": "FR-049",
         "text_sha256": "cba7cf9c2292e270609b3dff20e80ecd7b9c5d5df99bab088cb9f221afaef362",
         "text": "**FR-049**: Cancelling a provider-backed job MUST send `$/cancelRequest` for its request, then apply FR-020's grace period and kill. The job MUST end `cancelled`. When the kill ends a resident provider, its other pending requests MUST fail with `provider-exited` (FR-023; protocol §8, spec 004 FR-047).",
@@ -17917,7 +17930,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 328,
+        "line": 329,
         "ref": "FR-050",
         "text_sha256": "b39d896aba88a3274eb595e0ee2b4500c75bce1aa938dacb94200eadfb56e336",
         "text": "**FR-050**: A provider request MUST keep running under the protocol's timers when the starting call is dropped or the client disconnects, and MUST end when the server ends. A resident provider MUST keep serving other requests while a job's request runs, within its `maxInFlight` (protocol §2 and §8, spec 004 FR-029 and FR-031).",
@@ -17930,7 +17943,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 332,
+        "line": 333,
         "ref": "FR-051",
         "text_sha256": "a782ad336ac285f108df33430dfb26ef14b985b9767b77918785895de7e9e6da",
         "text": "**FR-051**: Each `cli` entry of a manifest MUST be mounted as `benchhand <provider> <name>`, and MUST be listed in the CLI help with its summary. The summary MUST say what the subcommand does and its preconditions (protocol §7, design plan §7, ADR-0001, spec 011 FR-005).",
@@ -17943,7 +17956,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 333,
+        "line": 334,
         "ref": "FR-052",
         "text_sha256": "e001bab928e90b67d0221d908a19c0c88c5a6e9a68f1d208912e976dc202c3d8",
         "text": "**FR-052**: Running such a subcommand MUST start the provider in its environment and call its `cli/run` hook through the protocol. It MUST NOT call provider code in the CLI's own process. It MUST pass the spec 011 chain as a read-only or admin command (design plan §7, RULE-44, spec 011 FR-022).",
@@ -17956,7 +17969,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 334,
+        "line": 335,
         "ref": "FR-053",
         "text_sha256": "e37fd473683c52e0240c46f1ae77401a5ab628e5a36828226c3cf39b40df7223",
         "text": "**FR-053**: A provider subcommand MUST run diagnostics (access `read`) or administer the provider's own environment (access `admin`), with stage-gate class `none`. It MUST NOT change the design record, the sealed output, the releases or the flow state. The host MUST choose its `cli/run` request's `projectRoot` and an `outDir` outside them, and MUST accept none of its artifacts into them. Each `cli` entry MUST declare its access, and the manifest contract gains that field as a minor change. The mount MUST be described by tool descriptors in `contracts/`, execution mode `sync`, no idempotency key and phase 4. Their input MUST be the caller's `{provider, command, args}`, with no host-owned path, and their payload the `cli/run` result. An `admin` entry MUST have no MCP tool (owner decision clarify 2026-11-28, ADR-0001 amendment, Constitution I, spec 011 FR-002, FR-006 and FR-007, A-15, lead decision 010-Q1). Each entry's name MUST be unique in its manifest: the host MUST refuse every entry whose name repeats, with `provider.cli_name_taken`, and keep the provider's other entries. A provider whose name equals a core `benchhand` command is spec 009's rule (spec 009 FR-053).",
@@ -17969,7 +17982,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 335,
+        "line": 336,
         "ref": "FR-054",
         "text_sha256": "5d90fe544429d0c4f108a47ef80dafd18d47ae335a0a0ba9c0382cc2c5c01770",
         "text": "**FR-054**: A subcommand's result MUST be the envelope, printed by the CLI, and its exit status MUST come from spec 009's shared table (spec 009 FR-006), with no list of its own. A provider that can't start, a timeout and a protocol error MUST give status `error` with an `infra.` finding first (FR-065), so the command exits 2. A failing result, and an UNKNOWN result that isn't an infrastructure failure, give exit 1. The hook's coverage and the mount's envelope status are separate: the mount turns an infrastructure failure into `error`, where a check tool reports the same failure as UNKNOWN coverage (RULE-08, RULE-05, spec 011 FR-010 and FR-031, lead decisions 009-Q1 and 009-Q2; critique C3).",
@@ -17982,7 +17995,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 339,
+        "line": 340,
         "ref": "FR-055",
         "text_sha256": "290cfad2281aa342e6c792b6ae5cab4c15d6190eac4ba58355a72144aecaec7c",
         "text": "**FR-055**: The runtime package MUST give a provider author these parts (catalogue `provider-runtime`; the prior work): - framing and `initialize` negotiation; - typed hook registration and dispatch, validated in both directions; - a cancellation signal, progress and logs; - artifacts with their digests; - the protocol errors; - a guard for standard output.",
@@ -17995,7 +18008,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 346,
+        "line": 347,
         "ref": "FR-056",
         "text_sha256": "37d1d7348c522dd23e19c10425800e1de5b3b2435749edbff1f5c614c5d7abb1",
         "text": "**FR-056**: The runtime package MUST enforce the provider's side of the protocol: - no notification before `initialized`; - progress only for an in-flight request, with a fraction that doesn't decrease; - exactly one answer per request; - `request-cancelled` only after the work has stopped; - writes only under the request's `outDir`. (Protocol §2, §4, §5, §8.)",
@@ -18008,7 +18021,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 354,
+        "line": 355,
         "ref": "FR-057",
         "text_sha256": "49025cf2aec2f90edabade084b4e5d2c1704437036c75512a77eab324e4047f8",
         "text": "**FR-057**: The kit's provider half MUST drive any provider command as a fake host. It MUST send the requests that protocol §11 lists and check every reply against the schema and the manifest. It MUST report each case as pass, fail, incomplete or not applicable, and exit 0, 1 or 2 (protocol §11; the prior work).",
@@ -18021,7 +18034,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 355,
+        "line": 356,
         "ref": "FR-058",
         "text_sha256": "95958e13366a89f813ab828606e3815440e6a807b95160be57c1d3b455495ad6",
         "text": "**FR-058**: The kit's host half MUST be a fake provider that commits each fault that protocol §11 lists: - each malformed frame; - stray bytes on standard output; - a hang on `initialize` and a hang on a hook; - an ignored cancel; - an exit in the middle of a request; - progress for an unknown id. A test MUST check that the host reacts as protocol §1, §2 and §8 say (protocol §11).",
@@ -18034,7 +18047,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 364,
+        "line": 365,
         "ref": "FR-059",
         "text_sha256": "88cc1fc9728fbd1a2db2544bdb76639d09ea7221b616dc1282254a7764e250f9",
         "text": "**FR-059**: The kit's valid and invalid messages MUST be generated from the `examples` in the published schema (protocol §11, design plan §6a).",
@@ -18047,7 +18060,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 365,
+        "line": 366,
         "ref": "FR-060",
         "text_sha256": "dc3a81bf945a2d75ce9c81eceff8a5369103ed5855c815423acd393bd81a729b",
         "text": "**FR-060**: Every built-in provider MUST pass the kit in CI. A provider's own conformance test MAY run outside the end-to-end tests (design plan, Verification; Constitution IX).",
@@ -18060,7 +18073,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 366,
+        "line": 367,
         "ref": "FR-061",
         "text_sha256": "1a056ef4ead0eac4967cd8253860c6774b0dd6d85f717632b303d1035395ec69",
         "text": "**FR-061**: A reference provider that passes the kit MUST ship as the example for provider authors (the \"Writing a provider\" guide; the prior work).",
@@ -18073,7 +18086,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 367,
+        "line": 368,
         "ref": "FR-062",
         "text_sha256": "45338740fcea1b209b46cc7b19791b3d3a21d7552a05b071ea5e8110a48cd507",
         "text": "**FR-062**: A change to the protocol or manifest contract MUST follow `docs/contract/versioning.md`. A new hook, feature, optional field or error code is a minor change, and a removal or retype needs a new major protocol version (protocol §9, Constitution II).",
@@ -18086,7 +18099,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 371,
+        "line": 372,
         "ref": "FR-063",
         "text_sha256": "b5931886bc62c147a3b0c37fdeb621e013dd389ef3686bb1b36c4f3ac7280234",
         "text": "**FR-063**: The host MUST carry each kind's hook params and results as the contract defines them, and this spec MUST NOT define the params or results of any kind except `cli`, whose params and result FR-051 to FR-054 own. The kernel interface (item 29), the FreeCAD runtime (item 28) and the other kinds' specs define them (the owner's boundary for this spec; plan fix S2).",
@@ -18099,7 +18112,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 372,
+        "line": 373,
         "ref": "FR-064",
         "text_sha256": "82b958757d5cf694e7c687c3b037efc550c8a6700f86c402a9c3f8f2e1c0ed8d",
         "text": "**FR-064**: The runtime MUST give a resident kernel what the fast edit loop (item 30) needs, and nothing kernel-specific: - session residency; - the process-group kill that reaches the provider's children; - the `initialize` timer, default 60 s (registry entry `providers.initialize_timeout_s`), for slow first imports; - the code digest. A per-job worker, the `warm` field and the protocol amendments of bead bhn-s57 belong to item 30 (edit-loop note, gain 2 and Q1).",
@@ -18112,7 +18125,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 379,
+        "line": 380,
         "ref": "FR-065",
         "text_sha256": "2b2f6ab40c8ecda7ff975612f6ca5be03494c266d6dcb9292580c70c1ea2396b",
         "text": "**FR-065**: Each host diagnostic, and each provider error, MUST reach the calling tool as a typed failure that the tool turns into envelope findings. The host MUST NOT raise it to the transport. The finding's code MUST match spec 008's pattern, so it can't be the protocol §10 name itself. A start or transport failure, which is each §10 host diagnostic and each refusal at load (manifest, declaration, version, feature, platform and authorization), MUST have the code `infra.provider.<name>`, such as `infra.provider.spawn_failed`. A provider's own error and the host's other UNKNOWN reasons MUST have the code `provider.<name>`, such as `provider.external_missing` or `provider.hook_missing`. The §10 names stay as they are (spec 011 FR-026 and FR-031, spec 009 FR-006, Constitution V; plan fix S1; critique C3).",
@@ -18125,7 +18138,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 380,
+        "line": 381,
         "ref": "FR-066",
         "text_sha256": "38f4e181d3ca7ed0906b827c020a53a6d4356d7819bf5785178f865b655f03a8",
         "text": "**FR-066**: For each call, the host MUST report to the calling tool each provider it used. A report MUST hold the provider's name and version from the manifest that the host registered, never from the provider's reply, its code digest when the provider reports one, and whether the provider process started for this call. The tool gives them to the spec 011 provenance step, and the started flag to spec 008's envelope builder. The host MUST also report each file it read for the call's providers. These are `benchhand.toml`, the user's and the project's, each manifest, built-in, listed or registered, and the lock that a call reads when it builds a missing environment. Each is reported as a project path or under a named root (`user-config`, `package` or `provider`) with a path relative to it. The tool opens each of these files through spec 011's step-interface opener, as spec 002 and spec 007 do. The opener reports the file as a tool input and hashes the bytes it opens. The host and the builder read each file once and use those bytes: the builder gives `uv` a copy of the lock's bytes. They don't read a file a second time to compare it with the first read (ADR-0026). When the lock's bytes don't match its sha256, the build fails as FR-076 says, before negotiation: the host sends no `initialize` and starts no build. A call that fails before negotiation MUST still report the files read so far (spec 011 FR-049, FR-051, FR-065 and FR-066; spec 008's plan, M10; critique C4).",
@@ -18138,7 +18151,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 381,
+        "line": 382,
         "ref": "FR-067",
         "text_sha256": "f4ad4c0ad434c76c8002acf388d4b18b6aa1c6cf2358412f20d3dd4afc41ba89",
         "text": "**FR-067**: The catalogue MUST give the `provider-host` capability phase 4, MUST remove the provider host from the open question `no-phase`, and MUST settle the open question `provider-job` by FR-047 (owner decision clarify 2026-11-28; lead decision 004-Q2; plan fix S5).",
@@ -18151,7 +18164,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 382,
+        "line": 383,
         "ref": "FR-068",
         "text_sha256": "9b851d262ddc1d6077e5a29f3cbb852cd41791c24e51d12450b7c60068d27801",
         "text": "**FR-068**: The catalogue's `benchhand <provider> <cmd>` entry MUST use the descriptor vocabularies of spec 011: access `read` or `admin`, and stage-gate class `none`, not `write` (owner decision clarify 2026-11-28, spec 011 FR-016).",
@@ -18164,7 +18177,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 383,
+        "line": 384,
         "ref": "FR-069",
         "text_sha256": "b0c559defee322cc748b05f884770d1e697517cbd3acff304c7c9974ee82c2e4",
         "text": "**FR-069**: The host and the runtime MUST run natively on macOS and Linux. On Windows, benchhand runs through the container. A host that runs natively on Windows MUST start no provider, and every hook MUST report UNKNOWN coverage with a finding whose fix names the container (owner decision clarify 2026-11-28, design plan D2, RULE-05).",
@@ -18177,7 +18190,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 384,
+        "line": 385,
         "ref": "FR-070",
         "text_sha256": "932ec0ea9b44abc76c9b4e994da39424fc1db074d5fb4bdc6ef9e5c502066004",
         "text": "**FR-070**: The host MUST NOT validate tool arguments, check the stage, write audit entries, build the provenance stamp, cache results or emit telemetry. Spec 011 owns those steps, and a call reaches the host only after the chain's inbound steps. FR-009's message validation covers the provider protocol only (owner rule, spec 011 FR-020 and FR-057).",
@@ -18190,7 +18203,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 388,
+        "line": 389,
         "ref": "FR-073",
         "text_sha256": "1107ba351ef8b762f5c84c11bce303a2098cf06f164b44247e889e83641e1b2e",
         "text": "**FR-073**: Text that a provider or a build tool supplies MUST be capped at the sink's stated byte limit before it reaches a sink: the stderr tail of a failure, `$/log` lines, `$/progress` messages, provider error messages, build output and the build progress line. The stderr tail shown on failure MUST be at most 4 KiB, as the provider wrote it. The host log MUST hold a structured record of the text and its byte count. No text is scanned, masked or replaced: the generic credential filter and the value replacement are gone (ADR-0026, cut 9). A test MUST show that each sink holds the text as written, cut at its limit, on success, on failure and on cancellation.",
@@ -18203,7 +18216,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 389,
+        "line": 390,
         "ref": "FR-074",
         "text_sha256": "02b1079bc8a3313fbf52c45482a85e5133b7107f4f8ef69712e46f11f05eaaa0",
         "text": "**FR-074**: Discovery and inspection MUST be inert: reading a manifest gives a provider no authority to install, download, build, warm or run anything. Providers come only from installed plugins, and from `providers.manifests` in the user's `benchhand.toml` (spec 009 FR-061). A location that only a project's `providers.manifests` names stays unstarted: that entry adds nothing and gives `settings.provider_unauthorized` (spec 009 FR-061). A hook that no runnable provider serves, while a project's `providers.manifests` names a location, MUST report UNKNOWN with `infra.provider.unauthorized`. Its finding names each such location and its reason, and its fix is to add the location to the user's `providers.manifests`. Spec 009's loader hands discovery the runnable locations and the selection: the names of `providers.select`, or no selection when no file sets it (spec 009 FR-061). Discovery applies it after precedence (FR-043), by the registered manifest's name. An unselected provider is inert: it is not warmed (FR-036), built or started, and its `[cli]` entries are not mounted. A hook that only an unselected provider serves reports UNKNOWN with `provider.unselected`; its finding names the provider by its manifest name, and its fix is to add the name to `providers.select` in the project's `benchhand.toml`. The inspection lists each unselected provider with that reason. Loading that list starts nothing: the host reads no manifest at a listed location, and installs, downloads, builds and starts nothing for it. At launch the host MUST check each runnable location as written: a location whose written path, with its `..` parts collapsed, lies outside its configured root or is the root itself MUST be refused, starting nothing. A path that climbs out and comes back in is checked where it ends. A link is then followed, even to a target outside the root, and two listings of one manifest file count as one by its real path (FR-043). The no-write rule of FR-053 binds provider code, and the host enforces no sandbox (A-12). Neither a protocol trust step nor a flow gate is the authorization (ADR-0003; ADR-0026).",
@@ -18216,7 +18229,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 390,
+        "line": 391,
         "ref": "FR-075",
         "text_sha256": "b08a696059d18b4b948c0af19cf69898ac0ac554a24a293b3ee0e4638ca908ef",
         "text": "**FR-075**: Every wait outside a hook's deadline MUST be bounded and cancellable: one environment build, the wait for another server's build lock, each pinned-file download in time and in bytes, and the number of builds that run at once. The queues in front of those caps MUST be bounded too. The builds that wait for the pool hold one entry per environment key, so a second caller for a key joins the waiting entry. That build queue holds at most its key bound across all providers, default 16 distinct keys (registry entry `providers.build_queue_keys`; ceiling 256). The requests that wait for a provider, for a free `maxInFlight` slot or for its environment's build, number at most its queue bound for that provider, default 64 (registry entry `providers.request_queue_length`; ceiling 1,024). A request past either bound, a full build queue or a full provider queue, MUST fail at once with the host diagnostic `provider-busy`, and the host sends it nothing. A waiting request that its caller cancels MUST leave the queue at once, with nothing sent to the provider. Cancelling one waiter MUST NOT cancel a build that other callers still wait on. A bound that passes MUST fail the build with `provider-environment-failed`, end the build's processes, remove its partial files and leave its warm-up state `stopped`. Process termination MUST NOT wait on a protocol write, a progress callback or a build tool's output (security review S6, CWE-400). Each bound and each host timer, apart from the protocol's fixed cancel grace and post-`exit` wait (FR-020, FR-022), is a named entry in spec 009's limit registry (ADR-0024). Each number in this FR is a default. The entry's ceiling is the non-tunable maximum: the user's file and `--limit` can raise a value up to it (spec 009 FR-072), and a project's file follows plain precedence within it (spec 009 FR-074). Research R9 lists the defaults and ceilings.",
@@ -18229,7 +18242,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 391,
+        "line": 392,
         "ref": "FR-076",
         "text_sha256": "a91f8c77b8310296c0720b56e695b9bae540386832c722df171ff872ac769d01",
         "text": "**FR-076**: The environment builder MUST find `uv` once, at the server's start, and install from the manifest's lock when it names one, where `uv` checks the hashes, and otherwise follow FR-030's dependency resolution. Every built-in provider MUST ship a lock (FR-034). It MUST run its tools as argument lists, never through a shell. A failure MUST fail the build with `provider-environment-failed` and a finding that names the manifest (spec 005's plan, M19). (ADR-0026.)",
@@ -18242,7 +18255,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 418,
+        "line": 419,
         "ref": "SC-001",
         "text_sha256": "1c81e9d8713f93149e17bab1734b52a0775dc0a859d66f9c96a810b53714f8b2",
         "text": "**SC-001**: Every built-in provider and the reference provider pass every case of the kit's provider half, or the case doesn't apply, in 100% of CI runs.",
@@ -18255,7 +18268,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 419,
+        "line": 420,
         "ref": "SC-002",
         "text_sha256": "816b0556705e4dab54081cd1a72080caad5b15c23ac7835c0a9cd4b06b044a3c",
         "text": "**SC-002**: For each fault in the kit's host half, the host reaches the reaction that the protocol states within the fault's timer plus 1 s, and the server stays up.",
@@ -18268,7 +18281,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 420,
+        "line": 421,
         "ref": "SC-003",
         "text_sha256": "760e149db994195bb9ab2c77b13b60946ac253465518ae6ce8a2166bd8f3818b",
         "text": "**SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, over 20 runs.",
@@ -18281,7 +18294,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 421,
+        "line": 422,
         "ref": "SC-004",
         "text_sha256": "4790187da28ca6bdb957587da013cbfd8467a252d4d7e9b75a69dd3e2d2b8a36",
         "text": "**SC-004**: Two providers whose pinned dependencies conflict both answer in one session, and each reports its own pinned version.",
@@ -18294,7 +18307,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 422,
+        "line": 423,
         "ref": "SC-005",
         "text_sha256": "b471821d60cfcec0453afb20e25ea81448ef678f2b74a51d783765a797af8438",
         "text": "**SC-005**: Two providers with equal resolved dependency sets cause exactly one environment build.",
@@ -18307,7 +18320,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 423,
+        "line": 424,
         "ref": "SC-006",
         "text_sha256": "ff2260415a06199946b62ec2f25059a21e4bf46b8a18a005660c1fbb13e36fcc",
         "text": "**SC-006**: A cold start that builds several environments has two measures: the first response time, and the warm-up completion time. Warm-up completion takes at most the time of the slowest single build plus 20%, with both measured under the same offline fixture conditions.",
@@ -18320,7 +18333,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 424,
+        "line": 425,
         "ref": "SC-007",
         "text_sha256": "5ecacbb8d8e96f405f627795f6c54ee531e1f94d59687bf89d57ad094136c288",
         "text": "**SC-007**: Over five or more requests, a provider process computes its code digest exactly once, and a resident provider process starts exactly once.",
@@ -18333,7 +18346,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 425,
+        "line": 426,
         "ref": "SC-008",
         "text_sha256": "83dad4df053a940bc0626b0fa889a248f65ac2eac06a97047a0411d2a8df0e1f",
         "text": "**SC-008**: A hook with no provider, with a provider that is unavailable or with an environment that failed gives UNKNOWN coverage in 100% of cases, and never a pass.",
@@ -18346,7 +18359,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 426,
+        "line": 427,
         "ref": "SC-009",
         "text_sha256": "6de638016f018b34911d1ac4053050f7c67b693e5a3f8a292503538331cd63b4",
         "text": "**SC-009**: Inspecting the manifests of every installed provider starts zero provider processes.",
@@ -18359,7 +18372,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 427,
+        "line": 428,
         "ref": "SC-010",
         "text_sha256": "b3b3118c32e2d04c6f3db366e837e6b5e0920b419933cdb79e49384ec723bbcb",
         "text": "**SC-010**: Cancelling a provider-backed job ends it `cancelled` within the cancel grace period plus 1 s, both when the provider honours the cancel and when it ignores it.",
@@ -18372,7 +18385,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 428,
+        "line": 429,
         "ref": "SC-011",
         "text_sha256": "b6c6cf31f1a456902b5f3a9b8f2e421456b5e8a7a16f12d63f671a9cddede5da",
         "text": "**SC-011**: A provider that is written without the runtime package passes the same kit cases as the reference provider.",
@@ -18385,7 +18398,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 429,
+        "line": 430,
         "ref": "SC-012",
         "text_sha256": "188177192800319ae62973aacfbbbd363827a315803de5f928a29da4095ed2c3",
         "text": "**SC-012**: A message that breaks the schema, in either direction, is refused with its schema path in 100% of the kit's invalid examples.",
@@ -18398,7 +18411,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 430,
+        "line": 431,
         "ref": "SC-013",
         "text_sha256": "150e9463e2dcd303ded021aa930bf83c5bc26c40c3fab8fb5942f88e95203a8c",
         "text": "**SC-013**: Every provider subcommand of the built-in providers leaves the design record, the sealed output, the releases and the flow state byte for byte unchanged.",
@@ -18411,7 +18424,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 431,
+        "line": 432,
         "ref": "SC-014",
         "text_sha256": "1e9a45254c343a4487dece8531d8d6186c7a943b6834fed725c685153d81d6bf",
         "text": "**SC-014**: A pinned upstream file whose bytes differ from its manifest sha256 is refused in 100% of builds, and its provider's hooks report UNKNOWN.",

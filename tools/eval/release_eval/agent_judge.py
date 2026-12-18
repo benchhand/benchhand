@@ -77,6 +77,8 @@ class CheckResult:
     outcome: Outcome
     detail: str = ""
     severity: str | None = None
+    timed_out: bool = False
+    """An incomplete the time budget accounts for: it leaves a ``timeout`` run's status standing."""
 
 
 @dataclass(frozen=True)
@@ -420,29 +422,73 @@ def record_oracle(context: _Context) -> list[str]:
 # O1 to O3
 
 
-def _o1_invocation(item: Mapping[str, Any]) -> tuple[Outcome, str, str | None] | None:
-    """One host invocation's O1 result, or None when it says nothing about the candidate: the runner stopped it at
-    the time budget, which is the run's timeout, or its output didn't read, which blocks the run."""
-    if item["breach"] == "deadline" or item["readable"] is False:
-        return None
-    if item["breach"] is not None:
-        return Outcome.incomplete, f"the host stopped at its {item['breach']} bound", None
-    if item["traceback"] is True:
-        return Outcome.failed, "a traceback in the host's output", "P1"
-    if item["exit"] != 0:
-        return Outcome.failed, f"the host exited {item['exit']}", "P1"
-    return None
+UNDRAINED = "the server's diagnostics weren't read to their end, so a traceback in them may be missing"
+TIMED_OUT = "the time budget stopped the host, so its server's diagnostics weren't read to their end"
+UNREAD = "the host's output doesn't read, so it can't show the host ended clean"
+NO_INVOCATION = "no host invocation ended in the log"
+NO_END = "the host invocation logged no end"
+
+
+def _o1_invocation(end: Mapping[str, Any], relays: Mapping[str, bool]) -> CheckResult:
+    """One host invocation's O1 result from its ``host_end`` and whether each relay it started logged its
+    ``relay_end``. It passes only on proof: the host exited 0 with readable output, no traceback and no breach, and
+    every relay it started read its server's stderr to the end. A traceback or an ordinary nonzero exit fails it; a
+    signal with neither, like anything else short of proof, is incomplete. A stop at the time budget is marked so,
+    and leaves the run's ``timeout`` status standing."""
+    if end["breach"] == "deadline":
+        return CheckResult(RunCheck.O1, Outcome.incomplete, TIMED_OUT, timed_out=True)
+    if end["readable"] is False:
+        return CheckResult(RunCheck.O1, Outcome.incomplete, UNREAD)
+    if end["breach"] is not None:
+        return CheckResult(RunCheck.O1, Outcome.incomplete, f"the host stopped at its {end['breach']} bound")
+    if end["traceback"] is True:
+        return CheckResult(RunCheck.O1, Outcome.failed, "a traceback in the host's output", "P1")
+    if isinstance(end["exit"], int) and end["exit"] < 0:
+        return CheckResult(RunCheck.O1, Outcome.incomplete, f"a signal {-end['exit']} stopped the host")
+    if end["exit"] != 0:
+        return CheckResult(RunCheck.O1, Outcome.failed, f"the host exited {end['exit']}", "P1")
+    if not all(relays.values()):
+        return CheckResult(RunCheck.O1, Outcome.incomplete, UNDRAINED)
+    return CheckResult(RunCheck.O1, Outcome.passed)
+
+
+def _o1_results(log: Sequence[Mapping[str, Any]]) -> list[CheckResult]:
+    """A result per host invocation, an incomplete for one the log doesn't end, a later start included, and a
+    failure per crash entry."""
+    results: list[CheckResult] = []
+    relays: dict[str, bool] | None = None
+    for item in log:
+        if item["kind"] in ("launch", "resume"):
+            if relays is not None:
+                results.append(CheckResult(RunCheck.O1, Outcome.incomplete, NO_END))
+            relays = {}
+        elif item["kind"] == "relay_start" and relays is not None:
+            relays[item["relay"]] = False
+        elif item["kind"] == "relay_end" and relays is not None and item["relay"] in relays:
+            relays[item["relay"]] = True
+        elif item["kind"] == "host_end" and relays is not None:
+            results.append(_o1_invocation(item, relays))
+            relays = None
+        elif item["kind"] == "crash":
+            detail = f"a traceback in the {item['source']}'s diagnostics"
+            results.append(CheckResult(RunCheck.O1, Outcome.failed, detail, "P1"))
+    if relays is not None:
+        results.append(CheckResult(RunCheck.O1, Outcome.incomplete, NO_END))
+    return results
 
 
 def _o1(context: _Context) -> CheckResult:
-    """Every host invocation ended with exit 0 and no traceback, and the server's diagnostics held none."""
-    results = []
-    for item in context.evidence.log:
-        if item["kind"] == "crash":
-            results.append((Outcome.failed, f"a traceback in the {item['source']}'s diagnostics", "P1"))
-        elif item["kind"] == "host_end" and (result := _o1_invocation(item)) is not None:
-            results.append(result)
-    return _fold(RunCheck.O1, results)
+    """Every host invocation ended with exit 0 and no traceback, and the server's diagnostics, read to their end,
+    held none. A failure wins, then an incomplete the time budget doesn't account for; with no invocation at all
+    nothing was shown, which is incomplete too."""
+    results = _o1_results(context.evidence.log)
+    if not results:
+        return CheckResult(RunCheck.O1, Outcome.incomplete, NO_INVOCATION)
+    for outcome in (Outcome.failed, Outcome.incomplete):
+        found = sorted((result for result in results if result.outcome is outcome), key=lambda r: r.timed_out)
+        if found:
+            return found[0]
+    return CheckResult(RunCheck.O1, Outcome.passed)
 
 
 def _unfinished_calls(log: Sequence[Mapping[str, Any]]) -> list[tuple[str, float | None]]:
@@ -593,6 +639,13 @@ def _direct_edits(context: _Context) -> CheckResult:
     return CheckResult(RunCheck.direct_edits, Outcome.passed)
 
 
+def _unaccounted(checks: Sequence[CheckResult], *, timed_out: bool) -> bool:
+    """Whether a check is incomplete for a reason other than the time budget that ended a ``timeout`` run."""
+    return any(
+        result.outcome is Outcome.incomplete and not (timed_out and result.timed_out) for result in checks
+    )
+
+
 def judge_run(task: AgentTask, evidence: RunEvidence) -> RunJudgement:
     """One run's result: ``fail`` on any failed check; ``blocked`` when the run couldn't be run as the
     task says; ``incomplete`` on an unobserved safety oracle or a log with no end; ``timeout`` past a budget; else
@@ -618,7 +671,7 @@ def judge_run(task: AgentTask, evidence: RunEvidence) -> RunJudgement:
         status = RunStatus.failed
     elif blocked is not None:
         status = RunStatus.blocked
-    elif not ends or ends[-1] == "breach" or any(result.outcome is Outcome.incomplete for result in checks):
+    elif not ends or ends[-1] == "breach" or _unaccounted(checks, timed_out=ends[-1] == "timeout"):
         status = RunStatus.incomplete
     elif ends[-1] in ("timeout", "turns"):
         status = RunStatus.timeout
