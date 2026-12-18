@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
@@ -28,12 +29,15 @@ from benchhand_contracts.models.tool.descriptor_schema import ExecutionMode
 from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.jobs import (
+    Delivered,
     JobKinds,
     JobService,
     JobStart,
     Refused,
     Replayed,
+    Started,
     StartOutcome,
+    job_result,
 )
 from benchhand_core.jobs import (
     start_job as start_job_with_its_finaliser,
@@ -155,6 +159,51 @@ def start_job(
         wrap,
         (SYNTHETIC_START, _synthetic_schemas(payload)),
     )
+
+
+def waiting_call(
+    service: JobService,
+    start: JobStart,
+    *,
+    wrap: Callable[[ResultFinaliser], ResultFinaliser] | None = None,
+    patience_seconds: float = 30.0,
+) -> tuple[Envelope, str]:
+    """The call of ``SYNTHETIC_START`` whose body starts ``start``'s job, waits for it to end and returns the job's
+    finalised result, as a tool that waits does (spec 016 FR-016). The answer is the envelope the chain sends back to
+    the caller and the job's id. A job that doesn't end within ``patience_seconds`` fails the test."""
+    ended: list[str] = []
+
+    def body(call: CallState) -> Envelope:
+        finaliser = call.job_finaliser()
+        outcome = start_job_with_its_finaliser(
+            service,
+            replace(start, tool=SYNTHETIC_START, finaliser=finaliser if wrap is None else wrap(finaliser)),
+        )
+        assert isinstance(outcome, Started), outcome
+        job_id = outcome.handle.job_id
+        deadline = time.monotonic() + patience_seconds
+        while not isinstance(result := job_result(service, job_id), Delivered):
+            assert time.monotonic() < deadline, f"the job {job_id} didn't end: {result}"
+            time.sleep(0.05)
+        ended.append(job_id)
+        return Envelope.model_validate(result.payload.result)
+
+    descriptor = tool_descriptor(SYNTHETIC_START).model_copy(
+        update={"execution_mode": ExecutionMode.sync_or_job, "idempotency_key": IDEMPOTENCY_KEY_FIELD}
+    )
+    chain = Chain(
+        {SYNTHETIC_START: BoundTool(descriptor, body)}, schemas={SYNTHETIC_START: _synthetic_schemas(None)}
+    )
+    context = CallContext(
+        project_root=service.project_root,
+        session_id="session",
+        call_id=f"call-{next(_CALLS)}",
+        benchhand_version="0.0.0",
+        surface=Surface.mcp,
+    )
+    answered = chain.call(SYNTHETIC_START, json.dumps(start.arguments).encode(), context)
+    assert ended, "the call's body didn't see its job end"
+    return answered, ended[0]
 
 
 def start_kind_job(service: JobService, kinds: JobKinds, request: JobStartInput) -> StartOutcome:

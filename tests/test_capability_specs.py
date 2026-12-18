@@ -331,6 +331,41 @@ def test_the_selection_change_impact_spec_has_the_block_sections_of_its_plan() -
     assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 23)]
 
 
+MCP_CAPABILITIES = ["mcp-server", "project-session"]
+
+
+def _mcp_server_spec() -> Any:
+    index = load_index(REPO_ROOT)
+    return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "mcp-server")
+
+
+def test_the_specs_index_lists_the_mcp_server_spec_and_not_its_capabilities_as_unspecced() -> None:
+    index = load_index(REPO_ROOT)
+    spec = _mcp_server_spec()
+
+    assert "mcp-server" in index.specs
+    assert spec.capabilities == MCP_CAPABILITIES
+    assert [c for c in MCP_CAPABILITIES if c in index.not_yet_specced] == []
+    assert [c for c in MCP_CAPABILITIES if c in index.speckit] == []
+
+
+def test_the_mcp_server_spec_closes_or_defers_every_register_entry_joined_to_it() -> None:
+    spec = _mcp_server_spec()
+    joined = joined_issues(spec, load_sources(REPO_ROOT))
+
+    assert joined == []
+    assert spec.closes == []
+    assert spec.defers == []
+
+
+def test_the_mcp_server_spec_has_the_sourced_requirements_and_block_sections_of_its_plan() -> None:
+    spec = _mcp_server_spec()
+
+    assert [block["id"] for block in spec.blocks] == [f"MS-{n}" for n in range(1, 10)]
+    assert sorted(spec.block_sections()) == sorted(block["id"] for block in spec.blocks)
+    assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 18)]
+
+
 def test_the_index_and_the_page_are_where_the_justfile_expects() -> None:
     assert (REPO_ROOT / INDEX_FILE).is_file()
     assert (REPO_ROOT / PAGE_FILE).is_file()
