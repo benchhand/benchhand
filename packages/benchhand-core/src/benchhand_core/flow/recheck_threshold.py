@@ -15,8 +15,10 @@ writes nothing.
 The decision has status `accepted`, `decision_makers` `benchhand flow engine`, the title `Recheck from <to> (was
 <from>)`, and a `recheck` scope: the recorded threshold before the change, the lowered one, and the sha256 of the RFC
 8785 canonical JSON of the impact payload whose proposal was applied. Its body names the impact's changed and removed
-subjects. It is a record, not an approval: `Decision.approves` is false for it, so no citation of it commits,
-freezes, accepts or waives anything.
+subjects. It is a record, not an approval, and carries none of `accepts`, `confirms` or `migrated_gate` (the
+schema refuses them beside `recheck`). Every approval reader skips a decision for which `is_recheck_record` holds:
+`Decision.approves` is false for it, so no citation of it commits, freezes, accepts or waives anything, and the
+confirmation, migrated-gate and unscoped-acceptance readers leave it out.
 """
 
 from __future__ import annotations

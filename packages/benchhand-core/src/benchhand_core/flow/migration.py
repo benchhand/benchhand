@@ -122,7 +122,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError, RecordReadError, RecordTooLargeError
 from benchhand_core.record.finding import error, warning
 from benchhand_core.record.formats import ordered_like, render_yaml
-from benchhand_core.record.model import Decision, Product, Record, as_json
+from benchhand_core.record.model import Decision, Product, Record, as_json, is_recheck_record
 from benchhand_core.record.rules import commitments as commitment_rules
 from benchhand_core.record.store import (
     READ_PASSES,
@@ -351,7 +351,7 @@ def _gate_decisions(decisions: Mapping[str, Decision], flow: Flow) -> list[_Lega
     """The effective gate decisions, in id order (FR-061: every reader ignores the rest): each kind: gate
     decision, and each design decision that carries record migrate's migrated_gate trace of a prototype gate on
     an edge the target profile gates. A trace on an edge with no gate there names no gate, so it stays a design
-    decision as it is, and gives nothing."""
+    decision as it is, and gives nothing. A recheck decision is audit only and is no gate, whatever it traces."""
     edges = {(edge.from_, edge.to): edge.gate for edge in flow.edges}
     found = []
     for decision in _effective(decisions):
@@ -362,7 +362,7 @@ def _gate_decisions(decisions: Mapping[str, Decision], flow: Flow) -> list[_Lega
             found.append(
                 _LegacyGate(front.id, front.gate, approved, front.version, withdraws, scope=front.scope)
             )
-        elif front.migrated_gate is not None:
+        elif front.migrated_gate is not None and not is_recheck_record(front):
             gate = edges.get((front.migrated_gate.from_, front.migrated_gate.to))
             if gate is not None:
                 accepted = front.status is Status1.accepted
@@ -378,13 +378,15 @@ def migrated_gate_approvals(decisions: Mapping[str, Decision]) -> list[DesignDec
     """The design decisions that are a migrated record's former gate approvals, in id order: each accepted one
     that carries record migrate's migrated_gate trace (FR-039, FR-053). The trace is the only way to find one, from
     the record alone; a proposed, rejected or superseded decision is no approval. A decision's trace may name an edge
-    the target profile doesn't gate: this lists it anyway, since nothing here reads the profile."""
+    the target profile doesn't gate: this lists it anyway, since nothing here reads the profile. A recheck decision
+    is audit only and is no approval, whatever it traces."""
     return [
         decision.front
         for decision in _effective(decisions)
         if isinstance(decision.front, DesignDecision)
         and decision.front.status is Status1.accepted
         and decision.front.migrated_gate is not None
+        and not is_recheck_record(decision)
     ]
 
 
@@ -415,8 +417,13 @@ def _owner_confirms(front: DesignDecision, owner: str | None) -> bool:
 def _unscoped_acceptances(decisions: Mapping[str, Decision], owner: str | None) -> tuple[str, ...]:
     """Each effective accepted design decision with no `accepts` scope that no effective owner confirmation
     confirms, in id order: an acceptance that counts for no result until the owner confirms or scopes it (FR-071,
-    ruling G4). A proposed, rejected or superseded decision, or one the owner didn't make, confirms nothing."""
-    designs = [d.front for d in _effective(decisions) if isinstance(d.front, DesignDecision)]
+    ruling G4). A proposed, rejected or superseded decision, or one the owner didn't make, confirms nothing. A
+    recheck decision is audit only: it is no acceptance and confirms nothing, so it is left out on both sides."""
+    designs = [
+        d.front
+        for d in _effective(decisions)
+        if isinstance(d.front, DesignDecision) and not is_recheck_record(d)
+    ]
     confirmed = {key for front in designs if _owner_confirms(front, owner) for key in front.confirms or ()}
     return tuple(
         front.id

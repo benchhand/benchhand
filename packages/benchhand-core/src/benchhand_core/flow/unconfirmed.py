@@ -50,7 +50,7 @@ from benchhand_contracts.models.record.decision_schema import DesignDecision, Ga
 from benchhand_core.flow.evidence_binding import EvidenceBinding, current_evidence_binding
 from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, human_approvals
 from benchhand_core.flow.migration import migrated_gate_approvals
-from benchhand_core.record.model import Record
+from benchhand_core.record.model import Record, is_recheck_record
 
 __all__ = ["UnconfirmedItems", "current_unconfirmed_items", "unconfirmed_items"]
 
@@ -108,11 +108,13 @@ def _listed_items(states: ItemStates, approvals: list[GateDecision]) -> tuple[Ap
 
 def _confirmed_decisions(record: Record, approvals: list[GateDecision]) -> set[str]:
     """What the effective decisions list in `confirms`: a person's approved gate decisions and accepted design
-    decisions."""
+    decisions. A recheck decision is audit only and confirms nothing."""
     designs = [
         decision.front
         for decision in record.decisions.values()
-        if isinstance(decision.front, DesignDecision) and decision.front.status is Status1.accepted
+        if isinstance(decision.front, DesignDecision)
+        and decision.front.status is Status1.accepted
+        and not is_recheck_record(decision)
     ]
     return {ident for front in (*approvals, *designs) for ident in front.confirms or ()}
 

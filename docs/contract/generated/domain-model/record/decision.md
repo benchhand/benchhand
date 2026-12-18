@@ -93,7 +93,7 @@ A removed approved item, by its kind and its id in the record
 
 ### `design_decision`
 
-A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
+A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -112,7 +112,7 @@ A design decision. superseded names the decisions that replace it in superseded_
 | `chosen_options` | `nonblank_text[1..*]` | no | The options the decision chose, each a non-blank name, at least one and each once (spec 012, FR-018) |
 | `carry_forward` | `carry_forward` | no | The carry-forward disposition: the evidence the decision carries onto a version. Evidence it doesn't list isn't carried (spec 012, FR-018) |
 | `policy` | `policy_scope` | no | The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052) |
-| `recheck` | `recheck_scope` | no | The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it |
+| `recheck` | `recheck_scope` | no | The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate |
 
 ### `acceptance_scope`
 

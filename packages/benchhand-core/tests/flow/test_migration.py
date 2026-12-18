@@ -32,6 +32,7 @@ from benchhand_contracts.models.record.decision_schema import (
     DesignDecision,
     GateDecision,
     MigratedGate,
+    RecheckScope,
     Status,
     Status1,
 )
@@ -519,6 +520,20 @@ def test_a_confirmation_hides_nothing_when_the_record_names_no_owner(legacy: Pat
     assert "DR-002" in preview(legacy, hybrid, facts_of(legacy)).unscoped_acceptances
 
 
+def test_the_engine_s_recheck_decision_is_no_unscoped_acceptance(legacy: Path, hybrid: Flow) -> None:
+    """bhn-mol-g7o.18 r1: the flow engine's record of a lowered recheck threshold is audit only, so the preview
+    doesn't list it as an acceptance the owner must confirm or scope."""
+    set_owner(legacy)
+    scope = RecheckScope(from_=Stage.layout, to=Stage.specify, impact="c" * 64)
+    save_decision(
+        legacy, _design("DR-018", Status1.accepted, recheck=scope, decision_makers=["benchhand flow engine"])
+    )
+    shown = preview(legacy, hybrid, facts_of(legacy))
+    assert shown.status is PreviewStatus.ready
+    assert "DR-018" not in shown.unscoped_acceptances
+    assert shown.unscoped_acceptances == ("DR-001", "DR-002", "DR-004", "DR-005", "DR-010")
+
+
 def test_a_preview_of_an_identical_copy_doesnt_authorize_the_other(
     legacy: Path, hybrid: Flow, tmp_path: Path
 ) -> None:
@@ -794,6 +809,29 @@ def test_a_prototype_gate_decision_gives_its_approach_unconfirmed_and_nothing_mo
     commitments = product_flow(root)["commitments"]
     assert [(c["kind"], c["migrated_from"]) for c in commitments] == [("approach", "DR-024")]
     assert read_decision(root, "DR-024-layout-freeze-on-v4.md").front == front  # the trace is only read
+
+
+def test_a_prototype_gate_approval_that_also_records_a_recheck_gives_no_commitment_and_no_acceptance(
+    prototype_migrated: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-mol-g7o.18 r1: a recheck decision is audit only. The schema refuses `recheck` beside `migrated_gate`, so
+    the judgment's parse gives DR-024 one in process, past the contract check: the preview still takes no gate, no commitment and no
+    unscoped acceptance from it."""
+    parsed = migration_module._parsed
+
+    def with_recheck(files: Any) -> Any:
+        product, decisions = parsed(files)
+        scope = RecheckScope(from_=Stage.layout, to=Stage.specify, impact="c" * 64)
+        front = decisions["DR-024"].front.model_copy(update={"recheck": scope})
+        decisions["DR-024"] = dataclasses.replace(decisions["DR-024"], front=front)
+        return product, decisions
+
+    monkeypatch.setattr(migration_module, "_parsed", with_recheck)
+    shown = preview(prototype_migrated, hybrid, facts_of(prototype_migrated, gate_versions={"DR-024": "v4"}))
+    assert shown.commitments == ()
+    assert "DR-024" not in {kept.decision for kept in shown.kept}
+    assert "DR-024" not in shown.unscoped_acceptances
+    assert {"DR-023", "DR-036"} <= set(shown.unscoped_acceptances)
 
 
 def test_a_retitle_of_a_migrated_decision_keeps_its_trace_and_the_reader_still_finds_it(

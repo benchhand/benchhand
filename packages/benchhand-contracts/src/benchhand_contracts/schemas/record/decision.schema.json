@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json",
   "title": "benchhand decision record front matter (design/decisions/DR-###-<slug>.md)",
   "description": "The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted",
-  "x-version": "2.2.0",
+  "x-version": "3.0.0",
   "type": "object",
   "required": [
     "id",
@@ -603,7 +603,7 @@
       }
     },
     "design_decision": {
-      "description": "A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by",
+      "description": "A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -676,10 +676,54 @@
           "$ref": "#/$defs/policy_scope"
         },
         "recheck": {
-          "description": "The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it",
+          "description": "The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate",
           "$ref": "#/$defs/recheck_scope"
         }
       },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "recheck"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "accepts"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "recheck"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "confirms"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "recheck"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "migrated_gate"
+              ]
+            }
+          }
+        }
+      ],
       "if": {
         "properties": {
           "status": {

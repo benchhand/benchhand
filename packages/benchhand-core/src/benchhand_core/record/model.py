@@ -56,6 +56,16 @@ def as_json(document: ContractModel) -> Any:
     return document.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
 
+def is_recheck_record(decision: Decision | DecisionFront) -> bool:
+    """Whether `decision`, a decision or its front matter, records a lowered recheck threshold (`recheck`). Such a
+    decision is audit only: it approves nothing, and every reader of an approval, commitment, freeze, confirmation,
+    acceptance or migrated gate skips it, whatever else it carries (spec 013, FR-043; lead ruling 12-18). The schema
+    refuses `recheck` beside `accepts`, `confirms` or `migrated_gate`; this keeps a hand-built record that has both
+    from getting credit."""
+    front = decision.front if isinstance(decision, Decision) else decision
+    return getattr(front, "recheck", None) is not None
+
+
 @dataclass(frozen=True)
 class Decision:
     """A decision record file: its front matter (decision.schema.json), slug and verbatim Markdown body."""
@@ -77,7 +87,7 @@ class Decision:
         """Whether citing this decision approves: a gate approved or a design accepted. A design decision that
         records a lowered recheck threshold (`recheck`) is the flow engine's record and approves nothing, so no
         citation of it commits, freezes, accepts or waives (spec 013, FR-043; lead ruling 12-18)."""
-        if getattr(self.front, "recheck", None) is not None:
+        if is_recheck_record(self):
             return False
         status = (self.front.kind, getattr(self.front.status, "value", None))
         return status in (("gate", "approved"), ("design", "accepted"))

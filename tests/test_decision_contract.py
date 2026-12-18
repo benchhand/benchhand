@@ -327,7 +327,7 @@ def test_the_generated_models_read_the_new_fields() -> None:
     assert design.carry_forward.evidence == ["EV-002"]
 
 
-# The 2.2.0 recheck scope of a design decision: a lowered flow.recheck_from (spec 013, FR-043; lead ruling 12-18).
+# The 3.0.0 recheck scope of a design decision: a lowered flow.recheck_from (spec 013, FR-043; lead ruling 12-18).
 RECHECK = {"from": "layout", "to": "specify", "impact": BASIS}
 
 
@@ -376,3 +376,28 @@ def test_the_generated_model_reads_the_recheck_scope() -> None:
         "specify",
         BASIS,
     )
+
+
+# A recheck decision is audit only, and exclusive: it carries none of accepts, confirms or migrated_gate, so no
+# reader can take it for an acceptance, a confirmation or a migrated gate approval (bead bhn-mol-g7o.18, fix r1).
+AUDIT_ONLY_PAIRINGS = {
+    "accepts": _accepts(),
+    "confirms": ["DR-002"],
+    "migrated_gate": {"from": "concept", "to": "layout"},
+}
+
+
+@pytest.mark.parametrize("field", sorted(AUDIT_ONLY_PAIRINGS))
+def test_a_recheck_decision_carries_no_acceptance_confirmation_or_migrated_gate(field: str) -> None:
+    value = AUDIT_ONLY_PAIRINGS[field]
+    assert violations(DECISION_ID, _design(**{field: value})) == []
+    assert violations(DECISION_ID, _recheck(**{field: value})) != []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_validator_refuses_a_recheck_decision_beside_accepts_confirms_or_migrated_gate() -> None:
+    instances = [
+        _recheck(),
+        *(_recheck(**{field: value}) for field, value in sorted(AUDIT_ONLY_PAIRINGS.items())),
+    ]
+    assert ajv_verdicts(DECISION_VALIDATOR, instances) == [True, False, False, False]

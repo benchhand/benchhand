@@ -22,7 +22,7 @@ from benchhand_core.flow.decision_writer import DeclaredEdges, edge_of, on_no_ed
 from benchhand_core.flow.policy import GateMode, effective_gate_mode, undeclared_gates
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer, warning
-from benchhand_core.record.model import Decision, Policy, Product, as_json
+from benchhand_core.record.model import Decision, Policy, Product, as_json, is_recheck_record
 from benchhand_core.record.store import RecordRead
 
 LIST_KEYS = ("decisions", "supersedes", "superseded_by")
@@ -54,7 +54,7 @@ def described(front: Any) -> str:
     """A decision as a citation finding names it: its kind and status, and for a recheck decision that it records a
     lowered threshold and approves nothing (spec 013, FR-043). Raises what `status_of` raises."""
     named = f"{front.kind} decision with status {status_of(front)}"
-    if getattr(front, "recheck", None) is not None:
+    if is_recheck_record(front):
         return f"{named} that records a lowered recheck threshold and approves nothing"
     return named
 
