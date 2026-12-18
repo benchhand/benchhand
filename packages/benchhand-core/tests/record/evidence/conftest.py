@@ -11,12 +11,21 @@ import hashlib
 import json
 import shutil
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
 from benchhand_core.record.evidence.paths import LEGACY_ROOT, SEALED_ROOT
+from benchhand_core.storage import hashing
+from benchhand_core.storage import seal as storage_seal
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.objects import FilesystemObjectStore
+from benchhand_core.storage.seal import SealOutcome
+from benchhand_core.storage.staged_results import write_staged_result
+from benchhand_core.storage.staging import BuildWriter
 
 SNAPSHOT_DOCUMENTS = (
     "product.yaml",
@@ -72,16 +81,84 @@ def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = No
     return record
 
 
+# The check bundles a version `build` seals under .benchhand/sealed/ lists as carried, as the host's seal lists each
+# check it carried into the version (record/bundle-manifest `carried`): every subject these tests then seal under
+# checks/<V>/. Only a bundle the list names is credited (audit G2, bhn-nshgn).
+CARRIED = (
+    "Route",
+    "access",
+    "assembly",
+    "assembly-access",
+    "cad",
+    "full",
+    "interface",
+    "LMP-0001",
+    "liar",
+    "process",
+    "purchase",
+    "readback",
+    "rerun",
+    "route",
+    "route2",
+    "tst",
+    "valid",
+)
+
+
+# The build digest a version `build` seals under .benchhand/sealed/ names: no staged build stands behind it.
+BUILD_DIGEST = "b" * 64
+
+
 def build(
-    root: Path, version: str = "v1", shipped: Path | None = None, *, sealed_root: str = SEALED_ROOT
+    root: Path,
+    version: str = "v1",
+    shipped: Path | None = None,
+    *,
+    sealed_root: str = SEALED_ROOT,
+    carried: tuple[str, ...] = CARRIED,
 ) -> str:
     """Snapshot and seal `version` of the project at `root`; returns the version manifest's sha256. The
-    snapshot is of design/, sealed at .benchhand/sealed/versions/<V>/ (FR-012), or below `sealed_root`."""
+    snapshot is of design/, sealed at .benchhand/sealed/versions/<V>/ (FR-012), whose manifest lists the check
+    subjects `carried` as carried, or below `sealed_root`, as the prototype sealed it, with no such list."""
     design, sealed = root / "design", root / sealed_root
     snapshot(design, sealed, version, shipped)
     models = sorted((design / "parts").glob("*/model.py"))
     parts = {path.parent.name: {"source_sha256": sha256(path)} for path in models}
-    return seal(sealed / "versions" / version, version=version, parts=parts)
+    folder = f"{sealed_root}/versions/{version}"
+    published = {
+        "kind": "versions",
+        "path": folder,
+        "build_digest": BUILD_DIGEST,
+        "carried": [{"kind": "checks", "subject": name} for name in sorted(carried)],
+    }
+    fields = published if sealed_root == SEALED_ROOT else {}
+    return seal(root / folder, version=version, parts=parts, **fields)
+
+
+def host_seal(root: Path, results: dict[str, bytes], job_id: str = "job-1") -> SealOutcome:
+    """Seal the project at `root` as the host does: a staged build of design/ with each part's model source, each of
+    `results` (check subject -> result.json bytes) staged beside it by benchhand's staged-result writer, and the seal
+    that carries them into the next version (spec 003, FR-057, FR-060). Returns what the seal answered."""
+    layout = ProjectLayout(root)
+    models = sorted((root / "design" / "parts").glob("*/model.py"))
+    parts = {path.parent.name: VersionPart(source_sha256=sha256(path), outputs=[]) for path in models}
+    writer = BuildWriter.start(layout, job_id)
+    digest = writer.complete(hashing.snapshot(root), parts, completed_at=datetime(2026, 12, 1, 9, tzinfo=UTC))
+    for subject, result in results.items():
+        staged = write_staged_result(
+            layout,
+            FilesystemObjectStore(layout),
+            job_id=job_id,
+            build_digest=digest,
+            kind=BundleKind.checks,
+            subject=subject,
+            files={"result.json": result},
+            inputs={},
+        )
+        assert staged.carried
+    outcome = storage_seal.seal(layout)
+    assert isinstance(outcome, SealOutcome), outcome
+    return outcome
 
 
 def build_legacy(root: Path, version: str = "v1", shipped: Path | None = None) -> str:

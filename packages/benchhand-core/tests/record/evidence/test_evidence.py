@@ -1266,8 +1266,9 @@ def test_a_ledger_pass_citing_a_check_with_no_outcome_for_its_obligation_credits
 def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packet(
     legacy_built: tuple[Path, str],
 ) -> None:
-    """A row citing a file of a check bundle as an artifact cites that check too: a failed packet refuses its
-    pass the same way. An artifact path names design/ or hw/ only, so the check is the prototype's under hw/."""
+    """A row citing a file of a check bundle as an artifact cites that check too. An artifact path names design/ or
+    hw/ only, so the check is the prototype's under hw/, which no seal carried: its packet is never read, so the
+    row's pass shows nowhere and credits nothing (audit G2, bhn-nshgn)."""
     root, version_sha = legacy_built
     citation = carried_check(root, version_sha, {READBACK: "fail"})
     result_json = f"{citation['path']}/result.json"
@@ -1278,7 +1279,11 @@ def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packe
 
     [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
     assert (finding["pointer"], finding["subject"]) == ("/entries/0", READBACK)
-    assert statuses(result)[READBACK]["result"] == "fail"
+    assert (
+        finding["message"]
+        == f"EV-001 claims pass for {READBACK}, but no packet of hw/checks/v1/route was read"
+    )
+    assert statuses(result)[READBACK]["result"] == "unknown"
 
 
 def test_a_ledger_pass_citing_a_file_of_no_check_bundle_below_the_checks_folder_credits_nothing(

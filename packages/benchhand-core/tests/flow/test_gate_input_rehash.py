@@ -28,23 +28,16 @@ from benchhand_core.flow.transition import stage_findings, unapproved_edges
 from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.formats import MAX_TEXT_BYTES
-from record.evidence.conftest import build_legacy as build
-from record.evidence.conftest import seal
+from record.evidence.conftest import build, build_legacy, seal
 
 from .test_approval_scope import _approve_intent
 from .test_transition import _at, _bundle, _decide, _derive, _gates, _packet, _record
 from .test_transition import flow as flow  # noqa: F401 - the fixture
 from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
 
-FULL = "hw/checks/v1/full"
-CAD = "hw/checks/v1/cad"
-SNAPSHOT_REQUIREMENTS = "hw/versions/v1/record/requirements.yaml"
-
-NO_HOST_RECORD = (
-    "gap: a check bundle counts when its own manifest binds it to the version; no host-written record "
-    "(the version manifest's `carried` list, or the job that ran the check) is consulted, so a hand-written, "
-    "self-sealed result counts"
-)
+FULL = ".benchhand/sealed/checks/v1/full"
+CAD = ".benchhand/sealed/checks/v1/cad"
+SNAPSHOT_REQUIREMENTS = ".benchhand/sealed/versions/v1/record/requirements.yaml"
 
 
 def _packet_codes(root: Path) -> list[str]:
@@ -88,8 +81,8 @@ def test_a_hand_written_full_check_with_no_seal_is_refused_as_packet_invalid(
 def test_a_full_check_sealed_for_an_earlier_build_of_the_version_is_stale_and_a_pending_void(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
-    """A bundle under hw/checks/<V> with a manifest of another build can't be confirmed for this one: it is stale,
-    never absent (review delta1 of bhn-8zr4a)."""
+    """A bundle under .benchhand/sealed/checks/<V> with a manifest of another build can't be confirmed for this one:
+    it is stale, never absent (review delta1 of bhn-8zr4a)."""
     earlier = build(lamp_arm)
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), earlier)
@@ -192,8 +185,8 @@ def _make_the_manifest_a_pipe(bundle: Path) -> None:
         (_grow_the_result_past_the_text_cap, "packet.invalid"),
         (_break_the_manifest, "packet.invalid"),
         (_bind_the_manifest_to_another_build, "packet.invalid"),
-        (_make_the_manifest_a_folder, "storage.path_refused"),
-        (_make_the_manifest_a_pipe, "storage.path_refused"),
+        (_make_the_manifest_a_folder, "packet.invalid"),
+        (_make_the_manifest_a_pipe, "packet.invalid"),
     ],
     ids=[
         "result-deleted",
@@ -209,7 +202,7 @@ def test_a_failing_full_check_whose_sealed_content_cant_be_confirmed_keeps_its_v
 ) -> None:
     """A sealed full check bundle whose content can't be confirmed is stale, never absent, whatever the damage: it
     neither restores the approval nor clears the stage-order blocker (review delta1 of bhn-8zr4a, P1). A manifest.json
-    that is no regular file, a folder or a pipe the walk refuses, is present too (review delta2, P1)."""
+    that is no regular file, a folder or a pipe, is present too (review delta2, P1)."""
     sha = build(lamp_arm)
     _at(lamp_arm, "parts")
     _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
@@ -251,10 +244,10 @@ def test_a_stale_partial_check_keeps_a_provisional_gate_from_full_passed(
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     _bundle(lamp_arm, "v1", "LMP-0001", _packet(_record(lamp_arm), "pass"), sha)
 
-    _rewrite_result(lamp_arm, "hw/checks/v1/LMP-0001", "fail")
+    _rewrite_result(lamp_arm, ".benchhand/sealed/checks/v1/LMP-0001", "fail")
 
     assert _packet_codes(lamp_arm) == ["packet.invalid"]
-    assert _stale_bundles(lamp_arm) == [("hw/checks/v1/LMP-0001", BundleKind.partial)]
+    assert _stale_bundles(lamp_arm) == [(".benchhand/sealed/checks/v1/LMP-0001", BundleKind.partial)]
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
 
 
@@ -294,13 +287,13 @@ def test_a_release_approval_on_a_version_with_a_stale_bundle_is_a_pending_void(
     assert (release.state, release.decision, release.approved) == ("void", None, False)
 
 
-@pytest.mark.xfail(strict=True, reason=NO_HOST_RECORD)
 def test_a_hand_written_full_check_sealed_by_its_writer_is_refused_as_packet_invalid(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
     """The writer computes every digest itself: result.json's sha256 in `files` and the version digest in
-    `version_manifest_sha256`. Only a record the host wrote when it ran the check tells this bundle apart."""
-    sha = build(lamp_arm)
+    `version_manifest_sha256`. Only a record the host wrote when it sealed the version tells this bundle apart: the
+    version manifest's `carried` list, which names no full check (audit G2, bhn-nshgn)."""
+    sha = build(lamp_arm, carried=())
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     bundle = lamp_arm / FULL
     bundle.mkdir(parents=True)
@@ -346,7 +339,7 @@ def test_a_version_manifest_edited_after_the_approval_is_refused_as_evidence_cha
 ) -> None:
     _approved_with_a_check(lamp_arm, intent_flow)
 
-    _flip_a_byte(lamp_arm / "hw/versions/v1/manifest.json")
+    _flip_a_byte(lamp_arm / ".benchhand/sealed/versions/v1/manifest.json")
 
     assert _binding_codes(lamp_arm) == (BindingState.changed, False, ["approval.evidence_changed"])
 
@@ -413,7 +406,7 @@ def test_an_approval_on_a_version_whose_snapshot_doesnt_read_is_refused_though_i
     _at(lamp_arm, "intent")
     build(lamp_arm)
     (lamp_arm / SNAPSHOT_REQUIREMENTS).unlink()
-    seal(lamp_arm / "hw/versions/v1", version="v1")
+    seal(lamp_arm / ".benchhand/sealed/versions/v1", version="v1")
 
     result = _approve_intent(lamp_arm, intent_flow)
 
@@ -441,10 +434,11 @@ def test_an_approval_call_reads_each_snapshot_file_of_its_version_once(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The gates, the evidence digest and the snapshot the approval binds share one check of the version folder:
-    two calls (the first refused as view_stale, then the replay) open the file twice in all."""
+    two calls (the first refused as view_stale, then the replay) open the file twice in all. The version is the
+    prototype's under hw/, which the call reads through the folder it checked once."""
     _at(lamp_arm, "intent")
-    build(lamp_arm)
-    opened = _opens(monkeypatch, lamp_arm / SNAPSHOT_REQUIREMENTS)
+    build_legacy(lamp_arm)
+    opened = _opens(monkeypatch, lamp_arm / "hw/versions/v1/record/requirements.yaml")
 
     assert _approve_intent(lamp_arm, intent_flow).decision_id == "DR-011"
 

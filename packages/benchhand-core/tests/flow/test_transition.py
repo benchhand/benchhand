@@ -74,8 +74,7 @@ from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.store import decision_from_text, render_new_decision
 from pydantic import ValidationError
-from record.evidence.conftest import build_legacy as build
-from record.evidence.conftest import seal
+from record.evidence.conftest import build, host_seal, seal
 from record.test_assembly_budget import nest_a_deep_chain
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
@@ -150,8 +149,9 @@ def _packet(record: Record, result: str) -> dict[str, Any]:
 
 
 def _bundle(root: Path, version: str, name: str, data: dict[str, Any], version_sha: str | None) -> None:
-    """Write hw/checks/<version>/<name>/result.json, sealed to `version_sha`; None leaves it staged, unsealed."""
-    bundle = root / "hw" / "checks" / version / name
+    """Write .benchhand/sealed/checks/<version>/<name>/result.json, sealed to `version_sha`; None leaves it staged,
+    unsealed. `build` lists `name` as carried, so a sealed one is credited."""
+    bundle = root / ".benchhand/sealed/checks" / version / name
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
     if version_sha is not None:
@@ -220,9 +220,14 @@ def test_a_provisional_decision_without_a_full_check_is_provisional(lamp_arm: Pa
 def test_a_passing_full_check_on_the_provisional_version_is_full_passed(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
-    sha = build(lamp_arm)
+    """The full check runs against the staged build and the host's seal carries it into v1, so v1's manifest lists
+    it as carried and the gate credits it (audit G2, bhn-nshgn)."""
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
-    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    packet = json.dumps(_packet(_record(lamp_arm), "pass")).encode()
+    sealed = host_seal(lamp_arm, {"full": packet})
+    assert [(entry.subject, entry.sealed_path) for entry in sealed.carried] == [
+        ("full", ".benchhand/sealed/checks/v1/full")
+    ]
 
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"
 
@@ -544,11 +549,15 @@ def test_deleting_state_and_caches_changes_no_derived_state(lamp_arm: Path, flow
     _decide(lamp_arm, 12, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     state = lamp_arm / ".benchhand"
-    state.mkdir(exist_ok=True)
     (state / "state.sqlite").write_bytes(b"")
+    (state / "work/unit").mkdir(parents=True)
     before = _gates(lamp_arm, flow, None, "v1")
 
-    shutil.rmtree(state)
+    for entry in state.iterdir():  # all but the sealed versions and checks the gates read
+        if entry.name != "sealed" and entry.is_dir():
+            shutil.rmtree(entry)
+        elif entry.name != "sealed":
+            entry.unlink()
     after = _gates(lamp_arm, flow, None, "v1")
 
     assert after == before
@@ -1365,7 +1374,7 @@ def test_a_provisional_step_with_passing_current_fast_checks_records_one_auto_de
     assert (front.approval.channel.value, front.approval.by) == ("auto", STAGED_SOURCE)
     assert front.transition is not None
     assert (front.transition.from_.value, front.transition.to.value) == ("layout", "parts")
-    assert front.evidence == ["hw/checks/v1/assembly/result.json"]
+    assert front.evidence == [".benchhand/sealed/checks/v1/assembly/result.json"]
     gate = _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"]
     assert (gate.state, gate.version, gate.decision) == ("provisional", "v1", "DR-013")
 
@@ -1494,7 +1503,7 @@ def test_a_provisional_step_on_a_version_whose_snapshot_was_edited_is_refused_as
     )
     sha = build(lamp_arm)
     _bundle(lamp_arm, "v1", "assembly", _packet(_record(lamp_arm), "pass"), sha)
-    snapshot = lamp_arm / "hw/versions/v1/record/requirements.yaml"
+    snapshot = lamp_arm / ".benchhand/sealed/versions/v1/record/requirements.yaml"
     data = snapshot.read_bytes()
     snapshot.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
     _derived_checks(monkeypatch, ["assembly"])

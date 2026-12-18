@@ -50,8 +50,7 @@ from benchhand_core.record.evidence.built import BuiltVersion, Packet
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.model import Decision, Record
 from benchhand_core.record.store import load_record
-from record.evidence.conftest import build_legacy as build
-from record.evidence.conftest import seal, sha256, write_yaml
+from record.evidence.conftest import build, seal, sha256, write_yaml
 from record.evidence.test_evidence import APPROVED, READBACK, ROUTE, TODAY, packet, waiver
 
 READY = Stage.release
@@ -82,7 +81,7 @@ ROUTE_FAIL = {
 
 
 def _write_bundle(root: Path, name: str, data: dict[str, Any], version_sha: str) -> Path:
-    bundle = root / "hw" / "checks" / "v1" / name
+    bundle = root / ".benchhand/sealed/checks/v1" / name
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
     seal(bundle, version_manifest_sha256=version_sha)
@@ -119,7 +118,7 @@ def _waive(root: Path, bundle: Path, **fields: Any) -> None:
     disposition = {
         "finding": "route_open",
         "producer": {
-            "bundle": f"hw/checks/v1/{bundle.name}",
+            "bundle": f".benchhand/sealed/checks/v1/{bundle.name}",
             "manifest_sha256": sha256(bundle / "manifest.json"),
         },
         "status": "accepted_waiver",
@@ -158,7 +157,11 @@ def test_the_same_fail_without_the_waiver_blocks(lamp_arm: Path) -> None:
 def test_a_waiver_bound_to_another_bundle_manifest_settles_nothing(lamp_arm: Path) -> None:
     """The disposition names its bundle by manifest sha256: another manifest is another bundle."""
     bundle = _failed_route(lamp_arm, build(lamp_arm))
-    _waive(lamp_arm, bundle, producer={"bundle": "hw/checks/v1/route", "manifest_sha256": "f" * 64})
+    _waive(
+        lamp_arm,
+        bundle,
+        producer={"bundle": ".benchhand/sealed/checks/v1/route", "manifest_sha256": "f" * 64},
+    )
     found = _outcome(judge(_assess(lamp_arm), READY), ROUTE)
     assert (found.status, found.blocks) == ("fail", True)
 
@@ -325,7 +328,7 @@ def test_a_not_assessed_outcome_never_becomes_a_pass_for_its_obligation(lamp_arm
     (status,) = [s for s in assessment.statuses if s.obligation.id == READBACK]
     assert (status.result.value, status.sources, status.reasons) == (
         "not_assessed",
-        ["hw/checks/v1/tst"],
+        [".benchhand/sealed/checks/v1/tst"],
         ["calibration_off"],
     )
     found = _outcome(judge(assessment, READY), READBACK)
@@ -670,7 +673,7 @@ def test_the_gate_refuses_an_accepted_row_on_a_fail(lamp_arm: Path) -> None:
     _failed_route(lamp_arm, build(lamp_arm))
     base = _assess(lamp_arm)
     wire = base.model_dump(mode="json", by_alias=True)
-    wire["accepted_not_verified"] = [{"bundle": "hw/checks/v1/route", "obligation": ROUTE}]
+    wire["accepted_not_verified"] = [{"bundle": ".benchhand/sealed/checks/v1/route", "obligation": ROUTE}]
     assessment = type(base).model_validate(_without_nulls(wire))
     judgement = judge(assessment, READY)
     found = _outcome(judgement, ROUTE)

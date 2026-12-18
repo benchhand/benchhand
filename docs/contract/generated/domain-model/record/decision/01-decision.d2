@@ -16,7 +16,7 @@ direction: right
     "gate": "gate_id" { constraint: "req" }
     "stage": "stage" { constraint: "req" }
     "version": "version"
-    "evidence": "project_path[1..*]"
+    "evidence": "sealed_bundle_path or project_path[1..*]"
     "supersedes": "decisions"
     "approval": "approval"
     "commits": "commitment_scope"

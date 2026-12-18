@@ -44,13 +44,11 @@ export type GateDecision = {
    */
   version?: string;
   /**
-   * The result files the gate decided on
+   * The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths
    *
    * @minItems 1
-   *
-   * Items: A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
    */
-  evidence?: [string, ...string[]];
+  evidence?: [string | string, ...(string | string)[]];
   supersedes?: Decisions;
   approval?: Approval;
   commits?: CommitmentScope;

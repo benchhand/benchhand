@@ -10,7 +10,9 @@ evidence.py `build_assessment` (skills/cad-record/scripts/evidence.py at release
 (layout.py 942-957). It reads each manifest and cited file once, through the fixed read cap. Before a check
 bundle's packet counts, it re-hashes the result.json bytes it parsed, and streams every other file the bundle manifest
 lists but a binary the clone lacks, against that manifest, and refuses a mismatch as packet.invalid (ADR-0026,
-amendment of 2026-12-16).
+amendment of 2026-12-16). A check bundle is credited only when the version manifest's `carried` list names it, the
+list the host's seal wrote when it carried the check (audit G2, bhn-nshgn): a bundle sealed by hand, or one under
+the prototype's hw/, whose manifests list no carried check, is refused as packet.invalid.
 `sealed_folder` re-hashes the version folder against its manifest (`version_folder.verified_snapshot`), and the
 record snapshot is parsed from the bytes it hashed. A folder that doesn't match refuses the version as changed
 (`BuiltVersionChangedError`), which no consumer reads as not built (audit G3).
@@ -227,9 +229,9 @@ def _refusal_recorded(
 def _staged(tree: FileReader, bundle: str) -> str | None:
     """Why the check bundle folder `bundle` is no sealed bundle, as the host's own write path leaves one: it holds no
     manifest.json, a check whose result is staged or still being written (lead 007-Q1). None when it holds one, which
-    seals it. A manifest deleted from a sealed bundle reads the same, as does a deleted bundle folder: an accepted gap
-    until the version manifest's `carried` list (G2, bhn-nshgn) names every bundle a seal carried. A refused path
-    raises its LegacyPathRefusedError."""
+    seals it. A manifest deleted from a sealed bundle reads the same, as does a deleted bundle folder: an accepted gap.
+    `version.verify` reports a bundle the version manifest's `carried` list names that is gone, but packet
+    collection doesn't stale one yet (left open by G2, bhn-nshgn). A refused path raises its LegacyPathRefusedError."""
     if tree.kind(f"{bundle}/{MANIFEST}") is not None:
         return None
     return (
@@ -360,6 +362,7 @@ def _bundle_folders(tree: FileReader, checks: str) -> tuple[list[str], str | Non
 
 @dataclass
 class _Collection:
+    carried: frozenset[str] = frozenset()  # the subjects of the check bundles the version lists as carried
     packets: list[Packet] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     bound: list[str] = field(default_factory=list)
@@ -376,9 +379,26 @@ class _Collection:
         self.refusals.append(kind)
         self.unread += [unread] if unread is not None else []
 
+    def is_carried(self, bundle: str) -> bool:
+        return bundle.rsplit("/", 1)[-1] in self.carried
+
     def refuse_stale(self, bundle: str, problem: str, kind: DigestRefusal, unread: str | None = None) -> None:
         self.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
         self.refuse(_packet_invalid(bundle, problem), kind, unread)
+
+
+def carried_checks(root: str, manifest: Mapping[str, Any]) -> frozenset[str]:
+    """The subjects of the check bundles the version manifest `manifest`, read from the sealed root `root`, lists
+    as carried: the only check bundles a gate or the evidence credits (audit G2). Empty under the prototype's hw/,
+    whose versions no host seal wrote, and for a manifest with no list."""
+    if root != SEALED_ROOT:
+        return frozenset()
+    listed = manifest.get("carried") or ()
+    return frozenset(item["subject"] for item in listed if item["kind"] == "checks")
+
+
+# Why a sealed check bundle under checks/<V>/ earns no credit: no seal carried it into the version.
+NOT_CARRIED = "the version's manifest doesn't list it as carried, so no seal carried it"
 
 
 def _bundle_kind(bundle: str) -> BundleKind:
@@ -423,7 +443,8 @@ def _collect_sealed(
 ) -> None:
     """Collect the sealed bundle `bundle`, one holding a manifest.json: stale unless its manifest reads, binds it to
     this build and every file it lists matches, nothing in it is a link or named by another spelling, and its
-    result.json parses."""
+    result.json parses. A bundle whose content is confirmed but that the version doesn't list as `carried` is
+    refused, never credited (audit G2)."""
     result = f"{bundle}/result.json"
     manifest, problem = _bound(source, bundle, version, version_sha, found.manifests)
     if manifest is None:
@@ -447,6 +468,9 @@ def _collect_sealed(
     except ValueError as error:
         found.refuse_stale(bundle, f"stale: cannot read result.json: {error}", DigestRefusal.MALFORMED)
         return
+    if not found.is_carried(bundle):
+        found.refuse(_packet_invalid(bundle, NOT_CARRIED), DigestRefusal.UNSEALED, result)
+        return
     if problem is not None:
         found.refuse(_packet_invalid(bundle, problem), DigestRefusal.MALFORMED)
         return
@@ -458,15 +482,17 @@ def _collect_sealed(
     found.packets.append(Packet(bundle, manifest.sha256, data))
 
 
-def _collect(source: FileSource, root: str, version: str, version_sha: str) -> _Collection:
+def _collect(
+    source: FileSource, root: str, version: str, version_sha: str, carried: frozenset[str]
+) -> _Collection:
     """collect_packets, with one typed refusal per packet finding: UNSEALED for a checks folder that is refused,
     a bundle with no result.json or manifest, a manifest that does not read, a bundle bound to another build, a
-    bundle whose files no longer match its manifest or a path the walk refuses (storage.path_refused); MALFORMED
-    for a result.json that does not read or parse, is no packet, or breaks its contract. Each refused bundle that
-    holds a manifest.json is stale (`_Collection.stale`), but one whose sealed packet is no packet or breaks its
-    contract: the seal confirms what it holds."""
+    bundle whose files no longer match its manifest, a bundle `carried` doesn't name or a path the walk refuses
+    (storage.path_refused); MALFORMED for a result.json that does not read or parse, is no packet, or breaks its
+    contract. Each refused bundle that holds a manifest.json is stale (`_Collection.stale`), but one whose sealed
+    packet is no packet or breaks its contract, or that no seal carried: the seal confirms what it holds."""
     checks = f"{root}/checks/{version}"
-    found = _Collection()
+    found = _Collection(carried)
     try:
         names, refused = _bundle_folders(source, checks)
     except LegacyPathRefusedError as error:
@@ -493,7 +519,7 @@ def _collect(source: FileSource, root: str, version: str, version_sha: str) -> _
 
 
 def collect_packets(
-    source: FileSource, root: str, version: str, version_sha: str
+    source: FileSource, root: str, version: str, version_sha: str, carried: frozenset[str]
 ) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[str, ...]]:
     """The packets sealed for `version` under <root>/checks/<V>/<S>/result.json, and a packet.invalid finding for
     each bundle that has no result.json or manifest, is unreadable, no packet, bound to another build or holds a
@@ -501,8 +527,9 @@ def collect_packets(
     the walk refuses. The prototype skips a
     bundle without result.json; here a damaged packet cannot disappear that way. Also returns every sealed, bound
     bundle holding a collected packet, which the inventory holds whether or not the packet meets its contract, and
-    the paths of the findings for the bundles it did not bind or whose result.json does not read."""
-    found = _collect(source, root, version, version_sha)
+    the paths of the findings for the bundles it did not bind or whose result.json does not read. Only a bundle
+    `carried` names, a subject the version's manifest lists as carried (`carried_checks`), is credited."""
+    found = _collect(source, root, version, version_sha, carried)
     return tuple(found.packets), tuple(found.findings), tuple(found.bound), tuple(found.unread)
 
 
@@ -971,7 +998,7 @@ def _version_digest(
     manifest, version, root = checked.manifest, checked.version, checked.root
     if _checks_refused(source, root, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    collected = _collect(source, root, version, manifest.sha256)
+    collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
     files = _acceptance_files(source, record, collected, strict=True, sealed=checked)
     found, _ = acceptance_inventory(record, collected.bound, files, from_legacy=from_legacy)
     place = documents.legacy if from_legacy else str
@@ -1047,7 +1074,7 @@ def _built_version(
     checked = checked_folder(source, version)
     manifest, version, root = checked.manifest, checked.version, checked.root
     geometry, unread_models = _geometry(source)
-    collected = _collect(source, root, version, manifest.sha256)
+    collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
     files = _acceptance_files(source, view(record), collected, sealed=checked)
     verdicts = source.verdicts(ledger_queries(view(record)))
     layers: list[Layer | ShippedGuidelines] = [
