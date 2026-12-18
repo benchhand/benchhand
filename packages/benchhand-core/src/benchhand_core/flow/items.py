@@ -11,21 +11,29 @@ so a gate concerns an item through its stage, the stage whose units build that i
 
 - a gate at `concept` concerns each concept variant of the record;
 - a gate at `parts` concerns each part, made or bought: a part unit designs a made part and a sourcing unit
-  researches a bought one;
+  researches a bought one. Existing equipment (`make_buy: existing`), which the product mounts onto and which is
+  neither built nor bought, is a record item but no parts-stage work, so no gate concerns it;
 - a gate at `detail` concerns each made part, whose drawings and fits the detail units work on; a bought part has
   no detail work;
 - any other gate, and a gate at one of those stages while the record holds none of its items, concerns the project
   as a whole, and names no item.
 
-The engine reads this from the record on every call, as it derives the gate states (`gates.decided_gates`), and
-the next actions a gate proposes concern the items of that gate (`next_actions.item_next_actions`). An item
-that a next action's arguments happen to name doesn't count: only the gate that proposes it does.
+Which record the items are read from depends on what the work is bound to (`Membership`). Work bound to no version,
+an open or reopened gate and a step that names no version, reads the current record. A recorded gate, and a next
+action bound to a version, reads the verified record snapshot of that version (`snapshot.sealed_record`): a part
+added since is not in that build, so no check of it concerns the part. A version whose snapshot doesn't read or
+whose seal doesn't check holds no items it can be shown to contain, so its work concerns the project as a whole.
+
+The engine reads this on every call (`transition.derived_gates_for`, `transition.item_next_actions_for`), and the
+next actions a gate proposes concern the items of that gate (`next_actions.item_next_actions`). An item that a
+next action's arguments happen to name doesn't count: only the gate that proposes it does.
 
 These types cross no process boundary, so ADR-0017 doesn't apply to them.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Literal
 
@@ -33,10 +41,13 @@ from benchhand_contracts.models.record.common_schema import Stage
 
 from benchhand_core.record.model import Record, as_json
 
-__all__ = ["ItemKind", "RecordItem", "record_items", "stage_items"]
+__all__ = ["ItemKind", "Membership", "RecordItem", "record_items", "stage_items"]
 
 ItemKind = Literal["part", "concept_variant"]
-_MAKE = "make"
+# The parts each stage works on, by `make_buy`: the parts stage designs a made part and sources a bought one, and
+# the detail stage draws a made one. Existing equipment is neither built nor bought (`record/part.tsp`).
+_PARTS_WORK = frozenset({"make", "buy"})
+_DETAIL_WORK = frozenset({"make"})
 
 
 @dataclass(frozen=True)
@@ -48,12 +59,12 @@ class RecordItem:
     name: str
 
 
-def _parts(record: Record, *, made_only: bool = False) -> tuple[RecordItem, ...]:
-    """The record's parts in part-number order, or only its made parts."""
+def _parts(record: Record, sourcing: Collection[str] | None = None) -> tuple[RecordItem, ...]:
+    """The record's parts in part-number order, or only those whose `make_buy` is among `sourcing`."""
     return tuple(
         RecordItem("part", pn)
         for pn, part in sorted(record.parts.items())
-        if not made_only or part.make_buy.value == _MAKE
+        if sourcing is None or part.make_buy.value in sourcing
     )
 
 
@@ -65,7 +76,8 @@ def _variants(record: Record) -> tuple[RecordItem, ...]:
 
 
 def record_items(record: Record) -> tuple[RecordItem, ...]:
-    """Every item of `record` a unit can name: its parts in part-number order, then its concept variants."""
+    """Every item of `record` a unit can name: its parts in part-number order, existing equipment too, then its
+    concept variants."""
     return (*_parts(record), *_variants(record))
 
 
@@ -75,7 +87,24 @@ def stage_items(record: Record, stage: Stage) -> tuple[RecordItem, ...]:
     if stage is Stage.concept:
         return _variants(record)
     if stage is Stage.parts:
-        return _parts(record)
+        return _parts(record, _PARTS_WORK)
     if stage is Stage.detail:
-        return _parts(record, made_only=True)
+        return _parts(record, _DETAIL_WORK)
     return ()
+
+
+@dataclass(frozen=True)
+class Membership:
+    """Where the items of a gate or next action are read (the module docstring gives the rule): `record`, the
+    current record, for work bound to no version, and `snapshot` of the version it is bound to otherwise: the
+    verified record snapshot of that version, None when it doesn't read or its seal doesn't check."""
+
+    record: Record
+    snapshot: Callable[[str], Record | None]
+
+    def items(self, stage: Stage, version: str | None) -> tuple[RecordItem, ...]:
+        """The items that work at `stage` bound to `version` concerns, None for no version (`stage_items`)."""
+        if version is None:
+            return stage_items(self.record, stage)
+        sealed = self.snapshot(version)
+        return () if sealed is None else stage_items(sealed, stage)

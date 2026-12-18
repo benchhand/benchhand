@@ -26,9 +26,9 @@ on. A gate decision with no transition, the `record/decision` 2.0.0 shape, keeps
 approves no edge (FR-063). Only the release gate, on no edge at the last stage (FR-057), is approved by a decision
 with no transition (FR-054); any other gate on no edge approves nothing.
 
-Each derived gate names the record items it concerns, read from the record by the gate's stage
-(`items.stage_items`; spec 008, FR-016), or none when it concerns the project as a whole. A state change never
-changes them.
+The replay names no record item a gate concerns: which items those are depends on the version a recorded gate is
+on, whose verified snapshot only the transition reads, so `transition.derived_gates_for` fills `items` in
+(`items.Membership`; spec 008, FR-016).
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ from benchhand_contracts.models.record.decision_schema import GateDecision, Stat
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
-from benchhand_core.flow.items import RecordItem, stage_items
+from benchhand_core.flow.items import RecordItem
 from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.model import Record
 
@@ -101,8 +101,9 @@ class DerivedGate:
     """One gate's derived state, and the decision it rests on: None for an open gate and for a pending VOID.
     `transition` is that decision's edge, None when it names none. `edges` are the transitions that approve the
     gate: its declared edges, `{None}` for the release gate on no edge, the empty set for any other gate on no edge,
-    and only the judged edge in a gate activation (`judged_on`). `items` are the record items the gate concerns,
-    by its stage (`items.stage_items`), and none when it concerns the project as a whole."""
+    and only the judged edge in a gate activation (`judged_on`). `items` are the record items the gate concerns, as
+    `transition.derived_gates_for` reads them (`items.Membership`), and none when it concerns the project as a
+    whole; the replay leaves them empty."""
 
     id: str
     kind: Kind
@@ -278,7 +279,6 @@ def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, Derived
             stage=gate.stage,
             state="open",
             edges=edges[gate.id],
-            items=stage_items(record, gate.stage),
         )
         for gate in flow.flow.gates
     }

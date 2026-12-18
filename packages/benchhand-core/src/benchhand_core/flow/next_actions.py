@@ -40,17 +40,21 @@ once:
 Each call is listed once.
 
 `item_next_actions` gives the same calls, in the same order, each with the record item it concerns: the items of
-the gate that proposed it (`DerivedGate.items`, by the gate's stage; spec 008, FR-016, SC-006), so a step through
-the parts gate concerns each part. A call proposed by a gate that concerns the project as a whole, by a plain edge
-or by no gate, concerns no item and comes once with none. A prerequisite a refusal names in place of a step
-concerns the items of the step's gate. A call comes once for each item it concerns; a value in its arguments
-that equals an item doesn't count.
+the gate the call originates from, at that gate's stage, read for the version the call is bound to
+(`items.Membership`; spec 008, FR-016, SC-006), so a step through the parts gate concerns each part the step's
+version holds. A step and a gate's check or question are bound to the version they name, the gate's recorded
+version for a check or question; one bound to no version reads the current record. A call that originates from a
+gate that concerns the project as a whole, from a plain edge or from no gate, concerns no item and comes once with
+none. A prerequisite a refusal names in place of a step originates from the gate the refusal gives it for
+(`Judged.origins`): the step's own gate, bound to the step's version, or another gate, such as the held gate whose
+question a refusal puts first, bound to that gate's version. A call comes once for each item it concerns; a value
+in its arguments that equals an item doesn't count.
 
-`vetted_actions` holds a refusal's own next actions to the same rule: the transition builds them from the call it
+`vetted_gate_actions` holds a refusal's own next actions to the same rule: the transition builds them from the call it
 refused, and each step among them is judged by the preflight for its exact arguments before the refusal gives it,
 with the stand-in approval when it `needs_user`, and its own `listing_sha256` when it carries one. A step the
-preflight refuses gives that refusal's prerequisites instead, or nothing. The preflight that judges them doesn't
-judge its own refusals' actions.
+preflight refuses gives that refusal's prerequisites instead, or nothing, each with the gate it originates from.
+The preflight that judges them doesn't judge its own refusals' actions.
 
 `stage_findings` reports each gate a stage stands past, with its subject and the `path:line` of `flow.stage` in
 product.yaml that spec 008's order reads, and `decision_line` the front-matter line of a decision file (FR-041).
@@ -91,7 +95,7 @@ from benchhand_core.flow.decision_request import CHECKS_TOOL, GUIDE_TOOL, TRANSI
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.findings import STAGE_UNAPPROVED
 from benchhand_core.flow.gates import STAGES, DerivedGate, effective_gate_decisions, judged_on
-from benchhand_core.flow.items import RecordItem
+from benchhand_core.flow.items import Membership, RecordItem
 from benchhand_core.flow.locate import YamlLocator, compose
 from benchhand_core.flow.migration import migrated_gate_approvals
 from benchhand_core.record import documents
@@ -100,6 +104,7 @@ from benchhand_core.record.formats import FRONT_MATTER, FormatError
 from benchhand_core.record.model import Record
 
 __all__ = [
+    "GateAction",
     "ItemAction",
     "Judged",
     "Preflight",
@@ -116,7 +121,7 @@ __all__ = [
     "step_version",
     "traced_edges",
     "unapproved_edges",
-    "vetted_actions",
+    "vetted_gate_actions",
     "withdrawn_decision",
 ]
 
@@ -298,7 +303,8 @@ def stage_question(edge: FlowEdge) -> EnvelopeNextAction:
 
 class Judged(Protocol):
     """What the transition's preflight gives for a call it doesn't take as asked: `FlowResult`'s fields that the
-    next actions read."""
+    next actions read. `origins` holds the id of the gate each next action originates from, in their order, None
+    for one that originates from no gate."""
 
     @property
     def reason(self) -> str | None: ...
@@ -306,6 +312,8 @@ class Judged(Protocol):
     def findings(self) -> tuple[Finding, ...]: ...
     @property
     def next_actions(self) -> tuple[EnvelopeNextAction, ...]: ...
+    @property
+    def origins(self) -> tuple[str | None, ...]: ...
     @property
     def gate_view(self) -> GateView | None: ...
 
@@ -337,6 +345,23 @@ class _Offer:
 
     action: EnvelopeNextAction
     gate: DerivedGate
+
+
+@dataclass(frozen=True)
+class GateAction:
+    """A next action and the id of the gate it originates from, None for one that originates from no gate."""
+
+    action: EnvelopeNextAction
+    gate: str | None
+
+
+@dataclass(frozen=True)
+class _Found:
+    """A call the gate state gives, the gate it originates from, None for none, and the version it is bound to."""
+
+    action: EnvelopeNextAction
+    gate: DerivedGate | None
+    version: str | None
 
 
 @dataclass(frozen=True)
@@ -460,13 +485,13 @@ def _proposed(context: GateContext, version: str | None) -> list[_Step | _Offer]
     return proposed
 
 
-def _prerequisites(judged: Judged) -> list[EnvelopeNextAction]:
-    """The calls a refusal names that aren't steps: a check to run or a question for the user. A step it names is
-    judged as a step of its own, if the gate state proposes it, and the guide a refusal that names nothing falls
-    back to is no prerequisite."""
+def _prerequisites(judged: Judged) -> list[GateAction]:
+    """The calls a refusal names that aren't steps, each with the gate it originates from (`Judged.origins`): a
+    check to run or a question for the user. A step it names is judged as a step of its own, if the gate state
+    proposes it, and the guide a refusal that names nothing falls back to is no prerequisite."""
     return [
-        action
-        for action in judged.next_actions
+        GateAction(action, gate)
+        for action, gate in zip(judged.next_actions, judged.origins, strict=True)
         if action.tool != TRANSITION_TOOL
         and not (action.tool == GUIDE_TOOL and not action.needs_user and action.reason == judged.reason)
     ]
@@ -508,40 +533,49 @@ def _verdict(preflight: Preflight, request: TransitionRequest, asks: bool) -> Ju
     return _approved(preflight, request) if asks else preflight(None, None, request)
 
 
-def _judge(preflight: Preflight, step: _Step, asks: bool) -> list[EnvelopeNextAction]:
+def _judge(preflight: Preflight, step: _Step, asks: bool) -> list[GateAction]:
     """The call that takes `step`, with `needs_user` as `asks` says, when the transition takes that exact call: as
     it stands, or with the user's approval when it asks; else what the refusal names as a prerequisite, or nothing
-    (FR-039, FR-040)."""
+    (FR-039, FR-040). Each comes with the gate it originates from: the step's for its own call."""
     to, version = step.edge.to, step.version
     refusal = _verdict(preflight, TransitionRequest(to=to, version=version), asks)
     if refusal is not None:
         return _prerequisites(refusal)
     arguments = {"to": to.value} | ({} if version is None else {"version": version})
     reason = f"{step.why}: {describe(step.edge)}."
-    return [EnvelopeNextAction(tool=TRANSITION_TOOL, arguments=arguments, reason=reason, needs_user=asks)]
+    action = EnvelopeNextAction(tool=TRANSITION_TOOL, arguments=arguments, reason=reason, needs_user=asks)
+    return [GateAction(action, step.edge.gate)]
 
 
-def _vet(preflight: Preflight, action: EnvelopeNextAction) -> list[EnvelopeNextAction]:
-    """`action` when it is no step, or a step the transition takes as its arguments name it: with the user's
+def _vet(preflight: Preflight, found: GateAction) -> list[GateAction]:
+    """`found` when it is no step, or a step the transition takes as its arguments name it: with the user's
     approval when it `needs_user`, else as it stands. A step it refuses gives what that refusal names as a
-    prerequisite, or nothing. A step whose arguments no request takes is refused too."""
+    prerequisite, with the gate each originates from, or nothing. A step whose arguments no request takes is
+    refused too."""
+    action = found.action
     if action.tool != TRANSITION_TOOL:
-        return [action]
+        return [found]
     try:
         request = TransitionRequest.model_validate(action.arguments or {})
     except ValidationError:
         return []
     refusal = _verdict(preflight, request, action.needs_user)
-    return [action] if refusal is None else _prerequisites(refusal)
+    return [found] if refusal is None else _prerequisites(refusal)
 
 
-def vetted_actions(
-    actions: Sequence[EnvelopeNextAction], preflight: Preflight
-) -> tuple[EnvelopeNextAction, ...]:
+def vetted_gate_actions(actions: Sequence[GateAction], preflight: Preflight) -> tuple[GateAction, ...]:
     """`actions`, each step judged by the transition's own preflight for its exact arguments (`_vet`), so a
-    refusal names no step the transition refuses either; each call once. `preflight` must not vet the actions of
-    the refusals it gives, or it would judge them again without end."""
-    return _once([kept for action in actions for kept in _vet(preflight, action)])
+    refusal names no step the transition refuses either; each call once, with the gate it first originates from.
+    `preflight` must not vet the actions of the refusals it gives, or it would judge them again without end."""
+    vetted = [kept for found in actions for kept in _vet(preflight, found)]
+    seen: set[str] = set()
+    kept = []
+    for found in vetted:
+        key = _call(found.action)
+        if key not in seen:
+            seen.add(key)
+            kept.append(found)
+    return tuple(kept)
 
 
 def _call(action: EnvelopeNextAction) -> str:
@@ -562,23 +596,26 @@ def _once(actions: Sequence[EnvelopeNextAction]) -> tuple[EnvelopeNextAction, ..
     return tuple(kept)
 
 
-def _concerned(gate: DerivedGate | None) -> tuple[RecordItem | None, ...]:
-    """The items a call `gate` proposes concerns: the gate's, or None alone for a call of the project as a whole."""
-    return gate.items if gate is not None and gate.items else (None,)
+def _bound(context: GateContext, step: _Step, judged: GateAction) -> _Found:
+    """`judged`, a call the judgement of `step` gives: when it originates from the step's own edge, from the gate
+    that proposed the step, bound to the step's version; else from the gate it names, bound to that gate's recorded
+    version, if any."""
+    if judged.gate == step.edge.gate:
+        return _Found(judged.action, step.gate, step.version)
+    gate = _gate(context, judged.gate)
+    return _Found(judged.action, gate, gate.version if gate is not None else None)
 
 
-def _attributed(
-    context: GateContext, version: str | None, preflight: Preflight
-) -> list[tuple[EnvelopeNextAction, tuple[RecordItem | None, ...]]]:
-    """Every call the gate state gives, in order and before any is dropped as a repeat, each with the items of the
-    gate that proposed it (`_concerned`)."""
-    found: list[tuple[EnvelopeNextAction, tuple[RecordItem | None, ...]]] = []
+def _attributed(context: GateContext, version: str | None, preflight: Preflight) -> list[_Found]:
+    """Every call the gate state gives, in order and before any is dropped as a repeat, each with the gate it
+    originates from and the version it is bound to."""
+    found: list[_Found] = []
     for proposed in _proposed(context, version):
-        if isinstance(proposed, _Step):
-            actions = _judge(preflight, proposed, asks_user(context, proposed.edge))
-        else:
-            actions = [proposed.action]
-        found += [(action, _concerned(proposed.gate)) for action in actions]
+        if isinstance(proposed, _Offer):
+            found.append(_Found(proposed.action, proposed.gate, proposed.gate.version))
+            continue
+        judged = _judge(preflight, proposed, asks_user(context, proposed.edge))
+        found += [_bound(context, proposed, action) for action in judged]
     return found
 
 
@@ -588,16 +625,24 @@ def next_actions(
     """The calls that make sense next in the gate state of `context`, most useful first (FR-038 to FR-040), for a
     result on `version`. The gate state proposes the steps, and the transition's own preflight decides each one,
     so no step is named that `transition` refuses. The module docstring gives the order."""
-    return _once([action for action, _ in _attributed(context, version, preflight)])
+    return _once([found.action for found in _attributed(context, version, preflight)])
+
+
+def _concerned(found: _Found, membership: Membership) -> tuple[RecordItem | None, ...]:
+    """The items `found` concerns: its gate's at the gate's stage, read for the version it is bound to, or None
+    alone for a call of the project as a whole."""
+    items = () if found.gate is None else membership.items(found.gate.stage, found.version)
+    return items or (None,)
 
 
 def item_next_actions(
-    context: GateContext, version: str | None, preflight: Preflight
+    context: GateContext, version: str | None, preflight: Preflight, membership: Membership
 ) -> tuple[ItemAction, ...]:
     """The calls of `next_actions`, in its order, each once for every record item it concerns, or once with None
-    when it concerns the project as a whole (spec 008, FR-016). A call that two gates propose concerns the items of
-    both. So an item's first next action is the first entry that names it."""
+    when it concerns the project as a whole (spec 008, FR-016), the items read through `membership`. A call that
+    two gates give concerns the items of both. So an item's first next action is the first entry that names it."""
     by_call: dict[str, tuple[EnvelopeNextAction, dict[RecordItem | None, None]]] = {}
-    for action, items in _attributed(context, version, preflight):
-        by_call.setdefault(_call(action), (action, {}))[1].update(dict.fromkeys(items))
+    for found in _attributed(context, version, preflight):
+        items = _concerned(found, membership)
+        by_call.setdefault(_call(found.action), (found.action, {}))[1].update(dict.fromkeys(items))
     return tuple(ItemAction(action, item) for action, items in by_call.values() for item in items)
