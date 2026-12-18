@@ -208,11 +208,14 @@ def message_kind(value: Any) -> str | None:
     return "error" if "error" in value else None
 
 
-def _write_all(stream: IO[bytes], data: bytes, start: Callable[[memoryview], int] | None = None) -> None:
-    """Write `data` whole. `start`, when given, writes its first bytes and says how many."""
+def _write_all(
+    stream: IO[bytes], data: bytes, start: Callable[[memoryview], memoryview] | None = None
+) -> None:
+    """Write `data` whole. `start`, when given, writes its first bytes, of a frame it may make again, and gives
+    what is left to write."""
     view = memoryview(data)
     if start is not None:
-        view = view[start(view) :]
+        view = start(view)
     while view:
         written = stream.write(view)
         view = view[written:]
@@ -460,7 +463,7 @@ class Connection:
             self._manifest.name, request.kind, request.hook_id, self._manifest.timeouts
         )
         params = snapshot_params(request.params)
-        _check_budget_ask(params, reply_headroom, budget_cap)
+        reply_headroom, budget_cap = _checked_budget_ask(params, reply_headroom, budget_cap)
         waiter = _Waiter(
             dataclasses.replace(request, params=params),
             Future(),
@@ -941,7 +944,7 @@ class Connection:
             try:
                 request_id = self._next_id
                 body = self._encode(make(request_id))
-                self._write_locked(body, lambda view: self._start_frame(view, request_id, entry))
+                self._write_locked(body, lambda view: self._start_frame(view, request_id, entry, make))
             finally:
                 self._write_lock.release()
         except ProviderFailure as failure:
@@ -949,6 +952,20 @@ class Connection:
             own = entry.waiter.stop if entry.waiter is not None else None
             self._give_up(entry, own or failure)
             raise (own or failure) from None
+        except Exception as exc:
+            raise self._give_up_unexpected(entry) from exc
+
+    def _give_up_unexpected(self, entry: _Pending) -> ProviderFailure:
+        """A request that failed in a way the host didn't expect gives its slot and `outDir` back like any other
+        that didn't go out whole. When its first bytes were out, the frame is cut short, so the connection ends
+        too. The failure to raise."""
+        log.exception("the host failed to send a request")
+        failure = provider_failure(INTERNAL_ERROR, "the host failed to send a request")
+        cut_short = entry.request_id is not None
+        if cut_short:
+            failure = self._stop(failure)
+        self._give_up(entry, failure)
+        return failure
 
     def _take_write_lock(self, waiter: _Waiter | None) -> None:
         """The write lock, for a hook request only until it is stopped or its deadline passes: a write that
@@ -963,13 +980,27 @@ class Connection:
             if stop is not None:
                 raise stop
 
-    def _start_frame(self, view: memoryview, request_id: int, entry: _Pending) -> int:
+    def _fresh_frame(
+        self, view: memoryview, request_id: int, entry: _Pending, make: Callable[[int], dict[str, Any]]
+    ) -> memoryview:
+        """The frame to write now. A request with a reply headroom carries a send budget, read off the clock as
+        it is made, so it is made again here, at each try for its first byte: a frame that waited for the write
+        or for room in the pipe would carry a budget that is out of date. The caller holds no lock."""
+        if entry.waiter is None or entry.waiter.headroom is None:
+            return view
+        return memoryview(framing.encode_frame(self._encode(make(request_id))))
+
+    def _start_frame(
+        self, view: memoryview, request_id: int, entry: _Pending, make: Callable[[int], dict[str, Any]]
+    ) -> memoryview:
         """The first bytes of a request's frame, written without blocking under the state lock, and the request
         registered in the same step. Close begins under that lock too, so a hook is on the wire before close
-        begins or refused with nothing sent. While the pipe is full it waits, without the lock, and checks again.
-        How many bytes were written. Raises when the connection ended, or for a hook once close began."""
+        begins or refused with nothing sent. While the pipe is full it waits, without the lock, and checks again,
+        with a send budget made again (see `_fresh_frame`). What is left of the frame to write. Raises when the
+        connection ended, or for a hook once close began."""
         stream = self._process.stdin
         while True:
+            view = self._fresh_frame(view, request_id, entry, make)
             with self._lock:
                 if self._terminal is not None:
                     raise self._terminal
@@ -985,7 +1016,7 @@ class Connection:
                     if entry.waiter is not None:
                         entry.waiter.pending = entry
                     self._next_id = request_id + 1
-                    return written
+                    return view[written:]
             _wait_writable(stream, WRITABLE_POLL_SECONDS)
 
     def _give_up(self, entry: _Pending, failure: ProviderFailure) -> None:
@@ -1028,7 +1059,7 @@ class Connection:
         with self._write_lock:
             self._write_locked(body)
 
-    def _write_locked(self, body: bytes, start: Callable[[memoryview], int] | None = None) -> None:
+    def _write_locked(self, body: bytes, start: Callable[[memoryview], memoryview] | None = None) -> None:
         """Write one frame, its first bytes through `start` when given; the caller holds the write lock."""
         frame = framing.encode_frame(body)
         try:
@@ -1365,18 +1396,34 @@ BUDGET_FIELD = (
 )
 
 
-def _check_budget_ask(params: dict[str, Any], headroom: float | None, cap: float | None) -> None:
-    """Refuse, with nothing sent, a reply headroom or a budget cap that isn't a number above 0, a cap without a
-    headroom, or a headroom for params whose `input` isn't an object that can carry the budget."""
-    for name, value in (("reply_headroom", headroom), ("budget_cap", cap)):
-        if value is not None and not (isinstance(value, int | float) and math.isfinite(value) and value > 0):
-            raise provider_failure(INTERNAL_ERROR, f"{name} must be a finite number of seconds above 0")
+def _seconds_above_zero(name: str, value: float | None) -> float | None:
+    """`value` as a built-in float, so that the arithmetic on it later can't fail after admission, or None when
+    it is None. Refuses, with nothing sent, one that isn't a number of seconds above 0."""
+    if value is None:
+        return None
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        with suppress(OverflowError):
+            seconds = float(value)
+            if math.isfinite(seconds) and seconds > 0:
+                return seconds
+    raise provider_failure(INTERNAL_ERROR, f"{name} must be a finite number of seconds above 0")
+
+
+def _checked_budget_ask(
+    params: dict[str, Any], headroom: float | None, cap: float | None
+) -> tuple[float | None, float | None]:
+    """The reply headroom and the budget cap as built-in floats. Refuses, with nothing sent, one that isn't a
+    number above 0, a cap without a headroom, or a headroom for params whose `input` isn't an object that can
+    carry the budget."""
+    headroom = _seconds_above_zero("reply_headroom", headroom)
+    cap = _seconds_above_zero("budget_cap", cap)
     if cap is not None and headroom is None:
         raise provider_failure(
             INTERNAL_ERROR, "a budget_cap caps the send budget, which only a reply_headroom asks for"
         )
     if headroom is not None and not isinstance(params.get("input"), dict):
         raise provider_failure("invalid-params", "a request with a reply headroom needs an input object")
+    return headroom, cap
 
 
 def _budgeted(waiter: _Waiter, left: float) -> dict[str, Any]:
