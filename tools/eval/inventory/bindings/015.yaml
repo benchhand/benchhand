@@ -962,7 +962,7 @@
 
 - id: S015-FR-054
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'The list MUST have a fourth status, `candidate`,
       for an entry under qualification. Setup''s download step MUST
@@ -980,7 +980,7 @@
 
 - id: S015-FR-055
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: The qualification workflow MUST run on `merge_group`
       and report its gate there as a required check. On the merge-queue
@@ -1002,7 +1002,7 @@
 
 - id: S015-FR-056
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: The FreeCAD provider's shipped manifest and its
       `initialize` reply MUST declare only the hooks it implements,
@@ -1019,7 +1019,7 @@
 
 - id: S015-FR-057
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: '`FreeCADPython.find()` MUST return the selection''s
       place and version as well as its status (FR-052). Spec 010''s
@@ -1041,7 +1041,7 @@
 
 - id: S015-FR-058
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: The provider MUST keep the runtime report in its
       own process, and send no extra field, until spec 010's `provider/protocol`
@@ -1060,7 +1060,7 @@
 
 - id: S015-FR-059
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: This spec's part of the `freecad` environment build
       MUST run as FreeCAD steps inside spec 010's environment builder.
@@ -1079,7 +1079,7 @@
 
 - id: S015-FR-060
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: The FreeCAD provider MUST follow spec 016's packaging
       rule D1. Its manifest has one source, `packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml`,
@@ -1098,7 +1098,7 @@
 
 - id: S015-FR-061
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'The environment build MUST read the selected FreeCAD''s
       Python tags by running its interpreter: the implementation,
@@ -1117,7 +1117,7 @@
 
 - id: S015-FR-062
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'The provider MUST NOT start a deadline of its
       own for a job. Spec 010''s host owns the hook''s deadline,
@@ -1134,7 +1134,7 @@
 
 - id: S015-FR-063
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: Each version entry MUST record the URL of the release's
       published checksum asset, `checksums_url`. A change to an
@@ -1148,7 +1148,7 @@
 
 - id: S015-FR-064
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'Each managed format MUST hold the extraction caps
       of FR-017 while it writes, inside staging and under the download
@@ -1171,7 +1171,7 @@
 
 - id: S015-FR-065
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'The download step MUST stage inside the managed
       root, on the destination''s filesystem. It MUST complete the
@@ -1195,7 +1195,7 @@
 
 - id: S015-FR-066
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'The provider MUST be the only holder of the job
       pipe''s write end. It opens the pipe non-inheritable and passes
@@ -1217,7 +1217,7 @@
 
 - id: S015-FR-067
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'Each child process that this spec starts MUST
       run as an argument list, with stdin from `/dev/null` and a
@@ -1244,7 +1244,7 @@
 
 - id: S015-FR-068
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'A job''s spec, its result and its temporary files
       MUST live in a scratch folder private to the call, which the
@@ -1264,7 +1264,7 @@
 
 - id: S015-FR-069
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'Equal keys MAY share the built environment''s
       `site/` and `Mod/`, and nothing writes to them after the build.
@@ -1278,7 +1278,7 @@
 
 - id: S015-FR-070
   kind: simple
-  surface: mcp
+  surface: internal
   expected:
     requirement: 'The addon transfer''s byte bound MUST be a fixed
       constant, `ADDON_FETCH_MAX_BYTES`, at 512 MiB, and not a registry
