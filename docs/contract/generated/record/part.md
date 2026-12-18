@@ -1230,7 +1230,9 @@ Condition:
   "else": {
     "properties": {
       "print_settings": {
-        "not": {}
+        "not": {
+          "type": "object"
+        }
       }
     }
   }

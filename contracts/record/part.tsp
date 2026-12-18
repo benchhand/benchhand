@@ -543,7 +543,9 @@ model critical_surface {
   #[
     #{
       `if`: #{ properties: #{ kind: #{ `const`: "fdm" } } },
-      `else`: #{ properties: #{ print_settings: #{ not: #{} } } },
+      `else`: #{
+        properties: #{ print_settings: #{ not: #{ type: "object" } } },
+      },
     }
   ]
 )
