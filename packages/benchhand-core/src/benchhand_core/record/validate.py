@@ -38,6 +38,7 @@ from benchhand_core.record.rules import (
     nesting,
     policy_scope,
     role_checks,
+    service_downgrade,
     stage_documents,
     trials,
     verification,
@@ -200,6 +201,7 @@ def _validated(
         findings.extend(
             evidence_anchor.check(root, read, legacy_record=legacy_record, from_legacy=from_legacy)
         )
+        findings.extend(service_downgrade.check(root, read, legacy_record=legacy_record))
     if read.trials is not None:
         # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
         known = read.decisions.keys() | read.refused_decisions

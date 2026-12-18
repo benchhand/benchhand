@@ -115,6 +115,7 @@ _OWN: Mapping[str, str] = {
     "record.read_inconsistent": "the record changed while it was read, so the read is not consistent",
     "record.recovery_conflict": "an interrupted update can't be completed, because a file changed since",
     "record.schema": "a record document breaks its contract at the pointer shown",
+    "record.service_class_downgrade": "the product's service class is lower than in the frozen version",
     "record.too_large": "a record document or folder is past a size limit",
     "record.transaction_open": "an update of the record is still open in another process",
     "record.transaction_recovered": "an interrupted update of the record was completed on this read",
