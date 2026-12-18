@@ -51,7 +51,7 @@ from benchhand_core.recheck.git import SNAPSHOT_UNAVAILABLE, GitRefusal, Recheck
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordReadError
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.paths import SEALED_ROOTS
 from benchhand_core.record.evidence.reader import read_built_version_from
 from benchhand_core.record.evidence.source import FixedFiles
 from benchhand_core.record.model import Record
@@ -158,7 +158,7 @@ def stamp(
     judges the record on ``today``, by default the date of the clock."""
     lock.check(root)
     git = RecheckGit(root)
-    snapshot = git.capture_staged(documents.DESIGN, sealed_folder=SEALED_ROOT)
+    snapshot = git.capture_staged(documents.DESIGN, sealed_folders=SEALED_ROOTS)
     if isinstance(snapshot, GitRefusal):
         return snapshot.finding()
     if snapshot.stray_files:
@@ -166,7 +166,8 @@ def stamp(
     blobs = read_pinned_blobs(git, snapshot.files, snapshot.sealed_files)
     if isinstance(blobs, Finding):
         return blobs
-    formed = _formed_packet(blobs, assessor, date.today() if today is None else today)
+    claim = _version_claim(git, snapshot.tree)
+    formed = _formed_packet(blobs, assessor, date.today() if today is None else today, claim)
     if isinstance(formed, Finding):
         return formed
     decision, assessed = formed
@@ -175,8 +176,30 @@ def stamp(
     return written
 
 
+VersionClaim = Callable[[str], Finding | None]
+"""The refusal of the staged decision's version by its root in the pinned tree, or None when it may be read."""
+
+
+def _version_claim(git: RecheckGit, tree: str | None) -> VersionClaim:
+    """The pinned tree's root probe (`RecheckGit.version_root`), as verify runs it: a symlink or a file on the
+    `.benchhand/sealed/` path of the version, `.benchhand` itself among them, refuses the stamp before the
+    assessment, which reads only the blobs listed below each root and so can't see it."""
+
+    def refusal(version: str) -> Finding | None:
+        if tree is None:
+            return None
+        claimed = git.version_root(tree, version)
+        if isinstance(claimed, GitRefusal):
+            return claimed.finding()
+        if claimed.refused is None:
+            return None
+        return _packet("version", f"the staged {version} lies through {claimed.refused}, which is no folder")
+
+    return refusal
+
+
 def _formed_packet(
-    blobs: Mapping[str, bytes], assessor: Assessor, today: date
+    blobs: Mapping[str, bytes], assessor: Assessor, today: date, claim: VersionClaim
 ) -> tuple[StagedDecision, EvidenceAssessment] | Finding:
     """The staged decision and the packet it may stamp, or the refusal of either. This is the one boundary of
     packet formation: any exception while the blobs are written to scratch, the record is loaded, the assessment
@@ -186,6 +209,9 @@ def _formed_packet(
             pinned = _pinned(Path(scratch), blobs)
             if isinstance(pinned, Finding):
                 return pinned
+            refused = None if pinned.decision.version is None else claim(pinned.decision.version)
+            if refused is not None:
+                return refused
             assessed = assessor(pinned, today)
         if not isinstance(assessed, EvidenceAssessment):
             return _packet("assessment", _UNFORMED)

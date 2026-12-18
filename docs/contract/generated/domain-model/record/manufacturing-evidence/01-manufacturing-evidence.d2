@@ -49,7 +49,7 @@ direction: right
     class: owned
     label: "entry.bundle  «type»"
     shape: sql_table
-    "path": "project_path" { constraint: "req" }
+    "path": "sealed_bundle_path or project_path" { constraint: "req" }
     "manifest_sha256": "sha256" { constraint: "req" }
   }
   "record_manufacturing_evidence__entry__physical": {

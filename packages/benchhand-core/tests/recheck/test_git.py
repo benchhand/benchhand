@@ -172,13 +172,13 @@ def test_a_record_folder_spelled_with_a_trailing_slash_keeps_its_files_out_of_th
     _commit(root, "v1 built")
     reader = RecheckGit(root)
     committed = _snapshot(reader.capture_committed("design/"))
-    staged = _snapshot(reader.capture_staged("design/", sealed_folder="hw/"))
+    staged = _snapshot(reader.capture_staged("design/", sealed_folders=("hw/",)))
 
     record = ["design/notes.md", "design/product.yaml"]
     assert ([file.path for file in committed.files], committed.sealed_files) == (record, ())
     assert [file.path for file in staged.files] == record
     assert [file.path for file in staged.sealed_files] == ["hw/versions/v1/manifest.json"]
-    pinned = reader.pinned_files(staged.tree or "", "design/", "hw/")
+    pinned = reader.pinned_files(staged.tree or "", "design/", ("hw/",))
     assert not isinstance(pinned, GitRefusal)
     assert [[file.path for file in files] for files in pinned] == [record, ["hw/versions/v1/manifest.json"]]
 

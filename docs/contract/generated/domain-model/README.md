@@ -24,7 +24,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | decision | references | common (library) | 31 refs |
 | drawing (library) | references | assembly | 3 refs |
 | drawing (library) | references | common (library) | 20 refs |
-| evidence-assessment | references | bundle-manifest | 1 ref |
+| evidence-assessment | references | bundle-manifest | 2 refs |
 | evidence-assessment | references | common (library) | 17 refs |
 | interfaces | references | assembly | 1 ref |
 | interfaces | references | common (library) | 44 refs |
@@ -32,6 +32,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | label-claim | references | common (library) | 3 refs |
 | manufacturing-capabilities | references | common (library) | 56 refs |
 | manufacturing-check-result | references | common (library) | 9 refs |
+| manufacturing-evidence | references | bundle-manifest | 1 ref |
 | manufacturing-evidence | references | common (library) | 34 refs |
 | manufacturing-findings | references | bundle-manifest | 1 ref |
 | manufacturing-findings | references | common (library) | 11 refs |
