@@ -16,7 +16,8 @@ project lock `.benchhand/lock` (spec 003, FR-069) once and holds it until the se
    bytes and their sha256, as a `WriteSession`.
 3. **Validate.** The caller judges its step from `session.state.files`.
 4. **Allocate.** `WriteSession.commit` takes the decision id from the project's one allocator, under the lock, and
-   renders the decision.
+   renders the decision. `WriteSession.commit_ordered` does so for several decisions in their order, each with
+   the id its caller judged it under.
 5. **Re-check.** It then reads each file again, just before the transaction journals its targets; one whose
    sha256 changed, an editor's save, refuses the call with `flow.write.conflict` and nothing is written. The
    decision files the index was made from are re-checked too, and the folder's listing of them: one saved,
@@ -39,7 +40,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import stat
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -262,7 +263,24 @@ class WriteSession:
         _check_effects(self.state, effects)
         if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
             return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
-        return self._guarded(lambda: self._write(decision, effects, expect_id))
+        return self._guarded(lambda: self._write((decision,), effects, (expect_id,)))
+
+    def commit_ordered(
+        self, decisions: Sequence[Decision], effects: Mapping[str, str], expect_ids: Sequence[str | None]
+    ) -> WriteOutcome:
+        """Write `decisions` in their order, each with the next decision id, which must be its id of
+        `expect_ids` unless that is None, and each effect's new text, in one record transaction with the decision
+        index regenerated in it: a call whose later decision was judged on the record its earlier ones leave publishes them all or none
+        (spec 001, FR-017). An id the transaction allocates that differs from the expected one gives
+        `flow.write.conflict`, and so does anything `commit` refuses; then nothing is written. The outcome's
+        `decision_id` is the last decision's id."""
+        if not self._open:
+            raise RuntimeError("a write session commits once, while its lock is held")
+        if not decisions or len(decisions) != len(expect_ids):
+            raise ValueError("an ordered commit writes at least one decision, each with its expected id")
+        self._open = False
+        _check_effects(self.state, effects)
+        return self._guarded(lambda: self._write(tuple(decisions), effects, tuple(expect_ids)))
 
     def commit_effects(self, effects: Mapping[str, str]) -> WriteOutcome:
         """Write each effect's new text, by its project path, in one record transaction and no decision: a plain
@@ -346,7 +364,9 @@ class WriteSession:
             changed.extend(set(self._relist(root)).symmetric_difference(self.state.files))
         return list(dict.fromkeys(changed))
 
-    def _index_text(self, decision: Decision, own_paths: tuple[str, ...], staged: Mapping[str, str]) -> str:
+    def _index_text(
+        self, decision: Decision | Sequence[Decision], own_paths: tuple[str, ...], staged: Mapping[str, str]
+    ) -> str:
         self._index = decision_index(self._boundary.root, decision, own_paths, staged)
         return self._index.text
 
@@ -409,27 +429,37 @@ class WriteSession:
             self._refuse_changed()  # last, just before the transaction takes its snapshot, as `_write` does
         return ""
 
-    def _write(self, decision: Decision, effects: Mapping[str, str], expect_id: str | None = None) -> str:
+    def _write(
+        self,
+        decisions: tuple[Decision, ...],
+        effects: Mapping[str, str],
+        expect_ids: tuple[str | None, ...],
+    ) -> str:
         root = self._boundary.root
         at = root.path if isinstance(root, ProjectAnchor) else root
         self._refuse_unplain_index()
         with RecordTransaction(at, lock=self.lock) as transaction:
-            key = transaction.allocate_decision_id()
-            if expect_id is not None and key != expect_id:
-                raise _ConflictError([documents.DECISIONS_DIR], id_moved=True)
-            path, text = self._boundary.writer.render(_with_id(decision, key))
-            _check_decision_path(path, key)
-            transaction.create(path, text)
+            written: list[Decision] = []
+            paths: list[str] = []
+            for decision, expect_id in zip(decisions, expect_ids, strict=True):
+                key = transaction.allocate_decision_id()
+                if expect_id is not None and key != expect_id:
+                    raise _ConflictError([documents.DECISIONS_DIR], id_moved=True)
+                path, text = self._boundary.writer.render(_with_id(decision, key))
+                _check_decision_path(path, key)
+                transaction.create(path, text)
+                written.append(_with_id(decision, key))
+                paths.append(path)
             for target, new_text in effects.items():
                 transaction.write(target, new_text)
-            transaction.write(INDEX_PATH, self._index_text(_with_id(decision, key), (path,), {}))
+            transaction.write(INDEX_PATH, self._index_text(written, tuple(paths), {}))
             self._refuse_unplain_index()
             # The re-check runs last, after the allocation and the rendering, just before the transaction's exit
             # takes its snapshot of each target's bytes into the journal: a save before this read is refused, and
             # one after it is in that snapshot. The short window between the two is an accepted gap (security
             # cut S11: order over more re-checks).
             self._refuse_changed()
-        return key
+        return written[-1].id
 
     def close(self) -> None:
         self._open = False

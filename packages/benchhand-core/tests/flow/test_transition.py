@@ -54,6 +54,7 @@ from benchhand_core.flow.activation import (
     gate_context,
     read_sealed_version,
 )
+from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.decision_writer import FlowDecisionWriter, declared_edges
@@ -1466,8 +1467,11 @@ def test_a_replay_whose_provisional_decision_a_pending_void_withdrew_is_refused_
     )
 
     _refused_with(result, stage="layout")
+    # The call is judged on the record the pending VOID leaves, where the engine's VOID takes DR-014: it withdraws
+    # DR-013, so the replay is refused, and the refused call writes nothing, that VOID included.
+    assert [f.code for f in result.findings] == ["approval.provisional_voided"]
     assert result.reason == (
-        "gate layout_freeze reads void, so its provisional decision DR-013 on v1 no longer counts and the stage stays"
+        "gate layout_freeze: DR-014 withdrew the provisional decision DR-013 of this gate and version"
     )
     assert _project(lamp_arm) == before
 
@@ -2157,11 +2161,12 @@ def test_a_pending_void_is_recorded_at_the_next_allowed_call_before_that_calls_s
     assert void.evidence_sha256 == EVIDENCE
     step = _decision(lamp_arm, "DR-015")
     assert (step.status.value, step.gate, step.version) == ("provisional", "layout_freeze", "v2")
+    # One record transaction: the VOID moves the stage back to layout and the step moves it on to parts again, so
+    # product.yaml is left as it was.
     assert sorted(_written(before, lamp_arm)) == [
         "design/decisions/DR-014-layout-freeze-withdrawn-on-v1.md",
         "design/decisions/DR-015-layout-freeze-provisional-on-v2.md",
         "design/decisions/index.md",
-        PRODUCT,
     ]
     assert _gates(lamp_arm, intent_flow, reader, "v1", "v2")["layout_freeze"].state == "provisional"
 
@@ -2303,6 +2308,201 @@ def test_a_user_void_without_an_approval_is_refused_and_writes_nothing(
         True,
     )
     assert _project(lamp_arm) == before
+
+
+def test_a_step_that_would_hide_a_pending_void_the_engine_cant_record_is_refused_and_the_gates_stay_void(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # layout_freeze's provisional decision DR-013 on v1 holds no evidence digest (the 2.0.0 shape), so the engine
+    # can't record the VOID v1's failed full check forms. design_freeze, a single human gate approved on v1 (DR-014),
+    # reopens with it: a failed full check alone doesn't void a single human gate.
+    sha = _staged_record(lamp_arm)
+    _decide(
+        lamp_arm,
+        13,
+        "layout_freeze",
+        "provisional",
+        evidence_sha256=None,
+        transition={"from": "layout", "to": "parts"},
+    )
+    _decide(
+        lamp_arm,
+        14,
+        "design_freeze",
+        "approved",
+        stage="design_freeze",
+        transition={"from": "design_freeze", "to": "release"},
+    )
+    _at(lamp_arm, "detail")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
+    _bundle(lamp_arm, "v2", "assembly", _packet(_record(lamp_arm), "pass"), build(lamp_arm, "v2"))
+    _derived_checks(monkeypatch, ["assembly"])
+    gates = _gates(lamp_arm, intent_flow, None, "v1", "v2")
+    assert (gates["layout_freeze"].state, gates["design_freeze"].state) == ("void", "open")
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v2")
+
+    # A provisional decision on v2 would replace the void gate, and design_freeze's approval on v1 would count again.
+    _refused_with(result, stage="layout")
+    assert [(f.code, f.subject) for f in result.findings] == [
+        ("flow.transition.void_unrecorded", "layout_freeze")
+    ]
+    assert result.reason == (
+        "the pending VOID of gate layout_freeze can't be recorded, and this step would hide it; "
+        "gate design_freeze would count an approval it withdrew again"
+    )
+    assert _first_action(result) == ("flow.guide", None, True)
+    assert _project(lamp_arm) == before
+    fresh = _gates(lamp_arm, intent_flow, None, "v1", "v2")
+    assert (fresh["layout_freeze"].state, fresh["layout_freeze"].version) == ("void", "v1")
+    assert fresh["design_freeze"].state == "open"
+
+
+def _reapproved_on_v2(root: Path) -> None:
+    """The record at `detail`: parts approved on v1 (DR-015), then layout_freeze voided on v1 (DR-016), which
+    reopens parts, and both gates taken again on v2, parts approved there by DR-019."""
+    _at(root, "detail")
+    _decide(root, 11, "intent", "approved", version=None, transition={"from": "intent", "to": "specify"})
+    _decide(root, 12, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"})
+    _decide(root, 13, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _decide(root, 14, "parts", "provisional", transition={"from": "parts", "to": "detail"})
+    _decide(root, 15, "parts", "approved", transition={"from": "parts", "to": "detail"})
+    _decide(
+        root, 16, "layout_freeze", "void", supersedes=["DR-013"], transition={"from": "layout", "to": "parts"}
+    )
+    v2 = {"version": "v2"}
+    _decide(root, 17, "layout_freeze", "approved", **v2, transition={"from": "layout", "to": "parts"})
+    _decide(root, 18, "parts", "provisional", **v2, transition={"from": "parts", "to": "detail"})
+    _decide(root, 19, "parts", "approved", **v2, transition={"from": "parts", "to": "detail"})
+    build(root)
+    build(root, "v2")
+
+
+def test_a_user_void_on_an_old_version_is_refused_and_the_new_versions_approval_and_stage_stay(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _reapproved_on_v2(lamp_arm)
+    parts = _gates(lamp_arm, intent_flow, None, "v1", "v2")["parts"]
+    assert (parts.state, parts.version, parts.decision) == ("approved", "v2", "DR-019")
+    before = _project(lamp_arm)
+
+    stale = transition(
+        _state(lamp_arm, intent_flow),
+        to=Stage.detail,
+        version="v1",
+        request=_approval_request(decision="void"),
+    )
+
+    # DR-014, parts' provisional decision on v1, is not what the gate rests on, so its VOID is refused.
+    _refused_with(stale, stage="detail")
+    assert [f.code for f in stale.findings] == ["flow.transition.void_not_active"]
+    assert _first_action(stale) == (
+        "flow.transition",
+        {"to": "detail", "version": "v2", "decision": "void"},
+        True,
+    )
+    assert _project(lamp_arm) == before
+    fresh = _gates(lamp_arm, intent_flow, None, "v1", "v2")["parts"]
+    assert (fresh.state, fresh.version, fresh.decision) == ("approved", "v2", "DR-019")
+    assert _stage_of(lamp_arm) == "detail"
+
+    active = transition(
+        _state(lamp_arm, intent_flow),
+        to=Stage.detail,
+        version="v2",
+        request=_approval_request(decision="void"),
+    )
+
+    # The next action, the VOID of the active version, withdraws parts' provisional decision on v2.
+    assert (active.status, active.decision_id, active.stage) == (EnvelopeStatus.ok, "DR-020", Stage.parts)
+    assert _decision(lamp_arm, "DR-020").supersedes == ["DR-018"]
+
+
+def test_a_step_is_judged_on_the_record_its_pending_void_leaves_and_both_are_written_in_one_transaction(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # layout_freeze is provisional on v1 with a passing full check, so its human step is due. parts holds a
+    # person's scoped approval on v2 (DR-014), and v2's full check failed: a pending VOID that withdraws DR-014, and
+    # with it the baseline of every item the approval listed, so the gate view it leaves differs from the one the
+    # record on disk gives.
+    sha = _staged_record(lamp_arm)
+    _decide(lamp_arm, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    scope = item_scope(lamp_arm, _record(lamp_arm)).scope()
+    assert scope.items
+    v2 = build(lamp_arm, "v2")
+    _decide(
+        lamp_arm,
+        14,
+        "parts",
+        "approved",
+        version="v2",
+        scope=scope.model_dump(mode="json", by_alias=True, exclude_none=True),
+        transition={"from": "parts", "to": "detail"},
+    )
+    _at(lamp_arm, "detail")
+    _bundle(lamp_arm, "v2", "full", _packet(_record(lamp_arm), "fail"), v2)
+    _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
+    assert _gates(lamp_arm, intent_flow, None, "v1", "v2")["parts"].state == "void"
+    before = _project(lamp_arm)
+
+    result = _approve(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    # The view the user approved is the one the VOID leaves; the VOID and the approval land together.
+    assert (result.status, result.reason) == (EnvelopeStatus.ok, None)
+    assert (result.voided, result.decision_id, result.stage) == (("DR-015",), "DR-016", Stage.parts)
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-015-parts-withdrawn-on-v2.md",
+        "design/decisions/DR-016-layout-freeze-approved-on-v1.md",
+        "design/decisions/index.md",
+        PRODUCT,
+    ]
+    assert _decision(lamp_arm, "DR-015").supersedes == ["DR-014"]
+    assert _stage_of(lamp_arm) == "parts"
+    fresh = _gates(lamp_arm, intent_flow, None, "v1", "v2")
+    assert (fresh["parts"].state, fresh["parts"].decision) == ("void", "DR-015")
+    assert fresh["layout_freeze"].approved
+
+
+def test_an_ordered_commit_whose_id_moved_writes_none_of_its_decisions(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    boundary = _state(lamp_arm, intent_flow).boundary
+    first = _decision_text(lamp_arm, 11, "intent")
+    second = _decision_text(lamp_arm, 12, "intent")
+    before = _project(lamp_arm)
+
+    with boundary.write([PRODUCT]) as session:
+        moved = session.commit_ordered([first, second], {}, ["DR-011", "DR-013"])
+
+    assert moved.decision_id is None
+    assert [f.code for f in moved.findings] == ["flow.write.conflict"]
+    assert _project(lamp_arm) == before
+
+    with boundary.write([PRODUCT]) as session:
+        written = session.commit_ordered([first, second], {}, ["DR-011", None])
+
+    assert (written.decision_id, written.findings) == ("DR-012", ())
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-011-intent-approved.md",
+        "design/decisions/DR-012-intent-approved.md",
+        "design/decisions/index.md",
+    ]
+    index = (lamp_arm / "design/decisions/index.md").read_text(encoding="utf-8")
+    assert "[DR-011]" in index and "[DR-012]" in index
+
+
+def _decision_text(root: Path, number: int, gate: str) -> Decision:
+    """The gate decision `_decide` would write, as a Decision, without writing it."""
+    _decide(root, number, gate, "approved", transition={"from": "intent", "to": "specify"})
+    [path] = (root / "design" / "decisions").glob(f"DR-{number:03d}-*.md")
+    found = decision_from_text(path.name, path.read_text(encoding="utf-8"))
+    path.unlink()
+    return found
 
 
 def test_a_provisional_step_on_main_is_refused_until_its_required_checks_are_derived(
