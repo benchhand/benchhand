@@ -38,12 +38,11 @@ _CODELOAD = re.compile(
 
 @dataclass(frozen=True)
 class AddonArchive:
-    """One addon's commit archive, as the lock pins it: the repository url and commit the manifest names, the
-    archive's url and the sha256 its bytes must have."""
+    """One addon's commit archive, as the lock pins it: the repository url and commit the manifest names, and the
+    sha256 the archive's bytes must have. The archive's url is GitHub's codeload tarball of that commit."""
 
     url: str
     commit: str
-    archive_url: str
     sha256: str
 
 
@@ -113,7 +112,7 @@ def _addon_archive(distribution: ResolvedDistribution) -> AddonArchive | None:
             state="finished",
         )
     url = f"https://github.com/{found['owner']}/{found['repo']}"
-    return AddonArchive(url, found["commit"], source.url, distribution.sha256[0])
+    return AddonArchive(url, found["commit"], distribution.sha256[0])
 
 
 def _refuse_repeated_addons(addons: list[AddonArchive]) -> None:

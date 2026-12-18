@@ -172,7 +172,7 @@ def test_the_addon_entries_are_returned_and_absent_from_the_installers_requireme
         f"freecad-sheetmetal @ {CODELOAD} --hash=sha256:{ARCHIVE_SHA}\n"
         f"networkx==3.4.2 --hash=sha256:{'a' * 64} --hash=sha256:{'b' * 64}\n"
     )
-    assert lock.addons == (AddonArchive(SHEETMETAL, COMMIT, CODELOAD, ARCHIVE_SHA),)
+    assert lock.addons == (AddonArchive(SHEETMETAL, COMMIT, ARCHIVE_SHA),)
     assert lock.addon(SHEETMETAL, COMMIT).sha256 == ARCHIVE_SHA
     assert lock.installer_requirements() == (
         "--index-url https://pypi.org/simple\n"
