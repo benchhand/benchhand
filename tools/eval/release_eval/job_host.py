@@ -24,7 +24,8 @@ Each request is one JSON object per line, and each reply one JSON line:
 - ``{"op": "race", "argv": [...], "cancel_after": <seconds>, "hold": <bool>}``: one start and, on a thread of its
   own, a cancel of that job, both released together at a barrier inside the start, before its commit; the cancel
   waits ``cancel_after`` seconds after the barrier. With ``hold`` the start waits, still inside its commit, until
-  the cancel thread is about to call the service, so the cancel enters while the start holds the service's lock. The
+  the cancel thread has entered the service's own lock step for a cancel, so the cancel enters while the start
+  holds the service's lock. The
   reply holds the start's ``{"job": ...}``, the cancel's ``{"job": ...}`` or ``{"error": ...}``, and
   ``"overlapped"``, whether the cancel was issued before the start returned;
 - ``{"op": "status" | "cancel", "job_id": <id>}``: the job's handle and, for ``status``, the next action of an
@@ -123,6 +124,25 @@ def _paused_commit(job_id: str) -> None:
     sys.stdin.readline()
 
 
+@contextmanager
+def _on_cancel_entry(service: JobService, hook: Callable[[], None]) -> Iterator[None]:
+    """``hook`` runs when a cancel enters the service's lock step (``_locked(cancelling=...)``), the first thing
+    ``cancel`` does. It is set there, not before the call, so a cancel thread the scheduler holds back before the
+    service can't count as having overlapped the start."""
+    locked = service._locked  # noqa: SLF001
+
+    def hooked(*, cancelling: str | None = None) -> Any:
+        if cancelling is not None:
+            hook()
+        return locked(cancelling=cancelling)
+
+    service._locked = hooked  # type: ignore[method-assign]  # noqa: SLF001
+    try:
+        yield
+    finally:
+        service._locked = locked  # type: ignore[method-assign]  # noqa: SLF001
+
+
 def _start(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
     pause = request.get("pause")
     launcher = _Launcher(list(request["argv"]), pause == "spawn")
@@ -146,7 +166,6 @@ def _race(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
     def cancel() -> None:
         barrier.wait()
         time.sleep(float(request["cancel_after"]))
-        issued.set()
         try:
             answer["cancel"] = {"job": _wire(service.cancel(seen["job_id"]))}
         except JobError as error:
@@ -160,7 +179,7 @@ def _race(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
 
     canceller = threading.Thread(target=cancel, daemon=True)
     canceller.start()
-    with _before_commit(service, at_barrier):
+    with _on_cancel_entry(service, issued.set), _before_commit(service, at_barrier):
         started = _start(service, {"argv": request["argv"]})
     overlapped = issued.is_set()
     canceller.join(BARRIER_SECONDS)
