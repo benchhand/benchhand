@@ -10,7 +10,7 @@ Reviewed spec 016 and the provider runtime at `origin/main` (`6ff769d77`), inclu
 
 **Location:** `spec.md`, FR-011 to FR-013, FR-018 and FR-056; `research.md`, R8 to R10.
 
-Parallel parts share the request's working directory. Two ordinary models writing the same relative scratch filename can overwrite each other; scratch files left there can also make a valid reply fail spec 010's unlisted-artifact check (`providers/artifacts.py:141–175`, under `packages/benchhand-core/src/benchhand_core/`). Reusing a worker with only a fresh module namespace does not say what happens to changed cwd, report state or output descriptors. R10's pipe also needs a drain and a bound: stopping reads at a log limit can block the next native write and hang the part.
+Parallel parts share the request's working directory. Two ordinary models writing the same relative scratch filename can overwrite each other; scratch files left there can also make a valid reply fail spec 010's unlisted-artifact check (`providers/artifacts.py:141-175`, under `packages/benchhand-core/src/benchhand_core/`). Reusing a worker with only a fresh module namespace does not say what happens to changed cwd, report state or output descriptors. R10's pipe also needs a drain and a bound: stopping reads at a log limit can block the next native write and hang the part.
 
 **Fix:** Give each part its own disposable scratch directory under the request root; keep verified deliverables separate from scratch and remove scratch before handing off the reply. Define which worker state is reset or when the worker is discarded. Keep worker stdout/stderr away from the protocol stream; drain concurrently, bound retained bytes and line lengths, and forward tagged diagnostics through the existing runtime and job log. Test concurrent same-name scratch writes, a subsequent part after changed worker state, and large output without a blocked worker. Document that this is not a sandbox.
 
@@ -34,13 +34,13 @@ The provider group kill covers descendants that remain in the group when the hos
 
 **Location:** `data-model.md:31,51,75`, build-stage destination and result fields; `spec.md`, FR-022, FR-023, FR-055 and FR-058.
 
-The contract describes absolute destinations “under `outDir`,” but no step checks containment and uniqueness before the native writer opens them. The host checks artifacts after the reply (`providers/calls.py:104–126`), which cannot undo an overwrite. Two outputs can also resolve to one file, or a valid listed file can be assigned the wrong part or role. Main already has the relevant pattern for `cad-app/unfold`: destination preflight and a pass check against verified artifact names and roles (`providers/unfold.py:51–143`).
+The contract describes absolute destinations “under `outDir`,” but no step checks containment and uniqueness before the native writer opens them. The host checks artifacts after the reply (`providers/calls.py:104-126`), which cannot undo an overwrite. Two outputs can also resolve to one file, or a valid listed file can be assigned the wrong part or role. Main already has the relevant pattern for `cad-app/unfold`: destination preflight and a pass check against verified artifact names and roles (`providers/unfold.py:51-143`).
 
-**Fix:** Generate destinations on the host and resolve them under a fresh request output root before dispatch and before writing. Reject out-of-root paths and destination collisions. At handoff, match each expected part/model and role to exactly one host-verified artifact and stage only that copy. Check aggregate artifact size before copying into memory: the existing copy is bounded by the advertised length, and the protocol currently gives `Artifact.bytes` no upper limit (`contracts/provider/protocol.tsp:192–202`). Test a redirected destination, duplicate STEP/GLB destinations, swapped roles, and oversized output. No inode-proofing is needed.
+**Fix:** Generate destinations on the host and resolve them under a fresh request output root before dispatch and before writing. Reject out-of-root paths and destination collisions. At handoff, match each expected part/model and role to exactly one host-verified artifact and stage only that copy. Check aggregate artifact size before copying into memory: the existing copy is bounded by the advertised length, and the protocol currently gives `Artifact.bytes` no upper limit (`contracts/provider/protocol.tsp:192-202`). Test a redirected destination, duplicate STEP/GLB destinations, swapped roles, and oversized output. No inode-proofing is needed.
 
 ### S5 (medium): A checked file can differ from the one the kernel consumes
 
-**Location:** `research.md`, R17; `data-model.md:33–40,97`; `spec.md`, FR-027, FR-035 and FR-058.
+**Location:** `research.md`, R17; `data-model.md:33-40,97`; `spec.md`, FR-027, FR-035 and FR-058.
 
 R17 hashes an input path before reading it with OCCT. A regular editor save between hashing and import can make a reused STEP or GLB differ from the bytes named by the request. The font carries a hash but has no equivalent consumption rule, and the external STEP query inherits containment from spec 011 FR-065 but no kernel-specific size bound.
 
@@ -56,15 +56,15 @@ The font path alone does not specify the outcome for an unreadable or incompatib
 
 ### S7 (high): Private descriptors do not establish child-job admission or artifact ownership
 
-**Location:** `spec.md`, FR-060 and FR-061; `research.md`, R16 and R18; `data-model.md:172–183`; `tasks.graph.json`, T003 and T021.
+**Location:** `spec.md`, FR-060 and FR-061; `research.md`, R16 and R18; `data-model.md:172-183`; `tasks.graph.json`, T003 and T021.
 
-T003 correctly notes that spec 011's current surface filter lets CLI see every descriptor in its registry (`middleware/dispatch.py:52–71`). Separately, main's `JobKinds.start_of()` is the `jobs.start` path; its factory receives only arguments, while `JobService.start()` takes a `JobStart` with no admission field (`jobs/kinds.py:72–133`, `jobs/service.py:162–173,661–726`). Registering a kind does not make internal starts pass that same validation or provider check. Finally, `ProviderRequestWork` has verified copies in memory, not in the JSON it writes (`providers/jobs.py:65–106`). Referencing the provider's nested output and adding a verified artifact list leaves two sets of paths unless the handoff explicitly normalizes them.
+T003 correctly notes that spec 011's current surface filter lets CLI see every descriptor in its registry (`middleware/dispatch.py:52-71`). Separately, main's `JobKinds.start_of()` is the `jobs.start` path; its factory receives only arguments, while `JobService.start()` takes a `JobStart` with no admission field (`jobs/kinds.py:72-133`, `jobs/service.py:162-173,661-726`). Registering a kind does not make internal starts pass that same validation or provider check. Finally, `ProviderRequestWork` has verified copies in memory, not in the JSON it writes (`providers/jobs.py:65-106`). Referencing the provider's nested output and adding a verified artifact list leaves two sets of paths unless the handoff explicitly normalizes them.
 
 **Fix:** Settle the spec 004/011 seam before generating: keep private descriptors out of every surface's dispatch map, and reuse an own-tool admission route or explicitly extend the job service for the one-shot context required by FR-061. Bind it to the live parent, stage, provider and request; reject mismatches before journaling. Treat public `jobs.result` as diagnostics, not as authority to open a path: give it logical artifact references and keep verified copies in host-owned storage for the coordinator. Test direct dispatch on every surface, a wrong-parent or wrong-stage request, an unapproved provider, a consumed admission context and a child result whose provider path differs from its verified artifact.
 
 ### S8 (high): Cancel and crash can straddle the build's completion marker
 
-**Location:** `spec.md`, FR-057 and FR-061; `research.md:153–158`, R16; `data-model.md:164–170`, State transitions.
+**Location:** `spec.md`, FR-057 and FR-061; `research.md:153-158`, R16; `data-model.md:164-170`, State transitions.
 
 The plan assumes an interrupted parent leaves no `build.json`. If the server dies after the atomic manifest write but before the job's final journal update, spec 004 will keep the complete-marked folder (004 FR-033, FR-035 and FR-052) even if the job answers `interrupted`. Cancellation arriving during that same window also needs one defined winner. The existing mid-build test does not exercise publication.
 
