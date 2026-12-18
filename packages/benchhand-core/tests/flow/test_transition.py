@@ -78,6 +78,7 @@ from benchhand_core.flow.transition import (
     transition,
     unapproved_edges,
 )
+from benchhand_core.record.errors import RecordReadError
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import warning
@@ -2489,6 +2490,11 @@ def test_a_step_that_would_hide_a_pending_void_the_engine_cant_record_is_refused
     assert [(f.code, f.subject) for f in result.findings] == [
         ("flow.transition.void_unrecorded", "layout_freeze")
     ]
+    # The finding points to the decision the VOID withdraws, on its front-matter line (FR-041): DR-013 holds no
+    # evidence_sha256, so the line is the front matter's first.
+    assert [(f.path, f.pointer, f.line) for f in result.findings] == [
+        ("design/decisions/DR-013-layout-freeze-provisional.md", "/evidence_sha256", 2)
+    ]
     assert result.reason == (
         "gate layout_freeze holds a pending VOID the engine can't record, so it takes no step on any version, "
         "and layout to parts through gate layout_freeze is refused"
@@ -2580,6 +2586,53 @@ def test_an_ambiguous_refusal_names_only_the_steps_that_no_pending_void_holds(
         ("flow.transition", {"to": "detail"}, False),
     ]
     assert _project(lamp_arm) == before
+
+
+def test_a_step_past_a_held_gate_names_the_hold_in_its_reason_as_its_action_does(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The plain edge to detail, taken by name, skips layout_freeze, which its pending VOID holds: the reason names
+    # the hold, never the held step, as the next action asks the user (bhn-mucwu).
+    _unrecordable_layout(lamp_arm, monkeypatch, design_freeze=False)
+    two_ways = _with_edge(intent_flow, {"from": "layout", "to": "detail"})
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, two_ways), to=Stage.detail, version="v2")
+
+    _refused_with(result, stage="layout")
+    assert result.reason == (
+        "the step layout to detail would leave the stage past gate layout_freeze, which a pending VOID the engine "
+        "can't record holds, so no step goes through it until the hold ends"
+    )
+    assert [(a.tool, a.arguments, a.needs_user, a.reason) for a in result.next_actions] == [
+        ("flow.guide", None, True, _HELD)
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_an_unrecorded_void_finding_names_no_line_when_the_withdrawn_decisions_file_doesnt_read(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unrecordable_layout(lamp_arm, monkeypatch, design_freeze=False)
+    read = transition_module.read_text
+
+    def unreadable(root: Path, path: str, at: str | None = None) -> str:
+        if path.startswith("design/decisions/DR-013"):
+            raise RecordReadError(path, "unreadable")
+        return read(root, path, at)
+
+    monkeypatch.setattr(transition_module, "read_text", unreadable)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v2")
+
+    assert [(f.code, f.path, f.pointer, f.line) for f in result.findings] == [
+        (
+            "flow.transition.void_unrecorded",
+            "design/decisions/DR-013-layout-freeze-provisional.md",
+            "/evidence_sha256",
+            None,
+        )
+    ]
 
 
 def _reapproved_on_v2(root: Path) -> None:
@@ -2801,10 +2854,30 @@ def test_hand_edited_stage(lamp_arm: Path, intent_flow: LoadedFlow) -> None:
         == "the stage is past gate intent with no decision that approves its edge intent to specify"
     )
     assert result.findings == found
-    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
-        ("flow.transition", {"to": "specify"}, True)
+    # The gate's own step is refused from here too, so the next action is the question that names the repair, and
+    # each finding's action names the same one.
+    assert [(a.tool, a.arguments, a.needs_user, a.reason) for a in result.next_actions] == [
+        ("flow.guide", None, True, _STAGE_REPAIR)
     ]
+    assert {f.action for f in found} == {
+        "Ask the user: flow.transition refuses every step from this stage. Setting flow.stage back to intent by "
+        "hand lets gate intent's step be taken."
+    }
+    missing = transition(
+        _state(lamp_arm, intent_flow), to=Stage.specify, request=_approval_request(version="v1")
+    )
+    _refused_with(missing, stage="layout")
+    assert missing.reason == result.reason
     assert _project(lamp_arm) == before
+
+
+_STAGE_REPAIR = (
+    "Ask the user how to go on: flow.stage in design/product.yaml stands past gate intent, which no decision "
+    "approves, so flow.transition refuses every step from this stage, that gate's own step too. Setting "
+    "flow.stage back to intent by hand, where the step intent to specify through gate intent leaves from, lets "
+    "that step be taken; the engine has no step that repairs the stage yet. Don't take another step, a wrapper or "
+    "another tool to get past this gate."
+)
 
 
 # test_validate.py:758 and :771 (an accepted decision approves; a missing or malformed one never does and says why)
@@ -3039,7 +3112,7 @@ def test_a_hand_edit_to_the_last_stage_reports_the_unapproved_gates_not_a_missin
         "analysis",
         "design_freeze",
     ]
-    assert [(a.tool, a.arguments) for a in result.next_actions] == [("flow.transition", {"to": "specify"})]
+    assert [(a.tool, a.reason) for a in result.next_actions] == [("flow.guide", _STAGE_REPAIR)]
     assert _project(lamp_arm) == before
 
 
