@@ -9,6 +9,7 @@ relay in front of the candidate's ``benchhand mcp`` waits for spec 014 (bhn-3ca0
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -17,13 +18,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from agent_fakes import DUMMY_ANTHROPIC, FIXTURES, harness_environ
 from release_eval.agent_hosts import PROFILES, RunPaths, listed_tools, server_environment
 from release_eval.agent_log import read_log
-from release_eval.agent_relay import call_entry, trace_line
+from release_eval.agent_relay import Relay, call_entry, main, trace_line
 from release_eval.agent_runner import RELEASE_EVAL_PARENT, waiting_gate
 
 SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
@@ -233,3 +235,34 @@ def test_a_traceback_on_the_server_s_stderr_is_logged_as_a_crash_without_its_tex
 
     assert {"kind": "crash", "source": "server"} in log
     assert "Traceback" not in (tmp_path / "run" / "log.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_crash_marker_the_stderr_reader_has_yet_to_log_is_not_lost_at_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = RunPaths(tmp_path / "run")
+    paths.make()
+    paths.project.mkdir()
+    env_file = paths.root / "server-env.json"
+    env_file.write_text(json.dumps(server_environment(paths, harness_environ(tmp_path))), encoding="utf-8")
+    server = tmp_path / "server.py"
+    server.write_text(
+        "import sys\nsys.stderr.write('Traceback (most recent call last):\\n  boom\\n')\n"
+        "sys.stderr.flush()\nsys.stdin.read()\n",
+        encoding="utf-8",
+    )
+    original = Relay.server_stderr
+
+    def late(self: Relay, raw_file: Path) -> None:
+        time.sleep(0.5)  # the reader is scheduled late, after the server has already exited
+        original(self, raw_file)
+
+    monkeypatch.setattr(Relay, "server_stderr", late)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"")))
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=io.BytesIO()))
+
+    argv = ["--log", str(paths.log), "--project", str(paths.project), "--raw", str(paths.raw)]
+    code = main([*argv, "--server-env", str(env_file), "--", sys.executable, str(server)])
+
+    assert code == 0
+    assert read_log(paths.log) == [{"kind": "crash", "source": "server"}]

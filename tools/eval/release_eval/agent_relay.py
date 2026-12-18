@@ -228,8 +228,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     relay = Relay(arguments.log, arguments.project, server, sys.stdout.buffer)
     raw_file = arguments.raw / f"server-{server.pid}.stderr"
-    threading.Thread(target=relay.server_stderr, args=(raw_file,), daemon=True).start()
+    stderr_reader = threading.Thread(target=relay.server_stderr, args=(raw_file,), daemon=True)
+    stderr_reader.start()
     relay.run(sys.stdin.buffer)
+    stderr_reader.join(REAP_SECONDS)  # bounded: a server crash marker still pending isn't lost at shutdown
     return 0
 
 
