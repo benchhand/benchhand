@@ -91,6 +91,7 @@ TRANSITION_TARGET_AMBIGUOUS = "flow.transition.target_ambiguous"
 
 # flow/transition.py
 STAGE_UNAPPROVED = "flow.stage.unapproved"
+REFRESH_FAILED = "flow.transition.refresh_failed"
 
 # flow/files.py
 OUTSIDE_ROOT = "flow.file.outside_root"
@@ -189,6 +190,7 @@ SUMMARIES: Mapping[str, str] = {
     TRANSITION_TARGET_AMBIGUOUS: "a provisional request without `to` matches a recorded step and another candidate",
     KIND_CHANGED: "a decision update changes the decision's kind",
     STAGE_UNAPPROVED: "the stage is past a gate that no decision approves",
+    REFRESH_FAILED: "the selection refresh stopped after the advance was committed, which stands",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",
     UNVALIDATED: "the record can't be validated, so no evaluation reads it",

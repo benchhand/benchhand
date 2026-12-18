@@ -13,6 +13,7 @@ import inspect
 import json
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from importlib.resources import files
@@ -72,7 +73,9 @@ from benchhand_core.flow.transition import (
 )
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.view import view
+from benchhand_core.record.finding import warning
 from benchhand_core.record.model import Decision, Record, as_json
+from benchhand_core.record.selection.refresh import RefreshKind, RefreshPlan, SelectionRefresh
 from benchhand_core.record.store import decision_from_text, render_new_decision
 from pydantic import ValidationError
 from record.evidence.conftest import build, seal
@@ -1901,6 +1904,94 @@ def test_the_variant_gate_of_every_shipped_profile_is_the_concept_stages_gate_on
 
     assert gates["variant"] is Stage.concept
     assert edges == [(Stage.concept, Stage.layout)]
+
+
+# --- the selection refresh after a committed advance (spec 013, FR-055; bhn-mol-g7o.15) ----------------------------
+
+_REFRESH_FINDING = warning(
+    "selection.assessment_stale", "manufacturing/selection.yaml", "the assessment is stale"
+)
+
+
+def _with_refresh(state: TransitionState, refresh: Callable[[], RefreshPlan]) -> TransitionState:
+    return replace(state, refresh=refresh)
+
+
+def test_an_advance_whose_refresh_returns_findings_carries_them_in_its_result(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+    calls: list[str] = []
+
+    def refresh() -> RefreshPlan:
+        calls.append(_stage_of(lamp_arm))  # it runs after the stage moved
+        return RefreshPlan(RefreshKind.REOPENED, findings=(_REFRESH_FINDING,))
+
+    state = _with_refresh(_state(lamp_arm, intent_flow), refresh)
+
+    result = _approve(state, to=Stage.specify, version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id, result.stage) == (EnvelopeStatus.ok, "DR-011", Stage.specify)
+    assert result.findings == (_REFRESH_FINDING,)
+    assert result.refresh == "reopened"
+    assert calls == ["specify"]
+
+
+def test_a_refresh_that_raises_after_the_commit_gives_the_committed_result_and_an_error_finding(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+
+    def refresh() -> RefreshPlan:
+        raise OSError("the disk went away")
+
+    state = _with_refresh(_state(lamp_arm, intent_flow), refresh)
+
+    result = _approve(state, to=Stage.specify, version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id, result.stage) == (EnvelopeStatus.ok, "DR-011", Stage.specify)
+    assert [(f.code, f.severity.value) for f in result.findings] == [
+        ("flow.transition.refresh_failed", "error")
+    ]
+    assert "disk" not in result.findings[0].message
+    assert result.refresh is None
+    assert _stage_of(lamp_arm) == "specify"  # the commit stands
+    assert _decision(lamp_arm, "DR-011").status.value == "approved"
+
+
+def test_the_selection_refresh_of_the_project_runs_after_the_advance(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+    state = _with_refresh(
+        _state(lamp_arm, intent_flow), SelectionRefresh(lamp_arm, lambda: date(2026, 12, 11)).refresh
+    )
+
+    result = _approve(state, to=Stage.specify, version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id, result.stage) == (EnvelopeStatus.ok, "DR-011", Stage.specify)
+    assert (result.refresh, result.findings) == ("absent", ())
+
+
+def test_no_refresh_runs_for_a_refused_call_or_a_step_that_moves_no_stage(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    calls: list[str] = []
+
+    def refresh() -> RefreshPlan:
+        calls.append("run")
+        return RefreshPlan(RefreshKind.ABSENT)
+
+    state = _with_refresh(_state(lamp_arm, intent_flow), refresh)
+
+    refused = transition(state, to=Stage.specify, version="v1")
+
+    _refused_with(refused, stage="intent")
+    assert (calls, refused.refresh, refused.findings[0].code) == ([], None, "decision.approval_missing")
 
 
 def test_an_alternate_edge_that_would_skip_an_open_gate_is_refused(

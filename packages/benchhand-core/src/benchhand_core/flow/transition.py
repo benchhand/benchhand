@@ -72,7 +72,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -113,7 +113,7 @@ from benchhand_core.flow.decision_writer import GateDecisionError
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.files import FlowFileError, root_path
-from benchhand_core.flow.findings import STAGE_UNAPPROVED, TRANSITION_TARGET_AMBIGUOUS
+from benchhand_core.flow.findings import REFRESH_FAILED, STAGE_UNAPPROVED, TRANSITION_TARGET_AMBIGUOUS
 from benchhand_core.flow.freeze_check import check_freeze
 from benchhand_core.flow.gate_view import build_listing
 from benchhand_core.flow.gates import (
@@ -142,6 +142,7 @@ from benchhand_core.record.finding import error, pointer
 from benchhand_core.record.formats import ordered_like, render_yaml
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, refuse_too_large
+from benchhand_core.record.selection.refresh import RefreshPlan
 
 __all__ = [
     "GUIDE_TOOL",
@@ -163,6 +164,8 @@ _UNAPPROVED = "the stage is past a gate that no decision approves"
 _UNAPPROVED_ACTION = "Take the gate's step with flow.transition; the stage stays where it is."
 _TARGET_AMBIGUOUS = "more than one step could take this call, one of them a recorded step, so it needs `to`"
 _TARGET_AMBIGUOUS_ACTION = "Repeat the call with `to` naming the stage of one of the candidate edges."
+_REFRESH_FAILED = "the selection refresh stopped after the advance was committed; the advance stands"
+_REFRESH_ACTION = "Run the selection refresh again; the next advance runs it too."
 _UNPROVED = "a staged gate's human step needs the full sweep of its version to leave no between-sample interval unproved"
 _UNPROVED_ACTION = (
     "Run the full sweep on the version until it proves every interval; no decision accepts them yet."
@@ -176,7 +179,9 @@ class FlowResult:
     """What one transition gives spec 008's builder (data-model.md, `FlowResult`): the status (`ok`, `refused` or
     `error`), the stage the project is at after the call, the reason of a refusal, the findings, the next actions and
     the decision the call wrote, if any. `voided` holds the ids of the VOIDs the engine recorded itself before the
-    call's own step (FR-017). `records` is what the write session's settles did before the call's own
+    call's own step (FR-017). `advanced` is True for a call that committed a stage move along an edge, and
+    `refresh` is the kind of the selection refresh that ran after it, with its findings among `findings`
+    (spec 013, FR-055). `records` is what the write session's settles did before the call's own
     step, apart from its outcome (spec 005, FR-081). `gate_view` is the gate view of a refusal that waits on the
     user's approval: the view the user is shown, with its `listing_sha256`, or the fresh one of an
     `approval.view_stale` refusal (spec 012, FR-065, FR-073)."""
@@ -190,6 +195,8 @@ class FlowResult:
     records: tuple[Finding, ...] = ()
     gate_view: GateView | None = None
     voided: tuple[str, ...] = ()
+    advanced: bool = False
+    refresh: str | None = None
 
 
 @dataclass
@@ -205,6 +212,9 @@ class TransitionState:
     today: datetime.date
     facts: FactReader = field(default_factory=NoLateFacts)
     legacy_record: bool = False
+    # Spec 013's selection refresh of the project, `SelectionRefresh(root, clock).refresh`: it runs after a
+    # committed advance, under the project lock it takes itself (FR-055). None runs none.
+    refresh: Callable[[], RefreshPlan] | None = None
     to: Stage | None = None
     version: str | None = None
     request: TransitionRequest = field(default_factory=TransitionRequest)
@@ -1178,7 +1188,8 @@ def _write(call: TransitionState) -> FlowResult | None:
         written = call.session.commit(call.decision, effects)
     if written.findings:
         return _failed(call, written.findings)
-    return FlowResult(EnvelopeStatus.ok, stage, decision_id=written.decision_id or call.found)
+    moved = not call.recorded
+    return FlowResult(EnvelopeStatus.ok, stage, decision_id=written.decision_id or call.found, advanced=moved)
 
 
 def _own_stage(call: TransitionState) -> Stage:
@@ -1278,4 +1289,21 @@ def transition(
         voided.append(recorded)
         records += result.records
         result, recorded = _once(state, to, version, request)
-    return dataclasses.replace(result, records=records + result.records, voided=tuple(voided))
+    final = dataclasses.replace(result, records=records + result.records, voided=tuple(voided))
+    return _refreshed(state, final)
+
+
+def _refreshed(state: TransitionState, result: FlowResult) -> FlowResult:
+    """`result`, with the findings of the selection refresh a committed advance triggers (spec 013, FR-055). The
+    refresh runs after the advance's record transaction is done, so the advance stays committed whatever it does:
+    one that raises gives its error finding beside the committed result."""
+    if state.refresh is None or not result.advanced:
+        return result
+    try:
+        plan = state.refresh()
+    except Exception:  # noqa: BLE001 - whatever the refresh raises, the committed advance is not undone
+        failed = error(
+            REFRESH_FAILED, documents.manufacturing("selection").path, _REFRESH_FAILED, action=_REFRESH_ACTION
+        )
+        return dataclasses.replace(result, findings=(*result.findings, failed))
+    return dataclasses.replace(result, findings=(*result.findings, *plan.findings), refresh=plan.kind.value)
