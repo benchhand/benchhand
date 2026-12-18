@@ -54,19 +54,23 @@ def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp
     log = read_log(root / "log.jsonl")
     assert _kinds(log) == [
         "launch",
+        "relay_start",
         "call_start",
         "call",
+        "relay_end",
         "host_end",
         "gate_wait",
         "reply",
         "resume",
+        "relay_start",
         "call_start",
         "call",
+        "relay_end",
         "host_end",
         "end",
         "sentinel",
     ]
-    assert log[5] == {
+    assert log[7] == {
         "kind": "reply",
         "gate": "variant",
         "text": "Approved: go with this concept.",
@@ -129,6 +133,38 @@ def test_a_host_tool_name_that_isn_t_an_identifier_or_holds_a_credential_never_r
     log_text = (setup.scratch_root / "run" / "log.jsonl").read_text(encoding="utf-8")
     assert '"tool": "<invalid tool name>"' in log_text
     assert name not in log_text
+
+
+def test_a_credential_shaped_mcp_tool_name_reaches_neither_the_log_nor_the_report(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": ["reject"], "resume": [], "mcp_tool": DUMMY_ANTHROPIC})
+    manifest = setup.scratch_root / "manifest.json"
+    manifest.write_text('{"round": "rc10"}\n', encoding="utf-8")
+
+    run_suite(manifest, [task_from_data({**GATE_TASK, "replies": []}, "A06")], [PROFILES["claude"]], setup, 1)
+
+    root = setup.scratch_root / "agents" / "A06" / "claude" / "run-1"
+    log = read_log(root / "log.jsonl")
+    named = [(entry["kind"], entry["tool"]) for entry in log if entry["kind"] in ("call_start", "call")]
+    assert named == [("call_start", "<unlisted tool>"), ("call", "<unlisted tool>")]
+    runs = (setup.scratch_root / "agents" / "runs.jsonl").read_text(encoding="utf-8")
+    assert json.loads(runs)["checks"]["O3"] == ["incomplete", "<unlisted tool>: no envelope"]
+    for published in (root / "log.jsonl", setup.scratch_root / "agents" / "runs.jsonl"):
+        assert DUMMY_ANTHROPIC not in published.read_text(encoding="utf-8")
+
+
+def test_a_server_traceback_after_a_host_that_didn_t_wait_for_its_relay_still_fails_o1(
+    tmp_path: Path,
+) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["crash_at_exit"], "resume": [], "leave_relay": True})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    kinds = _kinds(read_log(root / "log.jsonl"))
+    assert kinds.index("crash") < kinds.index("relay_end") < kinds.index("host_end")
+    o1 = next(result for result in judgement.checks if result.check.value == "O1")
+    assert (o1.outcome, o1.detail) == (Outcome.failed, "a traceback in the server's diagnostics")
 
 
 def test_the_host_check_console_shows_a_listed_tool_that_holds_a_credential_as_invalid(

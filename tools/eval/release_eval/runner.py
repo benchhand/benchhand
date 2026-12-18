@@ -366,11 +366,15 @@ class ContainedChild:
             breach = breach or Breach.scratch_total
         return breach, time.monotonic() - start, watch.peak_rss_bytes
 
-    def run(self, deadline_seconds: float) -> ContainedRun:
-        """Wait for the child to end within ``deadline_seconds``, then reap what it left."""
+    def run(self, deadline_seconds: float, settle_seconds: float = 0.0) -> ContainedRun:
+        """Wait for the child to end within ``deadline_seconds``, then reap what it left. With ``settle_seconds``,
+        what the child launched gets up to that long after a child that ended by itself, to finish its own
+        shutdown first; a breach is reaped at once."""
         if self.process.stdin is not None:
             self.process.stdin.close()
         breach, elapsed, peak = self._watch(deadline_seconds, lambda: self.process.poll() is not None)
+        if breach is None:
+            self._settle(settle_seconds)
         self.reap()
         self._stdout.join(REAP_SECONDS)
         self._stderr.join(REAP_SECONDS)
@@ -386,6 +390,11 @@ class ContainedChild:
             returncode=self.process.returncode,
             deadline_seconds=deadline_seconds,
         )
+
+    def _settle(self, seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and self._launched():
+            time.sleep(SAMPLE_SECONDS)
 
     def request(
         self, line: bytes, deadline_seconds: float, accept: Callable[[bytes], bool] = lambda reply: True

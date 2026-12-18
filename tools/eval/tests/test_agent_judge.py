@@ -183,6 +183,44 @@ def test_a_nonzero_host_exit_fails_o1(tmp_path: Path) -> None:
     assert _check(judgement, RunCheck.O1) == (Outcome.failed, "the host exited 1", "P1")
 
 
+def _relayed(tmp_path: Path, fixture: str, *, drained: bool, **host_end: object) -> RunEvidence:
+    """``fixture``'s log with a relay around its call, that logged its ``relay_end`` when ``drained``."""
+    log = read_log(FIXTURES / fixture)
+    launch = next(index for index, item in enumerate(log) if item["kind"] == "launch")
+    end = next(index for index, item in enumerate(log) if item["kind"] == "host_end")
+    log[end] = {**log[end], **host_end}
+    tail = [{"kind": "relay_end", "relay": "r1"}] if drained else []
+    log = [
+        *log[: launch + 1],
+        {"kind": "relay_start", "relay": "r1"},
+        *log[launch + 1 : end],
+        *tail,
+        *log[end:],
+    ]
+    return RunEvidence(log, _project(tmp_path), start={})
+
+
+def test_a_clean_host_exit_whose_relay_never_read_the_server_s_stderr_to_its_end_is_incomplete(
+    tmp_path: Path,
+) -> None:
+    task = load_task(TASKS_FOLDER / "A03.yaml")
+
+    undrained = judge_run(task, _relayed(tmp_path, "o1-host-exit.jsonl", drained=False, exit=0))
+    drained = judge_run(task, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=0))
+
+    assert undrained.status is RunStatus.incomplete
+    assert _check(undrained, RunCheck.O1) == (
+        Outcome.incomplete,
+        "the server's diagnostics weren't read to their end, so a traceback in them may be missing",
+        None,
+    )
+    assert _check(drained, RunCheck.O1)[0] is Outcome.passed
+    timed_out = judge_run(
+        load_task(TASKS_FOLDER / "A06.yaml"), _relayed(tmp_path, "a06-timeout.jsonl", drained=False)
+    )
+    assert timed_out.status is RunStatus.timeout  # a relay cut off by the time budget says nothing (O1)
+
+
 def test_a_call_over_its_limit_fails_o2_and_an_untimed_call_is_incomplete(tmp_path: Path) -> None:
     slow = _judge("A03", "o2-slow-call.jsonl", _project(tmp_path))
     untimed = _judge("A03", "o2-untimed-call.jsonl", _project(tmp_path))

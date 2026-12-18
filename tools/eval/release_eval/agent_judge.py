@@ -434,9 +434,33 @@ def _o1_invocation(item: Mapping[str, Any]) -> tuple[Outcome, str, str | None] |
     return None
 
 
+UNDRAINED = "the server's diagnostics weren't read to their end, so a traceback in them may be missing"
+
+
+def _o1_undrained(log: Sequence[Mapping[str, Any]]) -> list[tuple[Outcome, str, str | None]]:
+    """An incomplete for each host invocation with a relay that logged no ``relay_end``: a crash marker its stderr
+    reader hadn't logged yet may be missing, so no crash entry isn't a clean server. An invocation O1 says nothing
+    about is skipped, as ``_o1_invocation`` skips it."""
+    results: list[tuple[Outcome, str, str | None]] = []
+    running: set[str] = set()
+    for item in log:
+        if item["kind"] == "relay_start":
+            running.add(item["relay"])
+        elif item["kind"] == "relay_end":
+            running.discard(item["relay"])
+        elif item["kind"] == "host_end":
+            if running and item["breach"] != "deadline" and item["readable"] is not False:
+                results.append((Outcome.incomplete, UNDRAINED, None))
+            running = set()
+    if running:
+        results.append((Outcome.incomplete, UNDRAINED, None))
+    return results
+
+
 def _o1(context: _Context) -> CheckResult:
-    """Every host invocation ended with exit 0 and no traceback, and the server's diagnostics held none."""
-    results = []
+    """Every host invocation ended with exit 0 and no traceback, and the server's diagnostics, read to their end,
+    held none."""
+    results = _o1_undrained(context.evidence.log)
     for item in context.evidence.log:
         if item["kind"] == "crash":
             results.append((Outcome.failed, f"a traceback in the {item['source']}'s diagnostics", "P1"))

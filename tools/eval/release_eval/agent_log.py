@@ -12,7 +12,12 @@ The kinds:
 - ``host_end``: it ended; its ``exit``, ``breach``, ``turns``, whether its output shows the run's ``session``
   continued, whether that output was ``readable`` as the host's event stream, whether it held a ``traceback``, the
   wall-clock time ``at`` which it ended, and the ``tree`` digest.
+- ``relay_start``: a relay the host started is about to start the server; ``relay`` is that relay's own id.
+- ``relay_end``: that relay read the server's stderr to its end and logged every entry of it, so no ``crash``
+  marker of its server is still pending. A ``relay_start`` with no ``relay_end`` leaves O1 incomplete.
 - ``call_start``: the relay is about to forward a benchhand tool call: ``tool`` and the wall-clock time ``at``.
+  The ``tool`` of a ``call_start`` or a ``call`` is a tool id of the published registry, exactly as the host sent
+  it, or ``UNLISTED_TOOL`` for any other name.
 - ``call``: a benchhand tool call the relay carried: ``tool``, ``status``, the ``envelope``, the ``seconds`` it
   took, the ``before`` and ``after`` tree digests, each path the call ``changed`` with its snapshot values, and
   for each decision file it changed the ``approvals`` digest of that file's approval (``approval_digest``).
@@ -41,6 +46,8 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "launch": ("tree",),
     "resume": ("tree",),
     "host_end": ("exit", "breach", "turns", "session", "readable", "traceback", "at", "tree"),
+    "relay_start": ("relay",),
+    "relay_end": ("relay",),
     "call_start": ("tool", "at"),
     "call": ("tool", "status", "envelope", "seconds", "before", "after", "changed", "approvals"),
     "crash": ("source",),
@@ -55,6 +62,9 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
 
 
 _TOOL_IDENTIFIER = re.compile(r"[A-Za-z][\w.:-]{0,79}")
+UNLISTED_TOOL = "<unlisted tool>"
+"""What the relay logs for a tools/call name that isn't exactly a tool id of the published registry, so no text
+the host chose, a credential value shaped like an identifier included, reaches the log or the report (FR-047)."""
 INVALID_TOOL = "<invalid tool name>"
 """What stands in a diagnostic for a tool name that isn't an identifier or that holds a credential value."""
 

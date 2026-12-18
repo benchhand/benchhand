@@ -16,6 +16,8 @@ Every call is answered as ``version.parts``, with the published example payload,
 - ``refuse`` refuses, after writing ``design/notes.txt``;
 - ``crash`` prints a traceback on stderr and still answers ok;
 - ``hang`` never answers;
+- ``reject`` answers with a JSON-RPC error, as a server does for a tool it doesn't have;
+- ``crash_at_exit`` answers ok, then prints a traceback on stderr half a second after its input ends;
 - ``inspect`` does nothing and answers ok."""
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -102,17 +105,28 @@ def _call(arguments: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> None:
     Path("server-environ.json").write_text(json.dumps(dict(os.environ)), encoding="utf-8")
+    acts = set()
     for line in sys.stdin:
         message = json.loads(line)
         if "id" not in message:
             continue
+        act = (message.get("params", {}).get("arguments") or {}).get("act")
+        acts.add(act)
+        reply: dict[str, Any] = {"jsonrpc": "2.0", "id": message["id"]}
         if message["method"] == "initialize":
-            result: dict[str, Any] = {"protocolVersion": "2025-06-18", "capabilities": {}}
-        elif (message["params"].get("arguments") or {}).get("act") == "hang":
+            reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {}}
+        elif act == "hang":
             continue
+        elif act == "reject":
+            reply["error"] = {"code": -32602, "message": "unknown tool"}
         else:
-            result = {"structuredContent": _call(message["params"].get("arguments") or {})}
-        print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+            reply["result"] = {"structuredContent": _call(message["params"].get("arguments") or {})}
+        print(json.dumps(reply), flush=True)
+    if "crash_at_exit" in acts:
+        time.sleep(0.5)
+        print(
+            'Traceback (most recent call last):\n  File "x.py", line 1\nRuntimeError: boom', file=sys.stderr
+        )
 
 
 if __name__ == "__main__":

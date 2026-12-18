@@ -387,14 +387,28 @@ class FuzzCell:
 
 
 def refuse_committed_corpus(round_dir: Path, committed: Path = CORPUS) -> None:
-    """Raise ``ValueError`` when the round's corpus folder is, holds or lies inside the committed corpus."""
-    written = (round_dir / "corpus").resolve()
+    """Raise ``ValueError`` when the round folder lies inside the committed corpus, or its corpus folder is, holds
+    or lies inside it."""
+    folder = round_dir.resolve()
+    written = (folder / "corpus").resolve()
     root = committed.resolve()
-    if written.is_relative_to(root) or root.is_relative_to(written):
+    if folder.is_relative_to(root) or written.is_relative_to(root) or root.is_relative_to(written):
         raise ValueError(
             f"the round folder {round_dir} would write reproducers into the committed corpus {root}; "
             f"name a scratch folder outside tests/fuzz/corpus in {ROUND_DIR_VARIABLE}"
         )
+
+
+def named_round_dir(environ: Mapping[str, str], committed: Path = CORPUS) -> Path | None:
+    """The round folder ``BENCHHAND_EVAL_ROUND_DIR`` names, made once it is checked against the committed corpus,
+    so a wrong name creates nothing inside it; None when the variable names none."""
+    named = environ.get(ROUND_DIR_VARIABLE)
+    if not named:
+        return None
+    round_dir = Path(named)
+    refuse_committed_corpus(round_dir, committed)
+    round_dir.mkdir(parents=True, exist_ok=True)
+    return round_dir
 
 
 def write_finding_draft(round_dir: Path, reproducer: Path, cell: str, detail: str) -> Path:

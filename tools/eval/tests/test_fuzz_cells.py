@@ -22,11 +22,13 @@ from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import (
     CORPUS,
     OPEN_REPRODUCERS_VARIABLE,
+    ROUND_DIR_VARIABLE,
     CaseSite,
     FuzzCell,
     FuzzRun,
     Judged,
     first_failure,
+    named_round_dir,
     replay_roots,
     replay_targets,
 )
@@ -76,6 +78,31 @@ def test_a_round_folder_that_overlaps_the_committed_corpus_is_refused_before_any
         cell.finish(round_dir)
 
     assert sorted(p.relative_to(CORPUS) for p in CORPUS.rglob("*")) == before
+
+
+@pytest.mark.parametrize("inside", ["F1/round", "F1", ".", "x/../F1/new"])
+def test_a_named_round_folder_inside_the_committed_corpus_is_refused_before_it_is_made(
+    tmp_path: Path, inside: str
+) -> None:
+    committed = tmp_path / "tests" / "fuzz" / "corpus"
+    committed.mkdir(parents=True)
+    named = committed / inside
+
+    with pytest.raises(ValueError, match="committed corpus"):
+        named_round_dir({ROUND_DIR_VARIABLE: str(named)}, committed)
+
+    assert list(committed.rglob("*")) == []
+
+
+def test_a_named_round_folder_outside_the_committed_corpus_is_made(tmp_path: Path) -> None:
+    committed = tmp_path / "tests" / "fuzz" / "corpus"
+    committed.mkdir(parents=True)
+
+    made = named_round_dir({ROUND_DIR_VARIABLE: str(tmp_path / "round" / "rc10")}, committed)
+
+    assert made == tmp_path / "round" / "rc10"
+    assert (tmp_path / "round" / "rc10").is_dir()
+    assert named_round_dir({}, committed) is None
 
 
 def test_a_failing_cell_leaves_the_other_cells_running(tmp_path: Path) -> None:
