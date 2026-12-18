@@ -5,10 +5,10 @@
 """A project's rule lists, loaded as the verified lists `load_flow` takes (spec 001, FR-005; spec 002, FR-046).
 
 `load_project_rule_lists` reads flow.yaml's `rules` table for the list each kind names, builds a `RuleListSource`
-of origin `project` for each, and judges it with `cel.bundle.load_bundle` and the host's compile tool. A list
-whose bundle isn't valid is compiled once there, as `benchhand rules compile` would; a list that isn't there, or
-whose bundle still isn't valid, refuses the whole load with `load_bundle`'s findings. The list's bytes are the
-ones `load_bundle` read once and judged, so the loader reads no list a second time.
+of origin `project` for each, and judges it with `cel.rule_lists.load_rule_lists` (one list per call, so every refusal is reported) and the host's
+compile tool. A list whose bundle isn't valid is compiled once there, as `benchhand rules compile` would; a list
+that isn't there, or whose bundle still isn't valid, refuses the whole load with the findings of the load. The
+list's bytes are the ones the load read once and judged, so the loader reads no list a second time.
 
 The compile tool is the one `cel.compile.find_celcheck` finds: the installed distribution or the
 `BENCHHAND_CELCHECK` development build. No `benchhand.toml` setting selects one (ADR-0026, FR-052), so there is
@@ -31,12 +31,13 @@ from benchhand_core.cel.bundle import (
     Origin,
     RuleListSource,
     _finding,
-    load_bundle,
 )
 from benchhand_core.cel.compile import compile_rule_list
 from benchhand_core.cel.host import CelHost
+from benchhand_core.cel.rule_lists import load_rule_lists
 from benchhand_core.flow.definition import RuleListKind, VerifiedRuleList
 from benchhand_core.flow.loader import RULE_LIST_FILE
+from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import parse_yaml
 
 MISSING_ACTION = "Write the list flow.yaml names, or name the list that is there."
@@ -77,22 +78,21 @@ def load_project_rule_lists(
     `ToolReport.open_input`) and reads the lists and bundles; `compiler` compiles a list whose bundle isn't valid.
     Raises one `BundleRefused` holding the findings of every list that refused, in kind order."""
     verified: dict[RuleListKind, VerifiedRuleList] = {}
-    findings = []
+    findings: list[Finding] = []
     reads: list[BundleFile] = []
     for kind, file in _named_lists(flow_source):
         source = RuleListSource(Origin.project, kind, file, project)
         try:
-            loaded = load_bundle(host, source, opener=opener, compiler=compiler)
+            report = load_rule_lists(host, [source], opener=opener, compiler=compiler)
         except FileNotFoundError:
             refused = _missing(source)
-        except BundleRefused as caught:
-            refused = caught
-        else:
-            reads.extend(loaded.read)
-            verified[kind] = VerifiedRuleList(kind, loaded.text, loaded.bundle)
+            findings.extend(refused.findings)
             continue
-        findings.extend(refused.findings)
-        reads.extend(refused.read)
+        reads.extend(report.read)
+        findings.extend(report.findings)
+        if not report.refused:
+            loaded = report.lists[0]
+            verified[kind] = VerifiedRuleList(kind, loaded.text, loaded.bundle)
     if findings:
         raise BundleRefused(findings, reads)
     return verified
