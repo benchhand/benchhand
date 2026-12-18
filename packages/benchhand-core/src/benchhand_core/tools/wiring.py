@@ -19,6 +19,7 @@ from types import MappingProxyType
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand_core.cel.rules_compile import rules_compile_body
+from benchhand_core.config.tools import config_get_body, config_list_body, config_set_body
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
@@ -111,9 +112,9 @@ _version_verify = built_factory(version_verify_body)
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
-        "config.get": _not_built("config.get"),  # STUB(bhn-4fhw)
-        "config.list": _not_built("config.list"),  # STUB(bhn-4fhw)
-        "config.set": _not_built("config.set"),  # STUB(bhn-4fhw)
+        "config.get": config_get_body,
+        "config.list": config_list_body,
+        "config.set": config_set_body,
         "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
         "evidence.assess": _not_built("evidence.assess"),  # STUB(bhn-f9nh)

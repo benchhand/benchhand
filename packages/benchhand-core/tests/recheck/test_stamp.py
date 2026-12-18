@@ -31,6 +31,7 @@ from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.evidence_assessment_schema import AcceptedRow
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
@@ -1039,6 +1040,11 @@ class _RunInputs:
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    home: Path | None = None
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
