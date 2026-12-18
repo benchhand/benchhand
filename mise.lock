@@ -363,15 +363,6 @@ url = "https://github.com/suzuki-shunsuke/pinact/releases/download/v5.0.2/pinact
 url_api = "https://api.github.com/repos/suzuki-shunsuke/pinact/releases/assets/675205667"
 provenance = "github-attestations"
 
-[[tools."pipx:reuse"]]
-version = "6.3.0"
-backend = "pipx:reuse"
-specifiers = ["6.3.0"]
-uv = { path = ".mise/locks/pipx-reuse/6.3.0~068c1fb0", digest = "sha256:f2f49d6d1dedcbced7efa6f6993cc95b13a06400291c9ae416da7081c1f34082" }
-
-[tools."pipx:reuse".options]
-extras = "charset-normalizer"
-
 [[tools.prek]]
 version = "0.6.1"
 backend = "aqua:j178/prek"
