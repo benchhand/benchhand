@@ -30,7 +30,8 @@ ASSEMBLY = "design/assembly.yaml"
 UNDECLARED = "assembly.torque_undeclared"
 MISSING = "assembly.torque_path_missing"
 PART = "assembly.torque_path_part"
-TORQUE_CODES = (UNDECLARED, MISSING, PART)
+JOINING = "assembly.torque_path_joining"
+TORQUE_CODES = (UNDECLARED, MISSING, PART, JOINING)
 CHECK = "torque-path check"
 SKIPPED = "record.check_skipped"
 ERROR = Severity.error
@@ -373,3 +374,88 @@ def test_a_quote_is_cut_to_the_bound_in_force(lamp_arm: Path) -> None:
         found = torque_findings(lamp_arm)
     assert summary(found) == [(PART, ERROR, "J-004")]
     assert found[0].message == 'J-004 torque_path: parts "@no… does not resolve to a modelled occurrence'
+
+
+def joined_by(root: Path, kind: str) -> None:
+    """J-004 (LMP-0002 to LMP-0005) is the only joint that transmits, through a `kind` torque path."""
+    stage(root, "parts")
+    joint(root, "J-001", torque="transmitted")
+    for joint_id in ("J-005", "J-010", "J-011"):
+        joint(root, joint_id, torque="none")
+    joint(root, "J-004", torque="transmitted", torque_path={"type": kind})
+
+
+def route(root: Path, pn: str, change: Callable[[Any], None]) -> None:
+    edit(root, f"parts/{pn}/part.yaml", lambda part: change(part["intent"]))
+
+
+def add_operation(root: Path, pn: str, kind: str) -> None:
+    capability = {"status": "unknown", "reason": "no capability profile is recorded", "question": "Q-010"}
+    operation = {"id": "join", "kind": kind, "capability": capability}
+    route(root, pn, lambda intent: intent["route"].append(operation))
+
+
+@pytest.mark.parametrize("kind", ["weld", "braze", "solder"])
+def test_a_joining_path_with_no_matching_operation_on_either_part_gives_one_finding(
+    lamp_arm: Path, kind: str
+) -> None:
+    joined_by(lamp_arm, kind)
+    found = torque_findings(lamp_arm)
+    assert summary(found) == [(JOINING, ERROR, "J-004")]
+    assert (found[0].path, found[0].pointer) == (ASSEMBLY, "/joints/3/torque_path")
+    assert found[0].message == (
+        f"J-004 torque_path: a {kind} needs a {kind} operation on the route of LMP-0002 or LMP-0005"
+    )
+
+
+@pytest.mark.parametrize("pn", ["LMP-0002", "LMP-0005"])
+@pytest.mark.parametrize("kind", ["weld", "braze", "solder"])
+def test_a_joining_path_is_clean_with_a_matching_operation_on_either_joined_part(
+    lamp_arm: Path, kind: str, pn: str
+) -> None:
+    joined_by(lamp_arm, kind)
+    add_operation(lamp_arm, pn, kind)
+    assert summary(torque_findings(lamp_arm)) == []
+    assert summary(blocking(validate(lamp_arm))) == [], "the part with the added operation reads"
+
+
+def test_a_joining_operation_of_another_kind_does_not_match(lamp_arm: Path) -> None:
+    joined_by(lamp_arm, "braze")
+    add_operation(lamp_arm, "LMP-0002", "weld")
+    add_operation(lamp_arm, "LMP-0005", "solder")
+    assert summary(torque_findings(lamp_arm)) == [(JOINING, ERROR, "J-004")]
+
+
+def test_a_joining_path_with_an_unknown_route_has_no_joining_operation(lamp_arm: Path) -> None:
+    joined_by(lamp_arm, "weld")
+    unknown = {"status": "unknown", "reason": "no route is recorded", "question": "Q-013"}
+    for pn in ("LMP-0002", "LMP-0005"):
+        route(lamp_arm, pn, lambda intent: intent.update(route=unknown))
+    assert summary(torque_findings(lamp_arm)) == [(JOINING, ERROR, "J-004")]
+
+
+def test_a_part_that_does_not_read_gives_a_schema_finding_and_no_joining_finding_or_exception(
+    lamp_arm: Path,
+) -> None:
+    joined_by(lamp_arm, "weld")
+    route(lamp_arm, "LMP-0002", lambda intent: intent.update(route="weld"))
+    findings = validate(lamp_arm)
+    assert summary([item for item in findings if item.code in TORQUE_CODES]) == []
+    assert ("record.schema", ERROR, "design/parts/LMP-0002/part.yaml") in [
+        (item.code, item.severity, item.path) for item in blocking(findings)
+    ]
+
+
+def test_a_joining_operation_on_the_readable_part_still_clears_a_path_whose_other_part_does_not_read(
+    lamp_arm: Path,
+) -> None:
+    joined_by(lamp_arm, "weld")
+    add_operation(lamp_arm, "LMP-0005", "weld")
+    route(lamp_arm, "LMP-0002", lambda intent: intent.update(route="weld"))
+    assert summary(torque_findings(lamp_arm)) == []
+    assert "design/parts/LMP-0005/part.yaml" not in [item.path for item in blocking(validate(lamp_arm))]
+
+
+def test_a_non_joining_path_needs_no_joining_operation(lamp_arm: Path) -> None:
+    joined_by(lamp_arm, "press_fit")
+    assert summary(torque_findings(lamp_arm)) == []
