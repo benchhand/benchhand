@@ -92,6 +92,37 @@ class ChainSettings(ContractModel):
     """
 
 
+class ServerSettings(ContractModel):
+    """
+    The server table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 014, FR-040)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    max_request_bytes: Annotated[int, Field(ge=1048576)] = 2097152
+    """
+    The largest request the server reads, in bytes. At start it must be at least the argument bound the chain enforces plus 64 KiB (spec 014, FR-038)
+    """
+    max_in_flight_calls: Annotated[int, Field(ge=1)] = 8
+    """
+    The most calls that run at once (spec 014, FR-039)
+    """
+    max_waiting_calls: Annotated[int, Field(ge=0)] = 64
+    """
+    The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+    """
+    shutdown_grace_s: Annotated[int, Field(ge=1)] = 10
+    """
+    How many seconds the server lets running calls finish after the first end signal (spec 014, FR-006)
+    """
+    roots_discovery_timeout_s: Annotated[int, Field(ge=1)] = 2
+    """
+    How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026)
+    """
+
+
 class BenchhandConfig(ContractModel):
     """
     Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused
@@ -133,4 +164,8 @@ class BenchhandConfig(ContractModel):
     envelope: envelope_schema.EnvelopeSettings | None = None
     """
     The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19)
+    """
+    server: ServerSettings | None = None
+    """
+    The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040)
     """
