@@ -32,7 +32,9 @@ between (FR-060, FR-061). The steps follow research R6:
    sha256 must still be the build digest.
 6. `carry.judge_results` judges each staged result the take set aside: carried, or listed with its reason
    (FR-056, FR-057, FR-062), and nothing is rerun. The carried set it returns is the one step 11 publishes, with
-   the bytes of each carried result as it read them.
+   the bytes of each carried result as it read them. A read of a staged result that fails after its verification
+   is no confirmed mismatch: it refuses the seal with `version.seal_incomplete`, naming the path and the errno,
+   and the rollback hands the results back untouched.
    Still before any write, git is asked about every file the carried results will hold (as step 2 does for the
    version), and a carried manifest over the readers' cap, once it holds its version, refuses the seal.
 7. `assemble_bundle` writes the version under `.benchhand/staging/` with every file's sha256 as written, and the
@@ -118,7 +120,13 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock, StorageBusyError
 from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStoreRefusedError
 from benchhand_core.storage.record_changes import RECORD_ROOT, RecordChangedError, check_record_unchanged
-from benchhand_core.storage.recovery import RecoveredVersion, RecoveryRefusedError, indeterminate, recover
+from benchhand_core.storage.recovery import (
+    RecoveredVersion,
+    Recovery,
+    RecoveryRefusedError,
+    indeterminate,
+    recover,
+)
 from benchhand_core.storage.staging import (
     BUILD_FOLDER,
     CompletedBuild,
@@ -484,6 +492,18 @@ def _write_intent(
     attempt.intent = path
 
 
+def _judged(
+    layout: ProjectLayout, build: CompletedBuild, label: str, record_hashes: Mapping[str, str], held: _Held
+) -> CarryJudgement:
+    """Step 6: `carry.judge_results`. A read of a staged result that fails after its verification confirms no
+    mismatch, so the seal refuses with `version.seal_incomplete`, naming the path and the errno, and rolls back."""
+    try:
+        return carry.judge_results(layout, build, label, record_hashes, held.lock)
+    except Indeterminate as error:
+        judged = f"the staged results of build {build.job_id}"
+        raise _Refused(*indeterminate(layout, error, judged).findings) from None
+
+
 def _assemble(
     held: _Held, build: CompletedBuild, label: str, choice: Any, attempt: _Attempt
 ) -> tuple[StagedBundle, tuple[str, ...], CarryJudgement]:
@@ -493,7 +513,7 @@ def _assemble(
     take_results(build, held.lock)
     record, record_hashes = _read_record(layout, build)
     texts, binaries = _read_outputs(build)
-    judgement = carry.judge_results(layout, build, label, record_hashes, held.lock)  # step 6
+    judgement = _judged(layout, build, label, record_hashes, held)  # step 6
     _check_carried_tracking(held, judgement.carried, choice)
     staged = attempt.staged = assemble_bundle(
         layout,
@@ -615,13 +635,14 @@ def _recovered_seal(recovered: tuple[RecoveredVersion, ...]) -> RecoveredSeal | 
     return RecoveredSeal(version=last.version, completed=list(last.completed))
 
 
-def _recovery_findings(recovered: tuple[RecoveredVersion, ...]) -> tuple[Finding, ...]:
-    return tuple(finding for version in recovered for finding in version.findings)
+def _recovery_findings(recovery: Recovery) -> tuple[Finding, ...]:
+    return recovery.findings + tuple(finding for version in recovery.versions for finding in version.findings)
 
 
-def _recovered_only(held: _Held, recovered: tuple[RecoveredVersion, ...]) -> SealOutcome:
+def _recovered_only(held: _Held, recovery: Recovery) -> SealOutcome:
     """Step 2 with no build left after a recovery: the answer is the last interrupted seal completed, so a retry
     needs no new build, once the collection of step 13 ran."""
+    recovered = recovery.versions
     last = recovered[-1]
     collection = collect_garbage(held.layout, held.lock)
     return SealOutcome(
@@ -635,7 +656,7 @@ def _recovered_only(held: _Held, recovered: tuple[RecoveredVersion, ...]) -> Sea
         not_carried=(),
         staging_removed=tuple(job for version in recovered for job in version.staging_removed),
         staging_retained_bytes=None,
-        findings=_once(_recovery_findings(recovered) + collection),
+        findings=_once(_recovery_findings(recovery) + collection),
         recovered=_recovered_seal(recovered),
     )
 
@@ -654,11 +675,12 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
     with _refusals():
         product = _policy(layout, environ)
         choice = product.storage.sealed_binaries if product.storage else None
-        recovered = recover(layout, held.lock, choice)  # step 1
+        recovery = recover(layout, held.lock, choice)  # step 1
+        recovered = recovery.versions
         build = _eligible_build(layout)
         if build is None:
             if recovered:
-                return _recovered_only(held, recovered)
+                return _recovered_only(held, recovery)
             raise _no_staged_build()
         label = next_label(layout)
         _check_tracking(layout, build, label, choice, environ)
@@ -681,7 +703,7 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
         staging_removed=tuple(job for version in recovered for job in version.staging_removed)
         + completed.cleanup.removed,
         staging_retained_bytes=completed.cleanup.retained_bytes,
-        findings=_once(_recovery_findings(recovered) + judgement.findings + warnings + completed.findings),
+        findings=_once(_recovery_findings(recovery) + judgement.findings + warnings + completed.findings),
         recovered=_recovered_seal(recovered),
     )
 

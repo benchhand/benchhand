@@ -606,7 +606,7 @@ def test_recovery_of_two_interrupted_seals_keeps_the_later_build_until_its_own_c
     _checks(layout, _build(layout, "job-2", minute=2), "job-2")
     claim_failed = OSError(errno.EIO, "I/O error")
     with (
-        mock.patch.object(seal, "recover", return_value=()),
+        mock.patch.object(seal, "recover", return_value=recovery.Recovery(())),
         mock.patch.object(seal, "write_label_claim", side_effect=claim_failed),
     ):
         assert _codes(_refused(seal.seal(layout)).findings) == ["version.seal_incomplete"]
@@ -1274,3 +1274,162 @@ def test_an_eio_on_a_version_manifest_in_the_label_preflight_refuses_the_seal_na
         )
     ]
     assert _store(layout) == before
+
+
+def test_an_eio_capturing_a_verified_staged_check_refuses_the_seal_and_a_retry_carries_it(
+    tmp_path: Path,
+) -> None:
+    """bhn-mol-9jv.15, lead ruling of fix round 1 on #651 (P1): the seal verifies a staged check, then reads its
+    `result.json` again to capture the bytes it publishes. An EIO on that second open confirms no mismatch, so the
+    check isn't dropped as `manifest_unverified`: the seal refuses before its commit point, naming the path and the
+    errno, staging is byte for byte what it was, and a retry with no fault carries the check."""
+    layout = _staged_project(tmp_path / "project")
+    taken = layout.taken_results("job-1") / "checks/LMP-0002/result.json"
+    before = _store(layout)
+    real = os.open
+    opens: list[Path] = []
+
+    def failing(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(os.fsdecode(path)) == taken and kwargs.get("dir_fd") is None:
+            opens.append(taken)
+            if len(opens) == 2:
+                raise OSError(errno.EIO, "injected", str(path))
+        return real(path, flags, *args, **kwargs)
+
+    with mock.patch.object(os, "open", failing):
+        refused = _refused(seal.seal(layout))
+
+    path = _project_path(layout, taken)
+    assert [(f.code, f.subject, f.message) for f in refused.findings] == [
+        (
+            "version.seal_incomplete",
+            path,
+            f"{path} couldn't be read (EIO), so the staged results of build job-1 can't be judged; nothing was "
+            "changed.",
+        )
+    ]
+    assert _version_folders_without_manifest(layout) == []
+    assert not layout.sealed_version("v1").exists()
+    assert _store(layout) == before
+
+    outcome = _sealed(seal.seal(layout))
+    assert ([entry.subject for entry in outcome.carried], outcome.not_carried) == (list(SUBJECTS), ())
+    _assert_v1_complete(layout)
+
+
+def test_an_eio_removing_a_cut_short_removal_is_a_cleanup_warning_and_the_next_build_is_sealed(
+    tmp_path: Path,
+) -> None:
+    """FR-060, lead ruling of fix round 1 on #651 (P2): nothing reads a `.removing-<job-id>/` folder, so an EIO
+    removing it in recovery is the warning `storage.cleanup_failed`, naming it; the folder stays for a later seal,
+    and recovery and the seal of the next build go on. A later seal with no fault removes it."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_removing")
+    removing = layout.staging / ".removing-job-1"
+    _build(layout, "job-2", minute=2)
+    real = shutil.rmtree
+
+    def failing(path: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(path) == removing:
+            raise OSError(errno.EIO, "injected", str(path))
+        real(path, *args, **kwargs)
+
+    with mock.patch.object(shutil, "rmtree", failing):
+        outcome = _sealed(seal.seal(layout))
+
+    shown = ".benchhand/staging/.removing-job-1"
+    assert (outcome.version, outcome.staging_removed) == ("v2", ("job-2",))
+    assert _finding(outcome, "storage.cleanup_failed") == [
+        (
+            "staging",
+            shown,
+            f"{shown}, left by a seal that stopped, couldn't be removed (EIO); it stays in staging.",
+        )
+    ]
+    assert os.listdir(layout.staging) == [".removing-job-1"]
+    _assert_v1_complete(layout)
+
+    _build(layout, "job-3", minute=3)
+    assert "storage.cleanup_failed" not in _codes(_sealed(seal.seal(layout)).findings)
+    assert os.listdir(layout.staging) == []
+
+
+def test_a_retry_with_no_new_build_after_a_kill_in_the_removal_answers_no_staged_build(
+    tmp_path: Path,
+) -> None:
+    """bhn-mol-9jv.15, known gap pinned by the lead ruling of fix round 1 on #651: a kill after step 13 renamed the
+    sealed build to `.removing-<job-id>/` leaves v1 complete; a retry with no new build removes what is left, and
+    answers `version.no_staged_build` today, not v1's seal. The answer isn't inferred from the newest label."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_removing")
+
+    refused = _refused(seal.seal(layout))
+
+    assert _codes(refused.findings) == ["version.no_staged_build"]
+    assert os.listdir(layout.staging) == []
+    _assert_v1_complete(layout)
+
+
+def test_recovery_refuses_a_managed_file_linked_outside_the_project_before_it_reads_or_writes(
+    tmp_path: Path,
+) -> None:
+    """FR-063, lead ruling of fix round 1 on #651 (P2): recovery's plan runs the managed files' containment check
+    before it reads them, so a `.gitattributes` linked to a shared file outside the project is never followed. The
+    retry refuses with `storage.path_refused` before it writes the claim or a carried check, and nothing changes."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_publish")
+    shared = tmp_path / "shared.gitattributes"
+    shared.write_bytes(STALE)
+    link = layout.machine / ".gitattributes"
+    link.unlink(missing_ok=True)
+    link.symlink_to(shared)
+    before = _store(layout) | _managed(layout)
+    real = os.open
+    followed: list[Path] = []
+
+    def watching(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(os.fsdecode(path)) in (link, shared):
+            followed.append(Path(os.fsdecode(path)))
+        return real(path, flags, *args, **kwargs)
+
+    with mock.patch.object(os, "open", watching):
+        refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.path) for f in refused.findings] == [("storage.path_refused", ".benchhand")]
+    assert followed == []
+    assert _store(layout) | _managed(layout) == before
+    assert (link.is_symlink(), shared.read_bytes()) == (True, STALE)
+
+
+def test_recovery_hands_back_the_results_its_plan_found_so_an_eio_on_a_later_look_never_stops_it(
+    tmp_path: Path,
+) -> None:
+    """bhn-mol-9jv.15, review of #651 (P2): whether an abandoned seal's `results.taken/` goes back to `results/` is
+    the plan's decision, so a look at either name that fails with EIO once recovery acts never skips the hand-back,
+    and the build is sealed with its checks."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_intent")
+    looked = {layout.taken_results("job-1"), layout.staged_build("job-1") / "results"}
+    switch = [False]
+    fired: list[Path] = []
+    real_stat, real_lstat = os.stat, os.lstat
+
+    def failing(real: Any) -> Any:
+        def look(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+            if switch[0] and kwargs.get("dir_fd") is None and Path(os.fsdecode(path)) in looked:
+                fired.append(Path(os.fsdecode(path)))
+                raise OSError(errno.EIO, "injected", str(path))
+            return real(path, *args, **kwargs)
+
+        return look
+
+    with (
+        mock.patch.object(os, "stat", failing(real_stat)),
+        mock.patch.object(os, "lstat", failing(real_lstat)),
+        mock.patch.object(recovery, "_act", _switched_on(switch, recovery._act)),
+    ):
+        outcome = _sealed(seal.seal(layout))
+
+    assert fired == []
+    assert ([entry.subject for entry in outcome.carried], outcome.not_carried) == (list(SUBJECTS), ())
+    _assert_v1_complete(layout)

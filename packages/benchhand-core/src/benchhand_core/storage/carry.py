@@ -10,8 +10,9 @@ build's `results/` (now `results.taken/`), as `<kind>/<subject>/`, in this order
 
 1. its staged manifest verifies: every file of the result hashes to the manifest and nothing stands in the folder
    that the manifest doesn't list, else `manifest_unverified`. The manifest and each text file are then read whole,
-   once, and those bytes are what step 11 publishes; a read that fails or bytes that differ are
-   `manifest_unverified` too;
+   once, and those bytes are what step 11 publishes; bytes that differ are `manifest_unverified` too. A read that
+   fails says nothing of the bytes, so it raises `Indeterminate`, with the path and the errno, and the seal refuses
+   before its commit point with the results handed back;
 2. it ran against the sealed build, else `other_build`;
 3. its `staged_results` row matches the sha256 of its manifest, so benchhand's writer published it, else
    `writer_unverified`. With no state database, or one the seal can't read, there are no rows and nothing is
@@ -59,12 +60,13 @@ from benchhand_core.storage.bundles import (
     parse_manifest,
     publish_bundle,
 )
-from benchhand_core.storage.inside import inside, read_regular, sha256_regular
+from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular, sha256_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStore
 from benchhand_core.storage.staging import CompletedBuild, staged_builds_in_order
 from benchhand_core.storage.state import StateDatabase, storage_registry
+from benchhand_core.storage.strict_read import Indeterminate
 from benchhand_core.storage.verify import verify_bundle
 
 RESULT_FILE_CAP = (
@@ -193,19 +195,34 @@ def read_texts(
     return files
 
 
+def _captured(path: Path, cap: int) -> bytes:
+    """The bytes of the regular file `path`, at most `cap`; a read that fails raises `Indeterminate`, since it
+    confirms no mismatch."""
+    try:
+        return read_regular(path, cap)
+    except OSError as error:
+        raise Indeterminate(path, error) from None
+
+
 def _verified(layout: ProjectLayout, staged: _Staged) -> _Read | None:
     """`staged` read once for publishing, when its files hash to its manifest, nothing else stands in the folder,
-    the manifest's bytes still have the sha256 the listing found and each text file read has its listed sha256."""
+    the manifest's bytes still have the sha256 the listing found and each text file read has its listed sha256.
+    None is a confirmed mismatch; a read after the verification that fails raises `Indeterminate`."""
     try:
         if verify_bundle(layout, staged.folder.relative_to(layout.root).as_posix()):
             return None
-        raw = read_regular(staged.folder / MANIFEST, MANIFEST_CAP)
-        manifest = parse_manifest(raw)
-        if manifest is None or hashlib.sha256(raw).hexdigest() != staged.manifest_sha256:
-            return None
-        files = read_texts(staged.folder, manifest, read_regular)
     except (OSError, ValueError):  # a PathOutsideRootError is a ValueError
         return None
+    raw = _captured(staged.folder / MANIFEST, MANIFEST_CAP)
+    manifest = parse_manifest(raw)
+    if manifest is None or hashlib.sha256(raw).hexdigest() != staged.manifest_sha256:
+        return None
+    try:
+        files = read_texts(staged.folder, manifest, _captured)
+    except PathOutsideRootError:
+        return None
+    except OSError as error:  # a key that can't be resolved
+        raise Indeterminate(staged.folder, error) from None
     return None if files is None else _Read(raw, manifest, files)
 
 

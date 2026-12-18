@@ -84,6 +84,7 @@ __all__ = [
     "IgnoresRefused",
     "IgnoresResult",
     "check_tracking",
+    "contained_machine",
     "managed_contents",
     "read_managed",
     "render_gitattributes",
@@ -176,16 +177,18 @@ def read_managed(path: Path, cap: int) -> bytes | None:
         return None
 
 
-def _contained_machine(layout: ProjectLayout) -> Path | None:
-    """The machine folder resolved inside the project, or None when it or either managed file resolves outside
-    the project folder (FR-063)."""
+def contained_machine(layout: ProjectLayout) -> Path | IgnoresRefused:
+    """The machine folder resolved inside the project, or `IgnoresRefused` when it or either managed file resolves
+    outside the project folder (FR-063). The one containment check of the managed files: `stale_managed_files`,
+    `restore_managed_files` and the seal's recovery plan each run it before they read a managed file. Nothing is
+    read but the links on the way; a path that can't be resolved raises `OSError`."""
     machine = layout.machine.relative_to(layout.root)
     try:
         for name in (GITIGNORE, GITATTRIBUTES):
             inside(layout.root, machine / name)
         return inside(layout.root, machine)
     except PathOutsideRootError:
-        return None
+        return IgnoresRefused(_refused())
 
 
 def _make_machine(machine: Path) -> None:
@@ -235,9 +238,9 @@ def stale_managed_files(
 ) -> tuple[str, ...] | IgnoresRefused:
     """The names of the managed files `restore_managed_files` would replace for `choice`, and nothing written. When a
     managed file resolves outside the project folder the result is `IgnoresRefused`, as it is for the restore."""
-    machine = _contained_machine(layout)
-    if machine is None:
-        return IgnoresRefused(_refused())
+    machine = contained_machine(layout)
+    if isinstance(machine, IgnoresRefused):
+        return machine
     return tuple(name for name, _ in _stale(machine, choice))
 
 
@@ -249,9 +252,9 @@ def restore_managed_files(
     that a caller found to differ before it wrote anything, so none is read here; None compares them now. When
     `.benchhand` or either file resolves outside the project folder, nothing is written and the result is
     `IgnoresRefused` (FR-063). A write failure raises `OSError`."""
-    machine = _contained_machine(layout)
-    if machine is None:
-        return IgnoresRefused(_refused())
+    machine = contained_machine(layout)
+    if isinstance(machine, IgnoresRefused):
+        return machine
     _make_machine(machine)
     contents = dict(managed_contents(choice))
     names = [name for name, _ in _stale(machine, choice)] if stale is None else list(stale)
