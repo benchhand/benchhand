@@ -354,7 +354,8 @@ class ContainedChild:
     ) -> tuple[Breach | None, float, int, float]:
         """Sample the child until ``done`` or a breach; with ``settle_seconds``, keep sampling memory and scratch
         while what the child launched gets up to that long to end by itself, so a breach in the grace is the
-        result too. Gives the breach, the seconds until ``done`` or the breach, the peak RSS, and the wall time
+        result too. Scratch is checked once more off the sample schedule before the grace, since a
+        shutdown can remove a file that passed the total between two samples. Gives the breach, the seconds until ``done`` or the breach, the peak RSS, and the wall time
         then, before any grace, which is when the call ended. The caller reaps, then checks scratch last."""
         watch = _Watch(self._limits, self._scratch_root, self.group)
         start = time.monotonic()
@@ -365,6 +366,8 @@ class ContainedChild:
             if breach is None:
                 time.sleep(SAMPLE_SECONDS)
         elapsed, ended_at = time.monotonic() - start, time.time()
+        if breach is None and scratch_bytes(self._scratch_root) > self._limits.scratch_total_bytes:
+            breach = Breach.scratch_total
         settle_end = time.monotonic() + settle_seconds
         while breach is None and watch.live and (now := time.monotonic()) < settle_end:
             breach = watch.breach(now, math.inf)

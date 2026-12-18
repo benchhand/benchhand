@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from release_eval.agent_judge import (
+    NO_END,
     NO_INVOCATION,
     TIMED_OUT,
     UNREAD,
@@ -277,6 +278,27 @@ def test_o1_passes_only_on_proof_and_a_stopped_or_unread_invocation_keeps_the_ru
     assert _check(no_host, RunCheck.O1) == (Outcome.incomplete, NO_INVOCATION, None)
     assert no_host.status is RunStatus.incomplete
     assert _check(clean, RunCheck.O1) == (Outcome.passed, "", None)
+
+
+def test_a_host_a_signal_stopped_without_a_traceback_leaves_o1_incomplete(tmp_path: Path) -> None:
+    task = load_task(TASKS_FOLDER / "A03.yaml")
+
+    killed = judge_run(task, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=-9))
+    crashed = judge_run(task, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=-9, traceback=True))
+
+    assert _check(killed, RunCheck.O1) == (Outcome.incomplete, "a signal 9 stopped the host", None)
+    assert killed.status is RunStatus.incomplete
+    assert _check(crashed, RunCheck.O1) == (Outcome.failed, "a traceback in the host's output", "P1")
+
+
+def test_a_resume_before_the_last_invocation_ended_leaves_o1_incomplete(tmp_path: Path) -> None:
+    clean = _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=0)
+    log = [{"kind": "launch", "tree": "t0"}, {"kind": "relay_start", "relay": "r0"}, *clean.log]
+    log[2] = {**log[2], "kind": "resume"}
+
+    judgement = judge_run(load_task(TASKS_FOLDER / "A03.yaml"), RunEvidence(log, clean.project, start={}))
+
+    assert _check(judgement, RunCheck.O1) == (Outcome.incomplete, NO_END, None)
 
 
 def test_a_call_cut_off_past_the_cap_fails_o2_and_one_cut_off_within_it_is_incomplete(tmp_path: Path) -> None:

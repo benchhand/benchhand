@@ -426,13 +426,15 @@ UNDRAINED = "the server's diagnostics weren't read to their end, so a traceback 
 TIMED_OUT = "the time budget stopped the host, so its server's diagnostics weren't read to their end"
 UNREAD = "the host's output doesn't read, so it can't show the host ended clean"
 NO_INVOCATION = "no host invocation ended in the log"
+NO_END = "the host invocation logged no end"
 
 
 def _o1_invocation(end: Mapping[str, Any], relays: Mapping[str, bool]) -> CheckResult:
     """One host invocation's O1 result from its ``host_end`` and whether each relay it started logged its
     ``relay_end``. It passes only on proof: the host exited 0 with readable output, no traceback and no breach, and
-    every relay it started read its server's stderr to the end. Anything short of that is incomplete; a stop at the
-    time budget is marked so, and leaves the run's ``timeout`` status standing."""
+    every relay it started read its server's stderr to the end. A traceback or an ordinary nonzero exit fails it; a
+    signal with neither, like anything else short of proof, is incomplete. A stop at the time budget is marked so,
+    and leaves the run's ``timeout`` status standing."""
     if end["breach"] == "deadline":
         return CheckResult(RunCheck.O1, Outcome.incomplete, TIMED_OUT, timed_out=True)
     if end["readable"] is False:
@@ -441,6 +443,8 @@ def _o1_invocation(end: Mapping[str, Any], relays: Mapping[str, bool]) -> CheckR
         return CheckResult(RunCheck.O1, Outcome.incomplete, f"the host stopped at its {end['breach']} bound")
     if end["traceback"] is True:
         return CheckResult(RunCheck.O1, Outcome.failed, "a traceback in the host's output", "P1")
+    if isinstance(end["exit"], int) and end["exit"] < 0:
+        return CheckResult(RunCheck.O1, Outcome.incomplete, f"a signal {-end['exit']} stopped the host")
     if end["exit"] != 0:
         return CheckResult(RunCheck.O1, Outcome.failed, f"the host exited {end['exit']}", "P1")
     if not all(relays.values()):
@@ -449,11 +453,14 @@ def _o1_invocation(end: Mapping[str, Any], relays: Mapping[str, bool]) -> CheckR
 
 
 def _o1_results(log: Sequence[Mapping[str, Any]]) -> list[CheckResult]:
-    """A result per host invocation, an incomplete for one the log doesn't end, and a failure per crash entry."""
+    """A result per host invocation, an incomplete for one the log doesn't end, a later start included, and a
+    failure per crash entry."""
     results: list[CheckResult] = []
     relays: dict[str, bool] | None = None
     for item in log:
         if item["kind"] in ("launch", "resume"):
+            if relays is not None:
+                results.append(CheckResult(RunCheck.O1, Outcome.incomplete, NO_END))
             relays = {}
         elif item["kind"] == "relay_start" and relays is not None:
             relays[item["relay"]] = False
@@ -466,7 +473,7 @@ def _o1_results(log: Sequence[Mapping[str, Any]]) -> list[CheckResult]:
             detail = f"a traceback in the {item['source']}'s diagnostics"
             results.append(CheckResult(RunCheck.O1, Outcome.failed, detail, "P1"))
     if relays is not None:
-        results.append(CheckResult(RunCheck.O1, Outcome.incomplete, "the host invocation logged no end"))
+        results.append(CheckResult(RunCheck.O1, Outcome.incomplete, NO_END))
     return results
 
 
