@@ -1051,9 +1051,12 @@ def test_residency_a_runtime_report_that_breaks_its_contract_stops_the_load(
         "addons": [{"url": "https://x.example/a", "commit": "e1f0d9c"}],
     }
     _, managed = starter_for(resident=True, reply={"runtime": broken})
-    outcome = managed.lease().call(*build(1)).result(WAIT_SECONDS)
+    call = managed.lease().call(*build(1))
+    outcome = call.result(WAIT_SECONDS)
     assert outcome.failure is not None
     assert outcome.failure.code == "infra.provider.protocol_violation"
+    assert "/runtime/addons/0/commit" in outcome.failure.message
+    assert call.uses == ()
 
 
 class UsedHost(Host):
