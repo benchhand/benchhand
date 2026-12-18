@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -29,7 +30,6 @@ from benchhand.cli.readonly import (
     Option,
     argument_texts,
     arguments_document,
-    convert,
     file_rows,
     kind_of,
     options_of,
@@ -366,76 +366,50 @@ SCHEMA: dict[str, Any] = {
 def test_each_property_becomes_an_option_of_its_kind() -> None:
     options = {option.name: option for option in options_of(SCHEMA)}
     assert list(options) == ["count", "ratio", "flag", "name", "mode", "tags", "sizes", "box", "either"]
-    assert options["count"].kind == Kind("integer")
-    assert options["name"] == Option("name", Kind("string"), "A label.")
-    assert options["mode"].kind == Kind("enum", ("fast", "slow", 3))
-    assert options["tags"].kind == Kind("string", repeats=True)
-    assert options["sizes"].kind == Kind("integer", repeats=True)
-    assert options["box"].kind == Kind("json")
-    assert options["either"].kind == Kind("json")
-    assert kind_of({"$ref": "#/$defs/missing"}, SCHEMA) == Kind("json")
+    assert options["count"].kind == Kind(quoted=False, metavar="INTEGER")
+    assert options["name"] == Option("name", Kind(quoted=True, metavar="TEXT"), "A label.")
+    assert options["mode"].kind == Kind(quoted=False, metavar="JSON")
+    assert options["tags"].kind == Kind(quoted=False, metavar="JSON")
+    assert options["box"].kind == Kind(quoted=False, metavar="JSON")
+    assert options["either"].kind == Kind(quoted=False, metavar="JSON")
+    assert kind_of({"$ref": "#/$defs/missing"}, SCHEMA) == Kind(quoted=False, metavar="JSON")
 
 
-@pytest.mark.parametrize(
-    ("text", "kind", "expected"),
-    [
-        ("42", Kind("integer"), 42),
-        ("-7", Kind("integer"), -7),
-        ("4.5", Kind("integer"), "4.5"),
-        ("9" * 5000, Kind("integer"), "9" * 5000),
-        ("2.5", Kind("number"), 2.5),
-        ("nan", Kind("number"), "nan"),
-        ("true", Kind("boolean"), True),
-        ("yes", Kind("boolean"), "yes"),
-        ("123", Kind("string"), "123"),
-        ("slow", Kind("enum", ("fast", "slow", 3)), "slow"),
-        ("3", Kind("enum", ("fast", "slow", 3)), 3),
-        ("other", Kind("enum", ("fast", "slow", 3)), "other"),
-        ('{"a": [1]}', Kind("json"), {"a": [1]}),
-        ("{broken", Kind("json"), "{broken"),
-    ],
-)
-def test_text_converts_to_the_schema_type_when_it_parses_and_is_otherwise_unchanged(
-    text: str, kind: Kind, expected: object
-) -> None:
-    assert convert(text, kind) == expected
-
-
-def test_arguments_hold_only_the_options_given_and_repeat_an_array() -> None:
+def test_only_a_string_property_is_quoted_and_every_other_text_is_raw_json() -> None:
     options = options_of(SCHEMA)
-    given = {"count": ["3"], "tags": ["a", "b"], "sizes": ["1", "x"], "flag": None, "box": ['{"k": 1}']}
-    assert json.loads(arguments_document(argument_texts(options, given))) == {
-        "count": 3,
-        "tags": ["a", "b"],
-        "sizes": [1, "x"],
-        "box": {"k": 1},
+    given = {
+        "count": ["3x"],
+        "flag": ["yes"],
+        "name": ['{"k": 1}'],
+        "mode": ["fast"],
+        "tags": ['["a", "a"]'],
+        "box": ['{"a": 1, "a": 2}'],
+        "ratio": None,
+        "sizes": [],
     }
-    assert argument_texts(options, {"tags": []}) == {}
-    assert argument_texts(options, {"name": [""]}) == {"name": '""'}
+    assert arguments_document(argument_texts(options, given)) == (
+        b'{"count":3x,"flag":yes,"name":"{\\"k\\": 1}","mode":fast,"tags":["a", "a"],"box":{"a": 1, "a": 2}}'
+    )
+    assert argument_texts(options, {"name": [""]}) == {"name": b'""'}
 
 
-def test_a_json_options_text_is_kept_as_written_and_a_non_json_text_becomes_a_string() -> None:
+def test_any_option_given_twice_is_repeated() -> None:
     options = options_of(SCHEMA)
-    texts = argument_texts(options, {"box": ['{"a": 1, "a": 2}'], "either": ["{broken"]})
-    assert texts == {"box": '{"a": 1, "a": 2}', "either": '"{broken"'}
-    assert arguments_document(texts) == b'{"box":{"a": 1, "a": 2},"either":"{broken"}'
+    given = {"count": ["1", "2"], "tags": ['["a"]', '["b"]'], "flag": ["true"], "box": None}
+    assert repeated(options, given) == ["count", "tags"]
 
 
-def test_only_an_option_that_is_not_an_array_and_was_given_twice_is_repeated() -> None:
-    options = options_of(SCHEMA)
-    given = {"count": ["1", "2"], "tags": ["a", "b"], "flag": ["true"], "box": None}
-    assert repeated(options, given) == ["count"]
-
-
-def test_a_type_that_is_a_list_of_types_takes_json_and_builds_no_error() -> None:
+def test_a_type_that_is_a_list_of_types_is_raw_json_and_builds_no_error() -> None:
     schema = {
         "properties": {
             "maybe": {"type": ["object", "null"]},
-            "list": {"type": "array", "items": {"type": ["string"]}},
+            "either": {"type": ["string", "null"]},
+            "text": {"type": ["string"]},
         }
     }
-    assert [option.kind for option in options_of(schema)] == [Kind("json"), Kind("json")]
-    assert kind_of({"$ref": "#/$defs/x"}, {"$defs": []}) == Kind("json")
+    raw = Kind(quoted=False, metavar="JSON")
+    assert [option.kind for option in options_of(schema)] == [raw, raw, Kind(quoted=True, metavar="TEXT")]
+    assert kind_of({"$ref": "#/$defs/x"}, {"$defs": []}) == raw
 
 
 def test_the_app_without_read_only_commands_is_left_as_it_was() -> None:
@@ -496,6 +470,102 @@ def test_a_duplicate_nested_key_in_a_json_option_gets_the_chains_finding_and_the
     envelope = json.loads(out)
     assert [finding["code"] for finding in envelope["findings"]] == ["chain.validation.argument_not_json"]
     assert "repeat a key" in envelope["findings"][0]["message"]
+    assert calls.seen == []
+
+
+def _findings(out: str) -> list[tuple[str, str]]:
+    return [(finding["code"], finding["message"]) for finding in json.loads(out)["findings"]]
+
+
+NOT_JSON = "chain.validation.argument_not_json"
+TOO_LARGE = "chain.validation.arguments_too_large"
+
+
+def test_an_integer_past_pythons_digit_limit_in_an_object_option_gets_the_chains_finding(
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The digits pass the chain's byte bound but not the integer limit of Python's decoder, which the CLI must not
+    run first: the chain's own parse names the refusal."""
+    calls = synthetic([INSPECT], {"box": {"type": "object"}})
+    digits = "9" * (sys.get_int_max_str_digits() + 10)
+    code, out, _ = _run(["inspect", "--box", f'{{"n": {digits}}}', "--json"], capsys)
+    assert code == 1
+    assert _findings(out) == [
+        (NOT_JSON, "The arguments hold an integer with more digits than the parser takes.")
+    ]
+    assert calls.seen == []
+
+
+def test_nesting_past_the_chains_depth_bound_in_an_object_option_gets_the_chains_finding(
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Deep enough that Python's recursive decoder gives up, yet well inside the chain's byte bound."""
+    calls = synthetic([INSPECT], {"box": {"type": "array"}})
+    levels = 100_000
+    code, out, _ = _run(["inspect", "--box", "[" * levels + "]" * levels, "--json"], capsys)
+    assert code == 1
+    assert _findings(out) == [(TOO_LARGE, "The arguments are nested deeper than 64 levels.")]
+    assert calls.seen == []
+
+
+@pytest.mark.parametrize(
+    ("option", "argv"),
+    [("--pn", b"LMP-\x80001"), ("--box", b'{"a": "\xff"}')],
+    ids=["string", "object"],
+)
+def test_an_invalid_utf8_byte_in_an_option_gets_the_chains_utf8_finding(
+    option: str, argv: bytes, synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """argv decodes an invalid byte to a surrogate; the chain gets the byte back and refuses it."""
+    calls = synthetic([INSPECT], {"box": {"type": "object"}})
+    code, out, _ = _run(["inspect", option, os.fsdecode(argv), "--json"], capsys)
+    assert code == 1
+    assert _findings(out) == [(NOT_JSON, "The arguments are not valid UTF-8.")]
+    assert calls.seen == []
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bytes]]:
+    """The tool and the argument bytes of each ``Edge.call``, which returns ``ok`` without running the chain."""
+    calls: list[tuple[str, bytes]] = []
+
+    def call(_edge: Edge, tool: str, raw: bytes) -> Envelope:
+        calls.append((tool, raw))
+        return Envelope(
+            status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+        )
+
+    monkeypatch.setattr(Edge, "call", call)
+    return calls
+
+
+def test_the_text_of_a_string_property_is_quoted_as_written_even_when_it_looks_like_json(
+    synthetic: Callable[..., Calls], sent: list[tuple[str, bytes]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    synthetic(
+        [INSPECT],
+        {"mode": {"type": "string", "enum": ["fast", "slow"]}, "text": {"type": ["string"]}},
+    )
+    cases = [
+        (["--pn", "LMP-0001"], b'{"pn":"LMP-0001"}'),
+        (["--pn", "[1]"], b'{"pn":"[1]"}'),
+        (["--mode", '"fast"'], b'{"mode":"\\"fast\\""}'),
+        (["--text", "[1]"], b'{"text":"[1]"}'),
+        (["--pn", "é"], '{"pn":"é"}'.encode()),
+    ]
+    for args, raw in cases:
+        code, _, err = _run(["inspect", *args], capsys)
+        assert (code, err) == (0, "inspect: ok\n"), args
+        assert sent[-1] == (INSPECT, raw), args
+
+
+def test_a_value_that_is_not_a_string_is_raw_json_for_the_chain_to_judge(
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = synthetic([INSPECT], {"count": {"type": "integer"}})
+    code, out, _ = _run(["inspect", "--count", "three", "--json"], capsys)
+    assert code == 1
+    assert _findings(out) == [(NOT_JSON, "The arguments are not valid JSON.")]
     assert calls.seen == []
 
 

@@ -7,14 +7,15 @@ schemas (spec 009, FR-049 to FR-051; research R3; data-model.md, ``READ_ONLY_COM
 
 The table holds each command's words and the name of its tool, and nothing else: the one fact no contract holds. A
 command exists only when its tool is in the registry with access ``read``, so a tool that isn't built gives no
-subcommand. Each top-level property of the tool's bundled input schema becomes ``--<name>``: a scalar or an enum
-takes one value, an array of scalars repeats the option, and any other property takes JSON. ``--input FILE|-`` gives
-the whole arguments object instead. Text is converted to the property's JSON type when it parses as that type and
-passed on unchanged when it doesn't: the command rejects no value, and spec 011's validation step gives the finding.
+subcommand. Each top-level property of the tool's bundled input schema becomes ``--<name>``, and ``--input FILE|-``
+gives the whole arguments object instead. The CLI decodes no value: the text of a property whose type is exactly
+``string`` becomes a JSON string, and the text of any other property (a number, a boolean, an object, an array or a
+union) goes into the arguments document as raw JSON, so the chain's strict parse and spec 011's validation step
+judge it and give the finding. An array takes one JSON text, not a repeated option.
 
-A repeat of ``--input`` or of an option that isn't an array is a usage error, so no earlier value is dropped unseen.
-A JSON option's text goes to the chain as written, so its strict parse sees every repeated key. Each command calls its tool through ``Edge.call``, the in-process path ``config`` uses and ``debug call`` is to use
-(critique C8), and prints the envelope with ``--json`` as one document. It runs one tool and writes nothing itself."""
+A repeat of ``--input`` or of any option is a usage error, so no earlier value is dropped unseen. Each command calls
+its tool through ``Edge.call``, the in-process path ``config`` uses and ``debug call`` is to use (critique C8), and
+prints the envelope with ``--json`` as one document. It runs one tool and writes nothing itself."""
 
 from __future__ import annotations
 
@@ -22,7 +23,6 @@ import copy
 import errno
 import inspect
 import json
-import math
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -72,7 +72,7 @@ RESERVED = frozenset({"input", "json", "project", "limit", "help"})
 """The names the command's own options take. A tool property of one of these is reached through ``--input``."""
 _OPTION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _REF_DEPTH = 8
-_SCALARS = frozenset({"string", "integer", "number", "boolean"})
+_NUMERIC = frozenset({"integer", "number", "boolean"})
 _DEFS = "#/$defs/"
 _JSON_FAILURES = (ValueError, RecursionError)
 
@@ -88,16 +88,16 @@ class ReadTool:
 
 @dataclass(frozen=True)
 class Kind:
-    """How an option's text becomes a JSON value: ``type`` is a scalar JSON type, ``enum`` or ``json``."""
+    """How an option's text enters the arguments: as a JSON string when ``quoted``, otherwise as raw JSON text.
+    ``metavar`` is what the help shows for it."""
 
-    type: str
-    members: tuple[Any, ...] = ()
-    repeats: bool = False
+    quoted: bool
+    metavar: str
 
 
 @dataclass(frozen=True)
 class Option:
-    """One generated option: the property it fills, how its text converts and its help."""
+    """One generated option: the property it fills, how its text enters the arguments and its help."""
 
     name: str
     kind: Kind
@@ -186,124 +186,50 @@ def _resolve(subschema: Any, root: Mapping[str, Any]) -> Any:
     return subschema
 
 
-def _scalar_kind(subschema: Any) -> Kind | None:
-    """The kind of a scalar or an enum of scalars, or None."""
-    if not isinstance(subschema, dict):
-        return None
-    members = subschema.get("enum")
-    if isinstance(members, list) and members and all(_is_scalar(member) for member in members):
-        return Kind("enum", tuple(members))
-    kind = subschema.get("type")
-    return Kind(kind) if isinstance(kind, str) and kind in _SCALARS else None
-
-
-def _is_scalar(value: Any) -> bool:
-    return value is None or isinstance(value, str | int | float | bool)
-
-
 def kind_of(subschema: Any, root: Mapping[str, Any]) -> Kind:
-    """How the text of the option of ``subschema`` converts: a scalar or an enum takes one value, an array of
-    scalars repeats, anything else takes JSON."""
+    """How the text of the option of ``subschema`` enters the arguments: a property whose type is exactly
+    ``string``, with no other type, is quoted, and any other, a union included, is raw JSON text for the chain's
+    strict parse."""
     resolved = _resolve(subschema, root)
-    scalar = _scalar_kind(resolved)
-    if scalar is not None:
-        return scalar
-    if isinstance(resolved, dict) and resolved.get("type") == "array":
-        item = _scalar_kind(_resolve(resolved.get("items"), root))
-        if item is not None:
-            return Kind(item.type, item.members, repeats=True)
-    return Kind("json")
+    kind = resolved.get("type") if isinstance(resolved, dict) else None
+    if kind in ("string", ["string"]):
+        return Kind(quoted=True, metavar="TEXT")
+    return Kind(quoted=False, metavar=kind.upper() if isinstance(kind, str) and kind in _NUMERIC else "JSON")
 
 
-def convert(text: str, kind: Kind) -> Any:
-    """``text`` as the JSON value of ``kind`` when it parses as that type, otherwise ``text`` unchanged: nothing
-    is rejected here, so spec 011's validation step names the refusal."""
-    match kind.type:
-        case "string":
-            return text
-        case "integer":
-            return _integer(text)
-        case "number":
-            return _number(text)
-        case "boolean":
-            return {"true": True, "false": False}.get(text, text)
-        case "enum":
-            return _member(text, kind.members)
-        case _:
-            return _json(text)
-
-
-def _integer(text: str) -> Any:
-    try:
-        return int(text) if re.fullmatch(r"[+-]?[0-9]+", text) else text
-    except ValueError:  # more digits than Python converts
-        return text
-
-
-def _number(text: str) -> Any:
-    try:
-        value = float(text)
-    except ValueError:
-        return text
-    return value if math.isfinite(value) else text
-
-
-def _member(text: str, members: Sequence[Any]) -> Any:
-    """The enum member that ``text`` spells, as a string or as JSON, else ``text``."""
-    for member in members:
-        if member == text and isinstance(member, str) or json.dumps(member) == text:
-            return member
-    return text
-
-
-def _json(text: str) -> Any:
-    try:
-        return json.loads(text)
-    except _JSON_FAILURES:
-        return text
-
-
-def argument_texts(options: Sequence[Option], given: Mapping[str, Sequence[str] | None]) -> dict[str, str]:
+def argument_texts(options: Sequence[Option], given: Mapping[str, Sequence[str] | None]) -> dict[str, bytes]:
     """The JSON text of the value of each option the command line gave, by property name: ``given`` holds the
-    values of each, in the order written. A JSON option's text is kept as written, so the chain's strict parse sees
-    what was typed, repeated keys included."""
-    texts: dict[str, str] = {}
+    values of each, in the order written, and only the first is used. The CLI decodes no value: the chain's strict
+    parse sees what was typed, repeated keys, deep nesting and long integers included."""
+    texts: dict[str, bytes] = {}
     for option in options:
         values = given.get(option.name)
-        if not values:
-            continue
-        if option.kind.repeats:
-            texts[option.name] = "[" + ",".join(_value_text(item, option.kind) for item in values) + "]"
-        else:
-            texts[option.name] = _value_text(values[0], option.kind)
+        if values:
+            text = json.dumps(values[0], ensure_ascii=False) if option.kind.quoted else values[0]
+            texts[option.name] = _utf8(text)
     return texts
 
 
+def _utf8(text: str) -> bytes:
+    """The UTF-8 bytes of ``text``. Text that has none, a surrogate that stands for an undecodable byte of argv,
+    gives the bytes it was decoded from (or, for any other surrogate, its bytes as written), so the chain's
+    UTF-8 check refuses them with its finding."""
+    for errors in ("strict", "surrogateescape"):
+        try:
+            return text.encode("utf-8", errors)
+        except UnicodeEncodeError:
+            continue
+    return text.encode("utf-8", "surrogatepass")
+
+
 def repeated(options: Sequence[Option], given: Mapping[str, Sequence[str] | None]) -> list[str]:
-    """The names of the options that aren't arrays and that the command line gave more than once."""
-    return [
-        option.name for option in options if not option.kind.repeats and len(given.get(option.name) or ()) > 1
-    ]
+    """The names of the options the command line gave more than once."""
+    return [option.name for option in options if len(given.get(option.name) or ()) > 1]
 
 
-def _value_text(text: str, kind: Kind) -> str:
-    """The JSON text of the value ``text`` stands for: ``text`` itself when ``kind`` is JSON and it parses."""
-    if kind.type == "json":
-        return text if _parses(text) else json.dumps(text)
-    return json.dumps(convert(text, kind))
-
-
-def _parses(text: str) -> bool:
-    try:
-        json.loads(text)
-    except _JSON_FAILURES:
-        return False
-    return True
-
-
-def arguments_document(texts: Mapping[str, str]) -> bytes:
+def arguments_document(texts: Mapping[str, bytes]) -> bytes:
     """The arguments object of ``texts``, each value written as it is."""
-    return ("{" + ",".join(f"{json.dumps(name)}:{text}" for name, text in texts.items()) + "}").encode()
+    return b"{" + b",".join(json.dumps(name).encode() + b":" + text for name, text in texts.items()) + b"}"
 
 
 def _parameter(name: str, annotation: Any) -> inspect.Parameter:
@@ -314,13 +240,9 @@ def _option_parameters(options: Sequence[Option]) -> dict[str, inspect.Parameter
     """The signature parameter of each option, by a Python name that stands for the property."""
     parameters = {}
     for index, option in enumerate(options):
-        info = typer.Option(f"--{option.name}", metavar=_metavar(option), help=option.help)
+        info = typer.Option(f"--{option.name}", metavar=option.kind.metavar, help=option.help)
         parameters[f"option_{index}"] = _parameter(f"option_{index}", Annotated[list[str] | None, info])
     return parameters
-
-
-def _metavar(option: Option) -> str:
-    return "JSON" if option.kind.type == "json" else option.kind.type.upper()
 
 
 def _read_input(source: str, limit: int) -> bytes:
@@ -336,7 +258,7 @@ def _read_input(source: str, limit: int) -> bytes:
         raise typer.BadParameter(f"can't be read ({name})", param_hint=INPUT_OPTION) from None
 
 
-def _arguments(sources: Sequence[str] | None, texts: Mapping[str, str], limit: int) -> bytes:
+def _arguments(sources: Sequence[str] | None, texts: Mapping[str, bytes], limit: int) -> bytes:
     """The arguments the command line gives, as JSON bytes: the document of ``--input``, or the options' own."""
     if not sources:
         return arguments_document(texts)
