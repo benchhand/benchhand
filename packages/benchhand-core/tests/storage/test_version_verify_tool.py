@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -21,7 +21,17 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_core.config.load import ConfigRead
-from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, build_chain
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
+    Surface,
+    build_chain,
+)
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.storage.bundles import bundles_naming
 from benchhand_core.storage.labels import write_label_claim
@@ -42,6 +52,8 @@ class _RunInputs:
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()

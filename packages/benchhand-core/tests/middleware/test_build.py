@@ -8,7 +8,7 @@ so an edge never holds a body (spec 011, FR-060; lead ruling (A) on PR 124)."""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
@@ -22,7 +22,11 @@ from benchhand_core.middleware import (
     CallContext,
     CallState,
     Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
     PlaceholderBody,
+    ProjectSession,
     RegistryRefused,
     RunInputs,
     Surface,
@@ -46,6 +50,8 @@ class Inputs:
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()

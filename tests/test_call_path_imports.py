@@ -231,6 +231,64 @@ def test_no_edge_module_reaches_a_tool_body_outside_the_chain() -> None:
     assert call_path_violations(all_modules, edge_modules) == []
 
 
+def test_the_edge_reaches_the_tool_ports_only_through_the_gate() -> None:
+    """Spec 014, B1 (research R3): ``benchhand_core.tools.ports`` sits in the body package, so an edge that imported
+    it would fail the rule; the CLI edge takes the ports from the gate, and ``build_chain`` stays its one route to a
+    body."""
+    all_modules = modules_under(PACKAGES)
+    edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
+
+    assert "benchhand_core.tools.ports" in tool_body_modules(all_modules)
+    assert "benchhand_core.tools.ports" not in imported_names(
+        "benchhand.cli.edge", edge_modules["benchhand.cli.edge"]
+    )
+    assert "benchhand_core.middleware.OneShotSession" in imported_names(
+        "benchhand.cli.edge", edge_modules["benchhand.cli.edge"]
+    )
+    assert call_path_violations(all_modules, edge_modules) == []
+
+
+def _names_debug_surface(path: Path) -> bool:
+    """Whether the module names ``Surface.debug`` or the surface's value ``"debug"`` in a ``Surface(...)`` call."""
+    for node in ast.walk(_parsed(path)):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == "debug"
+            and _literal_name(node.value) == "Surface"
+        ):
+            return True
+        if isinstance(node, ast.Call) and _literal_name(node.func) == "Surface":
+            if any(_literal(arg) == "debug" for arg in node.args):
+                return True
+    return False
+
+
+def _literal_name(node: ast.expr) -> str | None:
+    return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+
+
+def test_no_edge_module_outside_the_command_line_opens_a_debug_entry() -> None:
+    """Spec 014, FR-019: ``debug call`` keeps spec 009's edge as its one entry; no server module offers a second."""
+    edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
+
+    assert [
+        name
+        for name, path in edge_modules.items()
+        if not _in(name, "benchhand.cli") and _names_debug_surface(path)
+    ] == []
+
+
+def test_the_debug_entry_check_finds_a_server_module_that_names_the_debug_surface(tmp_path: Path) -> None:
+    module = tmp_path / "server.py"
+    for source, found in [
+        ("from benchhand_core.middleware import Surface\nSURFACE = Surface.debug\n", True),
+        ("from benchhand_core.middleware import Surface\nSURFACE = Surface('debug')\n", True),
+        ("from benchhand_core.middleware import Surface\nSURFACE = Surface.mcp\n", False),
+    ]:
+        module.write_text(source, encoding="utf-8")
+        assert _names_debug_surface(module) is found, source
+
+
 def test_the_exception_list_holds_only_record_migrate() -> None:
     assert EXCEPTIONS == {("benchhand.cli.app", "benchhand_core.record.migrate")}
 
