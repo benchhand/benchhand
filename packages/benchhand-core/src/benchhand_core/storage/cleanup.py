@@ -144,16 +144,34 @@ def remove_staged_build(layout: ProjectLayout, job_id: str) -> None:
     shutil.rmtree(removing)
 
 
-def clean_staging(layout: ProjectLayout, sealed: str, claim: Path, bundles: Sequence[Path]) -> Cleanup:
+@dataclass(frozen=True)
+class PlannedCleanup:
+    """The job ids a cleanup removes, the sealed one last, and those it keeps for recovery: the seal's recovery
+    plans them with its strict reads (`storage.recovery`), so a build whose read failed never enters `doomed`."""
+
+    doomed: tuple[str, ...]
+    kept: tuple[str, ...]
+
+
+def clean_staging(
+    layout: ProjectLayout,
+    sealed: str,
+    claim: Path,
+    bundles: Sequence[Path],
+    planned: PlannedCleanup | None = None,
+) -> Cleanup:
     """Remove the staged builds that the seal of the staged build `sealed` (a job id) leaves behind, `sealed` last.
-    `claim` is the label claim file and `bundles` the carried bundle folders, synced before any intent goes. A
-    failure is the warning `storage.cleanup_failed`; the builds removed before it stay removed."""
+    `claim` is the label claim file and `bundles` the carried bundle folders, synced before any intent goes. The
+    builds are `planned`'s when given, else the ones `_doomed` finds now. A failure is the warning
+    `storage.cleanup_failed`; the builds removed before it stay removed."""
     removed: list[str] = []
     findings: list[Finding] = []
     doomed: list[str] = []
     try:
         _make_durable(claim, bundles)
-        doomed, kept = _doomed(layout, sealed)
+        doomed, kept = (
+            _doomed(layout, sealed) if planned is None else (list(planned.doomed), list(planned.kept))
+        )
         if kept:
             findings.append(_kept_for_recovery(kept))
         for job_id in doomed:

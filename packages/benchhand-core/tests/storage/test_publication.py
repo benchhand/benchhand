@@ -820,3 +820,169 @@ def test_an_unreadable_build_json_refuses_the_retry_and_removes_nothing(tmp_path
         )
     ]
     assert _store(layout) == before
+
+
+def _project_path(layout: ProjectLayout, path: Path | str) -> str:
+    return Path(path).relative_to(layout.root).as_posix()
+
+
+def _called_from(name: str, module: str) -> bool:
+    """Whether a frame on the stack runs the function `name` of the module file `module`."""
+    frame = sys._getframe(1)
+    while frame is not None:
+        if frame.f_code.co_name == name and frame.f_code.co_filename.endswith(module):
+            return True
+        frame = frame.f_back
+    return False
+
+
+def test_an_eio_on_the_verification_read_of_a_staged_manifest_refuses_the_retry_and_removes_nothing(
+    tmp_path: Path,
+) -> None:
+    """FR-060, delta review of #598: the staged manifest read whole, then an EIO on the verification's own read of
+    it; the check is neither lost nor its only staged copy removed."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_publish")
+    staged = layout.taken_results("job-1") / "checks/LMP-0002/manifest.json"
+    before = _store(layout)
+    real = os.open
+
+    def failing(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(path) == staged and _called_from("_read_manifest", "storage/verify.py"):
+            raise OSError(errno.EIO, "injected", str(path))
+        return real(path, flags, *args, **kwargs)
+
+    with mock.patch.object(os, "open", failing):
+        refused = _refused(seal.seal(layout))
+
+    path = _project_path(layout, staged)
+    assert [(f.code, f.subject, f.message) for f in refused.findings] == [
+        (
+            "version.seal_incomplete",
+            path,
+            f"{path} couldn't be read (EIO), so the interrupted seal can't be judged; nothing was changed.",
+        )
+    ]
+    assert _store(layout) == before
+
+
+@_NOT_AS_ROOT
+def test_a_committed_intent_whose_build_json_is_unreadable_refuses_the_retry_and_removes_nothing(
+    tmp_path: Path,
+) -> None:
+    """FR-060, delta review of #598: the cleanup of a committed seal never removes a build it couldn't read."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_publish")
+    before = _store(layout)
+
+    with _unreadable(layout.staged_build_manifest("job-1")):
+        refused = _refused(seal.seal(layout))
+
+    path = ".benchhand/staging/job-1/build.json"
+    assert [(f.code, f.subject) for f in refused.findings] == [("version.seal_incomplete", path)]
+    assert "(EACCES)" in refused.findings[0].message
+    assert _store(layout) == before
+
+
+@_NOT_AS_ROOT
+def test_an_unreadable_claim_after_a_kill_in_cleanup_refuses_the_retry_and_hands_nothing_back(
+    tmp_path: Path,
+) -> None:
+    """FR-060, delta review of #598: a claim file that can't be read is no missing claim, so the sealed build's
+    taken results aren't handed back as a dead seal's take."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "during_cleanup")
+    (claim,) = layout.sealed(BundleKind.versions).glob("v1.*.claim.json")
+    before = _store(layout)
+
+    with _unreadable(claim):
+        refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.subject) for f in refused.findings] == [
+        ("version.seal_incomplete", _project_path(layout, claim))
+    ]
+    assert _store(layout) == before
+
+
+def test_recovery_leaves_a_folder_and_a_temporary_name_that_no_seal_made(tmp_path: Path) -> None:
+    """FR-060, delta review of #598: only `.seal-assembly-<16 hex>/` folders and `.seal.json.<16 hex>.tmp` files
+    are a dead seal's debris; a folder that merely starts with the prefix, or a folder with a temporary's name, stays."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_intent")
+    backup = layout.staging / ".seal-assembly-backup"
+    (backup / "kept").mkdir(parents=True)
+    named = layout.staging / "job-9" / ".seal.json.0123456789abcdef.tmp"  # a running job's folder
+    (named / "kept").mkdir(parents=True)
+
+    _sealed(seal.seal(layout))
+
+    assert (backup / "kept").is_dir()
+    assert (named / "kept").is_dir()
+
+
+def _failing_once(real: Any, layout: ProjectLayout, key: tuple[str, str], fired: list[str]) -> Any:
+    """`strict_read.strictly` with the first look of `key` (its kind and project path) failing with EIO, noted in
+    `fired`."""
+
+    def failing(kind: str, path: Path, look: Any) -> Any:
+        if not fired and (kind, _project_path(layout, path)) == key:
+            fired.append(key[1])
+
+            def eio() -> Any:
+                raise OSError(errno.EIO, "injected", str(path))
+
+            return real(kind, path, eio)
+        return real(kind, path, look)
+
+    return failing
+
+
+@pytest.mark.parametrize("kill_at", ["after_intent", "after_publish", "during_cleanup"])
+def test_an_eio_on_any_read_of_the_recovery_plan_refuses_the_retry_and_changes_no_byte(
+    tmp_path: Path, kill_at: str
+) -> None:
+    """FR-060, lead ruling of fix round 2 on #598: recovery plans with strict reads and only then acts. Each
+    distinct read the plan makes, made to fail with EIO in turn, refuses the retry with `version.seal_incomplete`
+    naming that path, and the sealed and staging trees are byte for byte what they were."""
+    from benchhand_core.storage import recovery, strict_read, verify  # noqa: PLC0415 - helpers of this design
+
+    template = tmp_path / "template"
+    layout = _staged_project(template)
+    _killed(layout, kill_at)
+    real = strict_read.strictly
+
+    def patched(strictly: Any) -> contextlib.ExitStack:
+        stack = contextlib.ExitStack()
+        for module in (strict_read, recovery, verify):
+            stack.enter_context(mock.patch.object(module, "strictly", strictly))
+        return stack
+
+    reads: list[tuple[str, str]] = []
+    recorded = ProjectLayout(shutil.copytree(template, tmp_path / "recorded", symlinks=True))
+
+    def recording(kind: str, path: Path, look: Any) -> Any:
+        if (key := (kind, _project_path(recorded, path))) not in reads:
+            reads.append(key)
+        return real(kind, path, look)
+
+    with patched(recording):
+        seal.seal(recorded)
+    assert reads
+
+    for index, (kind, target) in enumerate(reads):
+        copy = ProjectLayout(shutil.copytree(template, tmp_path / f"run-{index}", symlinks=True))
+        before = _store(copy)
+        fired: list[str] = []
+        failing = _failing_once(real, copy, (kind, target), fired)
+        with patched(failing):
+            outcome = seal.seal(copy)
+
+        assert fired, (kind, target)
+        assert isinstance(outcome, SealRefused), (kind, target, outcome)
+        assert [(f.code, f.subject) for f in outcome.findings] == [("version.seal_incomplete", target)], (
+            kind,
+            target,
+        )
+        assert "(EIO)" in outcome.findings[0].message
+        assert _store(copy) == before, (kind, target)
+        shutil.rmtree(copy.root)
