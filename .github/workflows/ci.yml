@@ -45,8 +45,36 @@ permissions:
 # needs every job, merges the shard coverage outside pull requests and fails unless every job this event runs
 # passed; `check` was the single job before the split, so a branch rule that requires it still gates everything it
 # gated (the `main` ruleset requires only `check`).
+#
+# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests`, `fuzz` and `lint` run on the org's
+# self-hosted pool when a selector job (`select-runner-*`, one per job class) finds enough idle runners at selection
+# time, and on ubuntu-latest otherwise. Another run can take the runners between selection and dispatch, and a
+# routed job then waits for a free slot. Every event routes, the merge queue included. Fork pull requests and
+# Dependabot always get ubuntu-latest, with no API call. A missing key (a `workflow_call` caller that passes no
+# secrets), a selector error or an unreachable API also gives ubuntu-latest. A selector's `min-idle` is the number of
+# jobs in its class, so a class goes to the pool only when the pool can take all of it. `check` needs the jobs
+# themselves, never a selector, and a selector's failure never fails the run.
 
 jobs:
+  # Heavy class: the test shards, six on a pull request and eight elsewhere (the matrix of `tests`). Best-effort routing, see the top of this file.
+  select-runner-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on }}
+    steps:
+      - id: select
+        # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
+        continue-on-error: true
+        uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
+        with:
+          app-client-id: Iv23liL0O77mmlrJuQgw # gh-runner-pool-select (Self-hosted runners: read)
+          app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+          labels: self-hosted, linux, x64, pool-x86-large
+          fallback: ubuntu-latest
+          min-idle: ${{ github.event_name == 'pull_request' && 6 || 8 }}
+
   # The tests, side by side: six shards without coverage on a pull request, eight with coverage on every other run.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
   # shorten the run until that fixed part dominates. The shard counts (6 and 8) appear in this job's matrix, in the
@@ -58,7 +86,9 @@ jobs:
   # set and CI=true the map's coverage and the inventory against the prototype are required, not skipped.
   tests:
     name: tests (${{ matrix.group }}/${{ matrix.splits }})
-    runs-on: ubuntu-latest
+    needs: select-runner-tests
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(needs.select-runner-tests.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -89,9 +119,15 @@ jobs:
           git -C "$dir" checkout -q --detach FETCH_HEAD
           test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
           echo "BENCHHAND_REFERENCE_DIR=$dir" >> "$GITHUB_ENV"
+      # Hosted runners ship google-chrome. The self-hosted pool image doesn't, so there the step downloads Chrome for
+      # Testing with the same @puppeteer/browsers version as contracts/pnpm-lock.yaml.
       - name: Chrome for mermaid-cli; the render tests fail without it in CI
         run: |
-          chrome=$(command -v google-chrome)
+          chrome=$(command -v google-chrome || true)
+          if [ -z "${chrome}" ]; then
+            chrome=$(pnpm dlx @puppeteer/browsers@3.3.0 install chrome@stable --path "${RUNNER_TEMP}/chrome" | tail -n 1)
+            chrome=${chrome#* }
+          fi
           "$chrome" --version
           echo "PUPPETEER_EXECUTABLE_PATH=$chrome" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
@@ -173,6 +209,8 @@ jobs:
   # request runs the fixed cases only: the seeds, the matrices and the harness checks, not the generated or random
   # examples that spend a target's budget (`just test-fuzz-matrix`). Every other run runs them all.
   fuzz:
+    # Hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every merge-queue run
+    # (gh-runner-pool, 2026-12-18). Route it back once the pool and hosted environments agree.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -191,13 +229,8 @@ jobs:
             just test-fuzz
           fi
 
-  # gh-runner-pool: the org's self-hosted x64 runner (the nightwatch-ci host) takes the `lint` job when it was idle
-  # at selection time, which frees a GitHub-hosted slot. Otherwise the job runs on ubuntu-latest as before. The choice
-  # is best-effort: another run can take the runner between selection and dispatch, and the job then waits for it.
-  # The host runs one job per org and two across all orgs, so this workflow sends it only this job. Fork pull requests and Dependabot always get
-  # ubuntu-latest, with no API call and no key. A missing key (a `workflow_call` caller that passes no secrets) or
-  # an API error also picks ubuntu-latest.
-  select-runner:
+  # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
+  select-runner-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -205,25 +238,23 @@ jobs:
       runs-on: ${{ steps.select.outputs.runs-on }}
     steps:
       - id: select
+        # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
+        continue-on-error: true
         uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
         with:
           app-client-id: Iv23liL0O77mmlrJuQgw # gh-runner-pool-select (Self-hosted runners: read)
           app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
           labels: self-hosted, linux, x64, pool-x86
           fallback: ubuntu-latest
-          # The merge queue always runs on GitHub's runners, so a busy self-hosted runner can never hold it.
-          force: ${{ github.event_name == 'merge_group' && 'fallback' || 'auto' }}
+          min-idle: 1
 
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
   # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the
   # run's own commits. One job pays for the toolchain once.
   lint:
-    # Hosted for now: a run on the self-hosted pool failed in setup-ci's mise install (bhn-3ea2p). Once the pool image
-    # installs the mise tools, route it again with
-    # runs-on: ${{ fromJSON(needs.select-runner.outputs.runs-on || '"ubuntu-latest"') }}.
-    needs: select-runner
+    needs: select-runner-lint
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.select-runner-lint.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -237,14 +268,14 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           node: "true"
-          mise-tools: d2 buf go vale pipx:reuse prek typos taplo gitleaks actionlint zizmor pinact golangci-lint
+          mise-tools: d2 buf go vale prek typos taplo gitleaks actionlint zizmor pinact golangci-lint
       - run: uv sync --all-packages --locked
       - run: pnpm install --frozen-lockfile
         working-directory: ui
       - name: Contract tools pinned in contracts/package.json
         run: pnpm install --frozen-lockfile
         working-directory: contracts
-      # The `reuse` pin in mise.toml, not fsfe/reuse-action: a Docker action needs Docker on the self-hosted runner.
+      # `just reuse` (uvx), not fsfe/reuse-action: a Docker action needs Docker, which the self-hosted pool lacks.
       - name: REUSE compliance
         run: just reuse
       # Each pinned download's sha256 against its bytes (tools/pins, bead bhn-5sk5). Renovate bumps a download's URL
