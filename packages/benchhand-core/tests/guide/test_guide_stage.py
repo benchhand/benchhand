@@ -11,14 +11,33 @@ against the contract's ``GuidePayload`` schema by ``call``."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
+
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.flow.guide_schema import GuideRequest
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_core.guide.service import FlowState, NoProject, RecordItem, render_fragment
+from benchhand_core.codes import CODES
+from benchhand_core.guide.fragments import GuidePackage, GuideReader
+from benchhand_core.guide.service import FlowState, NoProject, RecordItem, guide, render_fragment
+from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, ToolRegistry
+from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.middleware.findings import VALIDATION_ARGUMENT_INVALID
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.tools import wiring
 
-from .test_guide_service import OPEN_GATE, STAGE_GUIDES, STAGES, action, call, listed_by_fragment, stage_state
+from .test_guide_service import (
+    OPEN_GATE,
+    STAGE_GUIDES,
+    STAGES,
+    FixtureEngine,
+    action,
+    call,
+    listed_by_fragment,
+    stage_state,
+)
 
 REQUEST_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json"
 
@@ -124,9 +143,54 @@ def test_unknown_role_is_still_refused_with_a_stage() -> None:
     ]
 
 
-def test_request_contract_takes_a_stage_and_refuses_an_unknown_one() -> None:
-    assert violations(REQUEST_SCHEMA, {"stage": "layout"}) == []
-    assert violations(REQUEST_SCHEMA, {"stage": "assembly"}) != []
+@dataclass(frozen=True)
+class _Inputs:
+    """A run's inputs as the body factories of the wiring read them: only the YAML bound is read."""
+
+    yaml_max_bytes: int | None = None
+
+
+def _registry_with_the_guide_body() -> ToolRegistry:
+    """The shipped registry with a stand-in body for ``flow.guide`` bound in place of its placeholder: the body
+    runs ``guide`` over the fixture engine. STUB(bhn-itwi): the binding replaces it, and this test then runs
+    through the shipped wiring."""
+
+    def body(state: CallState) -> Envelope:
+        assert isinstance(state.input, GuideRequest)
+        reader = GuideReader(GuidePackage.shipped(), lambda _read: None)
+        return guide(state.input, FixtureEngine(stage_state(Stage.concept)), reader)
+
+    inputs = _Inputs()
+    bodies = {name: factory(inputs) for name, factory in wiring.BODIES.items()} | {"flow.guide": body}
+    flags = defined_flags(Path(__file__).resolve().parents[4] / "packages/benchhand/src/benchhand/flags.yaml")
+    return ToolRegistry.load(bodies, defined_flags=flags, enabled_flags=flags)
+
+
+def _context(tmp_path: Path) -> CallContext:
+    return CallContext(
+        project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
+    )
+
+
+def test_request_contract_takes_a_stage(tmp_path: Path) -> None:
+    chain = _registry_with_the_guide_body().chain()
+    result = chain.call("flow.guide", b'{"stage": "layout"}', _context(tmp_path))
+    assert result.status is EnvelopeStatus.ok
+    assert result.payload is not None
+    assert result.payload["stage"] == "layout"
+
+
+def test_unknown_stage_is_refused_by_the_chain_with_the_registered_validation_code(tmp_path: Path) -> None:
+    """``assembly`` is not a stage, so the chain's validation step, which every ``flow.guide`` call passes before
+    its body, refuses it at ``/stage`` with ``chain.validation.argument_invalid``, and the body never runs."""
+    chain = _registry_with_the_guide_body().chain()
+    result = chain.call("flow.guide", b'{"stage": "assembly"}', _context(tmp_path))
+    assert result.status is EnvelopeStatus.error
+    assert result.payload is None
+    assert [(f.code, f.argument.pointer) for f in result.findings if f.argument is not None] == [
+        (VALIDATION_ARGUMENT_INVALID, "/stage")
+    ]
+    assert VALIDATION_ARGUMENT_INVALID in CODES
 
 
 def test_reference_flag_is_never_false() -> None:

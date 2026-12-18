@@ -26,7 +26,7 @@ class GuideRequest(ContractModel):
     """
     unit: Annotated[str | None, Field(min_length=1)] = None
     """
-    One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold
+    One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold, and echoes the unit it validated. For reference guidance the unit narrows nothing: the steps and tools depend only on the stage and the role
     """
     stage: common_schema.Stage | None = None
     """
@@ -36,7 +36,7 @@ class GuideRequest(ContractModel):
 
 class GuideTool(ContractModel):
     """
-    A tool relevant now, with its note
+    A tool of the guide, with its note
     """
 
     model_config = ConfigDict(
@@ -64,7 +64,7 @@ class GuideProjectPayload(ContractModel):
     )
     stage: common_schema.Stage
     """
-    The current stage
+    The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true
     """
     goal: Annotated[str, Field(min_length=1)]
     """
@@ -86,7 +86,7 @@ class GuideProjectPayload(ContractModel):
     """
     unit: Annotated[str | None, Field(min_length=1)] = None
     """
-    The unit asked for
+    The unit asked for, validated against the record and echoed. For reference guidance it narrows nothing: the steps and tools depend only on the stage and the role
     """
     steps: Annotated[str, Field(min_length=1)]
     """
@@ -94,7 +94,7 @@ class GuideProjectPayload(ContractModel):
     """
     tools: list[GuideTool]
     """
-    The tools relevant now, each with its note
+    The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance
     """
     open_gates: list[gate_state_schema.GateState]
     """

@@ -202,7 +202,7 @@ which points at it with `@extension("x-tool", …)` and at its payload model wit
 | File | `contracts/flow/guide.tsp` | `contracts/envelope/retrieve.tsp` |
 | `name` | `flow.guide` | `result.retrieve` |
 | `title` | Guide for the current stage | Fetch the rest of a cut result |
-| `description` | Returns the current stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, and the next action. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project, returns the steps to open or start one. | Returns the next part of a result that was cut short, in the result's order, for the handle that the result carried. The handle is valid until the server session ends. |
+| `description` | Returns the guidance of a stage, which is the project's current one unless a stage is asked for. For the current stage it gives the stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, and the next action. For another stage, or with no project open, it gives reference guidance, marked reference: the stage's goal, the steps for a role and the tools its guide lists, with no open gates and no next action. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project and with no stage, returns the steps to open or start one. | Returns the next part of a result that was cut short, in the result's order, for the handle that the result carried. The handle is valid until the server session ends. |
 | `access` | `read` | `read` |
 | `stage_gate_class` | `none` | `none` |
 | Input contract | `Flow.Guide.GuideRequest` | `Envelope.Retrieve.RetrieveRequest` |

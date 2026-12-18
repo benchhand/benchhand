@@ -269,7 +269,8 @@ def _reference_guide(
     """The guidance of a stage that isn't the project's current one, or of any stage with no project open: the
     stage's goal, the role's steps and the tools its fragment lists, marked ``reference``. It holds no open gate,
     no next action and no finding, because the project isn't at the stage and the engine's gate advice concerns
-    only where it is (bhn-tu5g8)."""
+    only where it is (bhn-tu5g8). ``unit`` is validated by the caller and echoed; it narrows nothing here, because
+    the steps and tools depend only on the stage and the role."""
     fragment = _reference(stages, stage, role)
     steps = _render(reader, fragment)
     goal = _goal(_render(reader, _reference(stages, stage, LEAD)))
