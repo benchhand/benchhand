@@ -14,6 +14,7 @@ from benchhand.cli.edge import (
     EdgeFailed,
     Host,
     build_edge,
+    failure_envelope,
     parse_limit_options,
     print_config_findings,
     read_invocation,
@@ -40,7 +41,10 @@ def main(args: Sequence[str] | None = None) -> None:
         require_known_limits(edge, argv)
         print_config_findings(edge, argv)
     except EdgeFailed as failed:
-        # An edge failure before dispatch: the finding on stderr and exit 2 (FR-064).
+        # An edge failure before dispatch (FR-064): with --json one error envelope on stdout and the finding on
+        # stderr, exit 2. A usage error prints nothing on stdout in either mode.
+        if invocation.json and not failed.usage:
+            typer.echo(failure_envelope(failed).model_dump_json(by_alias=True, exclude_none=True))
         typer.echo(f"error {failed}", err=True)
         for finding in failed.findings:
             typer.echo(f"  {finding.code}: {finding.message}", err=True)

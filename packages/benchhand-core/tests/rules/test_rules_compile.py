@@ -27,6 +27,7 @@ from benchhand_core.cel import compile as celcompile
 from benchhand_core.cel.bundle import Origin, RuleListSource, load_bundle
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.rules_compile import run_rules_compile
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, ToolReport, build_chain
 from benchhand_core.middleware.descriptors import defined_flags
@@ -49,6 +50,11 @@ class Inputs:
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    home: Path | None = None
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()

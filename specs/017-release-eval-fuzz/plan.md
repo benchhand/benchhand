@@ -27,7 +27,7 @@ round is clean. It builds in this order:
 4. **The fuzz targets F1 to F10**, on `hypothesis` and `hypothesis-jsonschema`, with three profiles: `ci`,
    `nightly` and `round`.
 5. **The simple cases and the four journeys**, bound to their source items.
-6. **The agent suite**: tasks, scripted user replies and record oracles, run in Claude Code and Codex.
+6. **The agent suite**: tasks, scripted user replies and record oracles, run in Claude Code and in Codex, or in Pi when Codex can't reach the model (R12, FR-026).
 7. **The round report and the finding drafts**, which the lead files as beads of the next candidate.
 
 The harness is test code and a dev tool. It ships in no wheel and adds no product behaviour.
@@ -88,11 +88,11 @@ covered by a journey.
 | --- | --- | --- | --- | --- | --- | --- |
 | 001 flow engine | 14 | 58 | 18 | 75 | 16 | 76 |
 | 002 CEL pipeline | 8 | 30 | 14 | 52 | 11 | 44 |
-| 003 project storage | 8 | 33 | 26 | 71 | 14 | 59 |
+| 003 project storage | 8 | 33 | 26 | 72 | 14 | 59 |
 | 004 jobs | 6 | 25 | 10 | 59 | 11 | 35 |
 | 005 record model | 10 | 43 | 22 | 87 | 17 | 65 |
-| 006 assembly | 8 | 34 | 18 | 57 | 9 | 52 |
-| 007 validation and evidence | 8 | 24 | 14 | 46 | 9 | 38 |
+| 006 assembly | 8 | 34 | 18 | 60 | 9 | 52 |
+| 007 validation and evidence | 8 | 24 | 14 | 47 | 9 | 38 |
 | 008 envelope and guidance | 6 | 28 | 28 | 54 | 15 | 56 |
 | 009 CLI, setup and doctor | 8 | 37 | 16 | 78 | 14 | 53 |
 | 010 provider runtime | 8 | 38 | 17 | 76 | 14 | 55 |
@@ -102,9 +102,9 @@ covered by a journey.
 | 014 MCP server | 7 | 23 | 15 | 53 | 10 | 38 |
 | 015 FreeCAD runtime | 6 | 21 | 8 | 53 | 7 | 29 |
 | 016 build kernels | 7 | 29 | 16 | 63 | 10 | 45 |
-| **Total** | **124** | **512** | **257** | **1,047** | **185** | **769** |
+| **Total** | **124** | **512** | **257** | **1,052** | **185** | **769** |
 
-The counts come from the spec headings and bullets at `18629243`. The last column is scenarios plus edge cases: an
+The counts come from the spec headings and bullets at `4eab4a7c`, as `just eval-inventory` measures them. The last column is scenarios plus edge cases: an
 upper bound, because a scenario with no tool or CLI surface may be `cited`.
 
 ## Constitution Check (before design)

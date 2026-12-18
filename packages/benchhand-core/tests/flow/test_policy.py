@@ -351,6 +351,36 @@ def test_default_chat_applies_to_a_commitment_gate(lamp_arm: Path, legacy: Flow)
     assert (mode.mode, mode.source, mode.decision) == (Mode.chat, Source.default, "DR-003")
 
 
+def test_a_legacy_key_gates_policy_keeps_intent_and_variant_at_ask_and_relaxes_only_the_middle_gates(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """FR-032's legacy key-gates policy is `default: auto` with explicit `ask` entries for `intent` and `variant`;
+    bare `default: auto`, above, relaxes those two as well."""
+    _write_policy(
+        lamp_arm,
+        {
+            "policy_version": 1,
+            "default": "auto",
+            "decision": "DR-003",
+            "gates": {"intent": {"mode": "ask"}, "variant": {"mode": "ask"}},
+        },
+    )
+
+    policy = _loaded(lamp_arm, legacy)
+
+    asking = {gate: policy.mode(gate).source for gate in policy.gates if policy.needs_approval(gate)}
+    assert asking == {
+        "intent": Source.gate,
+        "variant": Source.gate,
+        "layout_freeze": Source.key_gate,
+        "design_freeze": Source.key_gate,
+        "release": Source.key_gate,
+    }
+    for gate in ("parts", "detail", "analysis"):
+        mode = policy.mode(gate)
+        assert (mode.mode, mode.source, mode.decision) == (Mode.auto, Source.default, "DR-003")
+
+
 def test_a_gate_entry_sets_its_own_mode_and_cites_its_own_decision(lamp_arm: Path, legacy: Flow) -> None:
     _write_policy(
         lamp_arm,
