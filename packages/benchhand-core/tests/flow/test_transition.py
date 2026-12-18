@@ -81,6 +81,7 @@ from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundl
 
 ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
 GATE_STATE = "https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json"
+EVIDENCE = "a" * 64
 STAGE_OF = {"intent": "intent", "layout_freeze": "layout", "parts": "parts", "detail": "detail"}
 
 
@@ -118,7 +119,7 @@ def _decide(root: Path, number: int, gate: str, status: str, **fields: Any) -> N
         "gate": gate,
         "stage": STAGE_OF.get(gate, gate),
     }
-    front.update({"version": "v1", **fields})
+    front.update({"version": "v1", "evidence_sha256": EVIDENCE, **fields})
     front = {key: value for key, value in front.items() if value is not None}
     if status == "approved":
         front["approval"] = {"channel": "chat", "by": "owner", "quote": f"{status} {gate}"}
@@ -1900,8 +1901,222 @@ def test_a_failed_full_packet_voids_the_recorded_gate_before_its_human_step(
         _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
     )
 
-    _refused_with(result, stage="parts")
-    assert [(f.code, f.subject) for f in result.findings] == [("flow.stage.unapproved", "layout_freeze")]
+    # The pending VOID reopens layout: the stage reads as layout, the gate's first step comes first, and the
+    # refused call writes nothing.
+    _refused_with(result, stage="layout")
+    assert result.findings == ()
+    assert _first_action(result) == ("flow.transition", {"to": "parts"}, False)
+    assert _project(lamp_arm) == before
+
+
+# --- the VOID cascade (FR-017, research R10; bhn-bq8) -----------------------------------------------------------
+
+
+def _first_action(result: FlowResult) -> tuple[str, dict[str, Any] | None, bool]:
+    first = result.next_actions[0]
+    return (first.tool, first.arguments, first.needs_user)
+
+
+class _MajorOn(NoLateFacts):
+    """A MAJOR light-review finding on one version only."""
+
+    def __init__(self, version: str) -> None:
+        self.version = version
+
+    def light_reviews(self, version: str) -> LightReviewFacts | None:
+        if version != self.version:
+            return None
+        return LightReviewFacts(findings=LightReviewFindings(items=[LightReviewFinding(severity="major")]))
+
+
+def _voided_layout(root: Path, monkeypatch: pytest.MonkeyPatch, *, failing: bool = True) -> None:
+    """The record at `parts` with layout_freeze's provisional decision DR-013 on v1, and v2 built with its one fast
+    check passing. With `failing`, v1's full check failed: a pending VOID that no one recorded."""
+    sha = _staged_record(root)
+    _decide(root, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _at(root, "parts")
+    if failing:
+        _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
+    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2"))
+    _derived_checks(monkeypatch, ["assembly"])
+
+
+def _new_version_step(root: Path, flow: LoadedFlow, facts: FactReader | None = None) -> FlowResult:
+    return transition(replace(_state(root, flow), facts=facts or NoLateFacts()), to=Stage.parts, version="v2")
+
+
+@pytest.mark.parametrize("arrival", ["failing full check", "MAJOR light-review finding"])
+def test_a_pending_void_is_recorded_at_the_next_allowed_call_before_that_calls_step(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, arrival: str
+) -> None:
+    failing = arrival == "failing full check"
+    _voided_layout(lamp_arm, monkeypatch, failing=failing)
+    reader = NoLateFacts() if failing else _MajorOn("v1")
+    before = _project(lamp_arm)
+    gate = _gates(lamp_arm, intent_flow, reader, "v1")["layout_freeze"]
+    assert (gate.state, gate.version, gate.decision) == ("void", "v1", None)
+
+    result = _new_version_step(lamp_arm, intent_flow, reader)
+
+    # The check that made the result wrote nothing: the VOID is DR-014, the call's own provisional step DR-015.
+    assert (result.status, result.voided, result.decision_id) == (EnvelopeStatus.ok, ("DR-014",), "DR-015")
+    assert result.stage is Stage.parts
+    void = _decision(lamp_arm, "DR-014")
+    assert (void.status.value, void.gate, void.version, void.supersedes) == (
+        "void",
+        "layout_freeze",
+        "v1",
+        ["DR-013"],
+    )
+    assert void.approval is None
+    assert void.evidence_sha256 == EVIDENCE
+    step = _decision(lamp_arm, "DR-015")
+    assert (step.status.value, step.gate, step.version) == ("provisional", "layout_freeze", "v2")
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-014-layout-freeze-withdrawn-on-v1.md",
+        "design/decisions/DR-015-layout-freeze-provisional-on-v2.md",
+        "design/decisions/index.md",
+        PRODUCT,
+    ]
+    assert _gates(lamp_arm, intent_flow, reader, "v1", "v2")["layout_freeze"].state == "provisional"
+
+    again = _new_version_step(lamp_arm, intent_flow, reader)
+
+    # Offering the same result again writes no second VOID.
+    assert (again.status, again.voided, again.decision_id) == (EnvelopeStatus.ok, (), "DR-015")
+    assert [n for n in _decisions_of(lamp_arm) if "withdrawn" in n] == [
+        "DR-014-layout-freeze-withdrawn-on-v1.md"
+    ]
+
+
+def test_pending_void_then_invalid_request(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _voided_layout(lamp_arm, monkeypatch)
+    before = _project(lamp_arm)
+    product = (lamp_arm / PRODUCT).read_bytes()
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.detail, version="v2")
+
+    # An out-of-order request: refused, and no write of its own, the VOID included.
+    _refused_with(result, stage="layout")
+    assert result.voided == ()
+    assert _first_action(result) == ("flow.transition", {"to": "parts"}, False)
+    assert _project(lamp_arm) == before
+    assert (lamp_arm / PRODUCT).read_bytes() == product
+    assert not [name for name in _decisions_of(lamp_arm) if "withdrawn" in name]
+    # A fresh gate-state read already shows the gate void, and the voided stage.
+    gate = _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"]
+    assert (gate.state, gate.stage.value) == ("void", "layout")
+
+    allowed = _new_version_step(lamp_arm, intent_flow)
+
+    assert (allowed.status, allowed.voided, allowed.decision_id) == (EnvelopeStatus.ok, ("DR-014",), "DR-015")
+    assert [n for n in _decisions_of(lamp_arm) if "withdrawn" in n] == [
+        "DR-014-layout-freeze-withdrawn-on-v1.md"
+    ]
+
+
+def test_a_call_the_reopened_state_refuses_writes_no_void_and_names_the_gates_first_step_first(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _voided_layout(lamp_arm, monkeypatch)
+    _derived_checks(monkeypatch, ["assembly"], ("assembly",))
+    before = _project(lamp_arm)
+
+    result = _new_version_step(lamp_arm, intent_flow)
+
+    # The provisional step on v2 is refused (its required check is stale), so the VOID waits too.
+    _refused_with(result, stage="layout")
+    assert [f.code for f in result.findings] == ["approval.provisional_check"]
+    assert [(a.tool, a.arguments) for a in result.next_actions] == [
+        ("flow.transition", {"to": "parts"}),
+        ("checks.run", {"version": "v2", "check": "assembly"}),
+    ]
+    assert _project(lamp_arm) == before
+
+
+def _user_void_record(root: Path) -> None:
+    """The record at `bom`, built on v1: intent, variant and layout_freeze approved, parts provisional and detail
+    approved, all on v1."""
+    _at(root, "bom")
+    _decide(root, 11, "intent", "approved", version=None, transition={"from": "intent", "to": "specify"})
+    _decide(root, 12, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"})
+    _decide(root, 13, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _decide(root, 14, "parts", "provisional", transition={"from": "parts", "to": "detail"})
+    _decide(root, 15, "detail", "approved", transition={"from": "detail", "to": "bom"})
+    build(root)
+
+
+def test_a_user_void_with_an_approval_reopens_the_stages_the_void_scope_selects_and_moves_the_stage_back(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _user_void_record(lamp_arm)
+    before_gates = _gates(lamp_arm, intent_flow, None, "v1")
+    assert {g: before_gates[g].state for g in ("intent", "layout_freeze", "parts", "detail")} == {
+        "intent": "approved",
+        "layout_freeze": "approved",
+        "parts": "provisional",
+        "detail": "approved",
+    }
+    before = _project(lamp_arm)
+
+    result = transition(
+        _state(lamp_arm, intent_flow),
+        to=Stage.detail,
+        version="v1",
+        request=_approval_request(decision="void"),
+    )
+
+    assert (result.status, result.decision_id, result.voided) == (EnvelopeStatus.ok, "DR-016", ())
+    assert result.stage is Stage.parts
+    assert _stage_of(lamp_arm) == "parts"
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-016-parts-withdrawn-on-v1.md",
+        "design/decisions/index.md",
+        PRODUCT,
+    ]
+    void = _decision(lamp_arm, "DR-016")
+    assert (void.status.value, void.gate, void.stage.value, void.version, void.supersedes) == (
+        "void",
+        "parts",
+        "parts",
+        "v1",
+        ["DR-014"],
+    )
+    assert void.approval is not None
+    assert (void.approval.channel.value, void.approval.by) == ("chat", "the owner")
+    after = _gates(lamp_arm, intent_flow, None, "v1")
+    # parts voids; detail, built on v1, reopens; the earlier stages keep their state.
+    assert {g: after[g].state for g in ("intent", "layout_freeze", "parts", "detail")} == {
+        "intent": "approved",
+        "layout_freeze": "approved",
+        "parts": "void",
+        "detail": "open",
+    }
+    assert [n for n in _decisions_of(lamp_arm) if "withdrawn" in n] == ["DR-016-parts-withdrawn-on-v1.md"]
+
+
+def test_a_user_void_without_an_approval_is_refused_and_writes_nothing(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _user_void_record(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(
+        _state(lamp_arm, intent_flow),
+        to=Stage.detail,
+        version="v1",
+        request=TransitionRequest(decision="void"),
+    )
+
+    _refused_with(result, stage="bom")
+    assert [f.code for f in result.findings] == ["decision.approval_missing"]
+    assert _first_action(result) == (
+        "flow.transition",
+        {"to": "detail", "version": "v1", "decision": "void"},
+        True,
+    )
     assert _project(lamp_arm) == before
 
 

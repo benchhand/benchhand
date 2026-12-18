@@ -60,6 +60,7 @@ __all__ = [
     "Edge",
     "VersionChecks",
     "decided_gates",
+    "effective_gate_decisions",
     "gate_states",
     "judged_on",
     "previous_human_gate",
@@ -110,6 +111,12 @@ class DerivedGate:
     def approved(self) -> bool:
         """Whether the gate is approved by a decision for one of `edges` (FR-017, FR-063)."""
         return self.state == "approved" and self.transition in self.edges
+
+    @property
+    def pending_void(self) -> bool:
+        """Whether the gate reads `void` on a VOID no decision records yet (FR-017): a pending VOID keeps the
+        version it voids and rests on no decision."""
+        return self.state == "void" and self.decision is None and self.version is not None
 
     def contract(self) -> GateState:
         """The flow/gate-state record of this gate."""

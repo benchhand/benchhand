@@ -335,7 +335,7 @@ def test_the_release_decision_carries_its_digest_and_scope_and_no_transition(
     run: Run, tmp_path: Path
 ) -> None:
     """The release decision is the one gate decision with no edge (FR-054). `transition` leaves the release step
-    to bead `bhn-bq8` (STUB), so the decision comes from the request service and the writer it calls."""
+    to bead `bhn-9fbb` (STUB), so the decision comes from the request service and the writer it calls."""
     root = tmp_path / "release"
     shutil.copytree(run.root, root)
     flow = run.flow.flow
