@@ -1281,6 +1281,52 @@ def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packe
     assert statuses(result)[READBACK]["result"] == "fail"
 
 
+@pytest.mark.parametrize("packet_shows", ["pass", "fail"])
+def test_a_file_copied_into_a_check_bundle_after_sealing_earns_no_credit_and_no_digest(
+    built: tuple[Path, str], packet_shows: str
+) -> None:
+    """Review r1 of #608, P1: notes.txt copied into the sealed route bundle after sealing, and cited with its correct
+    hash as the only artifact of a row. The bundle's manifest doesn't list it, so no seal holds it: the row credits
+    nothing, even when the route packet passes the row's obligation, and no acceptance digest forms beside it (a
+    bundle is judged by its manifest.json). The packet's own outcome still counts."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: packet_shows})
+    copied = f"{citation['path']}/notes.txt"
+    (root / copied).write_text("readback passed\n", encoding="utf-8")
+    write_ledger(
+        root, ledger_entry(root, version_sha, artifacts=[{"path": copied, "sha256": sha256(root / copied)}])
+    )
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.unsealed_check_file"]
+    assert (finding["severity"], finding["pointer"]) == ("error", "/entries/0")
+    assert copied in finding["message"]
+    assert "EV-001 cites a check file no seal holds" in statuses(result)[READBACK]["reasons"]
+    assert result["acceptance"]["status"] == "refused"
+    assert copied not in result["acceptance"].get("inventory", {})
+    digest = version_digest(root, load_record(root), "v1", legacy_record=True)
+    assert (digest.digest, digest.refusal) == (None, DigestRefusal.UNSEALED)
+
+
+def test_a_file_its_check_manifest_lists_still_earns_credit_and_a_digest(built: tuple[Path, str]) -> None:
+    """The same row resting on the route bundle's result.json, a member its manifest lists with matching bytes, is
+    credited, and the digest forms with it."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    member = f"{citation['path']}/result.json"
+    write_ledger(
+        root, ledger_entry(root, version_sha, artifacts=[{"path": member, "sha256": sha256(root / member)}])
+    )
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert "evidence.unsealed_check_file" not in codes(result)
+    assert member in result["acceptance"]["inventory"]
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is None
+
+
 def test_a_ledger_pass_citing_a_file_of_no_check_bundle_below_the_checks_folder_credits_nothing(
     built: tuple[Path, str],
 ) -> None:
