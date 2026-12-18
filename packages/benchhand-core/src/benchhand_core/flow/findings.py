@@ -194,7 +194,7 @@ SUMMARIES: Mapping[str, str] = {
     KIND_CHANGED: "a decision update changes the decision's kind",
     STAGE_UNAPPROVED: "the stage is past a gate that no decision approves",
     REFRESH_FAILED: "the selection refresh stopped after the advance was committed, which stands",
-    VOID_UNRECORDED: "a pending VOID the engine can't record would be hidden by this step, so the step is refused",
+    VOID_UNRECORDED: "a pending VOID the engine can't record holds its gate, or this step would hide it, so it is refused",
     VOID_NOT_ACTIVE: "a VOID names a version its gate's active decision is not on, so it withdraws nothing",
     RECHECK_INCOMPLETE: "the latest comparison couldn't read every input, so a gate over its window doesn't pass",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",

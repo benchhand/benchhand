@@ -24,7 +24,11 @@ returns None to go on, or the result that ends the call:
 5. `_resolve_edge`: the one edge the call takes out of the current stage, or the refusal that names the next
    valid call (FR-010). A call whose `to` is the current stage takes the recorded step of a staged gate instead: the
    edge into the stage that the gate's provisional decision advanced, whose human step is still to come;
-6. `_check_approval`: the gate step the call takes, by the gate's kind (research R9). A single human gate needs the
+6. `_check_unrecorded`: a gate whose pending VOID the engine can't record, as the decision it withdraws holds no
+   evidence digest, takes no step at all, on any version: its provisional step, its human step and a VOID the user
+   names are refused with `flow.transition.void_unrecorded` naming the gate, by the gate's identity and never by the
+   state a step would leave it in. No refusal recommends such a step: its next action asks the user;
+7. `_check_approval`: the gate step the call takes, by the gate's kind (research R9). A single human gate needs the
    user's approval unless the policy says none is needed, when the engine records the decision with channel `auto`
    (FR-009, FR-011). An empty, blank or declined answer records nothing and leaves the gate open (FR-012). The
    decision records the approval scope, every item the record holds with its fingerprint, and an item that can't be
@@ -37,20 +41,20 @@ returns None to go on, or the result that ends the call:
    passed and is current, or finds the one it recorded on that gate and version and records nothing new (FR-014).
    The recorded step is its human step, which opens only on the provisional version once the full check passed
    there (FR-015). Neither step is taken on a version whose full check failed (FR-072);
-7. `_check_requirements`: the edge's guard and the gate step's requirements hold, or the call is refused. A VOID
+8. `_check_requirements`: the edge's guard and the gate step's requirements hold, or the call is refused. A VOID
    the user names has no step requirements: it withdraws the gate's provisional decision, which needs the user's
    approval and nothing else (FR-017);
-8. `_check_freeze`: the design freeze edge only: the freeze check runs after the entries the decision of the step
+9. `_check_freeze`: the design freeze edge only: the freeze check runs after the entries the decision of the step
    confirms, and what remains, an entry the decision doesn't confirm, refuses the call with one `approval.unconfirmed`
    finding each (spec 012, FR-036, FR-061, FR-064). The decision records the current evidence digest, which clears
    an evidence blocker it listed. A freeze edge through no gate, which a caller's flow may declare, has no step
    and no decision: the check runs on the listing of the record as it reads now with nothing confirmed, so any
    entry, an evidence blocker included, refuses it. Any other edge goes on, so the next person's gate is never
    blocked by a stale earlier approval;
-9. `_check_hidden`: a pending VOID the engine can't record, as the decision it withdraws holds no evidence
-   digest, stays pending; a step whose decision would hide it, or let an approval it withdrew count again, is
-   refused with `flow.transition.void_unrecorded` naming its gate;
-10. `_write`: the engine's VOIDs, the decision and the stage, through the write boundary, in one record
+10. `_check_hidden`: a pending VOID the engine can't record stays pending; a step on another gate whose decision
+    would hide it, or let an approval it withdrew count again, is refused with `flow.transition.void_unrecorded`
+    naming its gate;
+11. `_write`: the engine's VOIDs, the decision and the stage, through the write boundary, in one record
     transaction that orders each decision with its effect (FR-017, FR-018), so a call the reopened state refuses
     writes nothing, the VOIDs included. A plain edge needs no approval and writes no decision (FR-009), and a
     staged gate's human step leaves the stage where its provisional step moved it. A VOID the user names writes
@@ -189,11 +193,8 @@ _UNPROVED_ACTION = (
     "Run the full sweep on the version until it proves every interval; no decision accepts them yet."
 )
 _VOID_UNRECORDED = (
-    "a pending VOID the engine can't record, as the decision it withdraws holds no evidence digest, "
-    "would be hidden by this step or would let an approval it withdrew count again"
-)
-_VOID_UNRECORDED_ACTION = (
-    "Ask the user how to go on; don't take another step, a wrapper or another tool to get past this gate."
+    "a pending VOID the engine can't record, as the decision it withdraws holds no evidence digest, holds its "
+    "gate: no step through that gate is taken, and no other step may hide it or let an approval it withdrew count again"
 )
 _VOID_NOT_ACTIVE = "a VOID withdraws its gate's active decision, and this one names another version"
 _VOID_NOT_ACTIVE_ACTION = "Ask the user, then name the version of the gate's active decision."
@@ -316,21 +317,29 @@ def _guide(reason: str) -> EnvelopeNextAction:
 def _reopened_first(
     call: TransitionState, actions: tuple[EnvelopeNextAction, ...]
 ) -> tuple[EnvelopeNextAction, ...]:
-    """`actions`, with the reopened gate's first step first while a pending VOID stands (FR-017): the call that
-    takes the first edge through the voided gate, or else the first edge that leaves its stage. A VOID the engine
-    can't record gets none, since any step that hides it is refused (`_check_hidden`)."""
-    if not call.reopening or call.reopening[0] in call.pending:  # a VOID the engine can't record has no step
-        return actions
+    """`actions`, each once, with the reopened gate's first step first while a pending VOID stands (FR-017): the
+    call that takes the first edge through the voided gate, or else the first edge that leaves its stage. A gate
+    whose VOID the engine can't record takes no step, so its first action asks the user (`_check_unrecorded`)."""
+    distinct = tuple(a for index, a in enumerate(actions) if a not in actions[:index])
+    first = _reopened_step(call)
+    if first is None:
+        return distinct
+    same = (first.tool, first.arguments)
+    return (first, *(a for a in distinct if (a.tool, a.arguments) != same))
+
+
+def _reopened_step(call: TransitionState) -> EnvelopeNextAction | None:
+    if not call.reopening:
+        return None
     gate = call.reopening[0]
+    held = _held(call, gate.id)
+    if held is not None:
+        return _ask_unrecorded(call, held)
     edges = call.flow.flow.edges
     edge = next((e for e in edges if e.gate == gate.id), None) or next(
         (e for e in edges if e.from_ == gate.stage), None
     )
-    if edge is None:
-        return actions
-    first = _step_call(call, edge, "Take the reopened gate's first step")
-    same = (first.tool, first.arguments)
-    return (first, *(a for a in actions if (a.tool, a.arguments) != same))
+    return None if edge is None else _step_call(call, edge, "Take the reopened gate's first step")
 
 
 def _describe(edge: FlowEdge) -> str:
@@ -354,7 +363,11 @@ def _gate(call: TransitionState, gate_id: str) -> DerivedGate | None:
 
 
 def _step_call(call: TransitionState, edge: FlowEdge, why: str) -> EnvelopeNextAction:
-    """The `flow.transition` call that takes the step on `edge`."""
+    """The `flow.transition` call that takes the step on `edge`; on a gate whose pending VOID the engine can't
+    record, which takes no step, the question for the user instead (`_check_unrecorded`)."""
+    held = _held(call, edge.gate)
+    if held is not None:
+        return _ask_unrecorded(call, held)
     return EnvelopeNextAction(
         tool=TRANSITION_TOOL,
         arguments={"to": edge.to.value},
@@ -620,6 +633,8 @@ def _recorded_ambiguous(call: TransitionState, steps: Sequence[FlowEdge]) -> Flo
             reason=f"A candidate step: {_describe(edge)}; name it with `to`.",
             needs_user=False,
         )
+        if (held := _held(call, edge.gate)) is None
+        else _ask_unrecorded(call, held)
         for edge in steps
     ]
     finding = error(
@@ -779,6 +794,7 @@ def _request_context(call: TransitionState, digest: str | None, sealed: Sealed |
         scope=scope,
         listing=listing,
         unsealed=unsealed_items(sealed, call.record, scope) if sealed is not None else (),
+        pending=frozenset(void.id for void in call.voids),
     )
 
 
@@ -1324,18 +1340,64 @@ def _check_hidden(call: TransitionState) -> FlowResult | None:
     named = ", ".join(gate.id for gate in call.pending)
     counted = f"; gate {', '.join(revived)} would count an approval it withdrew again" if revived else ""
     reason = f"the pending VOID of gate {named} can't be recorded, and this step would hide it{counted}"
+    return _unrecorded(call, reason, call.pending[0])
+
+
+def _check_unrecorded(call: TransitionState) -> FlowResult | None:
+    """Refuse every step through a gate whose pending VOID the engine can't record (FR-017): its provisional step and
+    its human step, on any version, and a VOID the user names, which needs the same missing digest. The gate is
+    judged by its identity, never by the state the step would leave it in, so a replacement that reads void too
+    can't take the place of the VOID no record holds. One `flow.transition.void_unrecorded` names each such gate,
+    and nothing is written."""
+    assert call.edge is not None
+    held = _held(call, call.edge.gate)
+    if held is None:
+        return None
+    reason = (
+        f"gate {held.id} holds a pending VOID the engine can't record, so it takes no step on any version, "
+        f"and {_describe(call.edge)} is refused"
+    )
+    return _unrecorded(call, reason, held)
+
+
+def _held(call: TransitionState, gate_id: str | None) -> DerivedGate | None:
+    """The gate `gate_id` when its pending VOID is one the engine can't record, which holds it: after
+    `_project_voids`, every pending VOID left is such a one."""
+    return next((gate for gate in call.pending if gate.id == gate_id), None)
+
+
+def _unrecorded(call: TransitionState, reason: str, first: DerivedGate) -> FlowResult:
+    """The refusal of a step a pending VOID the engine can't record holds: one `flow.transition.void_unrecorded`
+    naming each such gate, and the question for the user about `first`."""
     findings = [
         error(
             VOID_UNRECORDED,
             documents.DECISIONS_DIR,
             _VOID_UNRECORDED,
             subject=gate.id,
-            action=_VOID_UNRECORDED_ACTION,
+            action=_unrecorded_action(call, gate),
         )
         for gate in call.pending
     ]
-    action = EnvelopeNextAction(tool=GUIDE_TOOL, reason=_VOID_UNRECORDED_ACTION, needs_user=True)
-    return _refused(call, reason, [action], findings)
+    return _refused(call, reason, [_ask_unrecorded(call, first)], findings)
+
+
+def _ask_unrecorded(call: TransitionState, gate: DerivedGate) -> EnvelopeNextAction:
+    return EnvelopeNextAction(tool=GUIDE_TOOL, reason=_unrecorded_action(call, gate), needs_user=True)
+
+
+def _unrecorded_action(call: TransitionState, gate: DerivedGate) -> str:
+    """What the user is told about `gate`'s pending VOID the engine can't record, and what clears it: a VOID of the
+    decision it withdraws on the record, which no transition writes, or the end of the result that voids it."""
+    withdrawn = _withdrawn(call, gate)
+    named = "the decision it withdraws" if withdrawn is None else withdrawn.id
+    return (
+        f"Ask the user how to go on: gate {gate.id} stays void on {gate.version} and takes no step. The engine "
+        f"can't record the VOID of {named}, which holds no evidence digest, and a VOID the user names through "
+        f"flow.transition needs that digest too. The gate clears once a VOID of {named} is on the record or the "
+        f"result that voids {gate.version} no longer stands. Don't take another step, a wrapper or another tool "
+        "to get past this gate."
+    )
 
 
 # The states of a gate that doesn't stand passed or begun: a VOID leaves its own gate `void` and reopens others.
@@ -1425,6 +1487,7 @@ _STEPS = (
     _merge,
     _check_order,
     _resolve_edge,
+    _check_unrecorded,
     _check_destination,
     _check_approval,
     _check_requirements,

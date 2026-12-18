@@ -227,6 +227,14 @@ def _with_id(decision: Decision, key: str) -> Decision:
     return dataclasses.replace(decision, front=decision.front.model_copy(update={"id": key}))
 
 
+def _migrated(decisions: Sequence[Decision]) -> WriteOutcome | None:
+    """The refusal of a write that holds a design decision with a migrated_gate trace, which only record migrate
+    writes (`flow.write.migrated_gate`); None when no decision has one."""
+    if any(isinstance(d.front, DesignDecision) and d.front.migrated_gate is not None for d in decisions):
+        return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
+    return None
+
+
 class WriteSession:
     """One flow write, inside `WriteBoundary.write`, which holds the project lock: what the call read, and its one
     commit. `lock` is that held lock, which a record transaction nested in the session is passed."""
@@ -261,9 +269,9 @@ class WriteSession:
         self._open = False
         self._relist = relist
         _check_effects(self.state, effects)
-        if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
-            return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
-        return self._guarded(lambda: self._write((decision,), effects, (expect_id,)))
+        return _migrated((decision,)) or self._guarded(
+            lambda: self._write((decision,), effects, (expect_id,))
+        )
 
     def commit_ordered(
         self, decisions: Sequence[Decision], effects: Mapping[str, str], expect_ids: Sequence[str | None]
@@ -272,7 +280,8 @@ class WriteSession:
         `expect_ids` unless that is None, and each effect's new text, in one record transaction with the decision
         index regenerated in it: a call whose later decision was judged on the record its earlier ones leave publishes them all or none
         (spec 001, FR-017). An id the transaction allocates that differs from the expected one gives
-        `flow.write.conflict`, and so does anything `commit` refuses; then nothing is written. The outcome's
+        `flow.write.conflict`, anything `commit` refuses is refused the same way, a design decision with a
+        migrated_gate trace with `flow.write.migrated_gate`, and then nothing is written. The outcome's
         `decision_id` is the last decision's id."""
         if not self._open:
             raise RuntimeError("a write session commits once, while its lock is held")
@@ -280,7 +289,9 @@ class WriteSession:
             raise ValueError("an ordered commit writes at least one decision, each with its expected id")
         self._open = False
         _check_effects(self.state, effects)
-        return self._guarded(lambda: self._write(tuple(decisions), effects, tuple(expect_ids)))
+        return _migrated(decisions) or self._guarded(
+            lambda: self._write(tuple(decisions), effects, tuple(expect_ids))
+        )
 
     def commit_effects(self, effects: Mapping[str, str]) -> WriteOutcome:
         """Write each effect's new text, by its project path, in one record transaction and no decision: a plain

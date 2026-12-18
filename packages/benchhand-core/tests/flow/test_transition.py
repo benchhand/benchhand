@@ -41,7 +41,12 @@ from benchhand_contracts.models.flow.activation_schema import (
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionApproval, TransitionRequest
 from benchhand_contracts.models.record.change_impact_schema import RecheckStatus, RecheckWindow
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_contracts.models.record.decision_schema import GateDecision
+from benchhand_contracts.models.record.decision_schema import (
+    DesignDecision,
+    GateDecision,
+    MigratedGate,
+    Status1,
+)
 from benchhand_core.cel import CelHost, CheckedProgram, Evaluation, Program
 from benchhand_core.flow import activation, facts
 from benchhand_core.flow import transition as transition_module
@@ -1468,11 +1473,12 @@ def test_a_replay_whose_provisional_decision_a_pending_void_withdrew_is_refused_
     )
 
     _refused_with(result, stage="layout")
-    # The call is judged on the record the pending VOID leaves, where the engine's VOID takes DR-014: it withdraws
-    # DR-013, so the replay is refused, and the refused call writes nothing, that VOID included.
+    # The call is judged on the record the pending VOID leaves, where the engine's VOID withdraws DR-013, so the
+    # replay is refused. The refused call writes nothing, that VOID included, so the reason cites no id for it.
     assert [f.code for f in result.findings] == ["approval.provisional_voided"]
     assert result.reason == (
-        "gate layout_freeze: DR-014 withdrew the provisional decision DR-013 of this gate and version"
+        "gate layout_freeze: a pending VOID withdraws the provisional decision DR-013 of this gate and version; "
+        "no record of that VOID was written"
     )
     assert _project(lamp_arm) == before
 
@@ -2431,33 +2437,47 @@ def test_a_user_void_without_an_approval_is_refused_and_writes_nothing(
     assert _project(lamp_arm) == before
 
 
-def test_a_step_that_would_hide_a_pending_void_the_engine_cant_record_is_refused_and_the_gates_stay_void(
-    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # layout_freeze's provisional decision DR-013 on v1 holds no evidence digest (the 2.0.0 shape), so the engine
-    # can't record the VOID v1's failed full check forms. design_freeze, a single human gate approved on v1 (DR-014),
-    # reopens with it: a failed full check alone doesn't void a single human gate.
-    sha = _staged_record(lamp_arm)
+def _unrecordable_layout(root: Path, monkeypatch: pytest.MonkeyPatch, *, design_freeze: bool) -> None:
+    """The record at `detail`: layout_freeze's provisional decision DR-013 on v1 holds no evidence digest (the 2.0.0
+    shape), so the engine can't record the VOID v1's failed full check forms, and v2 is built with its one fast
+    check passing. With `design_freeze`, that single human gate is approved on v1 (DR-014) and reopens with the
+    VOID: a failed full check alone doesn't void a single human gate."""
+    sha = _staged_record(root)
     _decide(
-        lamp_arm,
+        root,
         13,
         "layout_freeze",
         "provisional",
         evidence_sha256=None,
         transition={"from": "layout", "to": "parts"},
     )
-    _decide(
-        lamp_arm,
-        14,
-        "design_freeze",
-        "approved",
-        stage="design_freeze",
-        transition={"from": "design_freeze", "to": "release"},
-    )
-    _at(lamp_arm, "detail")
-    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
-    _bundle(lamp_arm, "v2", "assembly", _packet(_record(lamp_arm), "pass"), build(lamp_arm, "v2"))
+    if design_freeze:
+        _decide(
+            root,
+            14,
+            "design_freeze",
+            "approved",
+            stage="design_freeze",
+            transition={"from": "design_freeze", "to": "release"},
+        )
+    _at(root, "detail")
+    _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
+    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2"))
     _derived_checks(monkeypatch, ["assembly"])
+
+
+_HELD = (
+    "Ask the user how to go on: gate layout_freeze stays void on v1 and takes no step. The engine can't record the "
+    "VOID of DR-013, which holds no evidence digest, and a VOID the user names through flow.transition needs that "
+    "digest too. The gate clears once a VOID of DR-013 is on the record or the result that voids v1 no longer "
+    "stands. Don't take another step, a wrapper or another tool to get past this gate."
+)
+
+
+def test_a_step_that_would_hide_a_pending_void_the_engine_cant_record_is_refused_and_the_gates_stay_void(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unrecordable_layout(lamp_arm, monkeypatch, design_freeze=True)
     gates = _gates(lamp_arm, intent_flow, None, "v1", "v2")
     assert (gates["layout_freeze"].state, gates["design_freeze"].state) == ("void", "open")
     before = _project(lamp_arm)
@@ -2470,14 +2490,69 @@ def test_a_step_that_would_hide_a_pending_void_the_engine_cant_record_is_refused
         ("flow.transition.void_unrecorded", "layout_freeze")
     ]
     assert result.reason == (
-        "the pending VOID of gate layout_freeze can't be recorded, and this step would hide it; "
-        "gate design_freeze would count an approval it withdrew again"
+        "gate layout_freeze holds a pending VOID the engine can't record, so it takes no step on any version, "
+        "and layout to parts through gate layout_freeze is refused"
     )
-    assert _first_action(result) == ("flow.guide", None, True)
+    assert [(a.tool, a.arguments, a.needs_user, a.reason) for a in result.next_actions] == [
+        ("flow.guide", None, True, _HELD)
+    ]
     assert _project(lamp_arm) == before
     fresh = _gates(lamp_arm, intent_flow, None, "v1", "v2")
     assert (fresh["layout_freeze"].state, fresh["layout_freeze"].version) == ("void", "v1")
     assert fresh["design_freeze"].state == "open"
+
+
+_HELD_STEPS = {
+    "a replacement on v2 that reads void too": (
+        "v2",
+        TransitionRequest(),
+        _MajorOn("v2"),
+    ),
+    "a clean replacement on v2": ("v2", TransitionRequest(), NoLateFacts()),
+    "a replay on v1": ("v1", TransitionRequest(), NoLateFacts()),
+    "a VOID the user names on v1": ("v1", _approval_request(decision="void"), NoLateFacts()),
+}
+
+
+@pytest.mark.parametrize("case", list(_HELD_STEPS))
+def test_every_step_through_a_gate_whose_pending_void_the_engine_cant_record_is_refused_and_the_void_stays(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    # No downstream approval would count again, so only the gate's identity holds the step: a provisional decision
+    # on v2 that reads void too would replace v1's pending VOID with one on v2, and v1's VOID would be gone.
+    version, request, reader = _HELD_STEPS[case]
+    _unrecordable_layout(lamp_arm, monkeypatch, design_freeze=False)
+    before = _project(lamp_arm)
+
+    result = transition(
+        replace(_state(lamp_arm, intent_flow), facts=reader), to=Stage.parts, version=version, request=request
+    )
+
+    _refused_with(result, stage="layout")
+    assert [(f.code, f.subject) for f in result.findings] == [
+        ("flow.transition.void_unrecorded", "layout_freeze")
+    ]
+    assert [(a.tool, a.needs_user, a.reason) for a in result.next_actions] == [("flow.guide", True, _HELD)]
+    assert _project(lamp_arm) == before
+    fresh = _gates(lamp_arm, intent_flow, reader, "v1", "v2")["layout_freeze"]
+    assert (fresh.state, fresh.version, fresh.pending_void) == ("void", "v1", True)
+
+
+def test_a_refusal_never_recommends_a_step_through_a_gate_whose_pending_void_the_engine_cant_record(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unrecordable_layout(lamp_arm, monkeypatch, design_freeze=False)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.detail, version="v2")
+
+    # No edge leaves layout for detail; the one that leaves it is layout_freeze's, which takes no step, so the next
+    # action asks the user rather than naming it.
+    _refused_with(result, stage="layout")
+    assert [(a.tool, a.arguments, a.needs_user, a.reason) for a in result.next_actions] == [
+        ("flow.guide", None, True, _HELD)
+    ]
+    assert _project(lamp_arm) == before
 
 
 def _reapproved_on_v2(root: Path) -> None:
@@ -2615,6 +2690,26 @@ def test_an_ordered_commit_whose_id_moved_writes_none_of_its_decisions(
     ]
     index = (lamp_arm / "design/decisions/index.md").read_text(encoding="utf-8")
     assert "[DR-011]" in index and "[DR-012]" in index
+
+
+def test_an_ordered_commit_refuses_a_design_decision_with_a_migrated_gate_trace_as_commit_does(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    boundary = _state(lamp_arm, intent_flow).boundary
+    front = DesignDecision(
+        id="DR-012", kind="design", title="A prototype gate", date="2026-11-20", status=Status1.accepted,
+        migrated_gate=MigratedGate(from_=Stage.layout, to=Stage.parts),
+    )  # fmt: skip
+    traced = Decision(slug="a-prototype-gate", front=front, body="A prototype gate.\n")
+    before = _project(lamp_arm)
+
+    with boundary.write([PRODUCT]) as session:
+        refused = session.commit_ordered([_decision_text(lamp_arm, 11, "intent"), traced], {}, [None, None])
+
+    assert refused.decision_id is None
+    assert [f.code for f in refused.findings] == ["flow.write.migrated_gate"]
+    assert _project(lamp_arm) == before
 
 
 def _decision_text(root: Path, number: int, gate: str) -> Decision:
