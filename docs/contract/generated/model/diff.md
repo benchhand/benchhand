@@ -264,7 +264,7 @@ Type: object
 |---|---|---|---|
 | `pn` | [`pn`](../record/common.md#pn) | yes |  |
 | `state` | `"error"` | yes |  |
-| `method` | one of `"exact"`, `"approximate"` | yes |  |
+| `method` | [`DiffErrorMethod`](#differrormethod) | yes |  |
 | `message` | string | yes | The failure, as text `minLength: 1` |
 
 No other properties are allowed.
@@ -279,3 +279,9 @@ Example:
   "message": "the voxel count ran out of memory"
 }
 ```
+
+### `DiffErrorMethod`
+
+The comparison that failed: the exact partition or the voxel count
+
+Type: one of `"exact"`, `"approximate"`

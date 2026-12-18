@@ -541,6 +541,15 @@ class ExportTreeLeaf(ContractModel):
     """
 
 
+class KernelPartStatus(Enum):
+    """
+    A part's build: pass or fail
+    """
+
+    pass_ = "pass"
+    fail = "fail"
+
+
 class Error(ContractModel):
     """
     The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died
@@ -572,7 +581,7 @@ class KernelPartResult(ContractModel):
     """
     A part number, as `KernelBuildPart` has it
     """
-    status: Status9
+    status: KernelPartStatus
     seconds: Annotated[float | None, Field(ge=0.0)] = None
     error: Error | None = None
     """
@@ -833,6 +842,16 @@ class KernelDiffInput(ContractModel):
     pairs: Annotated[list[Pair1], Field(min_length=1)]
 
 
+class KernelStrictBooleanStatus(Enum):
+    """
+    OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check
+    """
+
+    pass_ = "pass"
+    fail = "fail"
+    not_run = "not_run"
+
+
 class Values(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -938,12 +957,6 @@ class KernelInterferenceOutput(ContractModel):
     values: Values3
 
 
-class Status11(Enum):
-    pass_ = "pass"
-    fail = "fail"
-    not_run = "not_run"
-
-
 class StrictBoolean(ContractModel):
     """
     OCCT's strict Boolean argument check, a report and never a gate (FR-036)
@@ -953,7 +966,7 @@ class StrictBoolean(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    status: Status11
+    status: KernelStrictBooleanStatus
     failures: list[str]
 
 

@@ -97,5 +97,13 @@ A part whose comparison failed; the diff went on
 |---|---|---|---|
 | `pn` | `pn` | yes |  |
 | `state` | `const error` | yes |  |
-| `method` | `enum exact\|approximate` | yes |  |
+| `method` | `DiffErrorMethod = exact\|approximate` | yes |  |
 | `message` | `string` | yes | The failure, as text |
+
+## Enums
+
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `DiffErrorMethod` | `exact`, `approximate` | The comparison that failed: the exact partition or the voxel count |

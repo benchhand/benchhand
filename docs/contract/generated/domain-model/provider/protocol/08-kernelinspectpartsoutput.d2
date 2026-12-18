@@ -33,7 +33,7 @@ direction: right
     class: owned
     label: "KernelInspectPartsOutput.values.parts.strict_boolean  «type»"
     shape: sql_table
-    "status": "enum pass|fail|not_run" { constraint: "req" }
+    "status": "KernelStrictBooleanStatus = pass|fail|not_run" { constraint: "req" }
     "failures": "string[]" { constraint: "req" }
   }
   "provider_protocol__KernelInspectPartsOutput__values__parts__bounds_mm": {

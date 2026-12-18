@@ -492,13 +492,19 @@ model KernelBuildPartsOutput {
   parts: KernelPartResult[];
 }
 
+/** A part's build: pass or fail */
+union KernelPartStatus {
+  "pass",
+  "fail",
+}
+
 /** One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003) */
 @extension("if", #{ properties: #{ status: #{ `const`: "fail" } } })
 @extension("then", #{ required: #["error"], not: #{ required: #["record"] } })
 @extension("else", #{ required: #["record"], not: #{ required: #["error"] } })
 model KernelPartResult {
   pn: KernelPartNumber;
-  status: "pass" | "fail";
+  status: KernelPartStatus;
 
   @minValue(0)
   seconds?: float64;
@@ -743,6 +749,13 @@ model KernelDiffInput {
   }[];
 }
 
+/** OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check */
+union KernelStrictBooleanStatus {
+  "pass",
+  "fail",
+  "not_run",
+}
+
 /** What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035) */
 @oneOf
 union KernelInspectOutput {
@@ -845,7 +858,7 @@ model KernelInspectPartsOutput {
 
       /** OCCT's strict Boolean argument check, a report and never a gate (FR-036) */
       strict_boolean: {
-        status: "pass" | "fail" | "not_run";
+        status: KernelStrictBooleanStatus;
         failures: string[];
       };
 

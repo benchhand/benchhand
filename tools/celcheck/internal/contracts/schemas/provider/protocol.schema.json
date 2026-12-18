@@ -1724,6 +1724,13 @@
         }
       ]
     },
+    "KernelPartStatus": {
+      "description": "A part's build: pass or fail",
+      "enum": [
+        "pass",
+        "fail"
+      ]
+    },
     "KernelPartResult": {
       "description": "One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003)",
       "type": "object",
@@ -1732,10 +1739,7 @@
           "$ref": "#/$defs/KernelPartNumber"
         },
         "status": {
-          "enum": [
-            "pass",
-            "fail"
-          ]
+          "$ref": "#/$defs/KernelPartStatus"
         },
         "seconds": {
           "type": "number",
@@ -2859,6 +2863,14 @@
         }
       ]
     },
+    "KernelStrictBooleanStatus": {
+      "description": "OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check",
+      "enum": [
+        "pass",
+        "fail",
+        "not_run"
+      ]
+    },
     "KernelInspectOutput": {
       "description": "What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035)",
       "oneOf": [
@@ -3206,11 +3218,7 @@
                     "type": "object",
                     "properties": {
                       "status": {
-                        "enum": [
-                          "pass",
-                          "fail",
-                          "not_run"
-                        ]
+                        "$ref": "#/$defs/KernelStrictBooleanStatus"
                       },
                       "failures": {
                         "type": "array",

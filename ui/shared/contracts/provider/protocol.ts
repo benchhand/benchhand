@@ -78,6 +78,10 @@ export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
  */
 export type KernelBuildOutput = KernelBuildPartsOutput | KernelBuildAssembleOutput;
 /**
+ * A part's build: pass or fail
+ */
+export type KernelPartStatus = "pass" | "fail";
+/**
  * A built version: a sealed label, or the staged build of a job
  */
 export type KernelVersionRef = KernelVersionLabel | KernelStagedVersion;
@@ -96,6 +100,10 @@ export type KernelInspectInput =
  * What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
  */
 export type KernelMeasureRef = KernelPartRef | KernelFaceRef | KernelPointRef;
+/**
+ * OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check
+ */
+export type KernelStrictBooleanStatus = "pass" | "fail" | "not_run";
 /**
  * What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035)
  */
@@ -492,7 +500,7 @@ export interface KernelBuildPartsOutput {
  */
 export interface KernelPartResult {
   pn: KernelPartNumber;
-  status: "pass" | "fail";
+  status: KernelPartStatus;
   seconds?: number;
   /**
    * The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died
@@ -808,7 +816,7 @@ export interface KernelInspectPartsOutput {
        * OCCT's strict Boolean argument check, a report and never a gate (FR-036)
        */
       strict_boolean: {
-        status: "pass" | "fail" | "not_run";
+        status: KernelStrictBooleanStatus;
         failures: string[];
       };
       faces: number;
@@ -994,6 +1002,12 @@ export interface DiffErrorRow {
    */
   pn: string;
   state: "error";
+  /**
+   * The comparison that failed: the exact partition or the voxel count
+   *
+   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+   * via the `definition` "DiffErrorMethod".
+   */
   method: "exact" | "approximate";
   /**
    * The failure, as text

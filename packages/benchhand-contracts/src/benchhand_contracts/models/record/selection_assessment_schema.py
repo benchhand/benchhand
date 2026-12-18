@@ -94,7 +94,7 @@ class MissingFact2(ContractModel):
     """
 
 
-class Status15(Enum):
+class Status13(Enum):
     """
     eliminated by a mandatory fail; conditional while a mandatory result is unknown
     """
@@ -200,7 +200,7 @@ class SelectionCandidate(ContractModel):
         | common_schema.FactNotApplicable
     )
     evaluations: list[SelectionEvaluation]
-    status: Status15
+    status: Status13
     """
     eliminated by a mandatory fail; conditional while a mandatory result is unknown
     """

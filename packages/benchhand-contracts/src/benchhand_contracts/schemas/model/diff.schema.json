@@ -356,10 +356,7 @@
           "const": "error"
         },
         "method": {
-          "enum": [
-            "exact",
-            "approximate"
-          ]
+          "$ref": "#/$defs/DiffErrorMethod"
         },
         "message": {
           "description": "The failure, as text",
@@ -374,6 +371,13 @@
           "method": "approximate",
           "message": "the voxel count ran out of memory"
         }
+      ]
+    },
+    "DiffErrorMethod": {
+      "description": "The comparison that failed: the exact partition or the voxel count",
+      "enum": [
+        "exact",
+        "approximate"
       ]
     }
   }

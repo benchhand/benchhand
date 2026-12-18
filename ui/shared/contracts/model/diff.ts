@@ -5,6 +5,10 @@
  * One part's row. Each state takes only its methods and fields: unchanged, added and removed by hash carry no volumes; unchanged or changed by exact or approximate carry the three volumes, and approximate its pitch too; unknown carries its reason and no volume; error carries its message
  */
 export type DiffRow = DiffHashRow | DiffExactRow | DiffApproximateRow | DiffUnknownRow | DiffErrorRow;
+/**
+ * The comparison that failed: the exact partition or the voxel count
+ */
+export type DiffErrorMethod = "exact" | "approximate";
 
 /**
  * Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)
@@ -113,7 +117,7 @@ export interface DiffErrorRow {
    */
   pn: string;
   state: "error";
-  method: "exact" | "approximate";
+  method: DiffErrorMethod;
   /**
    * The failure, as text
    */

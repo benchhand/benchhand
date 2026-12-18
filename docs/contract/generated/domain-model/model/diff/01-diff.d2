@@ -65,7 +65,7 @@ direction: right
     shape: sql_table
     "pn": "pn" { constraint: "req" }
     "state": "const error" { constraint: "req" }
-    "method": "enum exact|approximate" { constraint: "req" }
+    "method": "DiffErrorMethod = exact|approximate" { constraint: "req" }
     "message": "string" { constraint: "req" }
   }
 }

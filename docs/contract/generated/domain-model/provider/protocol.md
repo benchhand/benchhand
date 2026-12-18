@@ -720,7 +720,7 @@ One part's build. A fail carries its error and no record, and a pass its record 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `pn` | `KernelPartNumber` | yes |  |
-| `status` | `enum pass\|fail` | yes |  |
+| `status` | `KernelPartStatus = pass\|fail` | yes |  |
 | `seconds` | `number` | no |  |
 | `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died |
 | `warnings` | `string[]` | yes | Kernel warnings, for diagnosis only (FR-046) |
@@ -940,7 +940,7 @@ In diagram 8.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `status` | `enum pass\|fail\|not_run` | yes |  |
+| `status` | `KernelStrictBooleanStatus = pass\|fail\|not_run` | yes |  |
 | `failures` | `string[]` | yes |  |
 
 ### `KernelInspectPartsOutput.values.parts.bounds_mm`
@@ -1312,6 +1312,8 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `HookKind` | `kernel`, `cad-app`, `solver`, `collision`, `renderer`, `viewer`, `process-check`, `store`, `policy`, `cli` |  |
 | `KernelName` | `cadquery`, `build123d` | The kernel a part's model.py declares in its inline header (FR-008) |
+| `KernelPartStatus` | `pass`, `fail` | A part's build: pass or fail |
+| `KernelStrictBooleanStatus` | `pass`, `fail`, `not_run` | OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check |
 | `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `solver/solve`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
 | `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `step_query`, `diff` |  |

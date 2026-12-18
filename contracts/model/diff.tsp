@@ -100,11 +100,17 @@ model DiffUnknownRow {
 model DiffErrorRow {
   pn: Records.Common.pn;
   state: "error";
-  method: "exact" | "approximate";
+  method: DiffErrorMethod;
 
   /** The failure, as text */
   @minLength(1)
   message: string;
+}
+
+/** The comparison that failed: the exact partition or the voxel count */
+union DiffErrorMethod {
+  "exact",
+  "approximate",
 }
 
 /** The partition of a part's volume */

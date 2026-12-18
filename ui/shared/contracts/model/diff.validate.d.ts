@@ -10,3 +10,4 @@ export declare const validateDiffExactRow: ValidateFunction;
 export declare const validateDiffApproximateRow: ValidateFunction;
 export declare const validateDiffUnknownRow: ValidateFunction;
 export declare const validateDiffErrorRow: ValidateFunction;
+export declare const validateDiffErrorMethod: ValidateFunction;

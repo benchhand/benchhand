@@ -23,7 +23,7 @@ direction: right
     label: "KernelPartResult  «type»"
     shape: sql_table
     "pn": "KernelPartNumber" { constraint: "req" }
-    "status": "enum pass|fail" { constraint: "req" }
+    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
     "seconds": "number"
     "error": "object"
     "warnings": "string[]" { constraint: "req" }

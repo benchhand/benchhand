@@ -122,7 +122,11 @@ class DiffUnknownRow(ContractModel):
     reason: Reason
 
 
-class Method(Enum):
+class DiffErrorMethod(Enum):
+    """
+    The comparison that failed: the exact partition or the voxel count
+    """
+
     exact = "exact"
     approximate = "approximate"
 
@@ -141,7 +145,7 @@ class DiffErrorRow(ContractModel):
     A part number
     """
     state: Literal["error"]
-    method: Method
+    method: DiffErrorMethod
     message: Annotated[str, Field(min_length=1)]
     """
     The failure, as text

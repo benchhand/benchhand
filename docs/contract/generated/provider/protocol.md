@@ -1346,6 +1346,12 @@ Example:
 }
 ```
 
+### `KernelPartStatus`
+
+A part's build: pass or fail
+
+Type: one of `"pass"`, `"fail"`
+
 ### `KernelPartResult`
 
 One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003)
@@ -1355,7 +1361,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
-| `status` | one of `"pass"`, `"fail"` | yes |  |
+| `status` | [`KernelPartStatus`](#kernelpartstatus) | yes |  |
 | `seconds` | number | no | `minimum: 0` |
 | `error` | object | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died |
 | `error.code` | string | yes | `pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"` |
@@ -2098,6 +2104,12 @@ Example:
 }
 ```
 
+### `KernelStrictBooleanStatus`
+
+OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check
+
+Type: one of `"pass"`, `"fail"`, `"not_run"`
+
 ### `KernelInspectOutput`
 
 What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035)
@@ -2293,7 +2305,7 @@ Type: object
 | `values.parts[].valid` | boolean | yes |  |
 | `values.parts[].solids` | integer | yes | `minimum: 0` |
 | `values.parts[].strict_boolean` | object | yes | OCCT's strict Boolean argument check, a report and never a gate (FR-036) |
-| `values.parts[].strict_boolean.status` | one of `"pass"`, `"fail"`, `"not_run"` | yes |  |
+| `values.parts[].strict_boolean.status` | [`KernelStrictBooleanStatus`](#kernelstrictbooleanstatus) | yes |  |
 | `values.parts[].strict_boolean.failures` | array of string | yes |  |
 | `values.parts[].faces` | integer | yes | `minimum: 0` |
 | `values.parts[].bounds_mm` | object | yes | Axis-aligned bounds, in mm |
