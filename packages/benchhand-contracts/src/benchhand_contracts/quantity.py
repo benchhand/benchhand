@@ -48,17 +48,31 @@ def dimension_mismatch(instance: Any, expected: Any) -> str | None:
 
     `instance` is a quantity (it holds `units`) or a fact that holds one (`value` holds `units`). Anything else,
     such as an unknown fact, has no unit to judge. An unlisted unit is left to the `enum` of `units`, which gives
-    the finding for it (FR-054). `expected` is one dimension name, or a list of them; a keyword value of any
+    the finding for it (FR-054). `expected` is `any`, one dimension name, or a list of dimension names; a keyword value of any
     other shape is refused, so a mistyped contract never lets a unit through.
     """
-    names = [expected] if isinstance(expected, str) else expected
-    if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names):
-        return "x-dimension must be a dimension name or a list of them"
+    names = _declared_dimensions(expected)
+    if names is None:
+        return "x-dimension must be `any`, a dimension name, or a list of dimension names"
     unit = _unit_of(instance)
     entry = unit_entry(unit) if isinstance(unit, str) else None
-    if entry is None or ANY_DIMENSION in names or entry.dimension in names:
+    if entry is None or names == ANY_DIMENSION or entry.dimension in names:
         return None
     return f"unit {unit!r} is a {entry.dimension} unit, and the field takes {' or '.join(names)}"
+
+
+def _declared_dimensions(expected: Any) -> list[str] | str | None:
+    """`any` when the keyword is the scalar `any`, else the dimension names it holds, or None when it is
+    malformed: `any` inside a list, a name outside the unit table, or an empty list. The check runs before
+    the instance is looked at, so a mistyped contract refuses every value."""
+    if expected == ANY_DIMENSION:
+        return ANY_DIMENSION
+    names = [expected] if isinstance(expected, str) else expected
+    if not isinstance(names, list) or not names:
+        return None
+    if not all(isinstance(name, str) and canonical_unit(name) is not None for name in names):
+        return None
+    return names
 
 
 def _unit_of(instance: Any) -> Any:

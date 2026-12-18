@@ -648,6 +648,10 @@ DIMENSION_SCHEMA: dict[str, Any] = {
         "load": {"x-dimension": ["force", "torque"], "$ref": "#/$defs/quantity_fact"},
         "anything": {"x-dimension": "any", "$ref": "#/$defs/quantity"},
         "badly_declared": {"x-dimension": 3},
+        "any_in_a_list": {"x-dimension": ["length", "any"]},
+        "unknown_name": {"x-dimension": "lenght"},
+        "unknown_name_in_a_list": {"x-dimension": ["length", "lenght"]},
+        "empty_list": {"x-dimension": []},
     },
     "$defs": {
         "quantity": {},
@@ -687,10 +691,19 @@ def test_x_dimension_refuses_the_unit_of_a_fact_that_a_oneof_holds_and_names_eac
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_x_dimension_that_is_not_a_dimension_name_or_a_list_of_them_refuses_every_value(engine: str) -> None:
-    assert _dimension_messages(engine, {"badly_declared": {"units": "mm"}}) == [
-        "x-dimension must be a dimension name or a list of them"
-    ]
+@pytest.mark.parametrize(
+    "field",
+    ["badly_declared", "any_in_a_list", "unknown_name", "unknown_name_in_a_list", "empty_list"],
+)
+def test_x_dimension_that_is_not_any_a_dimension_name_or_a_list_of_names_refuses_every_value(
+    engine: str, field: str
+) -> None:
+    """`any` is only the scalar; in a list, or beside an unlisted name, the keyword is malformed, and a wrong
+    unit never passes it."""
+    for unit in ("mm", "N"):
+        assert _dimension_messages(engine, {field: {"value": 2, "units": unit}}) == [
+            "x-dimension must be `any`, a dimension name, or a list of dimension names"
+        ]
 
 
 @pytest.mark.parametrize("engine", ENGINES)
