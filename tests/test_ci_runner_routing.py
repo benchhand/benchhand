@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -53,11 +54,13 @@ def test_a_selector_step_is_best_effort_and_never_forces_a_route(consumer: str) 
     selector, labels, min_idle = ROUTED[consumer]
     step = select_step(selector)
 
-    assert step["uses"].startswith(SELECT_RUNNER)
+    assert step["uses"] == SELECT_RUNNER
     assert step["continue-on-error"] is True
     assert step["with"]["app-client-id"] == "Iv23liL0O77mmlrJuQgw"
     assert step["with"]["app-private-key"] == "${{ secrets.RUNNER_SELECT_APP_KEY }}"
     assert step["with"]["labels"] == labels
+    # A nonempty selector output would bypass the consumer's default, so the selector's own fallback is hosted too.
+    assert step["with"]["fallback"] == "ubuntu-latest"
     assert step["with"]["min-idle"] == min_idle
     # The merge queue routes too, and the default `untrusted: fallback` keeps forks and Dependabot hosted.
     assert "force" not in step["with"]
@@ -83,7 +86,10 @@ def test_the_gate_needs_each_routed_job_and_no_selector() -> None:
 
 
 def test_reuse_is_not_a_mise_tool_because_the_pipx_backend_failed_on_the_pool() -> None:
-    mise_tools = " ".join(step.get("with", {}).get("mise-tools", "") for step in JOBS["lint"]["steps"])
+    mise_tools = [
+        tool for step in JOBS["lint"]["steps"] for tool in step.get("with", {}).get("mise-tools", "").split()
+    ]
+    mise_toml = tomllib.loads((ROOT / "mise.toml").read_text(encoding="utf-8"))
 
-    assert "pipx" not in mise_tools
-    assert "pipx" not in (ROOT / "mise.toml").read_text(encoding="utf-8")
+    assert "pipx:reuse" not in mise_tools
+    assert "pipx:reuse" not in mise_toml["tools"]

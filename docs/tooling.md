@@ -268,8 +268,8 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 - **`research/`:** our own code and recorded output carry our licence. The one third-party file is cel-spec's conformance tests (`research/cel-neutral/conformance/suite.json` and the summary derived from it), kept under Apache-2.0 with the copyright holders named and recorded in `NOTICE`.
 - **`reference/`:** the prototype is the owner's, so one table entry covers it. Its 3MF and W3C schema files keep BSD-2-Clause and the W3C licence, as in the owner's `benchhand-test-src`.
 - **Package metadata:** `license = "MPL-2.0"` and `license-files = ["LICENSE"]` (PEP 639) in the five package `pyproject.toml` files and the workspace root, with `hatchling>=1.27`, which supports PEP 639. Each package has its own `LICENSE`, a regular file with the root file's bytes, because hatchling reads only files inside the package directory, and a symlink turns into a text file holding its target path where `core.symlinks` is false. `tests/test_package_licences.py` checks that each copy is not a symlink and equals the root file, and (marked `wheel`) that a wheel built from each package's unpacked sdist, with no workspace around it, holds `licenses/LICENSE` with the same bytes. The whitespace fixers skip every `LICENSE`. `license` is also set in `research/cel-neutral/py/pyproject.toml` and in the four `package.json` files.
-- **Enforcement:** `just reuse` runs `reuse lint` and is part of `just check`. The `reuse` hook comes from `fsfe/reuse-tool` at `v6.3.0`. `fsfe/reuse-action` v6.0.0, pinned by SHA, runs in the CI `check` job, and the `hooks` job skips the hook so the check runs once. `just reuse` runs reuse 6.3.0 with the `charset-normalizer` extra through `uvx`; mise's pipx backend failed on the self-hosted pool, so reuse is no longer a mise tool.
-- **Required job:** the `main` ruleset requires `check` (see "Merge queue"). The REUSE step sits in `check`.
+- **Enforcement:** `just reuse` runs `reuse lint` and is part of `just check`. The `reuse` hook comes from `fsfe/reuse-tool` at `v6.3.0`. CI's `lint` job runs `just reuse` (the gate `check` needs `lint`), and the `hooks` job skips the hook so the check runs once. CI doesn't use `fsfe/reuse-action`, a Docker action. `just reuse` runs reuse 6.3.0 with the `charset-normalizer` extra through `uvx`; mise's pipx backend failed on the self-hosted pool, so reuse is no longer a mise tool.
+- **Required job:** the `main` ruleset requires `check` (see "Merge queue"). The REUSE step sits in `lint`, which `check` needs.
 
 ## CLA
 
@@ -322,6 +322,7 @@ Renovate owns every version pin. The config is `renovate.json` at the repo root,
 - **When:** updates run before 06:00 on Mondays, with at most 6 PRs open at a time. A new release waits 7 days. Security fixes skip both the wait and the schedule.
 - **Grouping:** minor and patch updates are grouped per ecosystem. A major update, and a minor on a 0.x package (a break under semver item 4), wait for approval on the Dependency Dashboard.
 - **Titles:** every PR title has the form `chore(deps): …`, which passes the `pr-title` check that release-please reads.
+- **Pinned by hand:** the reuse version in the `justfile` (`just reuse`) is not a mise tool, so Renovate doesn't move it. Move it together with the `rev` of the `fsfe/reuse-tool` hook in `.pre-commit-config.yaml`.
 - **Not covered:** `reference/`, `research/`, `.specify/` and `tests/fixtures/` are ignored. A `mise.toml` bump also needs `mise.lock` regenerated. The hosted app can't run `mise lock`, so that is done on the PR before it merges.
 
 ## Worktrees
