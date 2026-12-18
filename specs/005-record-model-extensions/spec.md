@@ -15,8 +15,8 @@ SPDX-License-Identifier: MPL-2.0
 
 **Input**: User description: "Phase 2 record model extensions. They cover the capabilities `project-profile`,
 `product-identity`, `annotation-set`, `purchased-part-fidelity`, `supplier-calibration`,
-`freecad-environment-pins` and `decision-manifest-hash`, with their contracts. The owner added the units model on
-2026-11-28, so this spec also owns the one quantity type."
+`freecad-environment-pins`, `decision-manifest-hash` and `design-parameters`, with their contracts. The owner added
+the units model on 2026-11-28, so this spec also owns the one quantity type."
 
 The record describes a product, but several things the CAD-libraries study and the prototype's profile need have
 no place in it yet. A bought part cannot say how well its geometry is known. A supplier's published figure cannot
@@ -722,8 +722,8 @@ so a release can ship the part's build123d script with a parameters file that a 
 - **FR-065**: When a spec's default, min and max do not share one dimension, validation MUST give the finding of
   FR-053, and the range check of FR-064 MUST report UNKNOWN, never pass. (Source: FR-056; RULE-05.)
 - **FR-066**: A part with no `parameters`, and a parameter of the script that has no spec, MUST stay valid. The change
-  adds no required field and needs no migration; the `record/part` version is the 2.0.0 exception of FR-044. Whether a release needs a spec for every parameter is spec 36's. (Source:
-  FR-044; FR-046; `bhn-hdy4`.)
+  adds no required field and needs no migration; the `record/part` version is the 2.0.0 exception of FR-044.
+  Whether a release needs a spec for every parameter is spec 36's. (Source: FR-044; FR-046; `bhn-hdy4`.)
 - **FR-067**: Validation MUST check each parameter spec by itself. A rule across parameters, such as a hole that must
   stay clear of a boss, belongs to spec 002's CEL rules. (Source: `bhn-hdy4`.)
 - **FR-068**: The record service MUST return a part's parameter specs as one list of name and spec, with each value
@@ -762,10 +762,10 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   face, MUST give a finding of severity error. A region lies on a face when both name the same feature and, where
   both name a region, the same region. A proposed orientation gets no such finding. (Source: `bhn-mntz.2`;
   constitution V.)
-- **FR-076**: A part with no print settings and no cosmetic face MUST stay valid, and needs no migration; the `record/part` version is the 2.0.0 exception of FR-044. The
-  record service MUST return a part's print settings per operation as one list, for the mass and analysis of spec 9
-  and the print sheet of spec 36. The settings MUST NOT be written into a 3MF. (Source: FR-044; FR-046;
-  `bhn-mntz.1`; `bhn-b4an.1`.)
+- **FR-076**: A part with no print settings and no cosmetic face MUST stay valid, and needs no migration; the
+  `record/part` version is the 2.0.0 exception of FR-044. The record service MUST return a part's print settings per
+  operation as one list, for the mass and analysis of spec 9 and the print sheet of spec 36. The settings MUST NOT be
+  written into a 3MF. (Source: FR-044; FR-046; `bhn-mntz.1`; `bhn-b4an.1`.)
 
 **Profile tools (Phase 3, block B11)**
 
@@ -938,8 +938,8 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   migrations. The one exception is a quantity with a listed unit of the wrong dimension, which gives exactly 1
   `record.unit_dimension_mismatch` (FR-060).
 - **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, apart from the rules that
-  the 2.0.0 majors of `record/manufacturing-capabilities`, `record/decision` and `record/part` announce (FR-044). Every other changed
-  contract shows one minor version bump.
+  the 2.0.0 majors of `record/manufacturing-capabilities`, `record/decision` and `record/part` announce (FR-044).
+  Every other changed contract shows one minor version bump.
 - **SC-011**: All 40 listed units have a dimension and a conversion in the table, and the contract's unit list and the
   table differ in 0 units. For a fixed vector of finite values per unit, including 0 and a near-zero `deg_C` value,
   converting to the canonical unit and back gives the value within `1e-12 + 1e-12 × |value|`, in the unit stated.

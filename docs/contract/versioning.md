@@ -450,7 +450,15 @@ The same version adds the optional `identity` group (spec 005, FR-023 to FR-026)
 
 The same version adds an FDM operation's print settings, the cosmetic critical-surface role and the support trade-offs (spec 005, FR-069 to FR-072, FR-074 and FR-075; beads `bhn-mntz.1` and `bhn-mntz.2`). The changes are:
 
-- `operation.print_settings`, optional: an `infill` (a `pattern` from `gyroid`, `cubic`, `grid`, `honeycomb`, `lines`, `triangles` and `concentric`, and a single-value `percentage` that declares `x-dimension: ratio`), `walls` (at least 1), `top_layers` and `bottom_layers` (at least 0), an optional `ironing` (`enabled`, and `targets` when enabled), a `basis` (`recommended` or `override`, which needs a `reason`), a `rationale` (at least one requirement or load id, and `text`) and optional `modifiers`, each with an `id`, a `target`, a `reason` and at least one overriding setting. A new conditional of the operation's `allOf` refuses `print_settings` on an operation whose `kind` isn't `fdm`, a purchase among them.
+- `operation.print_settings`, optional. It holds these fields:
+  - `infill`: a `pattern` from `gyroid`, `cubic`, `grid`, `honeycomb`, `lines`, `triangles` and `concentric`, and a single-value `percentage` that declares `x-dimension: ratio`.
+  - `walls` (at least 1), and `top_layers` and `bottom_layers` (at least 0).
+  - `ironing`, optional: `enabled`, and `targets` when enabled.
+  - `basis`: `recommended` or `override`, and `override` needs a `reason`.
+  - `rationale`: at least one requirement or load id, and `text`.
+  - `modifiers`, optional: each has an `id`, a `target`, a `reason` and at least one overriding setting.
+
+  A new conditional of the operation's `allOf` refuses `print_settings` on an operation whose `kind` isn't `fdm`, a purchase among them.
 - `critical_surface.role` gains `cosmetic`, and a cosmetic surface states `marked_by`, `user` or `derived`, in a new conditional.
 - `supports.tradeoffs`, optional: each names a cosmetic `surface` by its id, the contact `region` it accepts, a `reason` and an optional `decision`.
 
