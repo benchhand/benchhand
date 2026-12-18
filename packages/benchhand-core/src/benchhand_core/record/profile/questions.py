@@ -125,7 +125,7 @@ QUESTIONS: tuple[Question, ...] = (
     ),
     Question(
         8,
-        "Where should generated results (STEP, GLB, renders) be kept: out of git, in Git LFS, or in plain git?",
+        "How should sealed generated binaries (STEP, GLB, renders) be tracked: out of git, in Git LFS, or in plain git?",
         (Field("/storage/sealed_binaries"),),
     ),
 )

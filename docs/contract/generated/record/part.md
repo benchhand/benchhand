@@ -1228,10 +1228,10 @@ Condition:
     }
   },
   "else": {
-    "not": {
-      "required": [
-        "print_settings"
-      ]
+    "properties": {
+      "print_settings": {
+        "not": {}
+      }
     }
   }
 }

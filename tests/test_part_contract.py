@@ -788,12 +788,12 @@ def test_the_published_fdm_example_validates_with_every_new_field() -> None:
     [
         pytest.param(
             _fdm_part(_print(kind="cnc")),
-            (PRINT_AT, "/$defs/operation/allOf/0/else/not"),
+            (SETTINGS_AT, "/$defs/operation/allOf/0/else/properties/print_settings/not"),
             id="print-settings-on-a-non-fdm-operation",
         ),
         pytest.param(
             _fdm_part(_print(), PURCHASED_BUY),
-            ("/intent/route/1", "/$defs/operation/allOf/0/else/not"),
+            ("/intent/route/1/print_settings", "/$defs/operation/allOf/0/else/properties/print_settings/not"),
             id="print-settings-on-a-purchased-operation",
         ),
         pytest.param(
