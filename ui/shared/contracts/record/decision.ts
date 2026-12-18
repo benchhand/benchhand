@@ -99,37 +99,6 @@ export type CommitmentKind = "brief" | "approach" | "freeze" | "issue";
  */
 export type Decisions1 = [string, ...string[]];
 /**
- * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate
- */
-export type DesignDecision = {
-  /**
-   * A decision record id; design/decisions/DR-###-<slug>.md holds it
-   */
-  id: string;
-  kind: "design";
-  title: Title;
-  date: string;
-  status: "proposed" | "accepted" | "rejected" | "superseded";
-  superseded_by?: Decisions;
-  decision_makers?: People;
-  consulted?: People;
-  informed?: People;
-  accepts?: AcceptanceScope;
-  confirms?: Decisions2;
-  migrated_gate?: MigratedGate;
-  /**
-   * The options the decision chose, each a non-blank name, at least one and each once (spec 012, FR-018)
-   *
-   * @minItems 1
-   *
-   * Items: Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
-   */
-  chosen_options?: [string, ...string[]];
-  carry_forward?: CarryForward;
-  policy?: PolicyScope;
-  recheck?: RecheckScope;
-};
-/**
  * @minItems 1
  */
 export type People = [Title, ...Title[]];
@@ -239,6 +208,37 @@ export interface RemovedItem {
   id: string;
 }
 /**
+ * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate. That exclusion is a validation rule (decision.recheck_exclusive), not a schema rule
+ */
+export interface DesignDecision {
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  id: string;
+  kind: "design";
+  title: Title;
+  date: string;
+  status: "proposed" | "accepted" | "rejected" | "superseded";
+  superseded_by?: Decisions;
+  decision_makers?: People;
+  consulted?: People;
+  informed?: People;
+  accepts?: AcceptanceScope;
+  confirms?: Decisions2;
+  migrated_gate?: MigratedGate;
+  /**
+   * The options the decision chose, each a non-blank name, at least one and each once (spec 012, FR-018)
+   *
+   * @minItems 1
+   *
+   * Items: Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  chosen_options?: [string, ...string[]];
+  carry_forward?: CarryForward;
+  policy?: PolicyScope;
+  recheck?: RecheckScope;
+}
+/**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result
  */
 export interface AcceptanceScope {
@@ -317,7 +317,7 @@ export interface PolicyScope {
   after: string;
 }
 /**
- * The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate
+ * The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive)
  */
 export interface RecheckScope {
   /**

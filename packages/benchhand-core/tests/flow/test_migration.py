@@ -466,6 +466,58 @@ def test_a_commitment_the_record_holds_stays_and_its_approval_migrates_once(
     assert [c["decision"] for c in product_flow(legacy)["commitments"]] == ["DR-013", "DR-015"]
 
 
+@dataclasses.dataclass
+class CurrentFor(Facts):
+    """Facts that call the commitment citing `decision` current, and every other one unconfirmed."""
+
+    decision: str = ""
+
+    def _state(self, commitment: Commitment) -> CommitmentFacts:
+        current = commitment.decision == self.decision
+        return CommitmentFacts(
+            kind=commitment.kind, version=commitment.version, decision=commitment.decision, current=current,
+            stale=False, unconfirmed=not current, changed_count=0,
+        )  # fmt: skip
+
+
+def _hold(root: Path, held: Commitment) -> None:
+    """Put `held` into product.yaml's flow.commitments by hand, as a person could."""
+    flow = product_flow(root)
+    text = (root / PRODUCT).read_text(encoding="utf-8")
+    entry = yaml.safe_dump(
+        {"commitments": [held.model_dump(mode="json", exclude_none=True)]}, sort_keys=False
+    )
+    indented = "".join(f"  {line}\n" for line in entry.splitlines())
+    marker = f"  recheck_from: {flow['recheck_from']}\n"
+    (root / PRODUCT).write_text(text.replace(marker, marker + indented, 1), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("cited", "counted"),
+    [
+        pytest.param("DR-013", True, id="an approved gate"),
+        pytest.param("DR-018", False, id="a recheck record"),
+    ],
+)
+def test_a_stored_commitment_counts_as_current_only_when_its_decision_approves(
+    legacy: Path, hybrid: Flow, cited: str, counted: bool
+) -> None:
+    """bhn-mol-g7o.18 r2: a stored commitment that cites a recheck record is never current, whatever the facts say:
+    the migration judges it through the check record validation reports `decision.not_approving` by."""
+    scope = RecheckScope(from_=Stage.layout, to=Stage.specify, impact="c" * 64)
+    save_decision(
+        legacy, _design("DR-018", Status1.accepted, recheck=scope, decision_makers=["benchhand flow engine"])
+    )
+    _hold(legacy, Commitment(kind=CommitmentKind.approach, version="v1", decision=cited, basis=list(SEALED)))
+    shown = preview(legacy, hybrid, CurrentFor(read_evaluation_record(legacy).record, decision=cited))
+    if counted:
+        assert isinstance(shown.states, JudgedCommitments) and shown.states.states[0].current
+        assert shown.status is PreviewStatus.ready
+    else:
+        assert shown.states is NOT_AVAILABLE and shown.phase is NOT_AVAILABLE
+        assert shown.status is PreviewStatus.incomplete
+
+
 def _design(key: str, status: Status1, **fields: Any) -> Decision:
     front = DesignDecision(
         id=key, kind="design", title=f"Design decision {key}", date="2026-11-21", status=status, **fields
@@ -814,8 +866,8 @@ def test_a_prototype_gate_decision_gives_its_approach_unconfirmed_and_nothing_mo
 def test_a_prototype_gate_approval_that_also_records_a_recheck_gives_no_commitment_and_no_acceptance(
     prototype_migrated: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """bhn-mol-g7o.18 r1: a recheck decision is audit only. The schema refuses `recheck` beside `migrated_gate`, so
-    the judgment's parse gives DR-024 one in process, past the contract check: the preview still takes no gate, no commitment and no
+    """bhn-mol-g7o.18 r1: a recheck decision is audit only. Every record write refuses `recheck` beside
+    `migrated_gate` (decision.recheck_exclusive), so the judgment's parse gives DR-024 one in process: the preview still takes no gate, no commitment and no
     unscoped acceptance from it."""
     parsed = migration_module._parsed
 

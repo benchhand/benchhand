@@ -337,8 +337,9 @@ def test_a_confirms_on_a_design_decision_that_isnt_accepted_confirms_nothing(
 
 
 # The flow engine's recheck scope, which makes a decision audit only (spec 013, FR-043; bhn-mol-g7o.18 r1). The
-# schema refuses it beside confirms or migrated_gate, and every shipped read validates first, so these cases add the
-# decision to the record in process: the reader must give it no credit even when the schema is bypassed.
+# record rules refuse it beside confirms or migrated_gate (decision.recheck_exclusive) on every write and in
+# validation, so these cases add the decision to the record in process: the reader must give it no credit even when
+# those rules are bypassed.
 RECHECK = RecheckScope(from_=Stage.layout, to=Stage.specify, impact="c" * 64)
 
 
