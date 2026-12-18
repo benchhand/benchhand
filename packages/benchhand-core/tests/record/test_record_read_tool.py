@@ -21,12 +21,14 @@ from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, build_chain
 from benchhand_core.middleware.chain import PlaceholderBody
 from benchhand_core.middleware.descriptors import defined_flags
-from benchhand_core.tools import wiring
+from benchhand_core.tools import record_read, wiring
 from recheck_support import FLAGS_FILE
 
 PRODUCT = "schema_version: 3\r\ntitle: Desk lamp\n# kept as written\n"
 PART = "pn: LMP-0001\ntitle: Arm\n"
 SECRET = "token: not-for-the-record\n"
+PATH_OUTSIDE = "record.path_outside"
+LINKED = "design/ is a link, not the record's folder, so nothing is read through it"
 CONTRACT_BASE = "https://benchhand.github.io/benchhand/contracts/record/read.schema.json"
 
 
@@ -63,6 +65,19 @@ def call(
         state_dir=state,
     )
     return chain.call("record.read", json.dumps(arguments).encode(), context)
+
+
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The name of every path `os.open` is called with from now on; each call still runs."""
+    names: list[str] = []
+    real = os.open
+
+    def recording(path: Any, *args: Any, **kwargs: Any) -> int:
+        names.append(Path(os.fsdecode(path)).name)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", recording)
+    return names
 
 
 def shown(envelope: Envelope) -> dict[str, Any]:
@@ -184,8 +199,72 @@ def test_a_design_folder_that_is_a_link_out_of_the_project_is_never_read(tmp_pat
 
     result = call(project.resolve(), {"path": "design/product.yaml"})
 
-    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.path_outside"])
+    assert [(f.code, f.message) for f in result.findings] == [(PATH_OUTSIDE, LINKED)]
     assert "not-for-the-record" not in json.dumps(shown(result))
+
+
+def test_a_design_folder_that_links_back_to_the_project_is_never_read(tmp_path: Path) -> None:
+    """A design/ link to the project root would put every project file inside the record; it is refused."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "secret.txt").write_bytes(SECRET.encode())
+    (project / "design").symlink_to(".", target_is_directory=True)
+
+    result = call(project.resolve(), {"path": "design/secret.txt"})
+
+    assert result.status == EnvelopeStatus.error
+    assert [(f.code, f.path, f.message) for f in result.findings] == [
+        (PATH_OUTSIDE, "design/secret.txt", LINKED)
+    ]
+    assert "not-for-the-record" not in json.dumps(shown(result))
+
+
+def test_a_folder_swapped_for_a_link_after_resolution_is_refused_and_never_followed(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The swap runs between the path's resolution and its open, so the open meets the link deterministically."""
+    outside = tmp_path / "elsewhere/LMP-0001"
+    outside.mkdir(parents=True)
+    (outside / "part.yaml").write_bytes(SECRET.encode())
+    real_inside = record_read.inside
+
+    def swapping(top: Path, relative: str | Path) -> Path:
+        resolved = real_inside(top, relative)
+        (root / "design/parts").rename(root / "parts.old")
+        (root / "design/parts").symlink_to(outside.parent, target_is_directory=True)
+        return resolved
+
+    monkeypatch.setattr(record_read, "inside", swapping)
+    names = opened(monkeypatch)
+
+    result = call(root, {"path": "design/parts/LMP-0001/part.yaml"})
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.unreadable"])
+    assert "not-for-the-record" not in json.dumps(shown(result))
+    assert "LMP-0001" not in names and "part.yaml" not in names
+
+
+def test_a_link_to_a_device_is_never_opened(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (root / "design/zero.yaml").symlink_to("/dev/zero")
+    names = opened(monkeypatch)
+
+    result = call(root, {"path": "design/zero.yaml"})
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, [PATH_OUTSIDE])
+    assert "zero" not in names and "zero.yaml" not in names
+
+
+def test_a_fifo_in_the_record_is_unreadable_and_never_opened(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    os.mkfifo(root / "design/pipe.yaml")
+    (root / "design/pipe-link.yaml").symlink_to("pipe.yaml")
+    names = opened(monkeypatch)
+
+    results = [call(root, {"path": path}) for path in ("design/pipe.yaml", "design/pipe-link.yaml")]
+
+    assert [(r.status, codes(r)) for r in results] == [(EnvelopeStatus.error, ["record.unreadable"])] * 2
+    assert "pipe.yaml" not in names and "pipe-link.yaml" not in names
 
 
 def test_a_link_inside_design_is_followed_and_stamped_as_its_target(root: Path) -> None:
@@ -243,6 +322,20 @@ def test_a_record_yaml_file_past_the_bound_in_force_is_too_large_and_unread(root
     assert result.status == EnvelopeStatus.error
     assert [(f.code, f.path) for f in result.findings] == [("record.too_large", "design/product.yaml")]
     assert "payload" not in shown(result)
+
+
+def test_a_link_to_a_record_yaml_file_keeps_that_files_bound(root: Path) -> None:
+    """A link named outside the parsed YAML files leads to product.yaml, so product.yaml's lower bound applies."""
+    (root / "design/alias.yaml").symlink_to("product.yaml")
+
+    direct = call(root, {"path": "design/product.yaml"}, yaml_max_bytes=16)
+    aliased = call(root, {"path": "design/alias.yaml"}, yaml_max_bytes=16)
+
+    assert [(f.code, f.subject) for f in direct.findings] == [("record.too_large", "record.yaml_max_bytes")]
+    assert [(f.code, f.path, f.subject) for f in aliased.findings] == [
+        ("record.too_large", "design/alias.yaml", "record.yaml_max_bytes")
+    ]
+    assert "payload" not in shown(aliased)
 
 
 def test_a_call_with_no_project_is_an_error(tmp_path: Path) -> None:

@@ -11,14 +11,17 @@ import hashlib
 import os
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_core.storage.inside import (
     FileOverCapError,
+    LinkedFolderError,
     NotRegularFileError,
     PathOutsideRootError,
     inside,
     read_regular,
+    read_regular_below,
     sha256_regular,
 )
 
@@ -112,3 +115,74 @@ def test_a_regular_file_is_digested_whatever_its_size_and_a_fifo_or_folder_is_re
         sha256_regular(root / "design")
     with pytest.raises(FileNotFoundError):
         sha256_regular(root / "absent")
+
+
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The name of every path `os.open` is called with from now on; each call still runs."""
+    names: list[str] = []
+    real = os.open
+
+    def recording(path: Any, *args: Any, **kwargs: Any) -> int:
+        names.append(Path(os.fsdecode(path)).name)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", recording)
+    return names
+
+
+def test_a_fifo_or_a_link_to_a_device_is_refused_before_it_is_opened(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    os.mkfifo(root / "design" / "pipe.yaml")
+    (root / "design" / "zero.yaml").symlink_to("/dev/zero")
+    names = opened(monkeypatch)
+
+    for name in ("pipe.yaml", "zero.yaml"):
+        with pytest.raises(NotRegularFileError):
+            read_regular(root / "design" / name, 64)
+        with pytest.raises(NotRegularFileError):
+            sha256_regular(root / "design" / name)
+        with pytest.raises(NotRegularFileError):
+            read_regular_below(root / "design", [name], 64)
+
+    assert names == ["design", "design"] and {"pipe.yaml", "zero.yaml", "zero"}.isdisjoint(names)
+
+
+def test_below_a_real_folder_a_nested_file_reads_and_its_cap_holds(root: Path) -> None:
+    (root / "design" / "parts" / "LMP-0001").mkdir(parents=True)
+    (root / "design" / "parts" / "LMP-0001" / "part.yaml").write_bytes(b"pn: LMP-0001\n")
+    parts = ["parts", "LMP-0001", "part.yaml"]
+
+    assert read_regular_below(root / "design", parts, 64) == b"pn: LMP-0001\n"
+    with pytest.raises(FileOverCapError):
+        read_regular_below(root / "design", parts, 4)
+    with pytest.raises(FileNotFoundError):
+        read_regular_below(root / "design", ["parts", "absent.yaml"], 64)
+    with pytest.raises(NotRegularFileError):
+        read_regular_below(root / "design", [], 64)
+
+
+def test_below_a_folder_a_linked_component_is_refused_and_nothing_below_it_is_opened(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "part.yaml").write_bytes(b"outside: true\n")
+    (root / "design" / "parts").symlink_to(elsewhere, target_is_directory=True)
+    (root / "design" / "alias.yaml").symlink_to("product.yaml")
+    names = opened(monkeypatch)
+
+    with pytest.raises(OSError) as caught:
+        read_regular_below(root / "design", ["parts", "part.yaml"], 64)
+    assert not isinstance(caught.value, FileNotFoundError)
+    with pytest.raises(NotRegularFileError):
+        read_regular_below(root / "design", ["alias.yaml"], 64)
+
+    assert "part.yaml" not in names and "alias.yaml" not in names
+
+
+def test_a_folder_that_is_a_link_is_refused_below(root: Path) -> None:
+    (root / "linked").symlink_to(root / "design", target_is_directory=True)
+
+    with pytest.raises(LinkedFolderError):
+        read_regular_below(root / "linked", ["product.yaml"], 64)

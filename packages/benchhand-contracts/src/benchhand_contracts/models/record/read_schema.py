@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 
 class RecordReadInput(ContractModel):
     """
-    Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside design/ is a tool rule: a path that a link leads out of design/ is an error with record.path_outside, and is never read
+    Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside design/ is a tool rule: a design/ that is itself a link, or a path that a link leads out of design/, is an error with record.path_outside, and is never read
     """
 
     model_config = ConfigDict(
@@ -49,5 +49,5 @@ class RecordReadPayload(ContractModel):
     """
     text: str
     """
-    The file's text, decoded as UTF-8, with its line endings as written
+    The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now
     """

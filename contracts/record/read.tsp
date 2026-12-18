@@ -17,7 +17,7 @@ namespace Records.Read;
 const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.read",
   title: "Read a record file",
-  description: "Returns the text of one file of the project's record, named by its project-relative path under design/, such as design/product.yaml. Refuses a path outside design/. Gives an error, and no text, for a path that a link leads out of design/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the record's size bound. Returns the text as written and doesn't check it against its contract; record.validate does. Changes nothing.",
+  description: "Returns the text of one file of the project's record, named by its project-relative path under design/, such as design/product.yaml. Refuses a path outside design/. Gives an error, and no text, for a design/ that is itself a link, for a path that a link leads out of design/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the record's size bound. Returns the text as written and doesn't check it against its contract; record.validate does. Changes nothing.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -36,7 +36,7 @@ const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
 @pattern("^design(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))+$")
 scalar record_path extends string;
 
-/** Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside design/ is a tool rule: a path that a link leads out of design/ is an error with record.path_outside, and is never read */
+/** Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside design/ is a tool rule: a design/ that is itself a link, or a path that a link leads out of design/, is an error with record.path_outside, and is never read */
 @summary("benchhand record.read arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/record/read.schema.json")
 @extension("x-version", "0.1.0")
@@ -53,7 +53,7 @@ model RecordReadPayload {
   /** The path the call named */
   path: record_path;
 
-  /** The file's text, decoded as UTF-8, with its line endings as written */
+  /** The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now */
   text: string;
 }
 
