@@ -19,7 +19,7 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.transition import FlowResult, transition
-from record.evidence.conftest import build
+from record.evidence.conftest import build_legacy as build
 
 from .test_freeze_check import (
     FREEZE_EDGE,

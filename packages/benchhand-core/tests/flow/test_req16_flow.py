@@ -44,7 +44,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.evidence.reader import version_digest
 from benchhand_core.record.store import decision_from_text, read_record, render_new_decision
 from benchhand_core.record.validate import validate
-from record.evidence.conftest import build
+from record.evidence.conftest import build_legacy as build
 
 from .conftest import PROTOTYPE_FLOW
 from .test_approval_scope import _record, _synthetic
