@@ -70,7 +70,7 @@ direction: right
     class: owned
     label: "file_hash  «type»"
     shape: sql_table
-    "path": "project_path" { constraint: "req" }
+    "path": "project_path or sealed_file_path" { constraint: "req" }
     "sha256": "sha256" { constraint: "req" }
   }
   "record_common__finding__alternatives": {

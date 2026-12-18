@@ -698,11 +698,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
-        "version": "0.4.0"
+        "version": "0.4.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
-        "version": "0.4.0"
+        "version": "0.4.1"
       },
       "input_schema": "version.seal.input.schema.json",
       "output_schema": "version.seal.output.schema.json"

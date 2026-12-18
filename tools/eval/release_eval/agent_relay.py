@@ -8,6 +8,10 @@ written against spec 014's contract: newline-delimited JSON-RPC on stdio.
 The host starts the relay as its only MCP server. The relay starts the candidate's server with the environment
 the runner wrote, which holds no credential, and carries every line both ways unchanged.
 
+It logs a ``relay_start`` entry before it starts the server, and a ``relay_end`` entry only once the server's
+stderr reached its end and every entry read from it is logged; a relay stopped before that leaves O1 incomplete,
+never clean. A SIGTERM from the host ends it the way the end of its input does, within the same bounds.
+
 For each ``tools/call`` it logs a ``call_start`` entry, so a call cut off before its reply still shows (O2). It
 snapshots the project before the request and after its reply, and appends a ``call`` entry before it hands the
 reply to the host, so a write the host makes on reading it falls outside the call. The entry holds the tool, its
@@ -24,18 +28,34 @@ Usage: ``python -m release_eval.agent_relay --log <log> --project <dir> --raw <d
 from __future__ import annotations
 
 import argparse
+import functools
 import json
+import signal
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
+from types import FrameType
 from typing import IO, Any
 
-from release_eval.agent_log import DECISIONS_PREFIX, append, approval_digest, project_digest
+from release_eval.agent_log import DECISIONS_PREFIX, UNLISTED_TOOL, append, approval_digest, project_digest
+from release_eval.agent_tasks import registered_tool_ids
 from release_eval.oracles import TRACEBACK_MARK, changed_paths, tree_snapshot
 from release_eval.runner import OUTPUT_BOUND_BYTES, REAP_SECONDS
+
+
+@functools.cache
+def _registry() -> frozenset[str]:
+    return frozenset(registered_tool_ids())
+
+
+def listed_tool(name: object) -> str:
+    """A tools/call name as the log keeps it: the name when it is exactly a tool id of the published registry, else
+    ``UNLISTED_TOOL`` (FR-047)."""
+    return name if isinstance(name, str) and name in _registry() else UNLISTED_TOOL
 
 
 def _message(line: bytes) -> dict[str, Any] | None:
@@ -61,7 +81,7 @@ def call_entry(request: Mapping[str, Any], reply: Mapping[str, Any] | None) -> d
             if reply is None or "error" in reply or (isinstance(result, dict) and result.get("isError"))
             else None
         )
-    return {"tool": str(tool), "status": status, "envelope": envelope}
+    return {"tool": listed_tool(tool), "status": status, "envelope": envelope}
 
 
 def trace_line(line: bytes) -> tuple[str, str] | None:
@@ -86,6 +106,8 @@ class Relay:
         self._lock = threading.Lock()
         self._host_lock = threading.Lock()
         self._closed = threading.Event()
+        self.drained = False
+        """Whether server stderr reached its end and every entry read from it is logged."""
 
     def _to_host(self, line: bytes) -> None:
         with self._host_lock:
@@ -134,6 +156,7 @@ class Relay:
                 trace = trace_line(line)
                 if trace is not None:
                     append(self._log, "trace", runtime=trace[0], step=trace[1])
+        self.drained = True
 
     def _forward(self, line: bytes) -> None:
         stdin = self._server.stdin
@@ -151,7 +174,7 @@ class Relay:
         append(
             self._log,
             "call_start",
-            tool=str(params.get("name") if isinstance(params, dict) else None),
+            tool=listed_tool(params.get("name") if isinstance(params, dict) else None),
             at=time.time(),
         )
         started = time.monotonic()
@@ -206,6 +229,28 @@ class Relay:
             reader.join(REAP_SECONDS)
 
 
+class _Terminated(Exception):
+    """The host sent SIGTERM: the relay shuts down as at the end of its input."""
+
+
+def _terminate(_signum: int, _frame: FrameType | None) -> None:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise _Terminated
+
+
+def _serve(relay: Relay, host_in: IO[bytes]) -> Any:
+    """Run ``relay`` until its input ends or the host sends SIGTERM. SIGTERM is then ignored while the relay
+    finishes its bounded shutdown; gives the handler to restore."""
+    previous = signal.signal(signal.SIGTERM, _terminate)
+    try:
+        relay.run(host_in)
+    except _Terminated:
+        pass
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    return previous
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="release_eval.agent_relay", description=__doc__)
     parser.add_argument("--log", type=Path, required=True)
@@ -218,6 +263,8 @@ def main(argv: list[str] | None = None) -> int:
     if not server_argv:
         parser.error("no server argv after --")
     env = json.loads(arguments.server_env.read_text(encoding="utf-8"))
+    relay_id = uuid.uuid4().hex
+    append(arguments.log, "relay_start", relay=relay_id)
     server = subprocess.Popen(
         server_argv,
         stdin=subprocess.PIPE,
@@ -228,8 +275,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     relay = Relay(arguments.log, arguments.project, server, sys.stdout.buffer)
     raw_file = arguments.raw / f"server-{server.pid}.stderr"
-    threading.Thread(target=relay.server_stderr, args=(raw_file,), daemon=True).start()
-    relay.run(sys.stdin.buffer)
+    stderr_reader = threading.Thread(target=relay.server_stderr, args=(raw_file,), daemon=True)
+    stderr_reader.start()
+    previous = _serve(relay, sys.stdin.buffer)
+    try:
+        stderr_reader.join(REAP_SECONDS)  # bounded: a reader still short of the end logs no relay_end
+        if relay.drained:
+            append(arguments.log, "relay_end", relay=relay_id)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     return 0
 
 

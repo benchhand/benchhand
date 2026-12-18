@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **98** | 7 | 6 | 73 | 11 | 1 | 77 | 21 |
 
-MCP tools: 113 (53 planned, 54 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
+MCP tools: 113 (52 planned, 55 proposed, 6 dropped). CLI commands: 35 (5 built, 17 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -588,7 +588,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `record.cite_source` | [standards-parts-data](#standards-parts-data) | write | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `record.migrate` | [record-migrate](#record-migrate) | write | not yet defined | not yet defined | sync | none | no phase | dropped | contract: `docs/contract/record-migration.md:8` | – |
 | `record.propose_coupons` | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `plan section 12b, coupons from the requirement` | – |
-| `record.read` | [record-store](#record-store) | read | `record/read.schema.json` | `record/read.schema.json#/$defs/RecordReadPayload` | sync | none | P3 | planned | contract: `contracts/record/read.tsp:18` | – |
+| `record.read` | [record-store](#record-store) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `ADR-0018 readable content` | – |
 | `record.set_machine_profile` | [machine-profile](#machine-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py write` |
 | `record.set_route` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.validate` | [record-validate](#record-validate) | read | `validation/tools.schema.json#/$defs/RecordValidateInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | sync | none | P3 | planned | contract: `contracts/validation/tools.tsp:23` | `validate.py` |
@@ -623,10 +623,10 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 
 | Capability | Resources | Prompts | Apps | Baseline | Phase | Sources |
 |---|---|---|---|---|---|---|
-| [record-store](#record-store) | `record` | – | – | `record.read` | P3 | plan: `docs/design-plan.md:574` |
+| [record-store](#record-store) | `record` | – | – | `record.read` (candidate) | P3 | plan: `docs/design-plan.md:574` |
 | [gate-policy](#gate-policy) | `policy.*` | – | – | `policy.get` (candidate) | P3 | plan: `docs/design-plan.md:11` |
 | [guide-service](#guide-service) | `guide://stage/<stage>` | `/benchhand:stage` | – | `flow.guide` | P3 | plan: `docs/design-plan.md:320` |
-| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read`, `contracts.describe` | P3 | plan: `docs/design-plan.md:574` |
+| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read` (candidate), `contracts.describe` | P3 | plan: `docs/design-plan.md:574` |
 | [part-sdk](#part-sdk) | `sdk://describe` | – | – | **missing:** no tool returns the SDK signatures that sdk://describe lists. | P4 | plan: `docs/design-plan.md:366` |
 | [viewer](#viewer) | – | – | `ui://benchhand/viewer` | `viewer.show`, `preview.serve` | P5 | plan: `docs/design-plan.md:342` |
 | [rich-interactions](#rich-interactions) | – | – | `gate card`, `ui://benchhand/viewer`, `structured-question form` | `flow.gate_packet` (candidate), `flow.transition`, `viewer.show`, `project.questions` (candidate), `project.record_profile` (candidate) | P5 | plan: `docs/design-plan.md:597`; plan: `docs/design-plan.md:344` |
@@ -638,8 +638,8 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 
 | Command | Capability | Status | Phase | MCP equivalent | Access | Role | Source |
 |---|---|---|---|---|---|---|---|
-| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:29` |
-| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:41` |
+| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:31` |
+| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:43` |
 | `benchhand mcp` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --http` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --container` | [distribution](#distribution) | planned | no phase | – | write | launcher | plan: `docs/design-plan.md:10` |
@@ -650,9 +650,9 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
 | `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:452` |
 | `benchhand setup` | [setup](#setup) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:249` |
-| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:728` |
-| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:728` |
-| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:728` |
+| `benchhand config list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:75` |
+| `benchhand config get` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:86` |
+| `benchhand config set` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:98` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md:250` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:250` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:251` |
@@ -758,7 +758,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (112)
+### Missing interfaces (113)
 
 #### Capabilities with no MCP tool (17)
 
@@ -784,7 +784,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (90)
+#### Tools with no contract (91)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -853,6 +853,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `record.check_machine_profile`: input and output
 - `record.cite_source`: input and output
 - `record.propose_coupons`: input and output
+- `record.read`: input and output
 - `record.set_machine_profile`: input and output
 - `record.set_route`: input and output
 - `release.package`: input
@@ -942,7 +943,7 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (84)
+### Proposals awaiting approval (85)
 
 #### Proposed capabilities (11)
 
@@ -958,7 +959,7 @@ None.
 - [sketch-mode](#sketch-mode) (P4): design: `docs/design/edit-loop-performance.md:288`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md:12`
 
-#### Proposed tools (54)
+#### Proposed tools (55)
 
 - `bom.rollup` ([bom](#bom), catalogue)
 - `checks.form` ([process-checks](#process-checks), catalogue)
@@ -998,6 +999,7 @@ None.
 - `record.check_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `record.cite_source` ([standards-parts-data](#standards-parts-data), study)
 - `record.propose_coupons` ([assembly-steps-and-coupons](#assembly-steps-and-coupons), catalogue): The plan says a tool proposes the coupons and adds them to the calibration print job, and names none.
+- `record.read` ([record-store](#record-store), catalogue): The tool behind the record resources, which Claude Desktop and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014 clarify Q5), typed record operations spec (bhn-32ac).
 - `record.set_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `release.package` ([release-packaging](#release-packaging), catalogue)
 - `render.compare` ([render-output](#render-output), catalogue)
@@ -1288,7 +1290,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand record migrate`
 - Depends on: [record-store](#record-store), [record-validate](#record-validate)
 - ADRs: ADR-0015, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:42`, `packages/benchhand/src/benchhand/flags.py:35`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:44`, `packages/benchhand/src/benchhand/flags.py:35`
 - Note: The code exists behind the record-migration feature flag, off by default (owner 2026-11-27: no migration offered at first release). The evidence reader's in-memory upgrade of sealed v2 snapshots uses the same rules and is not behind the flag.
 
 ### evidence-assessment
@@ -1699,7 +1701,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### cli-app
 
-**The benchhand CLI.** A thin Typer launcher and admin tool. On main it has `version` and `record migrate`; Phase 3 adds the launcher and admin subcommands.
+**The benchhand CLI.** A thin Typer launcher and admin tool. On main it has `version`, `record migrate` and `config list|get|set`; Phase 3 adds the launcher and the other admin subcommands.
 
 - Layer and container: cli, `containers.md:cli`
 - Phase and status: P3, partial, baseline
@@ -1709,8 +1711,8 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`
 - Depends on: [record-migrate](#record-migrate)
 - ADRs: ADR-0001
-- Evidence: `packages/benchhand/src/benchhand/cli/app.py:18`
-- Note: Only version and record migrate are on main; the plan's subcommands arrive in Phases 3 to 6.
+- Evidence: `packages/benchhand/src/benchhand/cli/app.py:19`
+- Note: Only version, record migrate and config are on main; the plan's other subcommands arrive in Phases 3 to 6.
 - Open questions: [read-only-cli](#read-only-cli)
 
 ### project-session

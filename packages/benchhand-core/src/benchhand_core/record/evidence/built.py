@@ -128,6 +128,10 @@ class BuiltVersion:
     # the built version's manifest.json and each file its manifest lists whose bytes matched the listed sha256: the
     # only paths below a versions/<V>/ folder of either sealed root a ledger entry may rest on (`ledger`)
     sealed_version_files: frozenset[str] = frozenset()
+    # the manifest.json of each check bundle bound to this build and each file it lists whose bytes matched the
+    # listed sha256: the only paths below a checks/<V>/ folder of either sealed root a ledger entry may rest on, or
+    # the acceptance digest hold (`ledger.unsealed_check_file`)
+    sealed_check_files: frozenset[str] = frozenset()
 
 
 class DigestRefusal(StrEnum):
