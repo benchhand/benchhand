@@ -53,6 +53,7 @@ from benchhand_core.providers.diagnostics import (
     host_failure,
     provider_failure,
 )
+from benchhand_core.providers.environments.freecad import FreeCADInterpreter, is_listed
 from benchhand_core.providers.process import Cancellation, ProviderProcess
 
 if TYPE_CHECKING:
@@ -124,6 +125,31 @@ def outcome_of(result: dict[str, Any], request: HookRequest) -> HookOutcome:
     if isinstance(reason, str):
         reason = sinks.cap(reason, sinks.ERROR_MESSAGE_BYTES)
     return HookOutcome(coverage["status"], reason, public, artifacts)
+
+
+UNLISTED_REASON = (
+    "the FreeCAD in use isn't on the supported list (it was selected with --allow-unsupported), "
+    "so none of its verdicts counts"
+)
+
+
+def unlisted(selection: FreeCADInterpreter | None) -> bool:
+    """Whether a provider process started under `selection` gives UNKNOWN for every verdict (FR-052). A process
+    with no selection isn't a FreeCAD one. A selection whose status is missing or isn't one the host knows is
+    unlisted: the rule fails closed."""
+    return selection is not None and not is_listed(selection.status)
+
+
+def under_selection(outcome: HookOutcome, selection: FreeCADInterpreter | None) -> HookOutcome:
+    """`outcome` as the host reports it for a provider started under `selection`: a pass or a fail from an
+    unlisted selection is UNKNOWN with the reason, in the outcome and in the result it hands over. An outcome
+    that is UNKNOWN already keeps its own reason."""
+    if not unlisted(selection) or outcome.coverage == UNKNOWN:
+        return outcome
+    result = outcome.result
+    if result is not None:
+        result = {**result, "coverage": {"status": UNKNOWN, "reason": UNLISTED_REASON}}
+    return replace(outcome, coverage=UNKNOWN, reason=UNLISTED_REASON, result=result)
 
 
 class PendingCall:
@@ -221,7 +247,11 @@ def send_hook(
     refusal = unfold.input_refusal(sent)
     if refusal is not None:
         raise refusal
-    return connection.call(sent, progress=progress, on_result=lambda result: outcome_of(result, sent))
+    return connection.call(
+        sent,
+        progress=progress,
+        on_result=lambda result: under_selection(outcome_of(result, sent), connection.selection),
+    )
 
 
 def _send(connection: Connection, request: HookRequest, progress: ProgressCallback | None) -> PendingCall:
@@ -242,6 +272,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     deadlines: Deadlines | None = None,
     on_spawn: Callable[[Cancellation], None] | None = None,
     discovered: DiscoveredProvider | None = None,
+    selection: FreeCADInterpreter | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
@@ -251,7 +282,9 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     so a host that closes meanwhile can kill it. On a
     platform that can't run providers nothing is started and the failure is `infra.provider.platform_unsupported`.
     A provider found by discovery is passed as `discovered`: its launch check runs next, and a refusal is the
-    value returned with nothing built, hashed or spawned (FR-074)."""
+    value returned with nothing built, hashed or spawned (FR-074). A `freecad` provider is started with the
+    `selection` the locator made: its status is kept with the process, and every verdict of an unlisted one, or
+    one with no known status, is UNKNOWN (FR-052)."""
     if (refusal := platform_refusal()) is not None:
         return refusal
     if discovered is not None:
@@ -272,6 +305,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
             initialize_seconds=initialize_seconds,
             mcp_log=mcp_log,
             deadlines=deadlines,
+            selection=selection,
         )
         connection.start()
     except BaseException as error:

@@ -115,6 +115,7 @@ from benchhand_core.providers.diagnostics import (
     provider_failure,
     qualified_hook,
 )
+from benchhand_core.providers.environments.freecad import FreeCADInterpreter
 from benchhand_core.providers.process import ProviderProcess
 
 log = logging.getLogger("benchhand.providers")
@@ -262,9 +263,11 @@ class Connection:
         initialize_seconds: float | None = None,
         mcp_log: McpLogSink | None = None,
         deadlines: Deadlines | None = None,
+        selection: FreeCADInterpreter | None = None,
     ) -> None:
         self._process = process
         self._manifest = manifest
+        self._selection = selection
         self._project_root = project_root
         self._initialize_seconds = initialize_seconds
         self._owns_deadlines = deadlines is None  # one of its own, closed at the end of close()
@@ -311,6 +314,12 @@ class Connection:
     def identity(self) -> ProcessIdentity:
         """The provider supervisor's process identity."""
         return self._process.identity
+
+    @property
+    def selection(self) -> FreeCADInterpreter | None:
+        """The FreeCAD selection this process was started under, or None for a process that isn't a FreeCAD one.
+        The host downgrades the verdicts of an unlisted one (FR-052)."""
+        return self._selection
 
     @property
     def negotiated(self) -> negotiation.Negotiated:

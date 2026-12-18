@@ -1500,6 +1500,19 @@
       the manifest (spec 005's plan, M19). (ADR-0026.)
   bound_sha256: a91f8c77b8310296c0720b56e695b9bae540386832c722df171ff872ac769d01
 
+- id: S010-FR-077
+  kind: simple
+  surface: internal
+  expected:
+    requirement: "`FreeCADPython.find()` MUST hand on the selection's
+      status with the interpreter: `supported`, `deprecated` or `unlisted`.
+      The host MUST keep that status for each `freecad` provider process
+      and MUST report UNKNOWN for every verdict of an `unlisted` process,
+      in a hook result and in a `cli/run` probe, even when the job
+      succeeded. A missing status, or one the host doesn't know, counts
+      as `unlisted`."
+  bound_sha256: a5ea0a1295dd1f8d7de6347bb09ca1757f6791414d1374fcadd4f3db52e17a24
+
 - id: S010-SC-001
   kind: simple
   surface: internal
