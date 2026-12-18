@@ -99,7 +99,7 @@ class PartBuildMetrics(ContractModel):
 
 class PartBuildGlbLayout(ContractModel):
     """
-    The per-face GLB layout the viewer reads (CAD D-21, FR-023): the face node's mesh holds one primitive per B-rep face, primitive i being face i, and the edge node's mesh one LINES primitive per B-rep edge
+    The per-face GLB layout the viewer reads (CAD D-21, FR-023): the face count and the edge layer's node index. The face mesh holds one primitive per B-rep face, primitive i being face i
     """
 
     model_config = ConfigDict(
@@ -108,15 +108,7 @@ class PartBuildGlbLayout(ContractModel):
     )
     faces: Annotated[int, Field(ge=1)]
     """
-    The B-rep face count, which is the face node's primitive count
-    """
-    faces_node: Annotated[int, Field(ge=0)]
-    """
-    The node index of the face mesh
-    """
-    edges: Annotated[int, Field(ge=0)]
-    """
-    The B-rep edge count, which is the edge node's primitive count
+    The B-rep face count, which is the face mesh's primitive count
     """
     edges_node: Annotated[int, Field(ge=0)]
     """
@@ -143,7 +135,7 @@ class PartBuildOutput(ContractModel):
 
 class PartBuildRecord(ContractModel):
     """
-    Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the per-face GLB layout the viewer reads, the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map with a bounded size and depth
+    Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the GLB layout the viewer reads (its face count and edge-layer node), the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map of at most 102,400 UTF-8 bytes of canonical JSON, with a bounded shape
     """
 
     model_config = ConfigDict(
@@ -182,7 +174,7 @@ class PartBuildRecord(ContractModel):
         Field(max_length=64),
     ] = None
     """
-    The SDK report hook's values (FR-013). Open, but bounded: at most 64 keys, each a lower-case name of at most 64 characters, and each value a number, a boolean, a string of at most 1,000 characters or a list of at most 64 numbers. So a report nests at most two deep and stays under about 100 KiB
+    The SDK report hook's values (FR-013). Open, with a byte bound: at most 102,400 bytes (100 KiB), counted as the UTF-8 bytes of the report's canonical JSON (RFC 8785, JCS) (x-max-bytes). JSON Schema can't count encoded bytes, so the writer of the record refuses a report past the bound. The schema bounds its shape: at most 64 keys, each a lower-case name of at most 64 characters, and each value a number, a boolean, a string of at most 1,000 characters or a list of at most 64 numbers, so a report nests at most two deep
     """
     warnings: Annotated[
         list[Annotated[str, StringConstraints(min_length=1, max_length=4000)]], Field(max_length=64)

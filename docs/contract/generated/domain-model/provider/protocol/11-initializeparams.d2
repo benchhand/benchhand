@@ -67,7 +67,6 @@ direction: right
     class: owned
     label: "KernelExportInput  «type»"
     shape: sql_table
-    "version": "KernelVersionRef" { constraint: "req" }
     "geometry": "PartGeometry[1..5000]" { constraint: "req" }
     "parts": "object[1..5000]" { constraint: "req" }
     "formats": "KernelExportFormat = stl|3mf[1..2]" { constraint: "req" }
@@ -127,20 +126,15 @@ direction: right
   label: "KernelIdentity"
   link: "./03-kernelinspectoutput.svg"
 }
-"stub__provider_protocol__KernelStagedVersion": {
-  class: stub
-  label: "KernelStagedVersion"
-  link: "./02-kernelinspectinput.svg"
-}
 "stub__provider_protocol__Limits": {
   class: stub
   label: "Limits"
-  link: "./09-initializeresult.svg"
+  link: "./08-initializeresult.svg"
 }
 "stub__provider_protocol__PartGeometry": {
   class: stub
   label: "PartGeometry"
-  link: "./04-kernelbuildassembleinput.svg"
+  link: "./04-kernelinspectinput.svg"
 }
 
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."host" -> "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams__host": "host [1]" { class: composition }
@@ -148,7 +142,6 @@ direction: right
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."limits" -> "stub__provider_protocol__Limits": "limits [1]" { class: composition }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."coverage" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Coverage": "coverage [1]" { class: composition }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."artifacts" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Artifact": "artifacts [0..*]" { class: composition }
-"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."version" -> "stub__provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."parts" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts": "parts [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."outputs" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__outputs": "outputs [1..10000]" { class: composition }

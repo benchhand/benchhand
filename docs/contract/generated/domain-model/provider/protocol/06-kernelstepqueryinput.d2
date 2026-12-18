@@ -58,7 +58,6 @@ direction: right
     label: "KernelMeasureInput  «type»"
     shape: sql_table
     "operation": "const measure" { constraint: "req" }
-    "version": "KernelVersionRef" { constraint: "req" }
     "geometry": "PartGeometry[1..5000]" { constraint: "req" }
     "from": "KernelMeasureRef" { constraint: "req" }
     "to": "KernelMeasureRef" { constraint: "req" }
@@ -91,22 +90,17 @@ direction: right
 "stub__provider_protocol__KernelFileRef": {
   class: stub
   label: "KernelFileRef"
-  link: "./04-kernelbuildassembleinput.svg"
+  link: "./02-kernelbuildinput.svg"
 }
 "stub__provider_protocol__KernelInspectInput": {
   class: stub
   label: "KernelInspectInput"
-  link: "./02-kernelinspectinput.svg"
-}
-"stub__provider_protocol__KernelStagedVersion": {
-  class: stub
-  label: "KernelStagedVersion"
-  link: "./02-kernelinspectinput.svg"
+  link: "./04-kernelinspectinput.svg"
 }
 "stub__provider_protocol__PartGeometry": {
   class: stub
   label: "PartGeometry"
-  link: "./04-kernelbuildassembleinput.svg"
+  link: "./04-kernelinspectinput.svg"
 }
 
 "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPartRef" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": { class: inheritance }
@@ -119,7 +113,6 @@ direction: right
 "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPointRef" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepEndpoint": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepDistance" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepSelect": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepQueryInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
-"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput"."version" -> "stub__provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": "from, to [1]" { class: composition }
 "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepQueryInput"."step" -> "stub__provider_protocol__KernelFileRef": "step [1]" { class: composition }

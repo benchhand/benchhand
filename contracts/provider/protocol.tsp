@@ -432,9 +432,8 @@ model KernelPartRequest {
     };
   };
 
-  /** The solid count the record declares, for the read-back (FR-025) */
+  /** The solid count the record declares, for the read-back (FR-025): an integer of 1 or more */
   @minValue(1)
-  @maxValue(10000)
   expectedSolids: integer;
 }
 
@@ -484,7 +483,9 @@ model ExportTree {
   scene: ExportTreeNode;
 }
 
-/** A tree's root node, with every node and leaf under it in depth-first order, so the message has a fixed nesting and a bounded size: at most 20,000 descendants, each at a depth of 1 to 288, spec 006's nesting ceiling of 256 plus the reserved groups. A descendant's parent is the nearest node before it whose depth is one less, and its siblings keep their order. The first descendant is at depth 1, each is at most one deeper than the one before it, and only a node is followed by a deeper one; the provider refuses a tree that breaks this with kernel.query_invalid */
+/** A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000; the host refuses a tree past either bound before dispatch, and the provider refuses one with kernel.query_invalid */
+@extension("x-max-depth", 288)
+@extension("x-max-nodes", 20000)
 model ExportTreeNode {
   /** A subassembly id or a reserved group name */
   key: KernelSlug;
@@ -492,36 +493,16 @@ model ExportTreeNode {
   label: KernelLabel;
   hidden: boolean;
 
+  /** The node's children in order, at most 20,000 */
   @maxItems(20000)
-  descendants: ExportTreeDescendant[];
+  children: ExportTreeChild[];
 }
 
+/** A child of a tree node: another node, or a leaf */
 @oneOf
-union ExportTreeDescendant {
-  ExportTreeGroup,
-  ExportTreeOccurrence,
-}
-
-/** A node under the root: a subassembly or a reserved group */
-model ExportTreeGroup {
-  @minValue(1)
-  @maxValue(288)
-  depth: integer;
-
-  /** A subassembly id or a reserved group name */
-  key: KernelSlug;
-
-  label: KernelLabel;
-  hidden: boolean;
-}
-
-/** A leaf of the tree: one occurrence of a part, at its depth */
-model ExportTreeOccurrence {
-  @minValue(1)
-  @maxValue(288)
-  depth: integer;
-
-  ...ExportTreeLeaf;
+union ExportTreeChild {
+  ExportTreeNode,
+  ExportTreeLeaf,
 }
 
 /** One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path */
@@ -621,29 +602,14 @@ model KernelBuildAssembleOutput {
   }[];
 }
 
-/** A built version: a sealed label, or the staged build of a job */
-@oneOf
-union KernelVersionRef {
-  KernelVersionLabel,
-  KernelStagedVersion,
-}
-
-/** The staged build of a job, by its job id */
-model KernelStagedVersion {
-  @pattern("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-  staged: string;
-}
-
 /** An export format */
 union KernelExportFormat {
   "stl",
   "3mf",
 }
 
-/** What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the version's geometry, which the host resolved, each part's colour and material from that version's record, and one destination per part and format. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format */
+/** What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format */
 model KernelExportInput {
-  version: KernelVersionRef;
-
   @minItems(1)
   @maxItems(5000)
   geometry: PartGeometry[];
@@ -706,7 +672,7 @@ model KernelExportOutput {
   }[];
 }
 
-/** What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065) */
+/** What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065) */
 @oneOf
 union KernelInspectInput {
   KernelMeasureInput,
@@ -718,9 +684,8 @@ union KernelInspectInput {
   KernelDiffInput,
 }
 
+/** The geometry of the version the host resolved (FR-037, FR-065). No inspection names a version: the provider never resolves one */
 alias KernelVersionGeometry = {
-  version: KernelVersionRef;
-
   @minItems(1)
   @maxItems(5000)
   geometry: PartGeometry[];
@@ -1611,9 +1576,8 @@ union ErrorCodes {
           key: "product",
           label: "LMP-0003",
           hidden: false,
-          descendants: #[
+          children: #[
             #{
-              depth: 1,
               occurrence: "arm",
               pn: "LMP-0003",
               placement: #[
@@ -1641,9 +1605,8 @@ union ErrorCodes {
           key: "scene",
           label: "LMP-0003",
           hidden: false,
-          descendants: #[
+          children: #[
             #{
-              depth: 1,
               occurrence: "arm",
               pn: "LMP-0003",
               placement: #[
@@ -1761,29 +1724,34 @@ union ErrorCodes {
           key: "product",
           label: "Desk lamp",
           hidden: false,
-          descendants: #[
-            #{ depth: 1, key: "arm", label: "Arm", hidden: false },
+          children: #[
             #{
-              depth: 2,
-              occurrence: "arm-lower",
-              pn: "LMP-0003",
-              placement: #[
-                1.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-                40.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0
+              key: "arm",
+              label: "Arm",
+              hidden: false,
+              children: #[
+                #{
+                  occurrence: "arm-lower",
+                  pn: "LMP-0003",
+                  placement: #[
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    40.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                  ],
+                }
               ],
             }
           ],
@@ -1792,9 +1760,8 @@ union ErrorCodes {
           key: "scene",
           label: "Desk lamp",
           hidden: false,
-          descendants: #[
+          children: #[
             #{
-              depth: 1,
               occurrence: "arm-lower",
               pn: "LMP-0003",
               placement: #[
@@ -1816,28 +1783,33 @@ union ErrorCodes {
                 1.0
               ],
             },
-            #{ depth: 1, key: "context", label: "Context", hidden: true },
             #{
-              depth: 2,
-              occurrence: "desk",
-              pn: "LMP-0009",
-              placement: #[
-                1.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0
+              key: "context",
+              label: "Context",
+              hidden: true,
+              children: #[
+                #{
+                  occurrence: "desk",
+                  pn: "LMP-0009",
+                  placement: #[
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                  ],
+                }
               ],
             }
           ],
@@ -1906,9 +1878,8 @@ union ErrorCodes {
       key: "product",
       label: "LMP-0003",
       hidden: false,
-      descendants: #[
+      children: #[
         #{
-          depth: 1,
           occurrence: "arm",
           pn: "LMP-0003",
           placement: #[
@@ -1936,9 +1907,8 @@ union ErrorCodes {
       key: "scene",
       label: "LMP-0003",
       hidden: false,
-      descendants: #[
+      children: #[
         #{
-          depth: 1,
           occurrence: "arm",
           pn: "LMP-0003",
           placement: #[
@@ -1971,63 +1941,65 @@ union ErrorCodes {
     key: "scene",
     label: "Desk lamp",
     hidden: false,
-    descendants: #[
-      #{ depth: 1, key: "tooling", label: "Tooling", hidden: true },
+    children: #[
       #{
-        depth: 2,
-        occurrence: "jig",
-        pn: "LMP-0011",
-        placement: #[
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          1.0
+        key: "tooling",
+        label: "Tooling",
+        hidden: true,
+        children: #[
+          #{
+            occurrence: "jig",
+            pn: "LMP-0011",
+            placement: #[
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+          },
+          #{
+            key: "fasteners",
+            label: "[Fasteners]",
+            hidden: false,
+            children: #[
+              #{
+                occurrence: "screw-1",
+                pn: "LMP-0012",
+                placement: #[
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+              }
+            ],
+          }
         ],
       }
-    ],
-  }
-);
-
-@@example(
-  ExportTreeGroup,
-  #{ depth: 2, key: "fasteners", label: "[Fasteners]", hidden: false }
-);
-
-@@example(
-  ExportTreeOccurrence,
-  #{
-    depth: 3,
-    occurrence: "screw-1",
-    pn: "LMP-0012",
-    placement: #[
-      1.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      1.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      1.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      1.0
     ],
   }
 );
@@ -2190,12 +2162,9 @@ union ErrorCodes {
   }
 );
 
-@@example(KernelStagedVersion, #{ staged: "build-01JDQ3" });
-
 @@example(
   KernelExportInput,
   #{
-    version: "v4",
     geometry: #[
       #{
         pn: "LMP-0003",
@@ -2321,7 +2290,6 @@ union ErrorCodes {
   KernelMeasureInput,
   #{
     operation: "measure",
-    version: "v4",
     geometry: #[
       #{
         pn: "LMP-0003",
@@ -2345,7 +2313,6 @@ union ErrorCodes {
   KernelSectionInput,
   #{
     operation: "section",
-    version: #{ staged: "build-01JDQ3" },
     geometry: #[
       #{
         pn: "LMP-0003",
@@ -2370,7 +2337,6 @@ union ErrorCodes {
   KernelMassPropsInput,
   #{
     operation: "mass_props",
-    version: "v4",
     geometry: #[
       #{
         pn: "LMP-0003",
@@ -2393,7 +2359,6 @@ union ErrorCodes {
   KernelInterferenceInput,
   #{
     operation: "interference",
-    version: "v4",
     geometry: #[
       #{
         pn: "LMP-0003",
@@ -2462,7 +2427,6 @@ union ErrorCodes {
   KernelInspectPartsInput,
   #{
     operation: "inspect",
-    version: "v4",
     geometry: #[
       #{
         pn: "LMP-0003",

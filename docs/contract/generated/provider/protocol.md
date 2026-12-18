@@ -778,9 +778,8 @@ Example:
         "key": "product",
         "label": "LMP-0003",
         "hidden": false,
-        "descendants": [
+        "children": [
           {
-            "depth": 1,
             "occurrence": "arm",
             "pn": "LMP-0003",
             "placement": [
@@ -808,9 +807,8 @@ Example:
         "key": "scene",
         "label": "LMP-0003",
         "hidden": false,
-        "descendants": [
+        "children": [
           {
-            "depth": 1,
             "occurrence": "arm",
             "pn": "LMP-0003",
             "placement": [
@@ -946,7 +944,7 @@ Type: object
 | `manufacture.tolerance` | object | yes | `minProperties: 1` |
 | `manufacture.tolerance.rel` | number | no | allowed \|V_manufactured - V_installed\| / V_installed `exclusiveMinimum: 0`, `maximum: 0.1` |
 | `manufacture.tolerance.absMm3` | number | no | the absolute floor of the allowed volume difference, in mm³ `exclusiveMinimum: 0`, `maximum: 1000` |
-| `expectedSolids` | integer | yes | The solid count the record declares, for the read-back (FR-025) `minimum: 1`, `maximum: 10000` |
+| `expectedSolids` | integer | yes | The solid count the record declares, for the read-back (FR-025): an integer of 1 or more `minimum: 1` |
 
 No other properties are allowed.
 
@@ -998,34 +996,34 @@ Example:
         "key": "product",
         "label": "Desk lamp",
         "hidden": false,
-        "descendants": [
+        "children": [
           {
-            "depth": 1,
             "key": "arm",
             "label": "Arm",
-            "hidden": false
-          },
-          {
-            "depth": 2,
-            "occurrence": "arm-lower",
-            "pn": "LMP-0003",
-            "placement": [
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              40,
-              0,
-              0,
-              0,
-              1
+            "hidden": false,
+            "children": [
+              {
+                "occurrence": "arm-lower",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  40,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
             ]
           }
         ]
@@ -1034,9 +1032,8 @@ Example:
         "key": "scene",
         "label": "Desk lamp",
         "hidden": false,
-        "descendants": [
+        "children": [
           {
-            "depth": 1,
             "occurrence": "arm-lower",
             "pn": "LMP-0003",
             "placement": [
@@ -1059,32 +1056,32 @@ Example:
             ]
           },
           {
-            "depth": 1,
             "key": "context",
             "label": "Context",
-            "hidden": true
-          },
-          {
-            "depth": 2,
-            "occurrence": "desk",
-            "pn": "LMP-0009",
-            "placement": [
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              0,
-              0,
-              0,
-              0,
-              1
+            "hidden": true,
+            "children": [
+              {
+                "occurrence": "desk",
+                "pn": "LMP-0009",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
             ]
           }
         ]
@@ -1184,9 +1181,8 @@ Example:
     "key": "product",
     "label": "LMP-0003",
     "hidden": false,
-    "descendants": [
+    "children": [
       {
-        "depth": 1,
         "occurrence": "arm",
         "pn": "LMP-0003",
         "placement": [
@@ -1214,9 +1210,8 @@ Example:
     "key": "scene",
     "label": "LMP-0003",
     "hidden": false,
-    "descendants": [
+    "children": [
       {
-        "depth": 1,
         "occurrence": "arm",
         "pn": "LMP-0003",
         "placement": [
@@ -1245,7 +1240,7 @@ Example:
 
 ### `ExportTreeNode`
 
-A tree's root node, with every node and leaf under it in depth-first order, so the message has a fixed nesting and a bounded size: at most 20,000 descendants, each at a depth of 1 to 288, spec 006's nesting ceiling of 256 plus the reserved groups. A descendant's parent is the nearest node before it whose depth is one less, and its siblings keep their order. The first descendant is at depth 1, each is at most one deeper than the one before it, and only a node is followed by a deeper one; the provider refuses a tree that breaks this with kernel.query_invalid
+A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000; the host refuses a tree past either bound before dispatch, and the provider refuses one with kernel.query_invalid
 
 Type: object
 
@@ -1254,7 +1249,7 @@ Type: object
 | `key` | [`KernelSlug`](#kernelslug) | yes | A subassembly id or a reserved group name |
 | `label` | [`KernelLabel`](#kernellabel) | yes |  |
 | `hidden` | boolean | yes |  |
-| `descendants` | array of [`ExportTreeDescendant`](#exporttreedescendant) | yes | `maxItems: 20000` |
+| `children` | array of [`ExportTreeChild`](#exporttreechild) | yes | The node's children in order, at most 20,000 `maxItems: 20000` |
 
 No other properties are allowed.
 
@@ -1265,112 +1260,74 @@ Example:
   "key": "scene",
   "label": "Desk lamp",
   "hidden": false,
-  "descendants": [
+  "children": [
     {
-      "depth": 1,
       "key": "tooling",
       "label": "Tooling",
-      "hidden": true
-    },
-    {
-      "depth": 2,
-      "occurrence": "jig",
-      "pn": "LMP-0011",
-      "placement": [
-        1,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        1
+      "hidden": true,
+      "children": [
+        {
+          "occurrence": "jig",
+          "pn": "LMP-0011",
+          "placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "key": "fasteners",
+          "label": "[Fasteners]",
+          "hidden": false,
+          "children": [
+            {
+              "occurrence": "screw-1",
+              "pn": "LMP-0012",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ]
+        }
       ]
     }
   ]
 }
 ```
 
-### `ExportTreeDescendant`
+### `ExportTreeChild`
 
-Type: [`ExportTreeGroup`](#exporttreegroup) or [`ExportTreeOccurrence`](#exporttreeoccurrence)
+A child of a tree node: another node, or a leaf
 
-### `ExportTreeGroup`
-
-A node under the root: a subassembly or a reserved group
-
-Type: object
-
-| Property | Type | Required | Description |
-|---|---|---|---|
-| `depth` | integer | yes | `minimum: 1`, `maximum: 288` |
-| `key` | [`KernelSlug`](#kernelslug) | yes | A subassembly id or a reserved group name |
-| `label` | [`KernelLabel`](#kernellabel) | yes |  |
-| `hidden` | boolean | yes |  |
-
-No other properties are allowed.
-
-Example:
-
-```json
-{
-  "depth": 2,
-  "key": "fasteners",
-  "label": "[Fasteners]",
-  "hidden": false
-}
-```
-
-### `ExportTreeOccurrence`
-
-A leaf of the tree: one occurrence of a part, at its depth
-
-Type: object
-
-| Property | Type | Required | Description |
-|---|---|---|---|
-| `depth` | integer | yes | `minimum: 1`, `maximum: 288` |
-| `occurrence` | [`KernelSlug`](#kernelslug) | yes |  |
-| `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
-| `placement` | array of number | yes | A 4×4 row-major matrix, in mm `minItems: 16`, `maxItems: 16` |
-
-No other properties are allowed.
-
-Example:
-
-```json
-{
-  "depth": 3,
-  "occurrence": "screw-1",
-  "pn": "LMP-0012",
-  "placement": [
-    1,
-    0,
-    0,
-    0,
-    0,
-    1,
-    0,
-    0,
-    0,
-    0,
-    1,
-    0,
-    0,
-    0,
-    0,
-    1
-  ]
-}
-```
+Type: [`ExportTreeNode`](#exporttreenode) or [`ExportTreeLeaf`](#exporttreeleaf)
 
 ### `ExportTreeLeaf`
 
@@ -1670,32 +1627,6 @@ Example:
 }
 ```
 
-### `KernelVersionRef`
-
-A built version: a sealed label, or the staged build of a job
-
-Type: [`KernelVersionLabel`](#kernelversionlabel) or [`KernelStagedVersion`](#kernelstagedversion)
-
-### `KernelStagedVersion`
-
-The staged build of a job, by its job id
-
-Type: object
-
-| Property | Type | Required | Description |
-|---|---|---|---|
-| `staged` | string | yes | `pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"` |
-
-No other properties are allowed.
-
-Example:
-
-```json
-{
-  "staged": "build-01JDQ3"
-}
-```
-
 ### `KernelExportFormat`
 
 An export format
@@ -1704,13 +1635,12 @@ Type: one of `"stl"`, `"3mf"`
 
 ### `KernelExportInput`
 
-What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the version's geometry, which the host resolved, each part's colour and material from that version's record, and one destination per part and format. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
 | `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `parts` | array of object | yes | `minItems: 1`, `maxItems: 5000` |
 | `parts[].pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
@@ -1728,7 +1658,6 @@ Example:
 
 ```json
 {
-  "version": "v4",
   "geometry": [
     {
       "pn": "LMP-0003",
@@ -1837,7 +1766,7 @@ Example:
 
 ### `KernelInspectInput`
 
-What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
+What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
 
 Type: [`KernelMeasureInput`](#kernelmeasureinput) or [`KernelSectionInput`](#kernelsectioninput) or [`KernelMassPropsInput`](#kernelmasspropsinput) or [`KernelInterferenceInput`](#kernelinterferenceinput) or [`KernelInspectPartsInput`](#kernelinspectpartsinput) or [`KernelStepQueryInput`](#kernelstepqueryinput) or [`KernelDiffInput`](#kerneldiffinput)
 
@@ -1971,7 +1900,6 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"measure"` | yes |  |
-| `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
 | `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `from` | [`KernelMeasureRef`](#kernelmeasureref) | yes |  |
 | `to` | [`KernelMeasureRef`](#kernelmeasureref) | yes |  |
@@ -1983,7 +1911,6 @@ Example:
 ```json
 {
   "operation": "measure",
-  "version": "v4",
   "geometry": [
     {
       "pn": "LMP-0003",
@@ -2019,7 +1946,6 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"section"` | yes |  |
-| `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
 | `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `plane` | object | yes |  |
 | `plane.origin` | array of number | yes | `minItems: 3`, `maxItems: 3` |
@@ -2034,9 +1960,6 @@ Example:
 ```json
 {
   "operation": "section",
-  "version": {
-    "staged": "build-01JDQ3"
-  },
   "geometry": [
     {
       "pn": "LMP-0003",
@@ -2077,7 +2000,6 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"mass_props"` | yes |  |
-| `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
 | `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `parts` | array of [`KernelPartNumber`](#kernelpartnumber) | no | At most 5,000 part numbers `maxItems: 5000` |
 | `densities` | array of object | no | Each part's density from its record's material; a part without one gets no mass `maxItems: 5000` |
@@ -2091,7 +2013,6 @@ Example:
 ```json
 {
   "operation": "mass_props",
-  "version": "v4",
   "geometry": [
     {
       "pn": "LMP-0003",
@@ -2122,7 +2043,6 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"interference"` | yes |  |
-| `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
 | `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `occurrences` | array of [`ExportTreeLeaf`](#exporttreeleaf) | yes | The placed occurrences to check `minItems: 2`, `maxItems: 5000` |
 | `pairs` | array of object | no | The pairs to check, by occurrence; absent checks every pair `maxItems: 10000` |
@@ -2136,7 +2056,6 @@ Example:
 ```json
 {
   "operation": "interference",
-  "version": "v4",
   "geometry": [
     {
       "pn": "LMP-0003",
@@ -2213,7 +2132,6 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"inspect"` | yes |  |
-| `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
 | `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `parts` | array of [`KernelPartNumber`](#kernelpartnumber) | no | At most 5,000 part numbers `maxItems: 5000` |
 
@@ -2224,7 +2142,6 @@ Example:
 ```json
 {
   "operation": "inspect",
-  "version": "v4",
   "geometry": [
     {
       "pn": "LMP-0003",

@@ -92,7 +92,10 @@ export type KernelCode = string;
  * What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)
  */
 export type KernelBuildInput = KernelBuildPartsInput | KernelBuildAssembleInput;
-export type ExportTreeDescendant = ExportTreeGroup | ExportTreeOccurrence;
+/**
+ * A child of a tree node: another node, or a leaf
+ */
+export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
 /**
  * What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
  */
@@ -102,15 +105,11 @@ export type KernelBuildOutput = KernelBuildPartsOutput | KernelBuildAssembleOutp
  */
 export type KernelPartStatus = "pass" | "fail";
 /**
- * A built version: a sealed label, or the staged build of a job
- */
-export type KernelVersionRef = KernelVersionLabel | KernelStagedVersion;
-/**
  * An export format
  */
 export type KernelExportFormat = "stl" | "3mf";
 /**
- * What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
+ * What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
  */
 export type KernelInspectInput =
   | KernelMeasureInput
@@ -414,7 +413,7 @@ export interface KernelPartRequest {
     };
   };
   /**
-   * The solid count the record declares, for the read-back (FR-025)
+   * The solid count the record declares, for the read-back (FR-025): an integer of 1 or more
    */
   expectedSolids: number;
 }
@@ -483,7 +482,7 @@ export interface ExportTree {
   scene: ExportTreeNode;
 }
 /**
- * A tree's root node, with every node and leaf under it in depth-first order, so the message has a fixed nesting and a bounded size: at most 20,000 descendants, each at a depth of 1 to 288, spec 006's nesting ceiling of 256 plus the reserved groups. A descendant's parent is the nearest node before it whose depth is one less, and its siblings keep their order. The first descendant is at depth 1, each is at most one deeper than the one before it, and only a node is followed by a deeper one; the provider refuses a tree that breaks this with kernel.query_invalid
+ * A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000; the host refuses a tree past either bound before dispatch, and the provider refuses one with kernel.query_invalid
  */
 export interface ExportTreeNode {
   /**
@@ -493,27 +492,16 @@ export interface ExportTreeNode {
   label: KernelLabel;
   hidden: boolean;
   /**
+   * The node's children in order, at most 20,000
+   *
    * @maxItems 20000
    */
-  descendants: ExportTreeDescendant[];
+  children: ExportTreeChild[];
 }
 /**
- * A node under the root: a subassembly or a reserved group
+ * One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
  */
-export interface ExportTreeGroup {
-  depth: number;
-  /**
-   * A subassembly id or a reserved group name
-   */
-  key: string;
-  label: KernelLabel;
-  hidden: boolean;
-}
-/**
- * A leaf of the tree: one occurrence of a part, at its depth
- */
-export interface ExportTreeOccurrence {
-  depth: number;
+export interface ExportTreeLeaf {
   occurrence: KernelSlug;
   pn: KernelPartNumber;
   /**
@@ -549,37 +537,6 @@ export interface PartGeometry {
   step: KernelFileRef;
   glb: KernelFileRef;
   source: "built" | "reused";
-}
-/**
- * One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
- */
-export interface ExportTreeLeaf {
-  occurrence: KernelSlug;
-  pn: KernelPartNumber;
-  /**
-   * A 4×4 row-major matrix, in mm
-   *
-   * @minItems 16
-   * @maxItems 16
-   */
-  placement: [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number
-  ];
 }
 export interface KernelBuildPartsOutput {
   stage: "parts";
@@ -823,16 +780,9 @@ export interface KernelBuildAssembleOutput {
   ];
 }
 /**
- * The staged build of a job, by its job id
- */
-export interface KernelStagedVersion {
-  staged: string;
-}
-/**
- * What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the version's geometry, which the host resolved, each part's colour and material from that version's record, and one destination per part and format. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+ * What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
  */
 export interface KernelExportInput {
-  version: KernelVersionRef;
   /**
    * @minItems 1
    * @maxItems 5000
@@ -915,7 +865,6 @@ export interface KernelExportOutput {
 }
 export interface KernelMeasureInput {
   operation: "measure";
-  version: KernelVersionRef;
   /**
    * @minItems 1
    * @maxItems 5000
@@ -943,7 +892,6 @@ export interface KernelPointRef {
 }
 export interface KernelSectionInput {
   operation: "section";
-  version: KernelVersionRef;
   /**
    * @minItems 1
    * @maxItems 5000
@@ -974,7 +922,6 @@ export interface KernelSectionInput {
 }
 export interface KernelMassPropsInput {
   operation: "mass_props";
-  version: KernelVersionRef;
   /**
    * @minItems 1
    * @maxItems 5000
@@ -998,7 +945,6 @@ export interface KernelMassPropsInput {
 }
 export interface KernelInterferenceInput {
   operation: "interference";
-  version: KernelVersionRef;
   /**
    * @minItems 1
    * @maxItems 5000
@@ -1023,7 +969,6 @@ export interface KernelInterferenceInput {
 }
 export interface KernelInspectPartsInput {
   operation: "inspect";
-  version: KernelVersionRef;
   /**
    * @minItems 1
    * @maxItems 5000

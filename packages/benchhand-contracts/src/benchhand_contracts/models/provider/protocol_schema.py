@@ -458,9 +458,9 @@ class KernelPartRequest(ContractModel):
     """
     The part record's different manufacturing state and its volume tolerance (FR-026)
     """
-    expected_solids: Annotated[int, Field(alias="expectedSolids", ge=1, le=10000)]
+    expected_solids: Annotated[int, Field(alias="expectedSolids", ge=1)]
     """
-    The solid count the record declares, for the read-back (FR-025)
+    The solid count the record declares, for the read-back (FR-025): an integer of 1 or more
     """
 
 
@@ -512,51 +512,6 @@ class PartGeometry(ContractModel):
     step: KernelFileRef
     glb: KernelFileRef
     source: Source
-
-
-class ExportTreeGroup(ContractModel):
-    """
-    A node under the root: a subassembly or a reserved group
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    depth: Annotated[int, Field(ge=1, le=288)]
-    key: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
-    """
-    A subassembly id or a reserved group name
-    """
-    label: Annotated[str, Field(max_length=200, min_length=1)]
-    """
-    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
-    """
-    hidden: bool
-
-
-class ExportTreeOccurrence(ContractModel):
-    """
-    A leaf of the tree: one occurrence of a part, at its depth
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    depth: Annotated[int, Field(ge=1, le=288)]
-    occurrence: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
-    """
-    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
-    """
-    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
-    """
-    A part number, as `KernelBuildPart` has it
-    """
-    placement: Annotated[list[float], Field(max_length=16, min_length=16)]
-    """
-    A 4×4 row-major matrix, in mm
-    """
 
 
 class ExportTreeLeaf(ContractModel):
@@ -659,18 +614,6 @@ class KernelBuildAssembleOutput(ContractModel):
     """
 
 
-class KernelStagedVersion(ContractModel):
-    """
-    The staged build of a job, by its job id
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    staged: Annotated[str, Field(pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
-
-
 class KernelExportFormat(Enum):
     """
     An export format
@@ -709,6 +652,24 @@ class Output2(ContractModel):
     path: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
     """
     An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+    """
+
+
+class KernelExportInput(ContractModel):
+    """
+    What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    parts: Annotated[list[Part], Field(max_length=5000, min_length=1)]
+    formats: Annotated[list[KernelExportFormat], Field(max_length=2, min_length=1)]
+    outputs: Annotated[list[Output2], Field(max_length=10000, min_length=1)]
+    """
+    Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
     """
 
 
@@ -809,6 +770,27 @@ class Plane(ContractModel):
     normal: Annotated[list[float], Field(max_length=3, min_length=3)]
 
 
+class KernelSectionInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["section"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    plane: Plane
+    parts: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    At most 5,000 part numbers
+    """
+    svg: Annotated[str | None, Field(max_length=4096, min_length=2, pattern="^/")] = None
+    """
+    Where the provider writes the section drawing, made by the host under `outDir` before dispatch (FR-069). Without it, no drawing is made
+    """
+
+
 class Density(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -819,6 +801,26 @@ class Density(ContractModel):
     A part number, as `KernelBuildPart` has it
     """
     g_per_cm3: Annotated[float, Field(alias="gPerCm3", gt=0.0)]
+
+
+class KernelMassPropsInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["mass_props"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    parts: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    At most 5,000 part numbers
+    """
+    densities: Annotated[list[Density] | None, Field(max_length=5000)] = None
+    """
+    Each part's density from its record's material; a part without one gets no mass
+    """
 
 
 class Pair(ContractModel):
@@ -833,6 +835,39 @@ class Pair(ContractModel):
     b: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+
+
+class KernelInterferenceInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["interference"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    occurrences: Annotated[list[ExportTreeLeaf], Field(max_length=5000, min_length=2)]
+    """
+    The placed occurrences to check
+    """
+    pairs: Annotated[list[Pair] | None, Field(max_length=10000)] = None
+    """
+    The pairs to check, by occurrence; absent checks every pair
+    """
+
+
+class KernelInspectPartsInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["inspect"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    parts: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    At most 5,000 part numbers
     """
 
 
@@ -1659,38 +1694,12 @@ class KernelPartResult(ContractModel):
     """
 
 
-class KernelExportInput(ContractModel):
-    """
-    What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the version's geometry, which the host resolved, each part's colour and material from that version's record, and one destination per part and format. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    version: KernelStagedVersion | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
-    """
-    A built version: a sealed label, or the staged build of a job
-    """
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    parts: Annotated[list[Part], Field(max_length=5000, min_length=1)]
-    formats: Annotated[list[KernelExportFormat], Field(max_length=2, min_length=1)]
-    outputs: Annotated[list[Output2], Field(max_length=10000, min_length=1)]
-    """
-    Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
-    """
-
-
 class KernelMeasureInput(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
     operation: Literal["measure"]
-    version: KernelStagedVersion | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
-    """
-    A built version: a sealed label, or the staged build of a job
-    """
     geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
     from_: Annotated[KernelPartRef | KernelFaceRef | KernelPointRef, Field(alias="from")]
     """
@@ -1699,96 +1708,6 @@ class KernelMeasureInput(ContractModel):
     to: KernelPartRef | KernelFaceRef | KernelPointRef
     """
     What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
-    """
-
-
-class KernelSectionInput(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["section"]
-    version: KernelStagedVersion | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
-    """
-    A built version: a sealed label, or the staged build of a job
-    """
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    plane: Plane
-    parts: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
-        Field(max_length=5000),
-    ] = None
-    """
-    At most 5,000 part numbers
-    """
-    svg: Annotated[str | None, Field(max_length=4096, min_length=2, pattern="^/")] = None
-    """
-    Where the provider writes the section drawing, made by the host under `outDir` before dispatch (FR-069). Without it, no drawing is made
-    """
-
-
-class KernelMassPropsInput(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["mass_props"]
-    version: KernelStagedVersion | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
-    """
-    A built version: a sealed label, or the staged build of a job
-    """
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    parts: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
-        Field(max_length=5000),
-    ] = None
-    """
-    At most 5,000 part numbers
-    """
-    densities: Annotated[list[Density] | None, Field(max_length=5000)] = None
-    """
-    Each part's density from its record's material; a part without one gets no mass
-    """
-
-
-class KernelInterferenceInput(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["interference"]
-    version: KernelStagedVersion | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
-    """
-    A built version: a sealed label, or the staged build of a job
-    """
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    occurrences: Annotated[list[ExportTreeLeaf], Field(max_length=5000, min_length=2)]
-    """
-    The placed occurrences to check
-    """
-    pairs: Annotated[list[Pair] | None, Field(max_length=10000)] = None
-    """
-    The pairs to check, by occurrence; absent checks every pair
-    """
-
-
-class KernelInspectPartsInput(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["inspect"]
-    version: KernelStagedVersion | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
-    """
-    A built version: a sealed label, or the staged build of a job
-    """
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    parts: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
-        Field(max_length=5000),
-    ] = None
-    """
-    At most 5,000 part numbers
     """
 
 
@@ -1812,27 +1731,6 @@ class KernelDiffInput(ContractModel):
     """
     budget_s: Annotated[float, Field(gt=0.0, le=480.0)]
     pairs: Annotated[list[KernelDiffPair1 | KernelDiffPair2], Field(max_length=5000, min_length=1)]
-
-
-class ExportTreeNode(ContractModel):
-    """
-    A tree's root node, with every node and leaf under it in depth-first order, so the message has a fixed nesting and a bounded size: at most 20,000 descendants, each at a depth of 1 to 288, spec 006's nesting ceiling of 256 plus the reserved groups. A descendant's parent is the nearest node before it whose depth is one less, and its siblings keep their order. The first descendant is at depth 1, each is at most one deeper than the one before it, and only a node is followed by a deeper one; the provider refuses a tree that breaks this with kernel.query_invalid
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    key: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
-    """
-    A subassembly id or a reserved group name
-    """
-    label: Annotated[str, Field(max_length=200, min_length=1)]
-    """
-    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
-    """
-    hidden: bool
-    descendants: Annotated[list[ExportTreeGroup | ExportTreeOccurrence], Field(max_length=20000)]
 
 
 class KernelBuildPartsOutput(ContractModel):
@@ -1877,23 +1775,6 @@ class KernelStepQueryOutput(ContractModel):
     """
 
 
-class ExportTree(ContractModel):
-    """
-    One exported model's product and scene trees, from spec 006's resolver (research R14)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    model: Annotated[str, Field(max_length=64, pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
-    """
-    An exported model: an assembly or subassembly id, or a part number
-    """
-    product: ExportTreeNode
-    scene: ExportTreeNode
-
-
 class KernelBuildOutput(RootModel[KernelBuildPartsOutput | KernelBuildAssembleOutput]):
     root: Annotated[
         KernelBuildPartsOutput | KernelBuildAssembleOutput,
@@ -1933,27 +1814,6 @@ class KernelDiffOutput(ContractModel):
     operation: Literal["diff"]
     kernel: KernelIdentity
     diff: diff_schema.VersionDiffResult
-
-
-class KernelBuildAssembleInput(ContractModel):
-    """
-    The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    stage: Literal["assemble"]
-    trees: Annotated[list[ExportTree], Field(max_length=8000, min_length=1)]
-    """
-    One per exported model, an assembly or a single part
-    """
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    outputs: Annotated[list[Output], Field(max_length=8000, min_length=1)]
-    """
-    One per tree, each path made by the host under `outDir/models/<model>/` before dispatch (FR-069)
-    """
 
 
 class KernelStepQueryInput(ContractModel):
@@ -1997,94 +1857,6 @@ class KernelInspectOutput(
     )
     """
     What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
-    """
-
-
-class KernelBuildInput(RootModel[KernelBuildPartsInput | KernelBuildAssembleInput]):
-    root: Annotated[
-        KernelBuildPartsInput | KernelBuildAssembleInput,
-        Field(
-            discriminator="stage",
-            examples=[
-                {
-                    "stage": "parts",
-                    "parts": [
-                        {
-                            "pn": "LMP-0003",
-                            "model": "/work/lamp/design/parts/LMP-0003/model.py",
-                            "kernel": "build123d",
-                            "outputs": {
-                                "step": "/work/lamp/out/parts/LMP-0003/part.step",
-                                "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
-                                "record": "/work/lamp/out/parts/LMP-0003/build.json",
-                            },
-                            "expectedSolids": 1,
-                        }
-                    ],
-                    "workers": 1,
-                },
-                {
-                    "stage": "assemble",
-                    "trees": [
-                        {
-                            "model": "LMP-0003",
-                            "product": {
-                                "key": "product",
-                                "label": "LMP-0003",
-                                "hidden": False,
-                                "descendants": [
-                                    {
-                                        "depth": 1,
-                                        "occurrence": "arm",
-                                        "pn": "LMP-0003",
-                                        "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-                                    }
-                                ],
-                            },
-                            "scene": {
-                                "key": "scene",
-                                "label": "LMP-0003",
-                                "hidden": False,
-                                "descendants": [
-                                    {
-                                        "depth": 1,
-                                        "occurrence": "arm",
-                                        "pn": "LMP-0003",
-                                        "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-                                    }
-                                ],
-                            },
-                        }
-                    ],
-                    "geometry": [
-                        {
-                            "pn": "LMP-0003",
-                            "step": {
-                                "path": "/work/lamp/out/verified/LMP-0003.step",
-                                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-                            },
-                            "glb": {
-                                "path": "/work/lamp/out/verified/LMP-0003.glb",
-                                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
-                            },
-                            "source": "built",
-                        }
-                    ],
-                    "outputs": [
-                        {
-                            "model": "LMP-0003",
-                            "productStep": "/work/lamp/out/models/LMP-0003/product.step",
-                            "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
-                            "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
-                            "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb",
-                        }
-                    ],
-                },
-            ],
-        ),
-    ]
-    """
-    What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)
     """
 
 
@@ -2157,5 +1929,158 @@ class KernelInspectInput(
         ),
     ]
     """
-    What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
+    What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
     """
+
+
+class KernelBuildAssembleInput(ContractModel):
+    """
+    The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Literal["assemble"]
+    trees: Annotated[list[ExportTree], Field(max_length=8000, min_length=1)]
+    """
+    One per exported model, an assembly or a single part
+    """
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    outputs: Annotated[list[Output], Field(max_length=8000, min_length=1)]
+    """
+    One per tree, each path made by the host under `outDir/models/<model>/` before dispatch (FR-069)
+    """
+
+
+class ExportTree(ContractModel):
+    """
+    One exported model's product and scene trees, from spec 006's resolver (research R14)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    model: Annotated[str, Field(max_length=64, pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
+    """
+    An exported model: an assembly or subassembly id, or a part number
+    """
+    product: ExportTreeNode
+    scene: ExportTreeNode
+
+
+class ExportTreeNode(ContractModel):
+    """
+    A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000; the host refuses a tree past either bound before dispatch, and the provider refuses one with kernel.query_invalid
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    key: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A subassembly id or a reserved group name
+    """
+    label: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    hidden: bool
+    children: Annotated[list[ExportTreeNode | ExportTreeLeaf], Field(max_length=20000)]
+    """
+    The node's children in order, at most 20,000
+    """
+
+
+class KernelBuildInput(RootModel[KernelBuildPartsInput | KernelBuildAssembleInput]):
+    root: Annotated[
+        KernelBuildPartsInput | KernelBuildAssembleInput,
+        Field(
+            discriminator="stage",
+            examples=[
+                {
+                    "stage": "parts",
+                    "parts": [
+                        {
+                            "pn": "LMP-0003",
+                            "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                            "kernel": "build123d",
+                            "outputs": {
+                                "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                                "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                                "record": "/work/lamp/out/parts/LMP-0003/build.json",
+                            },
+                            "expectedSolids": 1,
+                        }
+                    ],
+                    "workers": 1,
+                },
+                {
+                    "stage": "assemble",
+                    "trees": [
+                        {
+                            "model": "LMP-0003",
+                            "product": {
+                                "key": "product",
+                                "label": "LMP-0003",
+                                "hidden": False,
+                                "children": [
+                                    {
+                                        "occurrence": "arm",
+                                        "pn": "LMP-0003",
+                                        "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                                    }
+                                ],
+                            },
+                            "scene": {
+                                "key": "scene",
+                                "label": "LMP-0003",
+                                "hidden": False,
+                                "children": [
+                                    {
+                                        "occurrence": "arm",
+                                        "pn": "LMP-0003",
+                                        "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                    "geometry": [
+                        {
+                            "pn": "LMP-0003",
+                            "step": {
+                                "path": "/work/lamp/out/verified/LMP-0003.step",
+                                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                            },
+                            "glb": {
+                                "path": "/work/lamp/out/verified/LMP-0003.glb",
+                                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+                            },
+                            "source": "built",
+                        }
+                    ],
+                    "outputs": [
+                        {
+                            "model": "LMP-0003",
+                            "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+                            "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+                            "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+                            "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb",
+                        }
+                    ],
+                },
+            ],
+        ),
+    ]
+    """
+    What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)
+    """
+
+
+KernelBuildAssembleInput.model_rebuild()
+ExportTree.model_rebuild()
+ExportTreeNode.model_rebuild()

@@ -44,15 +44,12 @@ KERNEL_DEFINITIONS = (
     "PartGeometry",
     "ExportTree",
     "ExportTreeNode",
-    "ExportTreeGroup",
-    "ExportTreeOccurrence",
     "ExportTreeLeaf",
     "KernelBuildOutput",
     "KernelBuildPartsOutput",
     "KernelPartResult",
     "KernelPartFinding",
     "KernelBuildAssembleOutput",
-    "KernelStagedVersion",
     "KernelExportInput",
     "KernelExportOutput",
     "KernelInspectInput",
@@ -111,6 +108,7 @@ OUTPUTS = (
     "KernelDiffOutput",
     "KernelQueryInvalidOutput",
 )
+TREE_LEAF = {"occurrence": "arm", "pn": "LMP-0003", "placement": [0.0] * 16}
 PINS = [{"name": "build123d", "version": "0.9.1"}, {"name": "bd_warehouse", "version": "0.4.0"}]
 
 
@@ -311,21 +309,78 @@ def test_a_placement_is_sixteen_numbers() -> None:
     ]
 
 
-def test_a_tree_lists_its_nodes_and_leaves_in_depth_first_order_with_no_nesting() -> None:
+def _node(key: str, *children: dict[str, Any]) -> dict[str, Any]:
+    return {"key": key, "label": key.title(), "hidden": False, "children": list(children)}
+
+
+def _chain(depth: int) -> dict[str, Any]:
+    """A root whose one leaf sits `depth` levels below it, under depth - 1 nested nodes."""
+    node = TREE_LEAF
+    for level in range(depth - 1, 0, -1):
+        node = _node(f"group-{level}", node)
+    return _node("product", node)
+
+
+def _tree_bounds() -> tuple[int, int]:
+    node = _protocol()["$defs"]["ExportTreeNode"]
+    return node["x-max-depth"], node["x-max-nodes"]
+
+
+def test_a_tree_node_nests_its_children_each_a_node_or_a_leaf() -> None:
     scene = _example("KernelBuildAssembleInput")["trees"][0]["scene"]
-    assert [(each["depth"], each.get("key") or each["occurrence"]) for each in scene["descendants"]] == [
-        (1, "arm-lower"),
-        (1, "context"),
-        (2, "desk"),
-    ]
-    nested = _example("ExportTreeNode")
-    nested["children"] = nested.pop("descendants")
-    assert _paths(_def("ExportTreeNode"), nested) == [
+    assert [each.get("key") or each["occurrence"] for each in scene["children"]] == ["arm-lower", "context"]
+    context = scene["children"][1]
+    assert (context["hidden"], [each["occurrence"] for each in context["children"]]) == (True, ["desk"])
+    assert _paths(_def("ExportTreeNode"), scene) == []
+    flat = {key: value for key, value in scene.items() if key != "children"}
+    flat["descendants"] = [{"depth": 1, **TREE_LEAF}]
+    assert _paths(_def("ExportTreeNode"), flat) == [
         ("", f"{_def('ExportTreeNode')}/required"),
         ("", f"{_def('ExportTreeNode')}/additionalProperties"),
     ]
-    group = {**_example("ExportTreeGroup"), "children": []}
-    assert _paths(_def("ExportTreeGroup"), group) == [("", f"{_def('ExportTreeGroup')}/additionalProperties")]
+    with_depth = _node("product", {"depth": 1, **TREE_LEAF})
+    assert _paths(_def("ExportTreeNode"), with_depth) == [("/children/0", f"{_def('ExportTreeChild')}/oneOf")]
+
+
+def test_a_tree_states_its_depth_and_node_bounds_in_its_schema() -> None:
+    node = _protocol()["$defs"]["ExportTreeNode"]
+    assert _tree_bounds() == (288, 20000)
+    for phrase in (
+        "nest at most 288 deep",
+        "(x-max-depth)",
+        "at most 20,000 nodes and leaves",
+        "(x-max-nodes)",
+    ):
+        assert phrase in node["description"], phrase
+    assert node["properties"]["children"]["maxItems"] == 20000
+
+
+def _wide(nodes: int) -> dict[str, Any]:
+    """A tree of `nodes` nodes and leaves, the root included: one group of leaves under the root."""
+    return _node("scene", _node("context", *[TREE_LEAF] * (nodes - 2)))
+
+
+def test_a_tree_at_its_depth_bound_and_one_at_its_node_bound_are_accepted() -> None:
+    max_depth, max_nodes = _tree_bounds()
+    assert _paths(_def("ExportTreeNode"), _chain(max_depth)) == []
+    assert _paths(_def("ExportTreeNode"), _wide(max_nodes)) == []
+    request = _example("KernelBuildAssembleInput")
+    request["trees"][0]["product"] = _chain(max_depth)
+    request["trees"][0]["scene"] = _wide(max_nodes)
+    assert _paths(_def("KernelBuildAssembleInput"), request) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_validator_accepts_a_tree_at_either_bound_and_refuses_a_node_past_its_children_bound() -> (
+    None
+):
+    max_depth, max_nodes = _tree_bounds()
+    past = _node("scene", *[TREE_LEAF] * (max_nodes + 1))
+    assert ajv_verdicts(
+        VALIDATORS / "provider/protocol.validate.js",
+        [_chain(max_depth), _wide(max_nodes), past],
+        export="validateExportTreeNode",
+    ) == [True, True, False]
 
 
 def test_a_failed_part_carries_its_error_and_no_record() -> None:
@@ -379,6 +434,14 @@ def test_a_disagreeing_glb_and_a_dead_worker_fail_the_part() -> None:
     errors = {each["error"]["code"] for each in parts if each["status"] == "fail"}
     assert {"kernel.glb_disagrees", "kernel.worker_died"} <= errors
     assert "kernel.agreement_unknown" not in errors
+
+
+def test_the_expected_solid_count_is_one_or_more_with_no_ceiling() -> None:
+    request = _example("KernelPartRequest")
+    assert _paths(_def("KernelPartRequest"), {**request, "expectedSolids": 10001}) == []
+    assert _paths(_def("KernelPartRequest"), {**request, "expectedSolids": 0}) == [
+        ("/expectedSolids", f"{_def('KernelPartRequest')}/properties/expectedSolids/minimum")
+    ]
 
 
 # ---- destinations: the host makes every output path before dispatch (FR-069) -----------------------------
@@ -470,6 +533,27 @@ def test_an_export_request_without_geometry_is_refused() -> None:
     request = _example("KernelExportInput")
     del request["geometry"]
     assert _paths(_def("KernelExportInput"), request) == [("", f"{_def('KernelExportInput')}/required")]
+
+
+def test_an_export_request_carries_the_resolved_geometry_and_no_version() -> None:
+    request = _example("KernelExportInput")
+    assert "version" not in request
+    assert set(request) == {"geometry", "parts", "formats", "outputs"}
+    assert _paths(_def("KernelExportInput"), request) == []
+    assert _paths(_def("KernelExportInput"), {**request, "version": "v4"}) == [
+        ("", f"{_def('KernelExportInput')}/additionalProperties")
+    ]
+    assert "version" not in _protocol()["$defs"]["KernelExportInput"]["required"]
+
+
+@pytest.mark.parametrize("name", [*VERSION_OPERATIONS, "KernelInspectPartsInput"])
+def test_an_inspect_request_carries_the_resolved_geometry_and_no_version(name: str) -> None:
+    request = _example(name)
+    assert "version" not in request
+    assert _paths(_def("KernelInspectInput"), request) == []
+    assert _paths(_def(name), {**request, "version": {"staged": "build-01JDQ3"}}) == [
+        ("", f"{_def(name)}/additionalProperties")
+    ]
 
 
 @pytest.mark.parametrize("name", [*VERSION_OPERATIONS, "KernelInspectPartsInput"])
@@ -585,7 +669,6 @@ def _set(instance: dict[str, Any], pointer: str, value: Any) -> dict[str, Any]:
 
 
 LONG_PATH = "/" + "a" * 4096
-OCCURRENCE = {"depth": 1, "occurrence": "arm", "pn": "LMP-0003", "placement": [0.0] * 16}
 OVERSIZED = {
     "a path past 4,096 characters": ("KernelFileRef", "/path", LONG_PATH, "KernelAbsPath/maxLength"),
     "a model path past 4,096 characters": (
@@ -637,18 +720,11 @@ OVERSIZED = {
         "KernelCode/maxLength",
     ),
     "a tree key past 64 characters": ("ExportTreeNode", "/key", "k" * 65, "KernelSlug/maxLength"),
-    "a tree of more than 20,000 descendants": (
+    "a tree node of more than 20,000 children": (
         "ExportTreeNode",
-        "/descendants",
-        [OCCURRENCE] * 20001,
-        "ExportTreeNode/properties/descendants/maxItems",
-    ),
-    "a tree deeper than 288": ("ExportTreeGroup", "/depth", 289, "ExportTreeGroup/properties/depth/maximum"),
-    "an occurrence deeper than 288": (
-        "ExportTreeOccurrence",
-        "/depth",
-        289,
-        "ExportTreeOccurrence/properties/depth/maximum",
+        "/children",
+        [TREE_LEAF] * 20001,
+        "ExportTreeNode/properties/children/maxItems",
     ),
     "a crack past 500 characters": (
         "KernelExportOutput",
@@ -706,6 +782,26 @@ REPORT_LIMITS = {
     "a list past 64 numbers": ({"holes": [1.0] * 65}, "/holes", "additionalProperties/anyOf/3/maxItems"),
     "a list of strings": ({"holes": ["a"]}, "/holes/0", "additionalProperties/anyOf/3/items/type"),
 }
+
+
+def test_the_report_states_its_byte_bound_in_utf_8_bytes_of_canonical_json() -> None:
+    report = _schema("record/part-build.schema.json")["properties"]["report"]
+    assert report["x-max-bytes"] == 102400
+    for phrase in ("102,400 bytes", "UTF-8 bytes", "canonical JSON (RFC 8785, JCS)", "(x-max-bytes)"):
+        assert phrase in report["description"], phrase
+
+
+def test_a_multibyte_report_inside_the_shape_bounds_can_pass_the_byte_bound_so_the_writer_must_count() -> (
+    None
+):
+    """The case the record writer refuses: 64 strings of 1,000 two-byte characters pass every shape bound,
+    and their canonical JSON is past x-max-bytes."""
+    limit = _schema("record/part-build.schema.json")["properties"]["report"]["x-max-bytes"]
+    report = {f"note_{n}": "é" * 1000 for n in range(64)}
+    assert _paths(PART_BUILD, {**_record(), "report": report}) == []
+    canonical = json.dumps(report, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    assert len(canonical) > limit
+    assert len(json.dumps(report, sort_keys=True, separators=(",", ":"))) > limit
 
 
 @pytest.mark.parametrize("case", list(REPORT_LIMITS))
@@ -863,11 +959,19 @@ def test_a_step_output_needs_its_data_sha256_and_another_output_refuses_one() ->
     assert _paths(output, glb) == [("", f"{output}/else/not")]
 
 
-def test_the_glb_layout_gives_the_face_count_and_the_face_and_edge_nodes() -> None:
-    assert _record()["glb"] == {"faces": 42, "faces_node": 0, "edges": 96, "edges_node": 1}
-    record = _record()
-    del record["glb"]["edges_node"]
-    assert _paths(PART_BUILD, record) == [("/glb", f"{PART_BUILD}#/$defs/PartBuildGlbLayout/required")]
+def test_the_glb_layout_is_exactly_the_face_count_and_the_edge_layer_node() -> None:
+    layout = f"{PART_BUILD}#/$defs/PartBuildGlbLayout"
+    assert _record()["glb"] == {"faces": 42, "edges_node": 1}
+    assert _paths(layout, {"faces": 6, "edges_node": 1}) == []
+    assert _paths(PART_BUILD, {**_record(), "glb": {"faces": 6, "edges_node": 1}}) == []
+    for extra in ({"faces_node": 0}, {"edges": 12}):
+        assert _paths(layout, {"faces": 6, "edges_node": 1, **extra}) == [
+            ("", f"{layout}/additionalProperties")
+        ]
+    for missing in ("faces", "edges_node"):
+        two = {"faces": 6, "edges_node": 1}
+        del two[missing]
+        assert _paths(layout, two) == [("", f"{layout}/required")]
 
 
 def test_a_record_without_a_part_key_is_valid_and_one_with_an_open_report_is_too() -> None:

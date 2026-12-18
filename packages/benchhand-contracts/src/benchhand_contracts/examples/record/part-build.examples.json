@@ -46,8 +46,6 @@
           },
           "glb": {
             "faces": 42,
-            "faces_node": 0,
-            "edges": 96,
             "edges_node": 1
           },
           "report": {
@@ -98,8 +96,6 @@
           },
           "glb": {
             "faces": 6,
-            "faces_node": 0,
-            "edges": 12,
             "edges_node": 1
           },
           "warnings": [
@@ -153,8 +149,6 @@
             },
             "glb": {
               "faces": 42,
-              "faces_node": 0,
-              "edges": 96,
               "edges_node": 1
             },
             "report": {
@@ -215,8 +209,6 @@
             },
             "glb": {
               "faces": 42,
-              "faces_node": 0,
-              "edges": 96,
               "edges_node": 1
             },
             "report": {
@@ -278,8 +270,6 @@
             },
             "glb": {
               "faces": 42,
-              "faces_node": 0,
-              "edges": 96,
               "edges_node": 1
             },
             "report": {
@@ -334,8 +324,6 @@
             },
             "glb": {
               "faces": 6,
-              "faces_node": 0,
-              "edges": 12,
               "edges_node": 1
             },
             "warnings": [
@@ -384,8 +372,6 @@
             },
             "glb": {
               "faces": 6,
-              "faces_node": 0,
-              "edges": 12,
               "edges_node": 1
             },
             "warnings": [
@@ -435,8 +421,6 @@
             },
             "glb": {
               "faces": 6,
-              "faces_node": 0,
-              "edges": 12,
               "edges_node": 1
             },
             "warnings": [
@@ -579,8 +563,6 @@
       "valid": [
         {
           "faces": 6,
-          "faces_node": 0,
-          "edges": 12,
           "edges_node": 1
         }
       ],
@@ -590,8 +572,6 @@
           "mutation": "remove-property",
           "pointer": "/faces",
           "instance": {
-            "faces_node": 0,
-            "edges": 12,
             "edges_node": 1
           }
         },
@@ -601,8 +581,6 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "faces": 6,
-            "faces_node": 0,
-            "edges": 12,
             "edges_node": 1,
             "x-conformance-unknown": true
           }
@@ -613,8 +591,6 @@
           "pointer": "/faces",
           "instance": {
             "faces": "not-a-number",
-            "faces_node": 0,
-            "edges": 12,
             "edges_node": 1
           }
         }

@@ -946,9 +946,8 @@
                 "key": "product",
                 "label": "LMP-0003",
                 "hidden": false,
-                "descendants": [
+                "children": [
                   {
-                    "depth": 1,
                     "occurrence": "arm",
                     "pn": "LMP-0003",
                     "placement": [
@@ -976,9 +975,8 @@
                 "key": "scene",
                 "label": "LMP-0003",
                 "hidden": false,
-                "descendants": [
+                "children": [
                   {
-                    "depth": 1,
                     "occurrence": "arm",
                     "pn": "LMP-0003",
                     "placement": [
@@ -1193,10 +1191,9 @@
           "additionalProperties": false
         },
         "expectedSolids": {
-          "description": "The solid count the record declares, for the read-back (FR-025)",
+          "description": "The solid count the record declares, for the read-back (FR-025): an integer of 1 or more",
           "type": "integer",
-          "minimum": 1,
-          "maximum": 10000
+          "minimum": 1
         }
       },
       "required": [
@@ -1300,34 +1297,34 @@
                 "key": "product",
                 "label": "Desk lamp",
                 "hidden": false,
-                "descendants": [
+                "children": [
                   {
-                    "depth": 1,
                     "key": "arm",
                     "label": "Arm",
-                    "hidden": false
-                  },
-                  {
-                    "depth": 2,
-                    "occurrence": "arm-lower",
-                    "pn": "LMP-0003",
-                    "placement": [
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1,
-                      40,
-                      0,
-                      0,
-                      0,
-                      1
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "arm-lower",
+                        "pn": "LMP-0003",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          40,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
                     ]
                   }
                 ]
@@ -1336,9 +1333,8 @@
                 "key": "scene",
                 "label": "Desk lamp",
                 "hidden": false,
-                "descendants": [
+                "children": [
                   {
-                    "depth": 1,
                     "occurrence": "arm-lower",
                     "pn": "LMP-0003",
                     "placement": [
@@ -1361,32 +1357,32 @@
                     ]
                   },
                   {
-                    "depth": 1,
                     "key": "context",
                     "label": "Context",
-                    "hidden": true
-                  },
-                  {
-                    "depth": 2,
-                    "occurrence": "desk",
-                    "pn": "LMP-0009",
-                    "placement": [
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1
+                    "hidden": true,
+                    "children": [
+                      {
+                        "occurrence": "desk",
+                        "pn": "LMP-0009",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
                     ]
                   }
                 ]
@@ -1503,9 +1499,8 @@
             "key": "product",
             "label": "LMP-0003",
             "hidden": false,
-            "descendants": [
+            "children": [
               {
-                "depth": 1,
                 "occurrence": "arm",
                 "pn": "LMP-0003",
                 "placement": [
@@ -1533,9 +1528,8 @@
             "key": "scene",
             "label": "LMP-0003",
             "hidden": false,
-            "descendants": [
+            "children": [
               {
-                "depth": 1,
                 "occurrence": "arm",
                 "pn": "LMP-0003",
                 "placement": [
@@ -1563,7 +1557,9 @@
       ]
     },
     "ExportTreeNode": {
-      "description": "A tree's root node, with every node and leaf under it in depth-first order, so the message has a fixed nesting and a bounded size: at most 20,000 descendants, each at a depth of 1 to 288, spec 006's nesting ceiling of 256 plus the reserved groups. A descendant's parent is the nearest node before it whose depth is one less, and its siblings keep their order. The first descendant is at depth 1, each is at most one deeper than the one before it, and only a node is followed by a deeper one; the provider refuses a tree that breaks this with kernel.query_invalid",
+      "description": "A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000; the host refuses a tree past either bound before dispatch, and the provider refuses one with kernel.query_invalid",
+      "x-max-nodes": 20000,
+      "x-max-depth": 288,
       "type": "object",
       "properties": {
         "key": {
@@ -1576,11 +1572,12 @@
         "hidden": {
           "type": "boolean"
         },
-        "descendants": {
+        "children": {
+          "description": "The node's children in order, at most 20,000",
           "type": "array",
           "maxItems": 20000,
           "items": {
-            "$ref": "#/$defs/ExportTreeDescendant"
+            "$ref": "#/$defs/ExportTreeChild"
           }
         }
       },
@@ -1588,7 +1585,7 @@
         "key",
         "label",
         "hidden",
-        "descendants"
+        "children"
       ],
       "additionalProperties": false,
       "examples": [
@@ -1596,141 +1593,77 @@
           "key": "scene",
           "label": "Desk lamp",
           "hidden": false,
-          "descendants": [
+          "children": [
             {
-              "depth": 1,
               "key": "tooling",
               "label": "Tooling",
-              "hidden": true
-            },
-            {
-              "depth": 2,
-              "occurrence": "jig",
-              "pn": "LMP-0011",
-              "placement": [
-                1,
-                0,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                0,
-                0,
-                1
+              "hidden": true,
+              "children": [
+                {
+                  "occurrence": "jig",
+                  "pn": "LMP-0011",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "key": "fasteners",
+                  "label": "[Fasteners]",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "screw-1",
+                      "pn": "LMP-0012",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                }
               ]
             }
           ]
         }
       ]
     },
-    "ExportTreeDescendant": {
+    "ExportTreeChild": {
+      "description": "A child of a tree node: another node, or a leaf",
       "oneOf": [
         {
-          "$ref": "#/$defs/ExportTreeGroup"
+          "$ref": "#/$defs/ExportTreeNode"
         },
         {
-          "$ref": "#/$defs/ExportTreeOccurrence"
-        }
-      ]
-    },
-    "ExportTreeGroup": {
-      "description": "A node under the root: a subassembly or a reserved group",
-      "type": "object",
-      "properties": {
-        "depth": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 288
-        },
-        "key": {
-          "description": "A subassembly id or a reserved group name",
-          "$ref": "#/$defs/KernelSlug"
-        },
-        "label": {
-          "$ref": "#/$defs/KernelLabel"
-        },
-        "hidden": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "depth",
-        "key",
-        "label",
-        "hidden"
-      ],
-      "additionalProperties": false,
-      "examples": [
-        {
-          "depth": 2,
-          "key": "fasteners",
-          "label": "[Fasteners]",
-          "hidden": false
-        }
-      ]
-    },
-    "ExportTreeOccurrence": {
-      "description": "A leaf of the tree: one occurrence of a part, at its depth",
-      "type": "object",
-      "properties": {
-        "depth": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 288
-        },
-        "occurrence": {
-          "$ref": "#/$defs/KernelSlug"
-        },
-        "pn": {
-          "$ref": "#/$defs/KernelPartNumber"
-        },
-        "placement": {
-          "description": "A 4×4 row-major matrix, in mm",
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "maxItems": 16,
-          "minItems": 16
-        }
-      },
-      "required": [
-        "depth",
-        "occurrence",
-        "pn",
-        "placement"
-      ],
-      "additionalProperties": false,
-      "examples": [
-        {
-          "depth": 3,
-          "occurrence": "screw-1",
-          "pn": "LMP-0012",
-          "placement": [
-            1,
-            0,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            0,
-            0,
-            1
-          ]
+          "$ref": "#/$defs/ExportTreeLeaf"
         }
       ]
     },
@@ -2127,36 +2060,6 @@
         }
       ]
     },
-    "KernelVersionRef": {
-      "description": "A built version: a sealed label, or the staged build of a job",
-      "oneOf": [
-        {
-          "$ref": "#/$defs/KernelVersionLabel"
-        },
-        {
-          "$ref": "#/$defs/KernelStagedVersion"
-        }
-      ]
-    },
-    "KernelStagedVersion": {
-      "description": "The staged build of a job, by its job id",
-      "type": "object",
-      "properties": {
-        "staged": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
-        }
-      },
-      "required": [
-        "staged"
-      ],
-      "additionalProperties": false,
-      "examples": [
-        {
-          "staged": "build-01JDQ3"
-        }
-      ]
-    },
     "KernelExportFormat": {
       "description": "An export format",
       "enum": [
@@ -2165,12 +2068,9 @@
       ]
     },
     "KernelExportInput": {
-      "description": "What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the version's geometry, which the host resolved, each part's colour and material from that version's record, and one destination per part and format. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format",
+      "description": "What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format",
       "type": "object",
       "properties": {
-        "version": {
-          "$ref": "#/$defs/KernelVersionRef"
-        },
         "geometry": {
           "type": "array",
           "items": {
@@ -2243,7 +2143,6 @@
         }
       },
       "required": [
-        "version",
         "geometry",
         "parts",
         "formats",
@@ -2252,7 +2151,6 @@
       "additionalProperties": false,
       "examples": [
         {
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -2415,7 +2313,7 @@
       ]
     },
     "KernelInspectInput": {
-      "description": "What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)",
+      "description": "What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)",
       "oneOf": [
         {
           "$ref": "#/$defs/KernelMeasureInput"
@@ -2574,9 +2472,6 @@
         "operation": {
           "const": "measure"
         },
-        "version": {
-          "$ref": "#/$defs/KernelVersionRef"
-        },
         "geometry": {
           "type": "array",
           "items": {
@@ -2594,7 +2489,6 @@
       },
       "required": [
         "operation",
-        "version",
         "geometry",
         "from",
         "to"
@@ -2603,7 +2497,6 @@
       "examples": [
         {
           "operation": "measure",
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -2637,9 +2530,6 @@
       "properties": {
         "operation": {
           "const": "section"
-        },
-        "version": {
-          "$ref": "#/$defs/KernelVersionRef"
         },
         "geometry": {
           "type": "array",
@@ -2690,7 +2580,6 @@
       },
       "required": [
         "operation",
-        "version",
         "geometry",
         "plane"
       ],
@@ -2698,9 +2587,6 @@
       "examples": [
         {
           "operation": "section",
-          "version": {
-            "staged": "build-01JDQ3"
-          },
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -2739,9 +2625,6 @@
       "properties": {
         "operation": {
           "const": "mass_props"
-        },
-        "version": {
-          "$ref": "#/$defs/KernelVersionRef"
         },
         "geometry": {
           "type": "array",
@@ -2784,14 +2667,12 @@
       },
       "required": [
         "operation",
-        "version",
         "geometry"
       ],
       "additionalProperties": false,
       "examples": [
         {
           "operation": "mass_props",
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -2820,9 +2701,6 @@
       "properties": {
         "operation": {
           "const": "interference"
-        },
-        "version": {
-          "$ref": "#/$defs/KernelVersionRef"
         },
         "geometry": {
           "type": "array",
@@ -2865,7 +2743,6 @@
       },
       "required": [
         "operation",
-        "version",
         "geometry",
         "occurrences"
       ],
@@ -2873,7 +2750,6 @@
       "examples": [
         {
           "operation": "interference",
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -2949,9 +2825,6 @@
         "operation": {
           "const": "inspect"
         },
-        "version": {
-          "$ref": "#/$defs/KernelVersionRef"
-        },
         "geometry": {
           "type": "array",
           "items": {
@@ -2971,14 +2844,12 @@
       },
       "required": [
         "operation",
-        "version",
         "geometry"
       ],
       "additionalProperties": false,
       "examples": [
         {
           "operation": "inspect",
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",

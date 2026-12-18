@@ -12,7 +12,7 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/part-build/")
 namespace Records.PartBuild;
 
-/** Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the per-face GLB layout the viewer reads, the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map with a bounded size and depth */
+/** Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the GLB layout the viewer reads (its face count and edge-layer node), the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map of at most 102,400 UTF-8 bytes of canonical JSON, with a bounded shape */
 @summary("benchhand part build record, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/record/part-build.schema.json")
 @extension("x-version", "0.1.0")
@@ -53,9 +53,10 @@ model PartBuildRecord {
 
   glb: PartBuildGlbLayout;
 
-  /** The SDK report hook's values (FR-013). Open, but bounded: at most 64 keys, each a lower-case name of at most 64 characters, and each value a number, a boolean, a string of at most 1,000 characters or a list of at most 64 numbers. So a report nests at most two deep and stays under about 100 KiB */
+  /** The SDK report hook's values (FR-013). Open, with a byte bound: at most 102,400 bytes (100 KiB), counted as the UTF-8 bytes of the report's canonical JSON (RFC 8785, JCS) (x-max-bytes). JSON Schema can't count encoded bytes, so the writer of the record refuses a report past the bound. The schema bounds its shape: at most 64 keys, each a lower-case name of at most 64 characters, and each value a number, a boolean, a string of at most 1,000 characters or a list of at most 64 numbers, so a report nests at most two deep */
   @maxProperties(64)
   @extension("propertyNames", #{ maxLength: 64, pattern: "^[a-z][a-z0-9_]*$" })
+  @extension("x-max-bytes", 102400)
   report?: Record<PartBuildReportValue>;
 
   /** The kernel warnings, for diagnosis only (FR-046): at most 64, each of 1 to 4,000 characters */
@@ -124,19 +125,11 @@ model PartBuildMetrics {
   };
 }
 
-/** The per-face GLB layout the viewer reads (CAD D-21, FR-023): the face node's mesh holds one primitive per B-rep face, primitive i being face i, and the edge node's mesh one LINES primitive per B-rep edge */
+/** The per-face GLB layout the viewer reads (CAD D-21, FR-023): the face count and the edge layer's node index. The face mesh holds one primitive per B-rep face, primitive i being face i */
 model PartBuildGlbLayout {
-  /** The B-rep face count, which is the face node's primitive count */
+  /** The B-rep face count, which is the face mesh's primitive count */
   @minValue(1)
   faces: integer;
-
-  /** The node index of the face mesh */
-  @minValue(0)
-  faces_node: integer;
-
-  /** The B-rep edge count, which is the edge node's primitive count */
-  @minValue(0)
-  edges: integer;
 
   /** The node index of the edge layer */
   @minValue(0)
@@ -167,7 +160,7 @@ model PartBuildGlbLayout {
       bounds_mm: #{ min: #[-20.0, -6.0, 0.0], max: #[120.0, 6.0, 12.0] },
     },
     readback: #{ valid: true, solids_match: true, agreement: "agree" },
-    glb: #{ faces: 42, faces_node: 0, edges: 96, edges_node: 1 },
+    glb: #{ faces: 42, edges_node: 1 },
     report: #{
       arm_length_mm: 120.0,
       hole_centres_mm: #[12.0, 24.0, 36.0],
@@ -195,7 +188,7 @@ model PartBuildGlbLayout {
       bounds_mm: #{ min: #[0.0, 0.0, 0.0], max: #[20.0, 10.0, 6.0] },
     },
     readback: #{ valid: true, solids_match: true, agreement: "unknown" },
-    glb: #{ faces: 6, faces_node: 0, edges: 12, edges_node: 1 },
+    glb: #{ faces: 6, edges_node: 1 },
     warnings: #["BOPAlgo_AlertAcquiredSelfIntersection on a coplanar face"],
   }
 );
@@ -216,7 +209,4 @@ model PartBuildGlbLayout {
     bounds_mm: #{ min: #[0.0, 0.0, 0.0], max: #[20.0, 10.0, 6.0] },
   }
 );
-@@example(
-  PartBuildGlbLayout,
-  #{ faces: 6, faces_node: 0, edges: 12, edges_node: 1 }
-);
+@@example(PartBuildGlbLayout, #{ faces: 6, edges_node: 1 });

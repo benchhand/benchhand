@@ -1381,9 +1381,8 @@
                 "key": "product",
                 "label": "LMP-0003",
                 "hidden": false,
-                "descendants": [
+                "children": [
                   {
-                    "depth": 1,
                     "occurrence": "arm",
                     "pn": "LMP-0003",
                     "placement": [
@@ -1411,9 +1410,8 @@
                 "key": "scene",
                 "label": "LMP-0003",
                 "hidden": false,
-                "descendants": [
+                "children": [
                   {
-                    "depth": 1,
                     "occurrence": "arm",
                     "pn": "LMP-0003",
                     "placement": [
@@ -1543,9 +1541,8 @@
                   "key": "product",
                   "label": "LMP-0003",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "occurrence": "arm",
                       "pn": "LMP-0003",
                       "placement": [
@@ -1573,9 +1570,8 @@
                   "key": "scene",
                   "label": "LMP-0003",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "occurrence": "arm",
                       "pn": "LMP-0003",
                       "placement": [
@@ -1639,9 +1635,8 @@
                   "key": "product",
                   "label": "LMP-0003",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "occurrence": "arm",
                       "pn": "LMP-0003",
                       "placement": [
@@ -1669,9 +1664,8 @@
                   "key": "scene",
                   "label": "LMP-0003",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "occurrence": "arm",
                       "pn": "LMP-0003",
                       "placement": [
@@ -1736,9 +1730,8 @@
                   "key": "product",
                   "label": "LMP-0003",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "occurrence": "arm",
                       "pn": "LMP-0003",
                       "placement": [
@@ -1766,9 +1759,8 @@
                   "key": "scene",
                   "label": "LMP-0003",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "occurrence": "arm",
                       "pn": "LMP-0003",
                       "placement": [
@@ -2085,34 +2077,34 @@
                 "key": "product",
                 "label": "Desk lamp",
                 "hidden": false,
-                "descendants": [
+                "children": [
                   {
-                    "depth": 1,
                     "key": "arm",
                     "label": "Arm",
-                    "hidden": false
-                  },
-                  {
-                    "depth": 2,
-                    "occurrence": "arm-lower",
-                    "pn": "LMP-0003",
-                    "placement": [
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1,
-                      40,
-                      0,
-                      0,
-                      0,
-                      1
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "arm-lower",
+                        "pn": "LMP-0003",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          40,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
                     ]
                   }
                 ]
@@ -2121,9 +2113,8 @@
                 "key": "scene",
                 "label": "Desk lamp",
                 "hidden": false,
-                "descendants": [
+                "children": [
                   {
-                    "depth": 1,
                     "occurrence": "arm-lower",
                     "pn": "LMP-0003",
                     "placement": [
@@ -2146,32 +2137,32 @@
                     ]
                   },
                   {
-                    "depth": 1,
                     "key": "context",
                     "label": "Context",
-                    "hidden": true
-                  },
-                  {
-                    "depth": 2,
-                    "occurrence": "desk",
-                    "pn": "LMP-0009",
-                    "placement": [
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1,
-                      0,
-                      0,
-                      0,
-                      0,
-                      1
+                    "hidden": true,
+                    "children": [
+                      {
+                        "occurrence": "desk",
+                        "pn": "LMP-0009",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
                     ]
                   }
                 ]
@@ -2228,34 +2219,34 @@
                   "key": "product",
                   "label": "Desk lamp",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "key": "arm",
                       "label": "Arm",
-                      "hidden": false
-                    },
-                    {
-                      "depth": 2,
-                      "occurrence": "arm-lower",
-                      "pn": "LMP-0003",
-                      "placement": [
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        40,
-                        0,
-                        0,
-                        0,
-                        1
+                      "hidden": false,
+                      "children": [
+                        {
+                          "occurrence": "arm-lower",
+                          "pn": "LMP-0003",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            40,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
                       ]
                     }
                   ]
@@ -2264,9 +2255,8 @@
                   "key": "scene",
                   "label": "Desk lamp",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "occurrence": "arm-lower",
                       "pn": "LMP-0003",
                       "placement": [
@@ -2289,32 +2279,32 @@
                       ]
                     },
                     {
-                      "depth": 1,
                       "key": "context",
                       "label": "Context",
-                      "hidden": true
-                    },
-                    {
-                      "depth": 2,
-                      "occurrence": "desk",
-                      "pn": "LMP-0009",
-                      "placement": [
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1
+                      "hidden": true,
+                      "children": [
+                        {
+                          "occurrence": "desk",
+                          "pn": "LMP-0009",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
                       ]
                     }
                   ]
@@ -2371,34 +2361,34 @@
                   "key": "product",
                   "label": "Desk lamp",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "key": "arm",
                       "label": "Arm",
-                      "hidden": false
-                    },
-                    {
-                      "depth": 2,
-                      "occurrence": "arm-lower",
-                      "pn": "LMP-0003",
-                      "placement": [
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        40,
-                        0,
-                        0,
-                        0,
-                        1
+                      "hidden": false,
+                      "children": [
+                        {
+                          "occurrence": "arm-lower",
+                          "pn": "LMP-0003",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            40,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
                       ]
                     }
                   ]
@@ -2407,9 +2397,8 @@
                   "key": "scene",
                   "label": "Desk lamp",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "occurrence": "arm-lower",
                       "pn": "LMP-0003",
                       "placement": [
@@ -2432,32 +2421,32 @@
                       ]
                     },
                     {
-                      "depth": 1,
                       "key": "context",
                       "label": "Context",
-                      "hidden": true
-                    },
-                    {
-                      "depth": 2,
-                      "occurrence": "desk",
-                      "pn": "LMP-0009",
-                      "placement": [
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1
+                      "hidden": true,
+                      "children": [
+                        {
+                          "occurrence": "desk",
+                          "pn": "LMP-0009",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
                       ]
                     }
                   ]
@@ -2515,34 +2504,34 @@
                   "key": "product",
                   "label": "Desk lamp",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "key": "arm",
                       "label": "Arm",
-                      "hidden": false
-                    },
-                    {
-                      "depth": 2,
-                      "occurrence": "arm-lower",
-                      "pn": "LMP-0003",
-                      "placement": [
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        40,
-                        0,
-                        0,
-                        0,
-                        1
+                      "hidden": false,
+                      "children": [
+                        {
+                          "occurrence": "arm-lower",
+                          "pn": "LMP-0003",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            40,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
                       ]
                     }
                   ]
@@ -2551,9 +2540,8 @@
                   "key": "scene",
                   "label": "Desk lamp",
                   "hidden": false,
-                  "descendants": [
+                  "children": [
                     {
-                      "depth": 1,
                       "occurrence": "arm-lower",
                       "pn": "LMP-0003",
                       "placement": [
@@ -2576,32 +2564,32 @@
                       ]
                     },
                     {
-                      "depth": 1,
                       "key": "context",
                       "label": "Context",
-                      "hidden": true
-                    },
-                    {
-                      "depth": 2,
-                      "occurrence": "desk",
-                      "pn": "LMP-0009",
-                      "placement": [
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1
+                      "hidden": true,
+                      "children": [
+                        {
+                          "occurrence": "desk",
+                          "pn": "LMP-0009",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
                       ]
                     }
                   ]
@@ -2726,9 +2714,8 @@
             "key": "product",
             "label": "LMP-0003",
             "hidden": false,
-            "descendants": [
+            "children": [
               {
-                "depth": 1,
                 "occurrence": "arm",
                 "pn": "LMP-0003",
                 "placement": [
@@ -2756,9 +2743,8 @@
             "key": "scene",
             "label": "LMP-0003",
             "hidden": false,
-            "descendants": [
+            "children": [
               {
-                "depth": 1,
                 "occurrence": "arm",
                 "pn": "LMP-0003",
                 "placement": [
@@ -2794,9 +2780,8 @@
               "key": "product",
               "label": "LMP-0003",
               "hidden": false,
-              "descendants": [
+              "children": [
                 {
-                  "depth": 1,
                   "occurrence": "arm",
                   "pn": "LMP-0003",
                   "placement": [
@@ -2824,9 +2809,8 @@
               "key": "scene",
               "label": "LMP-0003",
               "hidden": false,
-              "descendants": [
+              "children": [
                 {
-                  "depth": 1,
                   "occurrence": "arm",
                   "pn": "LMP-0003",
                   "placement": [
@@ -2862,9 +2846,8 @@
               "key": "product",
               "label": "LMP-0003",
               "hidden": false,
-              "descendants": [
+              "children": [
                 {
-                  "depth": 1,
                   "occurrence": "arm",
                   "pn": "LMP-0003",
                   "placement": [
@@ -2892,9 +2875,8 @@
               "key": "scene",
               "label": "LMP-0003",
               "hidden": false,
-              "descendants": [
+              "children": [
                 {
-                  "depth": 1,
                   "occurrence": "arm",
                   "pn": "LMP-0003",
                   "placement": [
@@ -2931,9 +2913,8 @@
               "key": "product",
               "label": "LMP-0003",
               "hidden": false,
-              "descendants": [
+              "children": [
                 {
-                  "depth": 1,
                   "occurrence": "arm",
                   "pn": "LMP-0003",
                   "placement": [
@@ -2961,9 +2942,8 @@
               "key": "scene",
               "label": "LMP-0003",
               "hidden": false,
-              "descendants": [
+              "children": [
                 {
-                  "depth": 1,
                   "occurrence": "arm",
                   "pn": "LMP-0003",
                   "placement": [
@@ -2998,34 +2978,63 @@
           "key": "scene",
           "label": "Desk lamp",
           "hidden": false,
-          "descendants": [
+          "children": [
             {
-              "depth": 1,
               "key": "tooling",
               "label": "Tooling",
-              "hidden": true
-            },
-            {
-              "depth": 2,
-              "occurrence": "jig",
-              "pn": "LMP-0011",
-              "placement": [
-                1,
-                0,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                0,
-                0,
-                1
+              "hidden": true,
+              "children": [
+                {
+                  "occurrence": "jig",
+                  "pn": "LMP-0011",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "key": "fasteners",
+                  "label": "[Fasteners]",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "screw-1",
+                      "pn": "LMP-0012",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                }
               ]
             }
           ]
@@ -3039,34 +3048,63 @@
           "instance": {
             "label": "Desk lamp",
             "hidden": false,
-            "descendants": [
+            "children": [
               {
-                "depth": 1,
                 "key": "tooling",
                 "label": "Tooling",
-                "hidden": true
-              },
-              {
-                "depth": 2,
-                "occurrence": "jig",
-                "pn": "LMP-0011",
-                "placement": [
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1
+                "hidden": true,
+                "children": [
+                  {
+                    "occurrence": "jig",
+                    "pn": "LMP-0011",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "key": "fasteners",
+                    "label": "[Fasteners]",
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "screw-1",
+                        "pn": "LMP-0012",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
                 ]
               }
             ]
@@ -3080,34 +3118,63 @@
             "key": "scene",
             "label": "Desk lamp",
             "hidden": false,
-            "descendants": [
+            "children": [
               {
-                "depth": 1,
                 "key": "tooling",
                 "label": "Tooling",
-                "hidden": true
-              },
-              {
-                "depth": 2,
-                "occurrence": "jig",
-                "pn": "LMP-0011",
-                "placement": [
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1
+                "hidden": true,
+                "children": [
+                  {
+                    "occurrence": "jig",
+                    "pn": "LMP-0011",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "key": "fasteners",
+                    "label": "[Fasteners]",
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "screw-1",
+                        "pn": "LMP-0012",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
                 ]
               }
             ],
@@ -3122,196 +3189,65 @@
             "key": 12345,
             "label": "Desk lamp",
             "hidden": false,
-            "descendants": [
+            "children": [
               {
-                "depth": 1,
                 "key": "tooling",
                 "label": "Tooling",
-                "hidden": true
-              },
-              {
-                "depth": 2,
-                "occurrence": "jig",
-                "pn": "LMP-0011",
-                "placement": [
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1
+                "hidden": true,
+                "children": [
+                  {
+                    "occurrence": "jig",
+                    "pn": "LMP-0011",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "key": "fasteners",
+                    "label": "[Fasteners]",
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "screw-1",
+                        "pn": "LMP-0012",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
                 ]
               }
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/ExportTreeGroup",
-      "valid": [
-        {
-          "depth": 2,
-          "key": "fasteners",
-          "label": "[Fasteners]",
-          "hidden": false
-        }
-      ],
-      "invalid": [
-        {
-          "example": 0,
-          "mutation": "remove-property",
-          "pointer": "/depth",
-          "instance": {
-            "key": "fasteners",
-            "label": "[Fasteners]",
-            "hidden": false
-          }
-        },
-        {
-          "example": 0,
-          "mutation": "add-unknown-property",
-          "pointer": "/x-conformance-unknown",
-          "instance": {
-            "depth": 2,
-            "key": "fasteners",
-            "label": "[Fasteners]",
-            "hidden": false,
-            "x-conformance-unknown": true
-          }
-        },
-        {
-          "example": 0,
-          "mutation": "wrong-type",
-          "pointer": "/depth",
-          "instance": {
-            "depth": "not-a-number",
-            "key": "fasteners",
-            "label": "[Fasteners]",
-            "hidden": false
-          }
-        }
-      ]
-    },
-    {
-      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/ExportTreeOccurrence",
-      "valid": [
-        {
-          "depth": 3,
-          "occurrence": "screw-1",
-          "pn": "LMP-0012",
-          "placement": [
-            1,
-            0,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            0,
-            0,
-            1
-          ]
-        }
-      ],
-      "invalid": [
-        {
-          "example": 0,
-          "mutation": "remove-property",
-          "pointer": "/depth",
-          "instance": {
-            "occurrence": "screw-1",
-            "pn": "LMP-0012",
-            "placement": [
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              0,
-              0,
-              0,
-              0,
-              1
-            ]
-          }
-        },
-        {
-          "example": 0,
-          "mutation": "add-unknown-property",
-          "pointer": "/x-conformance-unknown",
-          "instance": {
-            "depth": 3,
-            "occurrence": "screw-1",
-            "pn": "LMP-0012",
-            "placement": [
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              0,
-              0,
-              0,
-              0,
-              1
-            ],
-            "x-conformance-unknown": true
-          }
-        },
-        {
-          "example": 0,
-          "mutation": "wrong-type",
-          "pointer": "/depth",
-          "instance": {
-            "depth": "not-a-number",
-            "occurrence": "screw-1",
-            "pn": "LMP-0012",
-            "placement": [
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              0,
-              0,
-              0,
-              0,
-              1,
-              0,
-              0,
-              0,
-              0,
-              1
             ]
           }
         }
@@ -4028,43 +3964,9 @@
       ]
     },
     {
-      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStagedVersion",
-      "valid": [
-        {
-          "staged": "build-01JDQ3"
-        }
-      ],
-      "invalid": [
-        {
-          "example": 0,
-          "mutation": "remove-property",
-          "pointer": "/staged",
-          "instance": {}
-        },
-        {
-          "example": 0,
-          "mutation": "add-unknown-property",
-          "pointer": "/x-conformance-unknown",
-          "instance": {
-            "staged": "build-01JDQ3",
-            "x-conformance-unknown": true
-          }
-        },
-        {
-          "example": 0,
-          "mutation": "wrong-type",
-          "pointer": "/staged",
-          "instance": {
-            "staged": 12345
-          }
-        }
-      ]
-    },
-    {
       "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelExportInput",
       "valid": [
         {
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -4108,22 +4010,8 @@
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/version",
+          "pointer": "/geometry",
           "instance": {
-            "geometry": [
-              {
-                "pn": "LMP-0003",
-                "step": {
-                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
-                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
-                },
-                "glb": {
-                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
-                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
-                },
-                "source": "reused"
-              }
-            ],
             "parts": [
               {
                 "pn": "LMP-0003",
@@ -4154,7 +4042,6 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -4198,23 +4085,11 @@
         {
           "example": 0,
           "mutation": "wrong-type",
-          "pointer": "/version",
+          "pointer": "/geometry",
           "instance": {
-            "version": 12345,
-            "geometry": [
-              {
-                "pn": "LMP-0003",
-                "step": {
-                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
-                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
-                },
-                "glb": {
-                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
-                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
-                },
-                "source": "reused"
-              }
-            ],
+            "geometry": {
+              "not": "an-array"
+            },
             "parts": [
               {
                 "pn": "LMP-0003",
@@ -4744,7 +4619,6 @@
       "valid": [
         {
           "operation": "measure",
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -4778,7 +4652,6 @@
           "mutation": "remove-property",
           "pointer": "/operation",
           "instance": {
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -4812,7 +4685,6 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "operation": "measure",
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -4847,7 +4719,6 @@
           "pointer": "/operation",
           "instance": {
             "operation": 12345,
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -4882,9 +4753,6 @@
       "valid": [
         {
           "operation": "section",
-          "version": {
-            "staged": "build-01JDQ3"
-          },
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -4923,9 +4791,6 @@
           "mutation": "remove-property",
           "pointer": "/operation",
           "instance": {
-            "version": {
-              "staged": "build-01JDQ3"
-            },
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -4964,9 +4829,6 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "operation": "section",
-            "version": {
-              "staged": "build-01JDQ3"
-            },
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5006,9 +4868,6 @@
           "pointer": "/operation",
           "instance": {
             "operation": 12345,
-            "version": {
-              "staged": "build-01JDQ3"
-            },
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5048,7 +4907,6 @@
       "valid": [
         {
           "operation": "mass_props",
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -5077,7 +4935,6 @@
           "mutation": "remove-property",
           "pointer": "/operation",
           "instance": {
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5106,7 +4963,6 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "operation": "mass_props",
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5136,7 +4992,6 @@
           "pointer": "/operation",
           "instance": {
             "operation": 12345,
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5166,7 +5021,6 @@
       "valid": [
         {
           "operation": "interference",
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -5241,7 +5095,6 @@
           "mutation": "remove-property",
           "pointer": "/operation",
           "instance": {
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5316,7 +5169,6 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "operation": "interference",
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5392,7 +5244,6 @@
           "pointer": "/operation",
           "instance": {
             "operation": 12345,
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5468,7 +5319,6 @@
       "valid": [
         {
           "operation": "inspect",
-          "version": "v4",
           "geometry": [
             {
               "pn": "LMP-0003",
@@ -5491,7 +5341,6 @@
           "mutation": "remove-property",
           "pointer": "/operation",
           "instance": {
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5514,7 +5363,6 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "operation": "inspect",
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
@@ -5538,7 +5386,6 @@
           "pointer": "/operation",
           "instance": {
             "operation": 12345,
-            "version": "v4",
             "geometry": [
               {
                 "pn": "LMP-0003",
