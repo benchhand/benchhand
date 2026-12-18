@@ -46,8 +46,9 @@ version holds. A step and a gate's check or question are bound to the version th
 version for a check or question; one bound to no version reads the current record. A call that originates from a
 gate that concerns the project as a whole, from a plain edge or from no gate, concerns no item and comes once with
 none. A prerequisite a refusal names in place of a step originates from the gate the refusal gives it for
-(`Judged.origins`): the step's own gate, bound to the step's version, or another gate, such as the held gate whose
-question a refusal puts first, bound to that gate's version. A call comes once for each item it concerns; a value
+(`Judged.origins`), bound to the version the refusal gives it (`Judged.bindings`), never the step's own only because
+it names the step's gate: a step to the version it names, a held gate's question to that gate's recorded version,
+the question of a stage that stands past a gate to none. A call comes once for each item it concerns; a value
 in its arguments that equals an item doesn't count.
 
 `vetted_gate_actions` holds a refusal's own next actions to the same rule: the transition builds them from the call it
@@ -304,7 +305,7 @@ def stage_question(edge: FlowEdge) -> EnvelopeNextAction:
 class Judged(Protocol):
     """What the transition's preflight gives for a call it doesn't take as asked: `FlowResult`'s fields that the
     next actions read. `origins` holds the id of the gate each next action originates from, in their order, None
-    for one that originates from no gate."""
+    for one that originates from no gate, and `bindings` the version each is bound to, None for the record now."""
 
     @property
     def reason(self) -> str | None: ...
@@ -314,6 +315,8 @@ class Judged(Protocol):
     def next_actions(self) -> tuple[EnvelopeNextAction, ...]: ...
     @property
     def origins(self) -> tuple[str | None, ...]: ...
+    @property
+    def bindings(self) -> tuple[str | None, ...]: ...
     @property
     def gate_view(self) -> GateView | None: ...
 
@@ -349,10 +352,12 @@ class _Offer:
 
 @dataclass(frozen=True)
 class GateAction:
-    """A next action and the id of the gate it originates from, None for one that originates from no gate."""
+    """A next action, the id of the gate it originates from, None for one that originates from no gate, and the
+    version it is bound to, None for the record as it reads now."""
 
     action: EnvelopeNextAction
     gate: str | None
+    version: str | None
 
 
 @dataclass(frozen=True)
@@ -486,12 +491,12 @@ def _proposed(context: GateContext, version: str | None) -> list[_Step | _Offer]
 
 
 def _prerequisites(judged: Judged) -> list[GateAction]:
-    """The calls a refusal names that aren't steps, each with the gate it originates from (`Judged.origins`): a
-    check to run or a question for the user. A step it names is judged as a step of its own, if the gate state
+    """The calls a refusal names that aren't steps, each with the gate it originates from and the version it is
+    bound to (`Judged.origins`, `Judged.bindings`): a check to run or a question for the user. A step it names is judged as a step of its own, if the gate state
     proposes it, and the guide a refusal that names nothing falls back to is no prerequisite."""
     return [
-        GateAction(action, gate)
-        for action, gate in zip(judged.next_actions, judged.origins, strict=True)
+        GateAction(action, gate, version)
+        for action, gate, version in zip(judged.next_actions, judged.origins, judged.bindings, strict=True)
         if action.tool != TRANSITION_TOOL
         and not (action.tool == GUIDE_TOOL and not action.needs_user and action.reason == judged.reason)
     ]
@@ -536,7 +541,8 @@ def _verdict(preflight: Preflight, request: TransitionRequest, asks: bool) -> Ju
 def _judge(preflight: Preflight, step: _Step, asks: bool) -> list[GateAction]:
     """The call that takes `step`, with `needs_user` as `asks` says, when the transition takes that exact call: as
     it stands, or with the user's approval when it asks; else what the refusal names as a prerequisite, or nothing
-    (FR-039, FR-040). Each comes with the gate it originates from: the step's for its own call."""
+    (FR-039, FR-040). Each comes with the gate it originates from and the version it is bound to: the step's for
+    its own call."""
     to, version = step.edge.to, step.version
     refusal = _verdict(preflight, TransitionRequest(to=to, version=version), asks)
     if refusal is not None:
@@ -544,7 +550,7 @@ def _judge(preflight: Preflight, step: _Step, asks: bool) -> list[GateAction]:
     arguments = {"to": to.value} | ({} if version is None else {"version": version})
     reason = f"{step.why}: {describe(step.edge)}."
     action = EnvelopeNextAction(tool=TRANSITION_TOOL, arguments=arguments, reason=reason, needs_user=asks)
-    return [GateAction(action, step.edge.gate)]
+    return [GateAction(action, step.edge.gate, version)]
 
 
 def _vet(preflight: Preflight, found: GateAction) -> list[GateAction]:
@@ -597,13 +603,10 @@ def _once(actions: Sequence[EnvelopeNextAction]) -> tuple[EnvelopeNextAction, ..
 
 
 def _bound(context: GateContext, step: _Step, judged: GateAction) -> _Found:
-    """`judged`, a call the judgement of `step` gives: when it originates from the step's own edge, from the gate
-    that proposed the step, bound to the step's version; else from the gate it names, bound to that gate's recorded
-    version, if any."""
-    if judged.gate == step.edge.gate:
-        return _Found(judged.action, step.gate, step.version)
-    gate = _gate(context, judged.gate)
-    return _Found(judged.action, gate, gate.version if gate is not None else None)
+    """`judged`, a call the judgement of `step` gives, bound to the version it carries: when it originates from the
+    step's own edge, from the gate that proposed the step; else from the gate it names."""
+    gate = step.gate if judged.gate == step.edge.gate else _gate(context, judged.gate)
+    return _Found(judged.action, gate, judged.version)
 
 
 def _attributed(context: GateContext, version: str | None, preflight: Preflight) -> list[_Found]:

@@ -195,14 +195,11 @@ def test_a_gate_recorded_on_a_version_concerns_only_the_parts_that_version_holds
     assert _gates_of(three_parts, intent_flow, BOUGHT) == [("parts", "provisional")]
 
 
-def test_a_refusal_gives_each_prerequisite_the_items_of_its_own_gate(
-    three_parts: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # At detail, the parts gate passed its full check on v1, but the sweep leaves an interval unproved, so the
-    # preflight refuses its human step. The detail gate went provisional on v2 with no evidence digest, and v2's
-    # failed full check voids it in a VOID the engine can't record, so the refusal puts the detail gate's question
-    # first. That question is the detail gate's: it concerns the made part only, never the bought one.
-    root = three_parts
+def _held_detail(root: Path, flow: LoadedFlow) -> TransitionState:
+    """At detail, the parts gate passed its full check on v1, but the sweep leaves an interval unproved, so the
+    preflight refuses its human step. The detail gate went provisional on v2 with no evidence digest, and v2's
+    failed full check voids it in a VOID the engine can't record, which holds it: a refusal puts its question
+    first."""
     _decide(root, 14, "parts", "provisional", transition={"from": "parts", "to": "detail"})
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), _manifest_sha256(root, "v1"))
     sha = build(root, "v2")
@@ -218,7 +215,14 @@ def test_a_refusal_gives_each_prerequisite_the_items_of_its_own_gate(
     )
     _bundle(root, "v2", "full", _packet(_record(root), "fail"), sha)
     _set_stage(root, "detail")
-    state = replace(_state(root, intent_flow), facts=_Synthetic())
+    return replace(_state(root, flow), facts=_Synthetic())
+
+
+def test_a_refusal_gives_each_prerequisite_the_items_of_its_own_gate(
+    three_parts: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The held detail gate's question is the detail gate's: it concerns the made part only, never the bought one.
+    state = _held_detail(three_parts, intent_flow)
     gates = {gate.id: gate.state for gate in derived_gates_for(state, "v1")}
     assert (gates["parts"], gates["detail"]) == ("full_passed", "void")
     found = [(f.action.reason or "", f.item) for f in item_next_actions_for(state, "v1")]
@@ -233,7 +237,31 @@ def test_a_refusal_gives_each_prerequisite_the_items_of_its_own_gate(
         refused.next_actions[0].reason is not None
         and "gate detail stays void" in refused.next_actions[0].reason
     )
-    assert refused.origins[0] == "detail"
+    assert (refused.origins[0], refused.bindings[0]) == ("detail", "v2")
+
+
+def test_a_held_gate_question_concerns_only_the_parts_its_version_holds(
+    three_parts: Path, intent_flow: LoadedFlow
+) -> None:
+    # A made part added after v2 was built isn't in v2, so the detail gate's hold on v2 doesn't concern it: not as
+    # the gate's own question, nor as the prerequisite the refused versionless step detail to bom gives.
+    state = _held_detail(three_parts, intent_flow)
+    _add_part(three_parts)
+    found = [(f.action.reason or "", f.item) for f in item_next_actions_for(state)]
+    assert [item for reason, item in found if "gate detail stays void" in reason] == [MADE]
+
+
+def test_a_stage_question_concerns_the_parts_the_record_holds_now(
+    three_parts: Path, intent_flow: LoadedFlow
+) -> None:
+    # The stage stands past the parts gate with no decision. The step on v1 is refused with the question for the
+    # user, which is about the record as it reads now, not v1: it concerns the part added after v1 was built too.
+    _set_stage(three_parts, "detail")
+    _add_part(three_parts)
+    found = [
+        (f.action.reason or "", f.item) for f in item_next_actions_for(_read(three_parts, intent_flow), "v1")
+    ]
+    assert [item for reason, item in found if "stands past gate parts" in reason] == [MADE, BOUGHT, ADDED]
 
 
 def _manifest_sha256(root: Path, version: str) -> str:
