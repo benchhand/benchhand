@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 from ajv_support import CALLS, ajv_verdicts, run_ajv
-from benchhand_contracts import violations
+from benchhand_contracts import kernel_tree_bounds, violations
 from benchhand_contracts.models.kernel.settings_schema import KernelSettings
 from benchhand_contracts.models.model.diff_schema import VersionDiffResult
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildInput, KernelInspectInput
@@ -48,7 +48,6 @@ KERNEL_DEFINITIONS = (
     "KernelBuildOutput",
     "KernelBuildPartsOutput",
     "KernelPartResult",
-    "KernelPartFinding",
     "KernelBuildAssembleOutput",
     "KernelExportInput",
     "KernelExportOutput",
@@ -370,6 +369,66 @@ def test_a_tree_at_its_depth_bound_and_one_at_its_node_bound_are_accepted() -> N
     assert _paths(_def("KernelBuildAssembleInput"), request) == []
 
 
+def test_the_tree_bounds_check_accepts_a_tree_at_its_depth_bound_and_one_at_its_node_bound() -> None:
+    max_depth, max_nodes = _tree_bounds()
+    assert kernel_tree_bounds(_chain(max_depth)) is None
+    assert kernel_tree_bounds(_wide(max_nodes)) is None
+    assert kernel_tree_bounds(_example("KernelBuildAssembleInput")["trees"][0]["scene"]) is None
+
+
+def test_the_tree_bounds_check_refuses_a_tree_of_depth_289_that_the_schema_accepts() -> None:
+    max_depth, _ = _tree_bounds()
+    deep = _chain(max_depth + 1)
+    assert _paths(_def("ExportTreeNode"), deep) == []
+    assert kernel_tree_bounds(deep) == "the tree nests deeper than 288 levels"
+
+
+def test_the_tree_bounds_check_refuses_a_tree_of_20001_nodes_across_two_levels_that_the_schema_accepts() -> (
+    None
+):
+    _, max_nodes = _tree_bounds()
+    half = (max_nodes - 2) // 2
+    spread = _node("scene", _node("left", *[TREE_LEAF] * half), _node("right", *[TREE_LEAF] * (half + 1)))
+    assert _paths(_def("ExportTreeNode"), spread) == []
+    assert kernel_tree_bounds(spread) == "the tree holds more than 20,000 nodes and leaves"
+    assert kernel_tree_bounds(_wide(max_nodes + 1)) == "the tree holds more than 20,000 nodes and leaves"
+
+
+def test_the_tree_bounds_check_walks_without_recursion_and_stops_at_the_first_broken_bound() -> None:
+    """A chain far deeper than Python's recursion limit is refused, not a RecursionError."""
+    node: dict[str, Any] = dict(TREE_LEAF)
+    for level in range(100_000):
+        node = _node(f"group-{level}", node)
+    assert kernel_tree_bounds(node) == "the tree nests deeper than 288 levels"
+    assert kernel_tree_bounds(_node("scene", *[TREE_LEAF] * 1_000_000)) == (
+        "the tree holds more than 20,000 nodes and leaves"
+    )
+
+
+def test_the_receiver_enforces_the_tree_bounds_and_the_schema_says_so() -> None:
+    description = _protocol()["$defs"]["ExportTreeNode"]["description"]
+    for phrase in (
+        "the receiver enforces both bounds",
+        "benchhand_contracts.kernel_tree_bounds",
+        "the host refuses a tree past either bound before dispatch",
+        "the provider refuses a request that holds one with invalid-params",
+    ):
+        assert phrase in description, phrase
+
+
+def test_a_leafless_assemble_request_is_prohibited() -> None:
+    request = _example("KernelBuildAssembleInput")
+    assert (
+        "A leafless request is prohibited" in _protocol()["$defs"]["KernelBuildAssembleInput"]["description"]
+    )
+    leafless = {**request, "geometry": []}
+    for tree in leafless["trees"]:
+        tree["product"]["children"] = tree["scene"]["children"] = []
+    assert _paths(_def("KernelBuildAssembleInput"), leafless) == [
+        ("/geometry", f"{_def('KernelBuildAssembleInput')}/properties/geometry/minItems")
+    ]
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_accepts_a_tree_at_either_bound_and_refuses_a_node_past_its_children_bound() -> (
     None
@@ -410,11 +469,18 @@ def test_a_passed_part_carries_its_record_and_no_error() -> None:
     assert _paths(_def("KernelPartResult"), with_error) == [("", f"{_def('KernelPartResult')}/else/not")]
 
 
-def test_an_agreement_that_abstained_passes_the_part_with_its_record_and_a_finding() -> None:
+def test_an_agreement_that_abstained_passes_the_part_with_its_record_and_no_finding_of_its_own() -> None:
+    """The host derives kernel.agreement_unknown from the record's readback.agreement, so the part result has
+    no findings field."""
     abstained = _example("KernelPartResult", 1)
     assert (abstained["status"], abstained["record"]) == ("pass", "parts/LMP-0006/build.json")
-    assert [each["code"] for each in abstained["findings"]] == ["kernel.agreement_unknown"]
+    assert "findings" not in _protocol()["$defs"]["KernelPartResult"]["properties"]
+    assert "KernelPartFinding" not in _protocol()["$defs"]
     assert _paths(_def("KernelPartResult"), abstained) == []
+    finding = {"code": "kernel.agreement_unknown", "message": "the GLB agreement abstained"}
+    assert _paths(_def("KernelPartResult"), {**abstained, "findings": [finding]}) == [
+        ("", f"{_def('KernelPartResult')}/additionalProperties")
+    ]
     as_failure = {
         "pn": "LMP-0006",
         "status": "fail",
@@ -613,6 +679,17 @@ def test_a_diff_request_carries_its_pairs_and_a_budget_above_zero() -> None:
     assert _paths(_def("KernelDiffInput"), request) == [("", f"{_def('KernelDiffInput')}/required")]
 
 
+def test_a_diff_request_takes_only_its_pairs_and_budget_and_names_no_version_or_geometry() -> None:
+    request = _example("KernelDiffInput")
+    assert set(request) == {"operation", "budget_s", "pairs"}
+    assert _protocol()["$defs"]["KernelDiffInput"]["required"] == ["operation", "budget_s", "pairs"]
+    geometry = request["pairs"][0]["a"]
+    for extra in ({"a": "v4", "b": "v5"}, {"geometry": [geometry]}):
+        assert _paths(_def("KernelDiffInput"), {**request, **extra}) == [
+            ("", f"{_def('KernelDiffInput')}/additionalProperties")
+        ], extra
+
+
 def test_a_diff_pair_carries_each_version_s_resolved_geometry() -> None:
     pair, added = _example("KernelDiffInput")["pairs"]
     assert {key: set(value) for key, value in pair.items() if key != "pn"} == {
@@ -645,12 +722,24 @@ def test_a_refused_inspection_gives_one_named_finding_and_no_value() -> None:
     ]
 
 
-def test_the_diff_output_is_a_version_diff_result() -> None:
+def test_the_diff_output_is_the_rows_only_and_the_host_builds_the_version_diff_result() -> None:
     output = _example("KernelDiffOutput")
-    assert _paths(DIFF, output["diff"]) == []
-    assert _protocol()["$defs"]["KernelDiffOutput"]["properties"]["diff"] == {
-        "$ref": "../model/diff.schema.json"
+    assert set(output) == {"operation", "kernel", "rows"}
+    assert [_paths(f"{DIFF}#/$defs/DiffRow", row) for row in output["rows"]] == [[], []]
+    assert _protocol()["$defs"]["KernelDiffOutput"]["properties"]["rows"]["items"] == {
+        "$ref": "../model/diff.schema.json#/$defs/DiffRow"
     }
+    whole = {**output, "diff": _schema("model/diff.schema.json")["examples"][0]}
+    assert _paths(_def("KernelDiffOutput"), whole) == [
+        ("", f"{_def('KernelDiffOutput')}/additionalProperties")
+    ]
+    labelled = {**output, "a": "v4", "b": "v5", "budget_s": 3.0, "complete": False}
+    assert _paths(_def("KernelDiffOutput"), labelled) == [
+        ("", f"{_def('KernelDiffOutput')}/additionalProperties")
+    ]
+    assert _paths(_def("KernelDiffOutput"), {**output, "rows": []}) == [
+        ("/rows", f"{_def('KernelDiffOutput')}/properties/rows/minItems")
+    ]
 
 
 # ---- bounds: every new string, array and map has a maximum ------------------------------------------------
@@ -732,11 +821,11 @@ OVERSIZED = {
         "c" * 501,
         "KernelExportOutput/properties/checks/items/properties/crack/maxLength",
     ),
-    "a version label past 16 characters": (
-        "KernelDiffInput",
-        "/a",
-        "v" + "1" * 16,
-        "KernelVersionLabel/maxLength",
+    "more than 5,000 diff rows": (
+        "KernelDiffOutput",
+        "/rows",
+        [{"pn": "LMP-0001", "state": "added"}] * 5001,
+        "KernelDiffOutput/properties/rows/maxItems",
     ),
     "more than 10,000 interference pairs": (
         "KernelInterferenceInput",

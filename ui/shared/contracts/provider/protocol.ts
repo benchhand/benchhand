@@ -65,10 +65,6 @@ export type KernelPartNumber = string;
  */
 export type KernelName = "cadquery" | "build123d";
 /**
- * A sealed version's label
- */
-export type KernelVersionLabel = string;
-/**
  * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
  */
 export type KernelAbsPath = string;
@@ -425,7 +421,7 @@ export interface KernelFileRef1 {
   sha256: Sha256;
 }
 /**
- * The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other
+ * The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other. A leafless request is prohibited: the trees together reference at least one part, so `geometry` holds at least one entry
  */
 export interface KernelBuildAssembleInput {
   stage: "assemble";
@@ -482,7 +478,7 @@ export interface ExportTree {
   scene: ExportTreeNode;
 }
 /**
- * A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000; the host refuses a tree past either bound before dispatch, and the provider refuses one with kernel.query_invalid
+ * A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000 and the receiver enforces both bounds, before it validates the tree against this schema, with benchhand_contracts.kernel_tree_bounds: the host refuses a tree past either bound before dispatch, and the provider refuses a request that holds one with invalid-params
  */
 export interface ExportTreeNode {
   /**
@@ -550,7 +546,7 @@ export interface KernelBuildPartsOutput {
   parts: [KernelPartResult, ...KernelPartResult[]];
 }
 /**
- * One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record and a kernel.agreement_unknown finding, and never an error: the record says agreement unknown, and no consumer credits it (FR-024)
+ * One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
  */
 export interface KernelPartResult {
   pn: KernelPartNumber;
@@ -572,154 +568,6 @@ export interface KernelPartResult {
     line?: number;
   };
   /**
-   * What the build measured but didn't fail on, such as kernel.agreement_unknown; each becomes a finding of the envelope
-   *
-   * @maxItems 16
-   */
-  findings?:
-    | []
-    | [KernelPartFinding]
-    | [KernelPartFinding, KernelPartFinding]
-    | [KernelPartFinding, KernelPartFinding, KernelPartFinding]
-    | [KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding]
-    | [KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding]
-    | [KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ]
-    | [
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding,
-        KernelPartFinding
-      ];
-  /**
    * Kernel warnings, for diagnosis only (FR-046)
    *
    * @maxItems 64
@@ -729,13 +577,6 @@ export interface KernelPartResult {
    * The part's PartBuildRecord, the request's outputs.record relative to `outDir`
    */
   record?: string;
-}
-/**
- * A finding a part's build gives without failing it
- */
-export interface KernelPartFinding {
-  code: KernelCode;
-  message: KernelText;
 }
 export interface KernelBuildAssembleOutput {
   stage: "assemble";
@@ -1004,12 +845,10 @@ export interface KernelStepFace {
   face: number;
 }
 /**
- * The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13)
+ * The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels
  */
 export interface KernelDiffInput {
   operation: "diff";
-  a: KernelVersionLabel;
-  b: KernelVersionLabel;
   budget_s: number;
   /**
    * @minItems 1
@@ -1144,50 +983,24 @@ export interface KernelStepDistanceValue {
   distance_mm: number;
 }
 /**
- * The diff's rows for the pairs the host sent; the host merges them with its fast-path rows into model.diff's payload
+ * The diff's rows, one per pair the host sent, and nothing else. The host builds model.diff's VersionDiffResult: it merges these rows with its fast-path rows in part-number order, and adds the version labels a and b, the budget in force and complete (FR-039 to FR-041)
  */
 export interface KernelDiffOutput {
   operation: "diff";
   kernel: KernelIdentity;
-  diff: VersionDiffResult;
-}
-/**
- * Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison, and one the exact partition finds equal is unchanged by exact; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part only one version has is added or removed, with no method. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)
- */
-export interface VersionDiffResult {
   /**
-   * The earlier version
-   */
-  a: string;
-  /**
-   * The later version
-   */
-  b: string;
-  /**
-   * One row per part in either version, ordered by part number: at most 10,000, twice spec 006's budget of 5,000 occurrences
-   *
-   * @maxItems 10000
+   * @minItems 1
+   * @maxItems 5000
    *
    * Items: One part's row: one of the combinations data-model.md's table lists, and no other (FR-041). unchanged by hash or exact, with no field; changed by exact, with the three volumes; changed by approximate, with the three volumes and the pitch; added or removed, with no method and no field; unknown by unknown, with its reason; error by the method that failed, with its message
-   *
-   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
-   * via the `definition` "DiffRow".
    */
-  parts: (DiffUnchangedRow | DiffExactRow | DiffApproximateRow | DiffPresenceRow | DiffUnknownRow | DiffErrorRow)[];
-  /**
-   * The budget in force for the exact partition, in seconds, at most kernel.diff_time_budget_s's ceiling of 480
-   */
-  budget_s: number;
-  /**
-   * false when any row is approximate, unknown or an error, and true otherwise
-   */
-  complete: boolean;
+  rows: [
+    DiffUnchangedRow | DiffExactRow | DiffApproximateRow | DiffPresenceRow | DiffUnknownRow | DiffErrorRow,
+    ...(DiffUnchangedRow | DiffExactRow | DiffApproximateRow | DiffPresenceRow | DiffUnknownRow | DiffErrorRow)[]
+  ];
 }
 /**
  * A part that didn't change: by hash when its STEP data sections hash equal, or by exact when the partition found no A-only and no B-only volume
- *
- * This interface was referenced by `VersionDiffResult`'s JSON-Schema
- * via the `definition` "DiffUnchangedRow".
  */
 export interface DiffUnchangedRow {
   /**
@@ -1197,17 +1010,11 @@ export interface DiffUnchangedRow {
   state: "unchanged";
   /**
    * How an unchanged part was decided
-   *
-   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
-   * via the `definition` "DiffUnchangedMethod".
    */
   method: "hash" | "exact";
 }
 /**
  * A changed part, compared by the exact partition, a common and two cuts
- *
- * This interface was referenced by `VersionDiffResult`'s JSON-Schema
- * via the `definition` "DiffExactRow".
  */
 export interface DiffExactRow {
   /**
@@ -1231,9 +1038,6 @@ export interface DiffExactRow {
 }
 /**
  * A changed part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
- *
- * This interface was referenced by `VersionDiffResult`'s JSON-Schema
- * via the `definition` "DiffApproximateRow".
  */
 export interface DiffApproximateRow {
   /**
@@ -1261,9 +1065,6 @@ export interface DiffApproximateRow {
 }
 /**
  * A part only one version has: added when only version b has it, removed when only version a has it. No comparison runs, so the row has no method
- *
- * This interface was referenced by `VersionDiffResult`'s JSON-Schema
- * via the `definition` "DiffPresenceRow".
  */
 export interface DiffPresenceRow {
   /**
@@ -1272,17 +1073,11 @@ export interface DiffPresenceRow {
   pn: string;
   /**
    * Which version alone has the part
-   *
-   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
-   * via the `definition` "DiffPresenceState".
    */
   state: "added" | "removed";
 }
 /**
  * A part with no comparison: budget when the budget ran out before or during its exact operation or its fallback didn't fit, provider_failed when the provider died or missed its deadline
- *
- * This interface was referenced by `VersionDiffResult`'s JSON-Schema
- * via the `definition` "DiffUnknownRow".
  */
 export interface DiffUnknownRow {
   /**
@@ -1293,17 +1088,11 @@ export interface DiffUnknownRow {
   method: "unknown";
   /**
    * Why a part has no comparison
-   *
-   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
-   * via the `definition` "DiffUnknownReason".
    */
   reason: "budget" | "provider_failed";
 }
 /**
  * A part whose comparison failed; the diff went on
- *
- * This interface was referenced by `VersionDiffResult`'s JSON-Schema
- * via the `definition` "DiffErrorRow".
  */
 export interface DiffErrorRow {
   /**
@@ -1313,9 +1102,6 @@ export interface DiffErrorRow {
   state: "error";
   /**
    * The comparison that failed: the hash, the exact partition or the voxel count
-   *
-   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
-   * via the `definition` "DiffErrorMethod".
    */
   method: "hash" | "exact" | "approximate";
   /**

@@ -310,11 +310,6 @@ union KernelName {
   "build123d",
 }
 
-/** A sealed version's label */
-@maxLength(16)
-@pattern("^v[1-9][0-9]*$")
-scalar KernelVersionLabel extends string;
-
 /** An absolute POSIX path of at most 4,096 characters: AbsPath, bounded */
 @maxLength(4096)
 scalar KernelAbsPath extends AbsPath;
@@ -437,7 +432,7 @@ model KernelPartRequest {
   expectedSolids: integer;
 }
 
-/** The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other */
+/** The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other. A leafless request is prohibited: the trees together reference at least one part, so `geometry` holds at least one entry */
 model KernelBuildAssembleInput {
   stage: "assemble";
 
@@ -483,7 +478,7 @@ model ExportTree {
   scene: ExportTreeNode;
 }
 
-/** A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000; the host refuses a tree past either bound before dispatch, and the provider refuses one with kernel.query_invalid */
+/** A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000 and the receiver enforces both bounds, before it validates the tree against this schema, with benchhand_contracts.kernel_tree_bounds: the host refuses a tree past either bound before dispatch, and the provider refuses a request that holds one with invalid-params */
 @extension("x-max-depth", 288)
 @extension("x-max-nodes", 20000)
 model ExportTreeNode {
@@ -539,7 +534,7 @@ union KernelPartStatus {
   "fail",
 }
 
-/** One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record and a kernel.agreement_unknown finding, and never an error: the record says agreement unknown, and no consumer credits it (FR-024) */
+/** One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024) */
 @extension("if", #{ properties: #{ status: #{ `const`: "fail" } } })
 @extension("then", #{ required: #["error"], not: #{ required: #["record"] } })
 @extension("else", #{ required: #["record"], not: #{ required: #["error"] } })
@@ -568,22 +563,12 @@ model KernelPartResult {
     line?: integer;
   };
 
-  /** What the build measured but didn't fail on, such as kernel.agreement_unknown; each becomes a finding of the envelope */
-  @maxItems(16)
-  findings?: KernelPartFinding[];
-
   /** Kernel warnings, for diagnosis only (FR-046) */
   @maxItems(64)
   warnings: KernelText[];
 
   /** The part's PartBuildRecord, the request's outputs.record relative to `outDir` */
   record?: KernelOutDirPath;
-}
-
-/** A finding a part's build gives without failing it */
-model KernelPartFinding {
-  code: KernelCode;
-  message: KernelText;
 }
 
 model KernelBuildAssembleOutput {
@@ -826,11 +811,9 @@ model KernelStepFace {
   face: integer;
 }
 
-/** The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13) */
+/** The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels */
 model KernelDiffInput {
   operation: "diff";
-  a: KernelVersionLabel;
-  b: KernelVersionLabel;
 
   @minValueExclusive(0)
   @maxValue(480)
@@ -1001,11 +984,14 @@ model KernelStepDistanceValue {
   distance_mm: float64;
 }
 
-/** The diff's rows for the pairs the host sent; the host merges them with its fast-path rows into model.diff's payload */
+/** The diff's rows, one per pair the host sent, and nothing else. The host builds model.diff's VersionDiffResult: it merges these rows with its fast-path rows in part-number order, and adds the version labels a and b, the budget in force and complete (FR-039 to FR-041) */
 model KernelDiffOutput {
   operation: "diff";
   kernel: KernelIdentity;
-  diff: Models.Diff.VersionDiffResult;
+
+  @minItems(1)
+  @maxItems(5000)
+  rows: Models.Diff.DiffRow[];
 }
 
 /** The code of an inspection the provider refused */
@@ -2064,12 +2050,6 @@ union ErrorCodes {
         pn: "LMP-0006",
         status: "pass",
         seconds: 1.1,
-        findings: #[
-          #{
-            code: "kernel.agreement_unknown",
-            message: "the GLB agreement of LMP-0006 abstained, so it is unknown",
-          }
-        ],
         warnings: #[],
         record: "parts/LMP-0006/build.json",
       },
@@ -2107,12 +2087,6 @@ union ErrorCodes {
   #{
     pn: "LMP-0006",
     status: "pass",
-    findings: #[
-      #{
-        code: "kernel.agreement_unknown",
-        message: "the GLB agreement of LMP-0006 abstained, so it is unknown",
-      }
-    ],
     warnings: #[],
     record: "parts/LMP-0006/build.json",
   }
@@ -2128,14 +2102,6 @@ union ErrorCodes {
       message: "the worker building LMP-0008 exited with signal 9",
     },
     warnings: #[],
-  }
-);
-
-@@example(
-  KernelPartFinding,
-  #{
-    code: "kernel.agreement_unknown",
-    message: "the GLB agreement of LMP-0006 abstained, so it is unknown",
   }
 );
 
@@ -2245,8 +2211,6 @@ union ErrorCodes {
   KernelInspectInput,
   #{
     operation: "diff",
-    a: "v3",
-    b: "v4",
     budget_s: 25.0,
     pairs: #[
       #{
@@ -2491,8 +2455,6 @@ union ErrorCodes {
   KernelDiffInput,
   #{
     operation: "diff",
-    a: "v4",
-    b: "v5",
     budget_s: 3.0,
     pairs: #[
       #{
@@ -2670,20 +2632,17 @@ union ErrorCodes {
   #{
     operation: "diff",
     kernel: #{ name: "build123d", version: "0.9.1" },
-    diff: #{
-      a: "v4",
-      b: "v5",
-      parts: #[
-        #{
-          pn: "LMP-0004",
-          state: "unknown",
-          method: "unknown",
-          reason: "budget",
-        }
-      ],
-      budget_s: 3.0,
-      complete: false,
-    },
+    rows: #[
+      #{
+        pn: "LMP-0003",
+        state: "changed",
+        method: "exact",
+        shared_mm3: 41250.5,
+        a_only_mm3: 0.0,
+        b_only_mm3: 1820.25,
+      },
+      #{ pn: "LMP-0010", state: "unknown", method: "unknown", reason: "budget" }
+    ],
   }
 );
 

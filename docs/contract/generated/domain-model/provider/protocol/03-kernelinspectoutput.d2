@@ -68,7 +68,7 @@ direction: right
     shape: sql_table
     "operation": "const diff" { constraint: "req" }
     "kernel": "KernelIdentity" { constraint: "req" }
-    "diff": "diff" { constraint: "req" }
+    "rows": "DiffRow[1..5000]" { constraint: "req" }
   }
   "provider_protocol__KernelQueryInvalidOutput": {
     class: owned
@@ -93,9 +93,9 @@ direction: right
   "name": "KernelName = cadquery|build123d" { constraint: "req" }
   "version": "string" { constraint: "req" }
 }
-"stub__model_diff": {
+"stub__model_diff__DiffRow": {
   class: stub
-  label: "diff\n(model/diff)"
+  label: "DiffRow\n(model/diff)"
   link: "../../model/diff/01-diff.svg"
 }
 "stub__provider_protocol__KernelInspectPartsOutput": {
@@ -130,6 +130,6 @@ direction: right
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput__values"."pairs" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput__values__pairs": "pairs [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput__values": "values [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."diff" -> "stub__model_diff": "diff [1]" { class: association }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."rows" -> "stub__model_diff__DiffRow": "rows [1..5000]" { class: association }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput"."invalid" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput__invalid": "invalid [1]" { class: composition }

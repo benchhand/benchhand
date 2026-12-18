@@ -72,8 +72,6 @@ direction: right
     label: "KernelDiffInput  «type»"
     shape: sql_table
     "operation": "const diff" { constraint: "req" }
-    "a": "KernelVersionLabel" { constraint: "req" }
-    "b": "KernelVersionLabel" { constraint: "req" }
     "budget_s": "number" { constraint: "req" }
     "pairs": "KernelDiffPair[1..5000]" { constraint: "req" }
   }
@@ -116,12 +114,12 @@ direction: right
 "stub__provider_protocol__KernelMeasureInput": {
   class: stub
   label: "KernelMeasureInput"
-  link: "./06-kernelstepqueryinput.svg"
+  link: "./05-kernelstepqueryinput.svg"
 }
 "stub__provider_protocol__KernelStepQueryInput": {
   class: stub
   label: "KernelStepQueryInput"
-  link: "./06-kernelstepqueryinput.svg"
+  link: "./05-kernelstepqueryinput.svg"
 }
 
 "provider_protocol__ExportTreeLeaf" -> "stub__provider_protocol__ExportTreeChild": { class: inheritance }

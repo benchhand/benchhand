@@ -6,7 +6,7 @@ Message shapes of the benchhand provider protocol. Prose rules: docs/contract/pr
 
 ## Diagrams
 
-108 types in 12 diagrams.
+107 types in 12 diagrams.
 
 ### 1. `protocol`
 
@@ -70,7 +70,7 @@ Relationships in diagram 3:
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
 | KernelDiffOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelDiffOutput | association via `diff` | diff (model/diff) | 1 |
+| KernelDiffOutput | association via `rows` | DiffRow (model/diff) | 1..5000 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelDiffOutput | — |
 | KernelQueryInvalidOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelQueryInvalidOutput | composition via `invalid` | KernelQueryInvalidOutput.invalid | 1 |
@@ -106,29 +106,11 @@ Relationships in diagram 4:
 | KernelDiffInput | composition via `pairs` | KernelDiffPair | 1..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelDiffInput | — |
 
-### 5. `KernelBuildOutput`
+### 5. `KernelStepQueryInput`
 
-![Diagram 5 of provider/protocol, KernelBuildOutput: the table below lists its relationships](protocol/05-kernelbuildoutput.svg)
+![Diagram 5 of provider/protocol, KernelStepQueryInput: the table below lists its relationships](protocol/05-kernelstepqueryinput.svg)
 
 Relationships in diagram 5:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
-| KernelBuildPartsOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelPartResult | composition via `error` | KernelPartResult.error | 0..1 |
-| KernelPartResult | composition via `findings` | KernelPartFinding | 0..16 |
-| KernelBuildPartsOutput | composition via `parts` | KernelPartResult | 1..5000 |
-| KernelBuildOutput | inheritance (the source is the parent) | KernelBuildPartsOutput | — |
-| KernelBuildAssembleOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelBuildAssembleOutput.models | composition via `files` | KernelFileRef | 1..4 |
-| KernelBuildAssembleOutput | composition via `models` | KernelBuildAssembleOutput.models | 1..8000 |
-| KernelBuildOutput | inheritance (the source is the parent) | KernelBuildAssembleOutput | — |
-
-### 6. `KernelStepQueryInput`
-
-![Diagram 6 of provider/protocol, KernelStepQueryInput: the table below lists its relationships](protocol/06-kernelstepqueryinput.svg)
-
-Relationships in diagram 6:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -149,6 +131,23 @@ Relationships in diagram 6:
 | KernelStepSelect | inheritance (the source is the parent) | KernelStepDistance | — |
 | KernelStepQueryInput | composition via `select` | KernelStepSelect | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelStepQueryInput | — |
+
+### 6. `KernelBuildOutput`
+
+![Diagram 6 of provider/protocol, KernelBuildOutput: the table below lists its relationships](protocol/06-kernelbuildoutput.svg)
+
+Relationships in diagram 6:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelBuildPartsOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelPartResult | composition via `error` | KernelPartResult.error | 0..1 |
+| KernelBuildPartsOutput | composition via `parts` | KernelPartResult | 1..5000 |
+| KernelBuildOutput | inheritance (the source is the parent) | KernelBuildPartsOutput | — |
+| KernelBuildAssembleOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelBuildAssembleOutput.models | composition via `files` | KernelFileRef | 1..4 |
+| KernelBuildAssembleOutput | composition via `models` | KernelBuildAssembleOutput.models | 1..8000 |
+| KernelBuildOutput | inheritance (the source is the parent) | KernelBuildAssembleOutput | — |
 
 ### 7. `KernelStepQueryOutput`
 
@@ -395,7 +394,7 @@ In diagram 2.
 
 In diagram 2.
 
-The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other
+The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other. A leafless request is prohibited: the trees together reference at least one part, so `geometry` holds at least one entry
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -420,7 +419,7 @@ One exported model's product and scene trees, from spec 006's resolver (research
 
 In diagram 2.
 
-A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000; the host refuses a tree past either bound before dispatch, and the provider refuses one with kernel.query_invalid
+A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000 and the receiver enforces both bounds, before it validates the tree against this schema, with benchhand_contracts.kernel_tree_bounds: the host refuses a tree past either bound before dispatch, and the provider refuses a request that holds one with invalid-params
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -539,13 +538,13 @@ In diagram 3.
 
 In diagram 3.
 
-The diff's rows for the pairs the host sent; the host merges them with its fast-path rows into model.diff's payload
+The diff's rows, one per pair the host sent, and nothing else. The host builds model.diff's VersionDiffResult: it merges these rows with its fast-path rows in part-number order, and adds the version labels a and b, the budget in force and complete (FR-039 to FR-041)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `const diff` | yes |  |
 | `kernel` | `KernelIdentity` | yes |  |
-| `diff` | `diff` | yes |  |
+| `rows` | `DiffRow[1..5000]` | yes |  |
 
 ### `KernelQueryInvalidOutput`
 
@@ -664,13 +663,11 @@ In diagram 4.
 
 In diagram 4.
 
-The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13)
+The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `const diff` | yes |  |
-| `a` | `KernelVersionLabel` | yes |  |
-| `b` | `KernelVersionLabel` | yes |  |
 | `budget_s` | `number` | yes |  |
 | `pairs` | `KernelDiffPair[1..5000]` | yes |  |
 
@@ -711,86 +708,9 @@ One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carr
 | `pn` | `KernelPartNumber` | yes |  |
 | `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
 
-### `KernelBuildOutput` «abstract»
-
-In diagram 5.
-
-What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `stage` | `discriminator` | yes |  |
-
-### `KernelBuildPartsOutput`
-
-In diagram 5.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `stage` | `const parts` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `parts` | `KernelPartResult[1..5000]` | yes | One per requested part, in request order (FR-002) |
-
-### `KernelPartResult`
-
-In diagram 5.
-
-One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record and a kernel.agreement_unknown finding, and never an error: the record says agreement unknown, and no consumer credits it (FR-024)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `status` | `KernelPartStatus = pass\|fail` | yes |  |
-| `seconds` | `number` | no |  |
-| `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown |
-| `findings` | `KernelPartFinding[0..16]` | no | What the build measured but didn't fail on, such as kernel.agreement_unknown; each becomes a finding of the envelope |
-| `warnings` | `KernelText[0..64]` | yes | Kernel warnings, for diagnosis only (FR-046) |
-| `record` | `string` | no | The part's PartBuildRecord, the request's outputs.record relative to `outDir` |
-
-### `KernelPartResult.error`
-
-In diagram 5.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `code` | `KernelCode` | yes |  |
-| `message` | `KernelText` | yes |  |
-| `file` | `string` | no | The file, relative to the project root |
-| `line` | `integer` | no |  |
-
-### `KernelPartFinding`
-
-In diagram 5.
-
-A finding a part's build gives without failing it
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `code` | `KernelCode` | yes |  |
-| `message` | `KernelText` | yes |  |
-
-### `KernelBuildAssembleOutput`
-
-In diagram 5.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `stage` | `const assemble` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `models` | `object[1..8000]` | yes | One per tree, in request order; each file is the request's destination and is also listed as an artifact |
-
-### `KernelBuildAssembleOutput.models`
-
-In diagram 5.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `model` | `string` | yes | An exported model: an assembly or subassembly id, or a part number |
-| `files` | `KernelFileRef[1..4]` | yes |  |
-
 ### `KernelStepQueryInput`
 
-In diagram 6.
+In diagram 5.
 
 A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
 
@@ -802,7 +722,7 @@ A read-only query of a STEP file outside the record (FR-035). Its path passed sp
 
 ### `KernelStepSelect` «abstract»
 
-In diagram 6.
+In diagram 5.
 
 What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
 
@@ -812,7 +732,7 @@ What a STEP query asks for: the file's faces, its bounds, or the distance betwee
 
 ### `KernelStepFaces`
 
-In diagram 6.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -820,7 +740,7 @@ In diagram 6.
 
 ### `KernelStepBounds`
 
-In diagram 6.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -828,7 +748,7 @@ In diagram 6.
 
 ### `KernelStepDistance`
 
-In diagram 6.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -838,7 +758,7 @@ In diagram 6.
 
 ### `KernelStepEndpoint` «union»
 
-In diagram 6.
+In diagram 5.
 
 A distance's endpoint: a B-rep face of the file by its index, or a point
 
@@ -846,7 +766,7 @@ No fields of its own.
 
 ### `KernelStepFace`
 
-In diagram 6.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -854,7 +774,7 @@ In diagram 6.
 
 ### `KernelMeasureInput`
 
-In diagram 6.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -865,7 +785,7 @@ In diagram 6.
 
 ### `KernelMeasureRef` «union»
 
-In diagram 6.
+In diagram 5.
 
 What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
 
@@ -873,7 +793,7 @@ No fields of its own.
 
 ### `KernelPartRef`
 
-In diagram 6.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -881,7 +801,7 @@ In diagram 6.
 
 ### `KernelFaceRef`
 
-In diagram 6.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -890,13 +810,78 @@ In diagram 6.
 
 ### `KernelPointRef`
 
-In diagram 6.
+In diagram 5.
 
 A point, in mm
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `point` | `number[3]` | yes |  |
+
+### `KernelBuildOutput` «abstract»
+
+In diagram 6.
+
+What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `discriminator` | yes |  |
+
+### `KernelBuildPartsOutput`
+
+In diagram 6.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `const parts` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `parts` | `KernelPartResult[1..5000]` | yes | One per requested part, in request order (FR-002) |
+
+### `KernelPartResult`
+
+In diagram 6.
+
+One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `status` | `KernelPartStatus = pass\|fail` | yes |  |
+| `seconds` | `number` | no |  |
+| `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown |
+| `warnings` | `KernelText[0..64]` | yes | Kernel warnings, for diagnosis only (FR-046) |
+| `record` | `string` | no | The part's PartBuildRecord, the request's outputs.record relative to `outDir` |
+
+### `KernelPartResult.error`
+
+In diagram 6.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | `KernelCode` | yes |  |
+| `message` | `KernelText` | yes |  |
+| `file` | `string` | no | The file, relative to the project root |
+| `line` | `integer` | no |  |
+
+### `KernelBuildAssembleOutput`
+
+In diagram 6.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `const assemble` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `models` | `object[1..8000]` | yes | One per tree, in request order; each file is the request's destination and is also listed as an artifact |
+
+### `KernelBuildAssembleOutput.models`
+
+In diagram 6.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `model` | `string` | yes | An exported model: an assembly or subassembly id, or a part number |
+| `files` | `KernelFileRef[1..4]` | yes |  |
 
 ### `KernelStepQueryOutput`
 

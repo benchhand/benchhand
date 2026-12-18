@@ -26,7 +26,6 @@ direction: right
     "status": "KernelPartStatus = pass|fail" { constraint: "req" }
     "seconds": "number"
     "error": "object"
-    "findings": "KernelPartFinding[0..16]"
     "warnings": "KernelText[0..64]" { constraint: "req" }
     "record": "string"
   }
@@ -38,13 +37,6 @@ direction: right
     "message": "KernelText" { constraint: "req" }
     "file": "string"
     "line": "integer"
-  }
-  "provider_protocol__KernelPartFinding": {
-    class: owned
-    label: "KernelPartFinding  «type»"
-    shape: sql_table
-    "code": "KernelCode" { constraint: "req" }
-    "message": "KernelText" { constraint: "req" }
   }
   "provider_protocol__KernelBuildAssembleOutput": {
     class: owned
@@ -77,7 +69,6 @@ direction: right
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildAssembleOutput" -> "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildPartsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelPartResult"."error" -> "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelPartResult__error": "error [0..1]" { class: composition }
-"aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelPartResult"."findings" -> "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelPartFinding": "findings [0..16]" { class: composition }
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildPartsOutput"."parts" -> "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelPartResult": "parts [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildAssembleOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildAssembleOutput__models"."files" -> "stub__provider_protocol__KernelFileRef": "files [1..4]" { class: composition }

@@ -164,7 +164,7 @@ Each new contract starts provisional at `0.1.0` (`docs/contract/versioning.md`).
 | `contracts/model/build.tsp` | New `Model.Build`: `BuildInput`, `BuildPayload` and the `model.build` descriptor. | new, 0.1.0 provisional | spec 016 |
 | `contracts/model/export.tsp` | New `Model.Export`: `ExportInput`, `ExportPayload` and the descriptor. | new, 0.1.0 provisional | spec 016 |
 | `contracts/model/inspect.tsp` | New `Model.Inspect`: one input model per tool, with five descriptors, and a shared `InspectPayload`. | new, 0.1.0 provisional | spec 016 |
-| `contracts/model/diff.tsp` | New `Model.Diff`: `DiffInput`, the descriptor, and `VersionDiffResult`, which is both the tool payload and the inspect result of the `diff` operation (FR-042). | new, 0.1.0 provisional | spec 016 |
+| `contracts/model/diff.tsp` | New `Model.Diff`: `DiffInput`, the descriptor, and `VersionDiffResult`, the tool payload, which the host builds from the `diff` operation's rows and its fast-path rows (FR-042). | new, 0.1.0 provisional | spec 016 |
 | `contracts/sdk/describe.tsp` | New `Sdk.Describe`: `DescribeInput`, `SdkDescription` and the `sdk.describe` descriptor. | new, 0.1.0 provisional | spec 016 |
 | `contracts/record/part-build.tsp` | New `Records.PartBuild`: `PartBuildRecord`, written per part into the staged build and listed in `build.json`'s `outputs`. | new, 0.1.0 provisional | spec 016 |
 | `contracts/kernel/settings.tsp` | New `Kernel.Settings`: `KernelSettings` with `build_workers`, `diff_time_budget_s` and `diff_reply_headroom_s`. | new, 0.1.0 provisional | spec 016 |

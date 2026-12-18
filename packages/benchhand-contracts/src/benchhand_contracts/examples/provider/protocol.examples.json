@@ -3472,12 +3472,6 @@
               "pn": "LMP-0006",
               "status": "pass",
               "seconds": 1.1,
-              "findings": [
-                {
-                  "code": "kernel.agreement_unknown",
-                  "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-                }
-              ],
               "warnings": [],
               "record": "parts/LMP-0006/build.json"
             },
@@ -3518,12 +3512,6 @@
                 "pn": "LMP-0006",
                 "status": "pass",
                 "seconds": 1.1,
-                "findings": [
-                  {
-                    "code": "kernel.agreement_unknown",
-                    "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-                  }
-                ],
                 "warnings": [],
                 "record": "parts/LMP-0006/build.json"
               },
@@ -3564,12 +3552,6 @@
                 "pn": "LMP-0006",
                 "status": "pass",
                 "seconds": 1.1,
-                "findings": [
-                  {
-                    "code": "kernel.agreement_unknown",
-                    "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-                  }
-                ],
                 "warnings": [],
                 "record": "parts/LMP-0006/build.json"
               },
@@ -3611,12 +3593,6 @@
                 "pn": "LMP-0006",
                 "status": "pass",
                 "seconds": 1.1,
-                "findings": [
-                  {
-                    "code": "kernel.agreement_unknown",
-                    "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-                  }
-                ],
                 "warnings": [],
                 "record": "parts/LMP-0006/build.json"
               },
@@ -3652,12 +3628,6 @@
         {
           "pn": "LMP-0006",
           "status": "pass",
-          "findings": [
-            {
-              "code": "kernel.agreement_unknown",
-              "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-            }
-          ],
           "warnings": [],
           "record": "parts/LMP-0006/build.json"
         },
@@ -3726,12 +3696,6 @@
           "pointer": "/pn",
           "instance": {
             "status": "pass",
-            "findings": [
-              {
-                "code": "kernel.agreement_unknown",
-                "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-              }
-            ],
             "warnings": [],
             "record": "parts/LMP-0006/build.json"
           }
@@ -3743,12 +3707,6 @@
           "instance": {
             "pn": "LMP-0006",
             "status": "pass",
-            "findings": [
-              {
-                "code": "kernel.agreement_unknown",
-                "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-              }
-            ],
             "warnings": [],
             "record": "parts/LMP-0006/build.json",
             "x-conformance-unknown": true
@@ -3761,12 +3719,6 @@
           "instance": {
             "pn": 12345,
             "status": "pass",
-            "findings": [
-              {
-                "code": "kernel.agreement_unknown",
-                "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-              }
-            ],
             "warnings": [],
             "record": "parts/LMP-0006/build.json"
           }
@@ -3811,44 +3763,6 @@
               "message": "the worker building LMP-0008 exited with signal 9"
             },
             "warnings": []
-          }
-        }
-      ]
-    },
-    {
-      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelPartFinding",
-      "valid": [
-        {
-          "code": "kernel.agreement_unknown",
-          "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-        }
-      ],
-      "invalid": [
-        {
-          "example": 0,
-          "mutation": "remove-property",
-          "pointer": "/code",
-          "instance": {
-            "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
-          }
-        },
-        {
-          "example": 0,
-          "mutation": "add-unknown-property",
-          "pointer": "/x-conformance-unknown",
-          "instance": {
-            "code": "kernel.agreement_unknown",
-            "message": "the GLB agreement of LMP-0006 abstained, so it is unknown",
-            "x-conformance-unknown": true
-          }
-        },
-        {
-          "example": 0,
-          "mutation": "wrong-type",
-          "pointer": "/code",
-          "instance": {
-            "code": 12345,
-            "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
           }
         }
       ]
@@ -4298,8 +4212,6 @@
         },
         {
           "operation": "diff",
-          "a": "v3",
-          "b": "v4",
           "budget_s": 25,
           "pairs": [
             {
@@ -4383,8 +4295,6 @@
           "mutation": "remove-property",
           "pointer": "/operation",
           "instance": {
-            "a": "v3",
-            "b": "v4",
             "budget_s": 25,
             "pairs": [
               {
@@ -4423,8 +4333,6 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "operation": "diff",
-            "a": "v3",
-            "b": "v4",
             "budget_s": 25,
             "pairs": [
               {
@@ -4464,8 +4372,6 @@
           "pointer": "/operation",
           "instance": {
             "operation": 12345,
-            "a": "v3",
-            "b": "v4",
             "budget_s": 25,
             "pairs": [
               {
@@ -5723,8 +5629,6 @@
       "valid": [
         {
           "operation": "diff",
-          "a": "v4",
-          "b": "v5",
           "budget_s": 3,
           "pairs": [
             {
@@ -5778,8 +5682,6 @@
           "mutation": "remove-property",
           "pointer": "/operation",
           "instance": {
-            "a": "v4",
-            "b": "v5",
             "budget_s": 3,
             "pairs": [
               {
@@ -5833,8 +5735,6 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "operation": "diff",
-            "a": "v4",
-            "b": "v5",
             "budget_s": 3,
             "pairs": [
               {
@@ -5889,8 +5789,6 @@
           "pointer": "/operation",
           "instance": {
             "operation": 12345,
-            "a": "v4",
-            "b": "v5",
             "budget_s": 3,
             "pairs": [
               {
@@ -6889,20 +6787,22 @@
             "name": "build123d",
             "version": "0.9.1"
           },
-          "diff": {
-            "a": "v4",
-            "b": "v5",
-            "parts": [
-              {
-                "pn": "LMP-0004",
-                "state": "unknown",
-                "method": "unknown",
-                "reason": "budget"
-              }
-            ],
-            "budget_s": 3,
-            "complete": false
-          }
+          "rows": [
+            {
+              "pn": "LMP-0003",
+              "state": "changed",
+              "method": "exact",
+              "shared_mm3": 41250.5,
+              "a_only_mm3": 0,
+              "b_only_mm3": 1820.25
+            },
+            {
+              "pn": "LMP-0010",
+              "state": "unknown",
+              "method": "unknown",
+              "reason": "budget"
+            }
+          ]
         }
       ],
       "invalid": [
@@ -6915,20 +6815,22 @@
               "name": "build123d",
               "version": "0.9.1"
             },
-            "diff": {
-              "a": "v4",
-              "b": "v5",
-              "parts": [
-                {
-                  "pn": "LMP-0004",
-                  "state": "unknown",
-                  "method": "unknown",
-                  "reason": "budget"
-                }
-              ],
-              "budget_s": 3,
-              "complete": false
-            }
+            "rows": [
+              {
+                "pn": "LMP-0003",
+                "state": "changed",
+                "method": "exact",
+                "shared_mm3": 41250.5,
+                "a_only_mm3": 0,
+                "b_only_mm3": 1820.25
+              },
+              {
+                "pn": "LMP-0010",
+                "state": "unknown",
+                "method": "unknown",
+                "reason": "budget"
+              }
+            ]
           }
         },
         {
@@ -6941,20 +6843,22 @@
               "name": "build123d",
               "version": "0.9.1"
             },
-            "diff": {
-              "a": "v4",
-              "b": "v5",
-              "parts": [
-                {
-                  "pn": "LMP-0004",
-                  "state": "unknown",
-                  "method": "unknown",
-                  "reason": "budget"
-                }
-              ],
-              "budget_s": 3,
-              "complete": false
-            },
+            "rows": [
+              {
+                "pn": "LMP-0003",
+                "state": "changed",
+                "method": "exact",
+                "shared_mm3": 41250.5,
+                "a_only_mm3": 0,
+                "b_only_mm3": 1820.25
+              },
+              {
+                "pn": "LMP-0010",
+                "state": "unknown",
+                "method": "unknown",
+                "reason": "budget"
+              }
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -6968,20 +6872,22 @@
               "name": "build123d",
               "version": "0.9.1"
             },
-            "diff": {
-              "a": "v4",
-              "b": "v5",
-              "parts": [
-                {
-                  "pn": "LMP-0004",
-                  "state": "unknown",
-                  "method": "unknown",
-                  "reason": "budget"
-                }
-              ],
-              "budget_s": 3,
-              "complete": false
-            }
+            "rows": [
+              {
+                "pn": "LMP-0003",
+                "state": "changed",
+                "method": "exact",
+                "shared_mm3": 41250.5,
+                "a_only_mm3": 0,
+                "b_only_mm3": 1820.25
+              },
+              {
+                "pn": "LMP-0010",
+                "state": "unknown",
+                "method": "unknown",
+                "reason": "budget"
+              }
+            ]
           }
         }
       ]
