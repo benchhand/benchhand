@@ -158,6 +158,7 @@ _OWN: Mapping[str, str] = {
     "approval.scope_incomplete": "an approval can't fingerprint every item it covers, or its scope wasn't computed",
     "approval.selector_failed": "a reapproval_scope expression failed for an item, or gave neither true nor false",
     "approval.unconfirmed": "a freeze step lists an entry, an item, a removal, a migrated decision or an evidence blocker, that its decision doesn't confirm",
+    "approval.unproved_intervals": "a staged gate's human step is refused while its version's full sweep has no facts or leaves an interval unproved",
     "approval.view_stale": "an approval names no gate view or one that is not the view of the record now, so it is refused with the fresh view",
     # assembly: the assembly record, its sequence of steps and its build rules
     "assembly.bench_misplaced": "a sub-build has a second bench step, or a bench step that isn't its first",
@@ -202,6 +203,7 @@ _OWN: Mapping[str, str] = {
     "assembly.subassembly_duplicate": "a subassembly id is defined more than once",
     "assembly.subassembly_parent_unknown": "a subassembly's parent names no subassembly",
     "assembly.too_large": "assembly.yaml is past a size bound, so it isn't checked",
+    "assembly.torque_path_joining": "a weld, braze or solder torque path has no operation of that kind on the route of either joined part",
     "assembly.torque_path_missing": "a fixed joint declared transmitted names no torque_path",
     "assembly.torque_path_part": "a torque path names parts that don't resolve to one modelled occurrence each, or none",
     "assembly.torque_undeclared": "a revolute, or a fixed joint in a drive train, declares no torque",

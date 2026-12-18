@@ -3,8 +3,11 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Torque paths (FR-019): from the parts stage on, every revolute declares its torque, a fixed joint inside a drive
-train declares it too, a fixed joint that transmits names its `torque_path`, and a hardware torque path names parts
-that resolve. A decision a torque path cites is checked with every other decision reference, in rules/decisions.py.
+train declares it too, a fixed joint that transmits names its `torque_path`, a hardware torque path names parts
+that resolve, and a `weld`, `braze` or `solder` path has its joining operation (FR-020): an operation on the route
+of either joined part whose kind equals the path type. A joined part whose part.yaml didn't read, or that has no
+part record, has a finding of its own, so a path with no joining operation on the other part is not reported
+twice (FR-026). A decision a torque path cites is checked with every other decision reference, in rules/decisions.py.
 
 A drive train starts at every revolute whose torque isn't `none`, declared `transmitted` or undeclared, and follows
 the fixed joints from the revolute's child. A joint whose parent or child doesn't resolve already has
@@ -19,13 +22,13 @@ from collections import Counter
 from dataclasses import dataclass
 
 from benchhand_contracts.models.record.assembly_schema import Torque, Type, Type2
-from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.common_schema import FactUnknown, Stage
 from benchhand_contracts.validation import quoted
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.limits import ENTRIES
-from benchhand_core.record.model import Assembly
+from benchhand_core.record.model import Assembly, Part
 from benchhand_core.record.rules import run_limits
 from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory, Joint, Occurrence
 from benchhand_core.record.store import RecordRead
@@ -35,10 +38,13 @@ FROM_STAGE = Stage.parts
 STAGES = list(Stage)
 # Torque path types that are a separate piece of hardware, which must be a modelled occurrence.
 HARDWARE = frozenset({Type2.key, Type2.set_screw, Type2.pin})
+# Torque path types made by a joining operation; the route operation's `kind` equals the type's name.
+JOINING = frozenset({Type2.weld, Type2.braze, Type2.solder})
 
 UNDECLARED = "assembly.torque_undeclared"
 MISSING = "assembly.torque_path_missing"
 PART = "assembly.torque_path_part"
+JOINING_CODE = "assembly.torque_path_joining"
 CHECK = "torque-path check"
 QUOTE_MAX_CHARS = ENTRIES["record.quote_max_chars"].default
 """The most characters of a quote a finding shows: the default of the registry's entry ``record.quote_max_chars``."""
@@ -157,6 +163,32 @@ def _path_parts(link: _Link, placed: Inventory, mentions: Counter[str]) -> list[
     return []
 
 
+def _route_kinds(part: Part) -> set[str]:
+    """The kinds of a part's route operations; none when its intent or route is absent or unknown."""
+    route = part.intent.route if part.intent is not None else None
+    if route is None or isinstance(route, FactUnknown):
+        return set()
+    return {operation.kind.root for operation in route.root}
+
+
+def _joining(link: _Link, parts: dict[str, Part]) -> list[Finding]:
+    """The finding for a joining path with no operation of its kind on either joined part's route. A joined part
+    with no readable part record might hold the operation, and has its own finding, so the rule stays silent."""
+    path = link.joint.torque_path
+    if path is None or path.type not in JOINING:
+        return []
+    joined = [link.parent.pn, link.child.pn]
+    if any(pn not in parts for pn in joined):
+        return []
+    if any(path.type.value in _route_kinds(parts[pn]) for pn in joined):
+        return []
+    message = (
+        f"{link.joint.id} torque_path: a {path.type.value} needs a {path.type.value} operation on the route of "
+        f"{link.parent.pn} or {link.child.pn}"
+    )
+    return [_error(JOINING_CODE, message, link.joint.id, "joints", link.index, "torque_path")]
+
+
 def _skip(path: str, why: str) -> list[Finding]:
     return [info("record.check_skipped", path, f"{CHECK} skipped: {why}")]
 
@@ -193,4 +225,5 @@ def check(read: RecordRead, placed: Inventory | None) -> list[Finding]:
     for link in links:
         findings.extend(_declaration(link, link.index in train))
         findings.extend(_path_parts(link, placed, mentions))
+        findings.extend(_joining(link, read.parts))
     return findings
