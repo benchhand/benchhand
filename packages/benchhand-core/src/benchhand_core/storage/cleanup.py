@@ -17,12 +17,17 @@ complete; spec 004's start removes what is left.
 
 A cleanup failure is the warning `storage.cleanup_failed`, and a collection failure is the warning
 `objects.collection_failed`; neither fails the seal. `collect_garbage` runs `storage.collection.collect` under the
-seal's project lock, which is held until it returns. While a job's folder in staging has no `build.json`, the job
-may hold a copy of an object that no manifest names yet, so the seal doesn't collect at all and reports the info
-finding `objects.collection_deferred`; the library entry point `collect` doesn't defer.
+seal's project lock, which is held until it returns. A running job whose folder in staging has no `build.json` yet
+may hold a copy of an object that no manifest names, so while one runs the seal doesn't collect at all and
+reports the info finding `objects.collection_deferred`; the library entry point `collect` doesn't defer. The seal
+asks the job service's journal whether the job of each such folder has ended (`jobs.staging.job_ended`), never the
+folder's age: a folder whose job ended, which spec 004's next start removes, doesn't defer, and a job the journal
+can't judge counts as running (FR-022).
 
-The seal knows no size of what staging keeps, and FR-064 forbids walking staging to count it, so `retained_bytes`
-is None.
+`retained_bytes` is the sum of the `output_bytes` that each completed build left in staging records in its
+`build.json`. FR-064 forbids walking staging to count bytes, so it is None when anything else is left there, a
+folder without `build.json`, a `build.json` that records no size or a half-removed folder, and when the cleanup
+stopped.
 """
 
 from __future__ import annotations
@@ -37,6 +42,8 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+from benchhand_core.jobs.staging import job_ended
 from benchhand_core.storage.atomic import sync_file, sync_folder
 from benchhand_core.storage.bundles import MANIFEST
 from benchhand_core.storage.collection import COLLECTION_FAILED, collect
@@ -52,8 +59,8 @@ COLLECTION_DEFERRED = "objects.collection_deferred"
 
 @dataclass(frozen=True)
 class Cleanup:
-    """The job ids of the staged builds removed, in the order `(completed_at, job_id)`, the bytes that staging still
-    holds when the seal knows them (it never does yet: FR-064), and the findings."""
+    """The job ids of the staged builds removed, in the order `(completed_at, job_id)`, the bytes of the build
+    outputs that staging still holds when every folder left there records its size (FR-064), and the findings."""
 
     removed: tuple[str, ...]
     retained_bytes: int | None
@@ -111,10 +118,11 @@ def _interrupted(layout: ProjectLayout, build: CompletedBuild) -> bool:
     )
 
 
-def _doomed(layout: ProjectLayout, sealed: CompletedBuild) -> tuple[list[CompletedBuild], list[str]]:
-    """The builds to remove, the sealed one last: those at or before it in the order, and those a claim names; and
+def _doomed(
+    layout: ProjectLayout, ordered: Sequence[CompletedBuild], sealed: CompletedBuild
+) -> tuple[list[CompletedBuild], list[str]]:
+    """The builds to remove, the sealed one last: those of `ordered` at or before it, and those a claim names; and
     the job ids of those kept because an interrupted seal left its intent or taken results in them."""
-    ordered = staged_builds_in_order(layout)
     claimed = claimed_build_digests(layout)
     position = next((index for index, build in enumerate(ordered) if build.job_id == sealed.job_id), -1)
     others = [
@@ -153,19 +161,42 @@ def clean_staging(
     doomed: list[CompletedBuild] = []
     try:
         _make_durable(claim, bundles)
-        doomed, kept = _doomed(layout, sealed)
+        ordered = staged_builds_in_order(layout)
+        doomed, kept = _doomed(layout, ordered, sealed)
         if kept:
             findings.append(_kept_for_recovery(kept))
         for build in doomed:
             _remove(layout, build)
             removed.append(build.job_id)
+        retained = _retained_bytes(layout, [build for build in ordered if build.job_id not in removed])
     except OSError as error:
         left = [build.job_id for build in doomed if build.job_id not in removed]
         findings.append(_cleanup_failed(left, error))
-    return Cleanup(tuple(removed), None, tuple(findings))
+        retained = None
+    return Cleanup(tuple(removed), retained, tuple(findings))
 
 
-def _running_jobs(layout: ProjectLayout) -> list[str]:
+def _retained_bytes(layout: ProjectLayout, left: Sequence[CompletedBuild]) -> int | None:
+    """The sum of the `output_bytes` of the completed builds `left` in staging, by the names staging lists. None when
+    it lists any other name, or a build whose `build.json` records no size, or can't be listed: FR-064 forbids
+    walking it to count."""
+    sizes = {build.job_id: build.manifest.output_bytes for build in left}
+    try:
+        names = [entry.name for entry in os.scandir(layout.staging)]
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+    total = 0
+    for name in names:
+        size = sizes.get(name)
+        if size is None:
+            return None
+        total += size
+    return total
+
+
+def _incomplete_jobs(layout: ProjectLayout) -> list[str]:
     """The job ids of the folders in staging that hold no `build.json` of their own: running jobs, or jobs that
     stopped before they completed."""
     try:
@@ -183,11 +214,25 @@ def _running_jobs(layout: ProjectLayout) -> list[str]:
     return running
 
 
-def collect_garbage(layout: ProjectLayout, lock: ProjectLock) -> tuple[Finding, ...]:
-    """Run the garbage collection under the seal's `lock`, unless a job in staging is running. Its findings, and a
-    failure of it, are warnings; a deferral is an info finding."""
+def _running_jobs(layout: ProjectLayout, lock: ProjectLock) -> list[str]:
+    """The job ids of the folders in staging without `build.json` whose job the job service's journal doesn't show
+    ended. The journal is opened only when such a folder exists, under the seal's `lock`, so a reset of a damaged
+    database runs under it rather than waiting on it."""
+    incomplete = _incomplete_jobs(layout)
+    if not incomplete:
+        return []
+    journal = JobJournal(JobsStateDatabase(layout.root, project_lock=lock))
     try:
-        running = _running_jobs(layout)
+        return [job_id for job_id in incomplete if not job_ended(journal, job_id)]
+    finally:
+        journal.close()
+
+
+def collect_garbage(layout: ProjectLayout, lock: ProjectLock) -> tuple[Finding, ...]:
+    """Run the garbage collection under the seal's `lock`, unless a job with a folder in staging may still run, by
+    the job service's journal. Its findings, and a failure of it, are warnings; a deferral is an info finding."""
+    try:
+        running = _running_jobs(layout, lock)
         if running:
             return (
                 _info(
