@@ -104,15 +104,25 @@ class DebugWorker:
             message = None
         return WorkerReply(run, message if isinstance(message, dict) else None)
 
-    def call(self, project: Path, tool: str, arguments: str, deadline_seconds: float) -> WorkerReply:
-        """``tool`` on the JSON text ``arguments`` through the chain on surface ``debug``."""
+    def call(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float, surface: str | None = None
+    ) -> WorkerReply:
+        """``tool`` on the JSON text ``arguments`` through the chain on surface ``debug``, or on ``surface`` when
+        one is named."""
         request = {"op": "call", "project": str(project), "tool": tool, "arguments": arguments}
+        if surface is not None:
+            request["surface"] = surface
         return self.request(request, deadline_seconds)
 
     def call_envelope(
-        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+        self,
+        project: Path,
+        tool: str,
+        arguments: str,
+        deadline_seconds: float,
+        surface: str | None = None,
     ) -> tuple[ContainedRun, dict[str, Any] | None]:
-        reply = self.call(project, tool, arguments, deadline_seconds)
+        reply = self.call(project, tool, arguments, deadline_seconds, surface)
         envelope = (reply.message or {}).get("envelope")
         return reply.run, envelope if isinstance(envelope, dict) else None
 
@@ -127,6 +137,23 @@ class DebugWorker:
         """Record validation's findings on ``project``, None when no reply came."""
         reply = self.request({"op": "validate", "project": str(project)}, deadline_seconds)
         return reply.run, (reply.message or {}).get("findings")
+
+    def cel_check(
+        self, scope: str, expression: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        """One standalone expression checked against ``scope`` (F4), None when no reply came."""
+        reply = self.request({"op": "cel_check", "scope": scope, "expression": expression}, deadline_seconds)
+        checked = (reply.message or {}).get("cel")
+        return reply.run, checked if isinstance(checked, dict) else None
+
+    def rule_list(
+        self, project: Path, kind: str, file: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        """The project's rule list ``file`` of ``kind``, judged with its bundle (F4), None when no reply came."""
+        request = {"op": "rule_list", "project": str(project), "kind": kind, "file": file}
+        reply = self.request(request, deadline_seconds)
+        judged = (reply.message or {}).get("rule_list")
+        return reply.run, judged if isinstance(judged, dict) else None
 
     def offered(self, project: Path, deadline_seconds: float) -> list[str] | None:
         """The tool names the chain offers on surface ``debug``, None when no reply came."""
@@ -236,6 +263,26 @@ class CapReached(Exception):
     """Raised in the generation loop once the cell's cap has passed, which ends hypothesis's drawing."""
 
 
+class TargetStopped(CapReached):
+    """Raised once a sentinel change has stopped the target: no cell of it runs another example, and the examples
+    left stay unspent (the edge case "A fuzz input that escapes the project")."""
+
+
+@dataclass
+class Halt:
+    """The stop switch the cells of one target share: an oracle result that ``stops_target`` trips it."""
+
+    detail: str | None = None
+
+    @property
+    def tripped(self) -> bool:
+        return self.detail is not None
+
+    def trip(self, detail: str) -> None:
+        if self.detail is None:
+            self.detail = detail or "a sentinel change"
+
+
 class BudgetCounted(Exception):
     """Raised in the generation loop of a cell that skips unobserved examples once its count reached its budget."""
 
@@ -263,12 +310,29 @@ class FuzzCell:
     deadline: Deadline | None = None
     """The cell's wall-clock cap, checked before each generated example; past it generation ends, the rest stay
     unspent, and ``finish`` keeps each failing input as found."""
+    halt: Halt | None = None
+    """The target's stop switch, shared by its cells, when an oracle result of the target can stop it."""
     skip_unobserved: bool = False
     """A generated example that leaves an applicable oracle unobserved is skipped, not counted and not incomplete,
     and generation goes on until the count reaches the budget; the cap still ends it, and what is then uncounted
     leaves the cell unspent. A failure the example showed is kept."""
 
     def run(self, value: Any, source: ExampleSource, twin: bool = False) -> Judged:
+        """Judge ``value``. A result that stops the target trips the target's ``halt`` once its example is
+        recorded: the cell's generation ends, and so does every other cell's, with the rest of the budget unspent.
+        Nothing runs once the target has stopped."""
+        if self.halt is not None and self.halt.tripped:
+            self.budget.capped = True
+            raise TargetStopped
+        judged = self._judge(value, source, twin)
+        if self.halt is not None and any(result.stops_target for result in judged.results.values()):
+            self.halt.trip(judged.detail)
+            if source is ExampleSource.generated:
+                self.budget.capped = True
+                raise TargetStopped
+        return judged
+
+    def _judge(self, value: Any, source: ExampleSource, twin: bool) -> Judged:
         """Judge ``value``. A replay or shrink step runs the O6 twin call when ``twin`` says the failure it
         reproduces had one. A generated example the cap cut short is left unspent, and generation ends."""
         if source is ExampleSource.generated:

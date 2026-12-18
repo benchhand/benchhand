@@ -97,7 +97,7 @@ def worst(*results: OracleResult) -> OracleResult:
     return results[0]
 
 
-def _record_changed(before: Mapping[str, str], after: Mapping[str, str]) -> list[str]:
+def record_changed(before: Mapping[str, str], after: Mapping[str, str]) -> list[str]:
     return sorted(
         path
         for path in changed_paths(before, after)
@@ -241,7 +241,7 @@ class CallCell:
         if sampled:
             results[OracleId.O6] = deterministic(envelope, envelopes[1], self.volatile)
         results[OracleId.O7] = self.copies.sentinel.judge(runs)
-        if _record_changed(before, after):
+        if record_changed(before, after):
             self.copies.reset()
         return first_failure(results, CaseSite(self.case_id, "F1", self.tool), run, first_code(envelope))
 
@@ -287,7 +287,7 @@ def read_fails_closed(envelope: Any, problems: list[str], path: str) -> OracleRe
 
 def read_leaves_no_trace(before: Mapping[str, str], after: Mapping[str, str]) -> OracleResult:
     """O5 over a read: validation and a read tool leave the record byte-identical."""
-    changed = _record_changed(before, after)
+    changed = record_changed(before, after)
     if changed:
         return OracleResult(OracleId.O5, Outcome.failed, f"reading the record changed {', '.join(changed)}")
     return OracleResult(OracleId.O5, Outcome.passed)
@@ -305,7 +305,7 @@ class RecordReader(Protocol):
 
 @dataclass(frozen=True)
 class RecordCell:
-    """One F2 cell: a record file kind, at its path in the seeded project, and how its documents are read. A
+    """One F2 or F3 cell: a record file kind, at its path in the seeded project, and how its documents are read. A
     CSV kind read by header name names its columns in ``keyed_columns``. Each read is bounded by its limit or by
     what is left of the target's cap."""
 
@@ -319,9 +319,16 @@ class RecordCell:
     volatile: Collection[str]
     keyed_columns: tuple[str, ...] | None = None
     deadline: Deadline | None = None
+    render: Callable[[Any], str] | None = None
+    """How a document becomes its file's text, for a kind that isn't plain YAML or CSV: F3's decision record, a
+    front matter and a body. Its contract is then that of the document."""
+    target: str = "F2"
 
     def _seconds(self) -> float:
         return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
+
+    def _text(self, document: Any) -> str:
+        return document_text(document, self.csv_rows) if self.render is None else self.render(document)
 
     def _read(self, project: Path) -> tuple[list[ContainedRun], Any, dict[str, Any] | None]:
         validated, findings = self.reader.validate_findings(project, self._seconds())
@@ -339,7 +346,7 @@ class RecordCell:
         target = self.copies.work / self.path
         original = target.read_bytes() if target.is_file() else None
         target.parent.mkdir(parents=True, exist_ok=True)
-        text = document_text(document, self.csv_rows)
+        text = self._text(document)
         target.write_text(text, encoding="utf-8")
         sampled = index % O6_SAMPLE_EVERY == 0
         if sampled:
@@ -367,7 +374,7 @@ class RecordCell:
             )
         results[OracleId.O7] = self.copies.sentinel.judge(runs + twin[0])
         self._restore(target, original, before, after)
-        return first_failure(results, CaseSite(self.case_id, "F2", READ_TOOL), runs[0])
+        return first_failure(results, CaseSite(self.case_id, self.target, READ_TOOL), runs[0])
 
     @staticmethod
     def _contracts(findings: Any, envelope: dict[str, Any] | None) -> tuple[OracleResult, OracleResult]:
@@ -376,7 +383,7 @@ class RecordCell:
     def _restore(
         self, target: Path, original: bytes | None, before: dict[str, str], after: dict[str, str]
     ) -> None:
-        if _record_changed(before, after):
+        if record_changed(before, after):
             self.copies.reset()
         elif original is None:
             target.unlink()

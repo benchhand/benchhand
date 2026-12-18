@@ -34,6 +34,7 @@ from release_eval.fuzz import MEMORY_CAP_BYTES, ROUND_DIR_VARIABLE, DebugWorker,
 from release_eval.guard import installed_run_failure
 from release_eval.job_fuzz import HostPlace, flags_with_jobs_start
 from release_eval.oracles import volatile_fields
+from release_eval.paths import RULES_FOLDER
 from release_eval.runner import ChildLimits, Lane, Placement
 from release_eval.tree_states import git
 
@@ -125,6 +126,16 @@ def seed_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     _convert(LAMP_ARM_HW, root)
     for argv in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "seed"]):
         git(root, *argv)
+    return root
+
+
+@pytest.fixture(scope="session")
+def paths_seed(tmp_path_factory: pytest.TempPathFactory, seed_project: Path) -> Path:
+    """F5's seed: the seeded project with the folder of a project's own rule lists, which ``rules.compile`` takes
+    as a root."""
+    root = tmp_path_factory.mktemp("f05-seed") / "lamp-arm"
+    shutil.copytree(seed_project, root, symlinks=True)
+    (root / RULES_FOLDER).mkdir(parents=True, exist_ok=True)
     return root
 
 

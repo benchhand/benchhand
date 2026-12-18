@@ -14,9 +14,12 @@ from pathlib import Path
 
 import pytest
 from release_eval.budget import BudgetCounter
-from release_eval.fuzz import DebugWorker, replay_roots, replay_targets
+from release_eval.fuzz import DebugWorker, Halt, replay_roots, replay_targets
 from test_f01_tool_arguments import SPEC_014, CellContext, build_f01_run, stdio_caller
 from test_f02_record_files import READ_TOOL, RecordContext, build_f02_run
+from test_f03_decision_policy import build_f03_run
+from test_f04_cel import CelContext, build_f04_run
+from test_f05_paths import PathContext, build_f05_run
 from test_f06_tree_damage import FAMILIES, Families, TreeContext, build_f06_run
 from test_f07_git_states import GIT_FAMILIES, build_f07_run
 from test_f08_concurrent_edits import build_f08_run
@@ -53,6 +56,19 @@ def test_every_target_s_corpus_replays_before_any_generation(
             tmp_path_factory,
             RecordContext(volatile.get(READ_TOOL, frozenset()), counter, seed),
         ),
+        build_f03_run(
+            debug_worker,
+            seed_project,
+            tmp_path_factory,
+            RecordContext(volatile.get(READ_TOOL, frozenset()), counter, seed),
+        ),
+        build_f04_run(debug_worker, seed_project, tmp_path_factory, CelContext(counter, seed)),
+        build_f05_run(
+            debug_worker,
+            request.getfixturevalue("paths_seed"),
+            tmp_path_factory,
+            PathContext(volatile, counter, seed, Halt()),
+        ).run,
         build_f08_run(
             debug_worker, request.getfixturevalue("stampable_project"), tmp_path_factory, counter, seed
         ),
