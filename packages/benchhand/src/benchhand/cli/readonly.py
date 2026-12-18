@@ -12,7 +12,8 @@ takes one value, an array of scalars repeats the option, and any other property 
 the whole arguments object instead. Text is converted to the property's JSON type when it parses as that type and
 passed on unchanged when it doesn't: the command rejects no value, and spec 011's validation step gives the finding.
 
-Each command calls its tool through ``Edge.call``, the in-process path ``config`` uses and ``debug call`` is to use
+A repeat of ``--input`` or of an option that isn't an array is a usage error, so no earlier value is dropped unseen.
+A JSON option's text goes to the chain as written, so its strict parse sees every repeated key. Each command calls its tool through ``Edge.call``, the in-process path ``config`` uses and ``debug call`` is to use
 (critique C8), and prints the envelope with ``--json`` as one document. It runs one tool and writes nothing itself."""
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from benchhand.cli.output import print_envelope
 
 Words = tuple[str, ...]
 
-READ_ONLY_COMMANDS: Mapping[Words, str] = MappingProxyType(
+READ_ONLY_COMMANDS: Mapping[Words, str | None] = MappingProxyType(
     {
         ("inspect",): "model.inspect",
         ("measure",): "model.measure",
@@ -56,11 +57,15 @@ READ_ONLY_COMMANDS: Mapping[Words, str] = MappingProxyType(
         ("docset", "list"): "docset.list",
         ("docset", "show"): "docset.show",
         ("docset", "unknowns"): "docset.unknowns",
-        ("docset", "preview"): "docset.preview",
+        # STUB(bhn-y6x2): no tool name and no writer yet. The catalogue names none, and FR-051 wants the preview
+        # confined to a folder outside the record, which only the real writer can own. The row stays so that the
+        # table lists all thirteen commands, but it gives no subcommand until the writer and its tool exist.
+        ("docset", "preview"): None,
     }
 )
-"""The command of each FR-049 read-only adapter, as its words, and the tool it runs: names only. A test checks it
-against the catalogue's ``role: read-only-adapter`` entries and the registry (SC-009)."""
+"""The command of each FR-049 read-only adapter, as its words, and the tool it runs: names only. A command whose
+tool is ``None`` is unavailable and gives no subcommand. A test checks the table against the catalogue's
+``role: read-only-adapter`` entries and the registry (SC-009)."""
 
 INPUT_OPTION = "--input"
 RESERVED = frozenset({"input", "json", "project", "limit", "help"})
@@ -116,7 +121,9 @@ def file_rows(folder: Traversable) -> dict[Words, ReadTool]:
         }
     except (OSError, *_JSON_FAILURES):
         return {}
-    return {words: tools[tool] for words, tool in READ_ONLY_COMMANDS.items() if tool in tools}
+    return {
+        words: tools[tool] for words, tool in READ_ONLY_COMMANDS.items() if tool is not None and tool in tools
+    }
 
 
 def registry_rows(registry: ToolRegistry) -> dict[Words, ReadTool]:
@@ -127,7 +134,9 @@ def registry_rows(registry: ToolRegistry) -> dict[Words, ReadTool]:
         for name, descriptor in registry.view(Surface.cli).items()
         if descriptor.access == Access.read
     }
-    return {words: tools[tool] for words, tool in READ_ONLY_COMMANDS.items() if tool in tools}
+    return {
+        words: tools[tool] for words, tool in READ_ONLY_COMMANDS.items() if tool is not None and tool in tools
+    }
 
 
 def with_read_only(app: typer.Typer, rows: Mapping[Words, ReadTool]) -> typer.Typer:
@@ -172,7 +181,8 @@ def _resolve(subschema: Any, root: Mapping[str, Any]) -> Any:
         ref = subschema.get("$ref") if isinstance(subschema, dict) else None
         if not isinstance(ref, str) or not ref.startswith(_DEFS):
             return subschema
-        subschema = root.get("$defs", {}).get(ref.removeprefix(_DEFS))
+        definitions = root.get("$defs")
+        subschema = definitions.get(ref.removeprefix(_DEFS)) if isinstance(definitions, dict) else None
     return subschema
 
 
@@ -184,7 +194,7 @@ def _scalar_kind(subschema: Any) -> Kind | None:
     if isinstance(members, list) and members and all(_is_scalar(member) for member in members):
         return Kind("enum", tuple(members))
     kind = subschema.get("type")
-    return Kind(kind) if kind in _SCALARS else None
+    return Kind(kind) if isinstance(kind, str) and kind in _SCALARS else None
 
 
 def _is_scalar(value: Any) -> bool:
@@ -253,19 +263,47 @@ def _json(text: str) -> Any:
         return text
 
 
-def arguments_of(options: Sequence[Option], given: Mapping[str, Any]) -> dict[str, Any]:
-    """The arguments object of the options the command line gave, by property name, each converted."""
-    arguments: dict[str, Any] = {}
+def argument_texts(options: Sequence[Option], given: Mapping[str, Sequence[str] | None]) -> dict[str, str]:
+    """The JSON text of the value of each option the command line gave, by property name: ``given`` holds the
+    values of each, in the order written. A JSON option's text is kept as written, so the chain's strict parse sees
+    what was typed, repeated keys included."""
+    texts: dict[str, str] = {}
     for option in options:
-        value = given.get(option.name)
-        if value is None or option.kind.repeats and not value:
+        values = given.get(option.name)
+        if not values:
             continue
-        arguments[option.name] = (
-            [convert(item, option.kind) for item in value]
-            if option.kind.repeats
-            else convert(value, option.kind)
-        )
-    return arguments
+        if option.kind.repeats:
+            texts[option.name] = "[" + ",".join(_value_text(item, option.kind) for item in values) + "]"
+        else:
+            texts[option.name] = _value_text(values[0], option.kind)
+    return texts
+
+
+def repeated(options: Sequence[Option], given: Mapping[str, Sequence[str] | None]) -> list[str]:
+    """The names of the options that aren't arrays and that the command line gave more than once."""
+    return [
+        option.name for option in options if not option.kind.repeats and len(given.get(option.name) or ()) > 1
+    ]
+
+
+def _value_text(text: str, kind: Kind) -> str:
+    """The JSON text of the value ``text`` stands for: ``text`` itself when ``kind`` is JSON and it parses."""
+    if kind.type == "json":
+        return text if _parses(text) else json.dumps(text)
+    return json.dumps(convert(text, kind))
+
+
+def _parses(text: str) -> bool:
+    try:
+        json.loads(text)
+    except _JSON_FAILURES:
+        return False
+    return True
+
+
+def arguments_document(texts: Mapping[str, str]) -> bytes:
+    """The arguments object of ``texts``, each value written as it is."""
+    return ("{" + ",".join(f"{json.dumps(name)}:{text}" for name, text in texts.items()) + "}").encode()
 
 
 def _parameter(name: str, annotation: Any) -> inspect.Parameter:
@@ -276,9 +314,8 @@ def _option_parameters(options: Sequence[Option]) -> dict[str, inspect.Parameter
     """The signature parameter of each option, by a Python name that stands for the property."""
     parameters = {}
     for index, option in enumerate(options):
-        kind = list[str] if option.kind.repeats else str
         info = typer.Option(f"--{option.name}", metavar=_metavar(option), help=option.help)
-        parameters[f"option_{index}"] = _parameter(f"option_{index}", Annotated[kind | None, info])
+        parameters[f"option_{index}"] = _parameter(f"option_{index}", Annotated[list[str] | None, info])
     return parameters
 
 
@@ -299,6 +336,17 @@ def _read_input(source: str, limit: int) -> bytes:
         raise typer.BadParameter(f"can't be read ({name})", param_hint=INPUT_OPTION) from None
 
 
+def _arguments(sources: Sequence[str] | None, texts: Mapping[str, str], limit: int) -> bytes:
+    """The arguments the command line gives, as JSON bytes: the document of ``--input``, or the options' own."""
+    if not sources:
+        return arguments_document(texts)
+    if len(sources) > 1:
+        raise typer.BadParameter("give it once", param_hint=INPUT_OPTION)
+    if texts:
+        raise typer.BadParameter(f"{INPUT_OPTION} gives the whole arguments, so no other argument may follow")
+    return _read_input(sources[0], limit)
+
+
 def _callback(words: Words, tool: ReadTool) -> Callable[..., None]:
     """The command function of ``tool``, whose signature holds one option for each property of its input schema."""
     options = options_of(tool.schema)
@@ -310,16 +358,10 @@ def _callback(words: Words, tool: ReadTool) -> Callable[..., None]:
             raise typer.Exit(2)
         edge.check_project_given(given["project"])
         values = {option.name: given[key] for option, key in zip(options, names, strict=True)}
-        arguments = arguments_of(options, values)
-        source = given["input_file"]
-        if source is not None:
-            if arguments:
-                raise typer.BadParameter(
-                    f"{INPUT_OPTION} gives the whole arguments, so no other argument may follow"
-                )
-            raw = _read_input(source, edge.limits.values["chain.max_arguments_bytes"].value)
-        else:
-            raw = json.dumps(arguments).encode()
+        for name in repeated(options, values):
+            raise typer.BadParameter("give it once", param_hint=f"--{name}")
+        texts = argument_texts(options, values)
+        raw = _arguments(given["input_file"], texts, edge.limits.values["chain.max_arguments_bytes"].value)
         envelope = edge.call(tool.name, raw)
         raise typer.Exit(
             print_envelope(envelope, command=" ".join(words), as_json=given["json_output"], home=edge.home)
@@ -330,7 +372,7 @@ def _callback(words: Words, tool: ReadTool) -> Callable[..., None]:
         "input_file": _parameter(
             "input_file",
             Annotated[
-                str | None,
+                list[str] | None,
                 typer.Option(INPUT_OPTION, metavar="FILE|-", help="The whole arguments object, as JSON."),
             ],
         ),

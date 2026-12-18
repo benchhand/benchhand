@@ -51,13 +51,23 @@ def test_the_table_matches_the_catalogues_read_only_adapters() -> None:
     for words, tool in READ_ONLY_COMMANDS.items():
         adapter = adapters[" ".join(words)]
         assert adapter["access"] == "read", words
-        # `docset preview` names no tool in the catalogue: the table's claim is the only one
-        assert adapter.get("mcp", [tool]) == [tool], words
+        if tool is None:
+            # unavailable until its writer exists: the catalogue must not yet name a tool for it
+            assert "mcp" not in adapter, words
+        else:
+            assert adapter["mcp"] == [tool], words
+
+
+def test_the_only_unavailable_command_is_docset_preview() -> None:
+    assert {" ".join(words) for words, tool in READ_ONLY_COMMANDS.items() if tool is None} == {
+        "docset preview"
+    }
 
 
 def test_every_listed_tool_the_registry_holds_is_read() -> None:
     registry = json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())
     access = {entry["descriptor"]["name"]: entry["descriptor"]["access"] for entry in registry["tools"]}
-    held = {name: access[name] for name in sorted(set(READ_ONLY_COMMANDS.values()) & set(access))}
+    tools = {tool for tool in READ_ONLY_COMMANDS.values() if tool is not None}
+    held = {name: access[name] for name in sorted(tools & set(access))}
     assert held
     assert set(held.values()) == {"read"}

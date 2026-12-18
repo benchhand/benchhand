@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -26,12 +27,14 @@ from benchhand.cli.readonly import (
     READ_ONLY_COMMANDS,
     Kind,
     Option,
-    arguments_of,
+    argument_texts,
+    arguments_document,
     convert,
     file_rows,
     kind_of,
     options_of,
     registry_rows,
+    repeated,
 )
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -57,9 +60,14 @@ BAD_VALUE = "chain.validation.argument_invalid"
 """The finding spec 011's validation step gives a value that fails the tool's input contract."""
 
 
-def _write_registry(folder: Path, tools: list[str], access: Access = Access.read) -> Path:
+def _write_registry(
+    folder: Path,
+    tools: list[str],
+    access: Access = Access.read,
+    extra: Mapping[str, Any] | None = None,
+) -> Path:
     """A registry folder with each of ``tools`` as a synthetic tool of ``access`` whose input contract is
-    version.parts's."""
+    version.parts's, and whose bundled input schema also holds the properties of ``extra``."""
     folder.mkdir()
     parts_version = schema_at(PARTS_ID)["x-version"]
     entries = []
@@ -93,6 +101,7 @@ def _write_registry(folder: Path, tools: list[str], access: Access = Access.read
             "properties": {
                 "version": {"type": "string", "description": "The sealed version to read."},
                 "pn": {"type": "string", "description": "The one part to read."},
+                **(extra or {}),
             },
         }
         (folder / entry.input_schema).write_text(json.dumps(input_schema))
@@ -111,17 +120,14 @@ def _write_registry(folder: Path, tools: list[str], access: Access = Access.read
 class Calls:
     """What the synthetic bodies saw: the arguments of each call, by tool."""
 
-    def __init__(self, preview: Path) -> None:
+    def __init__(self) -> None:
         self.seen: list[tuple[str, Mapping[str, Any]]] = []
-        self.preview = preview
 
 
 def _body(name: str, calls: Calls) -> Callable[[RunInputs], ToolBody]:
     def factory(_inputs: RunInputs) -> ToolBody:
         def body(call: CallState) -> Envelope:
             calls.seen.append((name, dict(call.arguments or {})))
-            if name == "docset.preview":  # the one tool that writes, and only to its own folder
-                (calls.preview / "preview.html").write_text("<p>preview</p>")
             return Envelope(
                 status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
             )
@@ -144,14 +150,13 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def synthetic(
     tmp_path: Path, project: Path, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> Callable[[list[str]], Calls]:
-    """Install a registry of the given synthetic read tools under ``main()``, and return what their bodies see."""
+) -> Callable[..., Calls]:
+    """Install a registry of the given synthetic read tools under ``main()`` (their input schemas also hold the
+    properties of ``extra``), and return what their bodies see."""
 
-    def install(tools: list[str]) -> Calls:
-        preview = tmp_path / "preview"
-        preview.mkdir()
-        calls = Calls(preview)
-        folder = _write_registry(tmp_path / "tools", tools)
+    def install(tools: list[str], extra: Mapping[str, Any] | None = None) -> Calls:
+        calls = Calls()
+        folder = _write_registry(tmp_path / "tools", tools, extra=extra)
         real = Host.current
         monkeypatch.setattr(Host, "current", lambda: replace(real(), registry_folder=folder))
         monkeypatch.setattr(wiring, "BODIES", {name: _body(name, calls) for name in tools})
@@ -181,7 +186,7 @@ def _tree(root: Path) -> dict[str, bytes]:
 
 
 def test_the_options_come_from_the_tools_input_schema(
-    synthetic: Callable[[list[str]], Calls], capsys: pytest.CaptureFixture[str]
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
     synthetic([INSPECT])
     code, out, _ = _run(["inspect", "--help"], capsys)
@@ -194,7 +199,7 @@ def test_the_options_come_from_the_tools_input_schema(
 
 
 def test_the_main_help_lists_the_commands_of_the_tools_that_are_built(
-    synthetic: Callable[[list[str]], Calls], capsys: pytest.CaptureFixture[str]
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
     synthetic([INSPECT])
     code, out, _ = _run(["--help"], capsys)
@@ -205,7 +210,7 @@ def test_the_main_help_lists_the_commands_of_the_tools_that_are_built(
 
 
 def test_a_command_runs_its_tool_with_the_options_as_arguments(
-    synthetic: Callable[[list[str]], Calls], capsys: pytest.CaptureFixture[str]
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls = synthetic([INSPECT])
     code, out, err = _run(["inspect", "--pn", "LMP-0001", "--version", "v4", "--json"], capsys)
@@ -215,7 +220,7 @@ def test_a_command_runs_its_tool_with_the_options_as_arguments(
 
 
 def test_a_bad_value_is_refused_by_the_validation_findings_and_the_tool_never_runs(
-    synthetic: Callable[[list[str]], Calls], capsys: pytest.CaptureFixture[str]
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls = synthetic([INSPECT])
     code, out, _ = _run(["inspect", "--pn", "not a part", "--json"], capsys)
@@ -227,7 +232,7 @@ def test_a_bad_value_is_refused_by_the_validation_findings_and_the_tool_never_ru
 
 
 def test_input_dash_gives_the_whole_arguments_from_stdin(
-    synthetic: Callable[[list[str]], Calls],
+    synthetic: Callable[..., Calls],
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -239,7 +244,7 @@ def test_input_dash_gives_the_whole_arguments_from_stdin(
 
 
 def test_input_file_with_text_that_is_no_json_reaches_the_chains_parse_finding(
-    synthetic: Callable[[list[str]], Calls], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    synthetic: Callable[..., Calls], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls = synthetic([INSPECT])
     file = tmp_path / "arguments.json"
@@ -251,7 +256,7 @@ def test_input_file_with_text_that_is_no_json_reaches_the_chains_parse_finding(
 
 
 def test_input_with_another_argument_is_a_usage_error(
-    synthetic: Callable[[list[str]], Calls], capsys: pytest.CaptureFixture[str]
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls = synthetic([INSPECT])
     code, out, err = _run(["inspect", "--input", "-", "--pn", "LMP-0001"], capsys)
@@ -262,7 +267,7 @@ def test_input_with_another_argument_is_a_usage_error(
 
 
 def test_a_row_whose_tool_is_absent_gives_no_subcommand(
-    synthetic: Callable[[list[str]], Calls], capsys: pytest.CaptureFixture[str]
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
     synthetic([INSPECT])
     code, out, err = _run(["measure", "--json"], capsys)
@@ -287,7 +292,7 @@ def test_the_rows_of_a_built_registry_are_the_table_rows_whose_tool_is_read(
     make_edge: Callable[..., Edge], tmp_path: Path
 ) -> None:
     folder = _write_registry(tmp_path / "tools", [INSPECT, "docset.show"])
-    calls = Calls(tmp_path)
+    calls = Calls()
     edge = make_edge(
         bodies={INSPECT: _body(INSPECT, calls), "docset.show": _body("docset.show", calls)},
         registry_folder=folder,
@@ -300,39 +305,44 @@ def test_a_tool_that_is_not_read_gets_no_subcommand(tmp_path: Path, make_edge: C
     """FR-051: ``docset.list`` is in the table, but with access ``write`` neither the registry file nor the built
     registry gives a command for it."""
     folder = _write_registry(tmp_path / "tools", ["docset.list"], Access.write)
-    edge = make_edge(bodies={"docset.list": _body("docset.list", Calls(tmp_path))}, registry_folder=folder)
+    edge = make_edge(bodies={"docset.list": _body("docset.list", Calls())}, registry_folder=folder)
     assert file_rows(folder) == {}
     assert registry_rows(edge.registry) == {}
 
 
-@pytest.mark.parametrize("words", sorted(READ_ONLY_COMMANDS), ids=" ".join)
+AVAILABLE = {words: tool for words, tool in READ_ONLY_COMMANDS.items() if tool is not None}
+
+
+@pytest.mark.parametrize("words", sorted(AVAILABLE), ids=" ".join)
 def test_a_read_only_command_writes_no_file_of_the_project(
     words: tuple[str, ...],
     project: Path,
-    synthetic: Callable[[list[str]], Calls],
+    synthetic: Callable[..., Calls],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """SC-009: with every tool of the table built, each command leaves the project's files as they were."""
-    calls = synthetic(sorted(set(READ_ONLY_COMMANDS.values())))
+    """SC-009: with every available tool of the table built, each command leaves the project's files as they were."""
+    calls = synthetic(sorted(set(AVAILABLE.values())))
     before = _tree(project)
     code, _, _ = _run([*words, "--pn", "LMP-0001", "--json"], capsys)
     assert code == 0
-    assert calls.seen == [(READ_ONLY_COMMANDS[words], {"pn": "LMP-0001"})]
+    assert calls.seen == [(AVAILABLE[words], {"pn": "LMP-0001"})]
     assert _tree(project) == before
     assert before == {"design/decision.yaml": b"decision: kept\n"}
 
 
-def test_docset_preview_confined(
-    project: Path, synthetic: Callable[[list[str]], Calls], capsys: pytest.CaptureFixture[str]
+def test_docset_preview_is_unavailable_even_with_every_tool_built(
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """FR-051: ``docset preview`` writes only to a folder outside the record; the project is as it was."""
-    calls = synthetic(["docset.preview"])
-    before = _tree(project)
-    code, _, _ = _run(["docset", "preview", "--json"], capsys)
-    assert code == 0
-    assert _tree(project) == before
-    assert (calls.preview / "preview.html").read_text() == "<p>preview</p>"
-    assert not calls.preview.is_relative_to(project)
+    """FR-051: the preview's writer owns its confinement and isn't built, so ``docset preview`` gives no command
+    while the table keeps its row."""
+    synthetic(sorted(set(AVAILABLE.values())))
+    assert READ_ONLY_COMMANDS[("docset", "preview")] is None
+    code, out, err = _run(["docset", "preview", "--json"], capsys)
+    assert code == 2
+    assert out == ""
+    assert "No such command 'preview'" in err
+    _, help_out, _ = _run(["docset", "--help"], capsys)
+    assert "preview" not in help_out
 
 
 SCHEMA: dict[str, Any] = {
@@ -393,14 +403,39 @@ def test_text_converts_to_the_schema_type_when_it_parses_and_is_otherwise_unchan
 
 def test_arguments_hold_only_the_options_given_and_repeat_an_array() -> None:
     options = options_of(SCHEMA)
-    given = {"count": "3", "tags": ["a", "b"], "sizes": ["1", "x"], "flag": None, "box": '{"k": 1}'}
-    assert arguments_of(options, given) == {
+    given = {"count": ["3"], "tags": ["a", "b"], "sizes": ["1", "x"], "flag": None, "box": ['{"k": 1}']}
+    assert json.loads(arguments_document(argument_texts(options, given))) == {
         "count": 3,
         "tags": ["a", "b"],
         "sizes": [1, "x"],
         "box": {"k": 1},
     }
-    assert arguments_of(options, {"tags": []}) == {}
+    assert argument_texts(options, {"tags": []}) == {}
+    assert argument_texts(options, {"name": [""]}) == {"name": '""'}
+
+
+def test_a_json_options_text_is_kept_as_written_and_a_non_json_text_becomes_a_string() -> None:
+    options = options_of(SCHEMA)
+    texts = argument_texts(options, {"box": ['{"a": 1, "a": 2}'], "either": ["{broken"]})
+    assert texts == {"box": '{"a": 1, "a": 2}', "either": '"{broken"'}
+    assert arguments_document(texts) == b'{"box":{"a": 1, "a": 2},"either":"{broken"}'
+
+
+def test_only_an_option_that_is_not_an_array_and_was_given_twice_is_repeated() -> None:
+    options = options_of(SCHEMA)
+    given = {"count": ["1", "2"], "tags": ["a", "b"], "flag": ["true"], "box": None}
+    assert repeated(options, given) == ["count"]
+
+
+def test_a_type_that_is_a_list_of_types_takes_json_and_builds_no_error() -> None:
+    schema = {
+        "properties": {
+            "maybe": {"type": ["object", "null"]},
+            "list": {"type": "array", "items": {"type": ["string"]}},
+        }
+    }
+    assert [option.kind for option in options_of(schema)] == [Kind("json"), Kind("json")]
+    assert kind_of({"$ref": "#/$defs/x"}, {"$defs": []}) == Kind("json")
 
 
 def test_the_app_without_read_only_commands_is_left_as_it_was() -> None:
@@ -409,3 +444,102 @@ def test_the_app_without_read_only_commands_is_left_as_it_was() -> None:
     before = [command.name for command in cli_package.cli_app.registered_commands]
     with_read_only(cli_package.cli_app, {("inspect",): file_rows(REGISTRY_FOLDER)[("parts", "list")]})
     assert [command.name for command in cli_package.cli_app.registered_commands] == before
+
+
+def test_a_repeated_option_is_a_usage_error_and_the_body_never_runs(
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = synthetic([INSPECT])
+    code, out, err = _run(["inspect", "--pn", "x", "--pn", "y", "--json"], capsys)
+    assert code == 2
+    assert out == ""
+    assert "--pn" in err
+    assert "give it once" in err
+    assert calls.seen == []
+
+
+def test_a_repeated_option_whose_last_value_is_valid_still_runs_nothing(
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = synthetic([INSPECT])
+    code, _, err = _run(["inspect", "--pn", "not a part", "--pn", "LMP-0001"], capsys)
+    assert code == 2
+    assert "give it once" in err
+    assert calls.seen == []
+
+
+def test_a_repeated_input_is_a_usage_error_and_stdin_is_not_read(
+    synthetic: Callable[..., Calls],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = synthetic([INSPECT])
+    file = tmp_path / "arguments.json"
+    file.write_text('{"pn": "LMP-0001"}')
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b'{"pn": "LMP-0002"}')))
+    code, out, err = _run(["inspect", "--input", "-", "--input", str(file)], capsys)
+    assert code == 2
+    assert out == ""
+    assert "--input" in err
+    assert "give it once" in err
+    assert calls.seen == []
+    assert sys.stdin.buffer.tell() == 0
+
+
+def test_a_duplicate_nested_key_in_a_json_option_gets_the_chains_finding_and_the_body_never_runs(
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = synthetic([INSPECT], {"box": {"type": "object"}})
+    code, out, _ = _run(["inspect", "--box", '{"a": {"k": 1, "k": 2}}', "--json"], capsys)
+    assert code == 1
+    envelope = json.loads(out)
+    assert [finding["code"] for finding in envelope["findings"]] == ["chain.validation.argument_not_json"]
+    assert "repeat a key" in envelope["findings"][0]["message"]
+    assert calls.seen == []
+
+
+def test_a_tool_whose_schema_has_a_union_type_still_builds_its_help(
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    synthetic([INSPECT], {"maybe": {"type": ["object", "null"]}})
+    code, out, _ = _run(["--help"], capsys)
+    assert code == 0
+    assert "inspect" in out
+    code, out, _ = _run(["inspect", "--help"], capsys)
+    assert code == 0
+    assert "--maybe" in out
+
+
+def test_a_property_named_like_a_command_option_is_reached_through_input_and_not_mixed_with_the_controls(
+    synthetic: Callable[..., Calls],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The chain's own contract for the synthetic tool declares no ``json`` or ``limit``, so the chain would refuse
+    them; the adapter's part is that the stdin text reaches the chain unchanged and ``--json`` stays its control."""
+    synthetic(
+        [INSPECT], {"json": {"type": "string"}, "limit": {"type": "integer"}, "project": {"type": "string"}}
+    )
+    _, out, _ = _run(["inspect", "--help"], capsys)
+    assert out.count("--json") == 1
+    assert out.count("--limit") == 1
+    assert out.count("--project") == 1
+    sent: list[tuple[str, bytes]] = []
+
+    def call(_edge: Edge, tool: str, raw: bytes) -> Envelope:
+        sent.append((tool, raw))
+        return Envelope(
+            status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+        )
+
+    monkeypatch.setattr(Edge, "call", call)
+    text = b'{"json": "kept", "limit": 5, "project": "p", "pn": "LMP-0003"}'
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(text)))
+    code, out, err = _run(["inspect", "--input", "-", "--json"], capsys)
+    assert (code, err) == (0, "inspect: ok\n")
+    assert sent == [(INSPECT, text)]
+    assert json.loads(out)["status"] == "ok"
+    code, out, _ = _run(["inspect", "--json", "--json"], capsys)
+    assert code == 0
+    assert sent[-1] == (INSPECT, b"{}")
