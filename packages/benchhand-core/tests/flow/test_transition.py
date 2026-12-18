@@ -1838,15 +1838,24 @@ def test_an_agent_owned_staged_human_step_with_an_approval_records_an_auto_decis
 
 
 # --- the key-gates policy (FR-027, FR-032; bhn-ice) --------------------------------------------------------------
+#
+# Two policies relax the middle gates. Bare `default: auto` relaxes every gate but the four commitments, `intent`
+# and `variant` included (US5 scenario 4). The legacy key-gates policy is `default: auto` with explicit `ask`
+# entries for `intent` and `variant`, so under the legacy profile those two still need the user with design
+# freeze and release (FR-032, US5 scenario 5). Under the hybrid profile `intent` and `variant` are agent-owned.
 
-KEY_GATES_POLICY = {"policy_version": 1, "default": "auto", "decision": "DR-010"}
+DEFAULT_AUTO_POLICY = {"policy_version": 1, "default": "auto", "decision": "DR-010"}
+LEGACY_KEY_GATES_POLICY = {
+    **DEFAULT_AUTO_POLICY,
+    "gates": {"intent": {"mode": "ask"}, "variant": {"mode": "ask"}},
+}
 FULL_PACKET = "hw/checks/v1/full/result.json"
 
 
-def _detail_provisional(root: Path) -> None:
-    """The lamp-arm record at `bom` under the hybrid profile and a key-gates policy: every gate before `detail`
+def _detail_provisional(root: Path, policy: dict[str, Any] = DEFAULT_AUTO_POLICY) -> None:
+    """The lamp-arm record at `bom` under `policy`, bare `default: auto` unless named: every gate before `detail`
     approved, `detail` provisional on v1 (DR-016), and a passing full check on v1."""
-    (root / POLICY_FILE).write_text(yaml.safe_dump(KEY_GATES_POLICY), encoding="utf-8")
+    (root / POLICY_FILE).write_text(yaml.safe_dump(policy), encoding="utf-8")
     _decide(root, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
     _decide(root, 12, "brief", "approved", stage="specify", transition={"from": "specify", "to": "concept"})
     _decide(root, 13, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"})
@@ -1858,7 +1867,7 @@ def _detail_provisional(root: Path) -> None:
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
 
 
-def test_under_a_key_gates_policy_the_detail_gate_closes_on_its_passing_full_check_without_the_user(
+def test_under_default_auto_the_hybrid_detail_gate_closes_on_its_passing_full_check_without_the_user(
     lamp_arm: Path, hybrid_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hybrid = _edited_flow(hybrid_folder)
@@ -1882,7 +1891,7 @@ def test_under_a_key_gates_policy_the_detail_gate_closes_on_its_passing_full_che
     assert front.evidence == [FULL_PACKET]
 
 
-def test_under_a_key_gates_policy_the_approach_commitment_still_needs_the_user(
+def test_under_default_auto_the_hybrid_approach_commitment_still_needs_the_user(
     lamp_arm: Path, hybrid_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hybrid = _edited_flow(hybrid_folder)
@@ -1895,6 +1904,66 @@ def test_under_a_key_gates_policy_the_approach_commitment_still_needs_the_user(
     result = transition(replace(_state(lamp_arm, hybrid), facts=_Synthetic()), to=Stage.parts, version="v1")
 
     _refused_with(result, stage="bom")
+    assert [f.code for f in result.findings] == ["decision.approval_missing"]
+    assert _project(lamp_arm) == before
+
+
+# The prototype's detail human step in the shipped legacy flow's auto form, which no shipped rule list blocks yet.
+DETAIL_HUMAN = (
+    "        - answer.approved\n"
+    "        - provisional.id in answer.cites\n"
+    "        - >-\n"
+    "          full_check.sweep.unproved_intervals.size() == 0\n"
+    "          || decisions.items.exists(d, d.id in answer.cites\n"
+    "          && d.accepts_unproved_intervals && d.version == version.label)\n"
+    "  - id: analysis\n"
+)
+AUTO_DETAIL = (
+    '        - policy.mode == "auto" || (answer.approved && provisional.id in answer.cites)\n'
+    "        - full_check.sweep.unproved_intervals.size() == 0\n"
+    "  - id: analysis\n"
+)
+
+
+def test_under_the_legacy_key_gates_policy_the_detail_gate_closes_on_its_passing_full_check_without_the_user(
+    lamp_arm: Path, flow_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    legacy = _edited_flow(flow_folder, (DETAIL_HUMAN, AUTO_DETAIL))
+    _detail_provisional(lamp_arm, LEGACY_KEY_GATES_POLICY)
+    _derived_checks(monkeypatch, [], sweep_proved=True)
+    _published_drawings(monkeypatch)
+    before = _project(lamp_arm)
+
+    result = transition(replace(_state(lamp_arm, legacy), facts=_Synthetic()), to=Stage.bom, version="v1")
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-017")
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-017-detail-approved-on-v1.md",
+        "design/decisions/index.md",
+    ]
+    front = _decision(lamp_arm, "DR-017")
+    assert front.approval is not None and front.approval.channel.value == "auto"
+    assert (front.relaxation, front.evidence) == ("DR-010", [FULL_PACKET])
+
+
+@pytest.mark.parametrize(
+    ("gate", "stage", "to"),
+    [("intent", "intent", Stage.specify), ("variant", "concept", Stage.layout)],
+)
+def test_under_the_legacy_key_gates_policy_intent_and_variant_still_need_the_user(
+    lamp_arm: Path, intent_flow: LoadedFlow, gate: str, stage: str, to: Stage
+) -> None:
+    (lamp_arm / POLICY_FILE).write_text(yaml.safe_dump(LEGACY_KEY_GATES_POLICY), encoding="utf-8")
+    if gate == "variant":
+        _decide(lamp_arm, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
+    _at(lamp_arm, stage)
+    build(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=to, version="v1")
+
+    assert _policy(lamp_arm, intent_flow).needs_approval(gate)
+    _refused_with(result, stage=stage)
     assert [f.code for f in result.findings] == ["decision.approval_missing"]
     assert _project(lamp_arm) == before
 
