@@ -357,7 +357,7 @@ export interface CriticalFinding {
    */
   code?: string;
   /**
-   * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
+   * the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path
    */
   bundle: string;
   /**
