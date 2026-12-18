@@ -211,6 +211,8 @@ jobs:
           app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
           labels: self-hosted, linux, x64, pool-x86
           fallback: ubuntu-latest
+          # The merge queue always runs on GitHub's runners, so a busy self-hosted runner can never hold it.
+          force: ${{ github.event_name == 'merge_group' && 'fallback' || 'auto' }}
 
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
   # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the
