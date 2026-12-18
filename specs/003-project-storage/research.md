@@ -259,10 +259,12 @@ _Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-06
   after step 12, and a failure answers `version.seal_incomplete` with the version and the steps left. In step
   13, a staging cleanup failure is the warning `storage.cleanup_failed` and a collection failure is a
   collection warning (FR-068); neither fails the seal.
-- **The seal's assembly folder** is `.benchhand/staging/.seal-<pid>-<identity>/`. The dot keeps it outside the
-  job-id pattern, so spec 004's start-up removal never judges it. The next seal removes such a folder when its
-  process identity is gone (spec 004, FR-034; `benchhand_core.jobs.identity`). If that dead seal had taken a
-  build's results and published no version, the next seal also renames its `results.taken/` back.
+- **The seal's assembly folder** is `.benchhand/staging/.bundle-<hex>/`, the folder `assemble_bundle` makes
+  for every bundle. The dot keeps it outside the job-id pattern, so spec 004's start-up removal never judges
+  it. Only the seal assembles a bundle whose manifest names a sealed path, and it holds the project lock while
+  it does, so the next seal, under that lock, removes each such folder as a dead seal's. A folder with no
+  manifest yet may be a live check writer's assembly, made outside the lock, so it stays. If that dead seal
+  had taken a build's results and wrote no intent, the next seal also renames its `results.taken/` back.
 - **Publish boundaries and what a reader sees** (FR-060):
 
   | Killed after | A reader sees | The next seal |

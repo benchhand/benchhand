@@ -651,7 +651,11 @@ def _acceptance(state: _State) -> dict[str, Any]:
         return {"status": "refused", "reason": "; ".join(f"{f.path}: {f.message}" for f in refusals)}
     # every collected sealed and bound packet, including one the assessment refuses (evidence.py:1326-1334)
     found, reason = acceptance_inventory(
-        state.record, state.built.bound_bundles, state.built.files, from_legacy=state.built.from_legacy
+        state.record,
+        state.built.bound_bundles,
+        state.built.files,
+        label=state.built.label,
+        from_legacy=state.built.from_legacy,
     )
     if found is None:
         return {"status": "refused", "reason": reason}

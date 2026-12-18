@@ -13,7 +13,7 @@ name:
 - every staged `build.json`, and every staged result manifest below a staged build's `results/` and
   `results.taken/`. Only a folder named by a `JobId` is a staged build, so a leftover `.removing-*` or `.seal-*`
   folder, and a staged build that never wrote `build.json`, name nothing and block nothing;
-- every `.bundle-*` assembly in `staging/` whose `manifest.json` is a bundle manifest, until it is published or
+- every `.bundle-*` or `.seal-assembly-*` assembly in `staging/` whose `manifest.json` is a bundle manifest, until it is published or
   discarded; one with no manifest, or an invalid one, is an incomplete leftover and names nothing;
 - the borrowed parts of the record, an empty set until part sourcing lands.
 
@@ -47,7 +47,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
     BundleManifest,
 )
 
-from benchhand_core.storage.bundles import ASSEMBLY_PREFIX, MANIFEST, MANIFEST_CAP
+from benchhand_core.storage.bundles import ASSEMBLY_PREFIX, MANIFEST, MANIFEST_CAP, SEAL_ASSEMBLY_PREFIX
 from benchhand_core.storage.inside import inside, read_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
@@ -227,7 +227,7 @@ def _named_objects(layout: ProjectLayout) -> dict[str, set[str]]:
         add(_bundle_names(layout, folder), folder)
     for entry in _staging_folders(layout):
         folder = Path(entry.path)
-        if entry.name.startswith(ASSEMBLY_PREFIX):
+        if entry.name.startswith((ASSEMBLY_PREFIX, SEAL_ASSEMBLY_PREFIX)):
             add(_assembly_names(layout, folder), folder)
         elif _is_job_id(layout, entry.name):
             add(_build_names(layout, entry.name), folder)

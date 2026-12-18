@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import Envelope as CheckedEnvelope
 from benchhand_contracts import ProvenanceStamp
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import Access, StageGateClass
 from benchhand_core.middleware import (
@@ -53,6 +54,16 @@ TOOL = "example.tool"
 VERSION = "0.3.0"
 KERNEL = RegisteredProvider(name="kernel", version="1.4.2", code_sha256="a" * 64)
 DRC = RegisteredProvider(name="drc", version="2.0.0")
+FREECAD_REPORT: JsonObject = {
+    "name": "freecad",
+    "version": "1.0.2",
+    "addons": [
+        {
+            "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+            "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+        }
+    ],
+}
 STAMP_FIELDS = {"tool", "unknown_tool", "benchhand_version", "contracts", "arguments_sha256", "inputs", "providers",
                 "cached"}  # fmt: skip
 
@@ -347,6 +358,62 @@ def test_a_provider_digest_that_fails_its_pattern_is_left_out_with_field_invalid
     [message] = field_invalid(result)
     assert "code_sha256" in message
     assert "digest-7c1e" not in result.model_dump_json()
+
+
+def freecad(report: JsonObject = FREECAD_REPORT) -> RegisteredProvider:
+    return RegisteredProvider(
+        name="cad-app-freecad",
+        version="1.0.0",
+        code_sha256="b" * 64,
+        runtime=RuntimeReport.model_validate(report),
+    )
+
+
+def test_the_runtime_report_the_host_kept_is_copied_into_the_providers_stamp_entry(project: Project) -> None:
+    result = chain(Reads(providers=["cad-app-freecad"]), providers=(freecad(),)).call(
+        TOOL, encoded({}), context(project)
+    )
+
+    assert stamp_of(result)["providers"] == [
+        {"name": "cad-app-freecad", "version": "1.0.0", "code_sha256": "b" * 64, "runtime": FREECAD_REPORT}
+    ]
+    assert field_invalid(result) == []
+
+
+def test_a_provider_with_no_runtime_report_is_stamped_without_the_field(project: Project) -> None:
+    result = chain(Reads(providers=["kernel"]), providers=(KERNEL,)).call(TOOL, encoded({}), context(project))
+
+    assert stamp_of(result)["providers"] == [{"name": "kernel", "version": "1.4.2", "code_sha256": "a" * 64}]
+
+
+def test_the_stamp_follows_the_runtime_report(project: Project) -> None:
+    other = {**FREECAD_REPORT, "version": "1.1.4"}
+    first = chain(Reads(providers=["cad-app-freecad"]), providers=(freecad(),))
+    second = chain(Reads(providers=["cad-app-freecad"]), providers=(freecad(other),))
+
+    same = stamp_of(first.call(TOOL, encoded({}), context(project, "call-1")))
+    again = stamp_of(first.call(TOOL, encoded({}), context(project, "call-2")))
+    changed = stamp_of(second.call(TOOL, encoded({}), context(project, "call-3")))
+
+    assert same == again
+    assert changed != same
+    assert changed["providers"][0]["runtime"]["version"] == "1.1.4"
+
+
+def test_a_runtime_report_that_fails_its_contract_is_left_out_with_field_invalid(project: Project) -> None:
+    broken = RegisteredProvider(
+        name="cad-app-freecad",
+        version="1.0.0",
+        runtime=RuntimeReport.model_construct(name="freecad", version="", addons=[]),
+    )
+
+    result = chain(Reads(providers=["cad-app-freecad"]), providers=(broken,)).call(
+        TOOL, encoded({}), context(project)
+    )
+
+    assert stamp_of(result)["providers"] == [{"name": "cad-app-freecad", "version": "1.0.0"}]
+    [message] = field_invalid(result)
+    assert "runtime" in message
 
 
 def test_a_provider_whose_version_fails_its_length_is_left_out_with_field_invalid(project: Project) -> None:

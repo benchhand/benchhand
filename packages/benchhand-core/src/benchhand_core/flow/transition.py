@@ -3,8 +3,13 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The transition service: the one call that moves the flow (spec 001, FR-008 to FR-013, FR-018; research R7 to R9;
-US1). This is the transition core: plain edges, single human gates and their refusals. The next-action, obligation
-and merge producers are wired into it by bead `bhn-qgpq`.
+US1). This is the transition core: plain edges, single human gates and their refusals. The obligation and merge
+producers, and the next actions of a result, are wired into it by bead `bhn-qgpq`.
+
+`check_transition` is the preflight: it runs every step below but the write, without the lock, and `transition`
+runs the same steps before it writes, so the next actions (`next_actions_for`) judge a step by the transition's
+own checks and never by a second copy of them. A refusal's own next actions are judged the same way before it gives
+them (`_refused`, `vetted_actions`): no result names a step the transition refuses.
 
 `transition(state, to, version, request)` runs a fixed list of step functions over one `TransitionState` (R9). Each
 returns None to go on, or the result that ends the call:
@@ -18,9 +23,9 @@ returns None to go on, or the result that ends the call:
    written yet;
 3. `_merge`: the call's `to` and `version` and the request's are one;
 4. `_check_order`: every gate behind the stage is closed. A record whose `flow.stage` was edited by hand past an
-   unapproved gate isn't prevented (FR-018); the engine reports `flow.stage.unapproved` naming the gate, and refuses
-   a transition from there with that gate's step as the next action, before any edge is resolved, so a hand edit to
-   a stage no edge leaves still names the missing step;
+   unapproved gate isn't prevented (FR-018); the engine reports `flow.stage.unapproved` naming the gate, at the line
+   of `flow.stage` (FR-041), and refuses a transition from there before any edge is resolved, that gate's own step
+   too. Its next action is the question for the user that names the repair, as no step repairs the stage yet;
 5. `_resolve_edge`: the one edge the call takes out of the current stage, or the refusal that names the next
    valid call (FR-010). A call whose `to` is the current stage takes the recorded step of a staged gate instead: the
    edge into the stage that the gate's provisional decision advanced, whose human step is still to come;
@@ -77,8 +82,6 @@ What this call leaves to later beads, refusing each fail closed rather than gues
 
 - STUB(bhn-9fbb): the release step: a request with a `decision` other than a VOID the user names on a staged
   gate's recorded step is refused, on a plain edge too, so a declined request never moves the stage.
-- STUB(bhn-bnny): a gate decision names the one edge through its gate as its transition (research R8) until
-  spec 16's decision names the transition it approves.
 - A gate decision carries the evidence digest of the built version it names (spec 012, FR-032, FR-068), so an
   approval with no built version is refused; spec 007 gives no digest of a call with none.
 """
@@ -87,7 +90,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -98,7 +101,7 @@ from benchhand_contracts.models.flow.activation_schema import Kind
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, GateTransition, GateView, TransitionRequest
 from benchhand_contracts.models.record.change_impact_schema import RecheckStatus
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
-from benchhand_contracts.models.record.decision_schema import GateDecision, Status
+from benchhand_contracts.models.record.decision_schema import GateDecision
 from pydantic import ValidationError
 
 from benchhand_core.flow.activation import (
@@ -112,6 +115,7 @@ from benchhand_core.flow.activation import (
     gate_context,
     read_sealed_version,
     refused_sealed_version,
+    routed_versions,
 )
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
@@ -132,7 +136,6 @@ from benchhand_core.flow.files import FlowFileError, root_path
 from benchhand_core.flow.findings import (
     RECHECK_INCOMPLETE,
     REFRESH_FAILED,
-    STAGE_UNAPPROVED,
     TRANSITION_TARGET_AMBIGUOUS,
     VOID_NOT_ACTIVE,
     VOID_UNRECORDED,
@@ -143,13 +146,25 @@ from benchhand_core.flow.gates import (
     STAGES,
     DerivedGate,
     counted_gate_decisions,
-    effective_gate_decisions,
-    judged_on,
 )
-from benchhand_core.flow.item_states import Selector, item_states
+from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
-from benchhand_core.flow.migration import migrated_gate_approvals
+from benchhand_core.flow.next_actions import (
+    Preflight,
+    asks_user,
+    decision_line,
+    held_question,
+    next_actions,
+    stage_findings,
+    stage_line,
+    stage_question,
+    step_version,
+    traced_edges,
+    unapproved_edges,
+    vetted_actions,
+    withdrawn_decision,
+)
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
@@ -167,12 +182,14 @@ from benchhand_core.record.formats import ordered_like, render_yaml
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, refuse_too_large
 from benchhand_core.record.selection.refresh import RefreshPlan
-from benchhand_core.record.store import next_decision_id
+from benchhand_core.record.store import next_decision_id, read_text
 
 __all__ = [
     "GUIDE_TOOL",
     "FlowResult",
     "TransitionState",
+    "check_transition",
+    "next_actions_for",
     "stage_findings",
     "transition",
     "unapproved_edges",
@@ -185,8 +202,6 @@ _NO_EVIDENCE = (
     "an approval needs the evidence digest of a built version, and the call names none that forms one"
 )
 _EVIDENCE_UNAVAILABLE_ACTION = "Name a built version in the step; the approval records its evidence digest."
-_UNAPPROVED = "the stage is past a gate that no decision approves"
-_UNAPPROVED_ACTION = "Take the gate's step with flow.transition; the stage stays where it is."
 _TARGET_AMBIGUOUS = "more than one step could take this call, one of them a recorded step, so it needs `to`"
 _TARGET_AMBIGUOUS_ACTION = "Repeat the call with `to` naming the stage of one of the candidate edges."
 _REFRESH_FAILED = "the selection refresh stopped after the advance was committed; the advance stands"
@@ -261,6 +276,9 @@ class TransitionState:
     policy: EffectivePolicy | None = None
     context: GateContext | None = None
     sealed: dict[str, SealedVersion] = field(default_factory=dict)
+    # The item states the commitments' currency is judged on, read once in `_load`; None for a record with no
+    # commitment.
+    states: ItemStates | None = None
     # The requested version's folder, re-hashed once in `_load` for the gates, the digest and the snapshot, or why
     # its read refused; None when the request names no version.
     checked: SealedFolder | BuiltVersionError | None = None
@@ -283,6 +301,9 @@ class TransitionState:
     # The policy load's warnings (`flow.policy.relaxation_not_approving`, a relaxation it ignored), which the
     # call's result carries whatever its outcome.
     notes: tuple[Finding, ...] = ()
+    # Whether a refusal's next actions are judged by the preflight before they are given (`_refused`). The preflight
+    # that judges them runs without, so it never judges the actions of its own refusals.
+    vet: bool = True
 
 
 # --- results ------------------------------------------------------------------------------------------------
@@ -308,9 +329,12 @@ def _refused(
     findings: Sequence[Finding] = (),
     gate_view: GateView | None = None,
 ) -> FlowResult:
-    """The refusal of FR-010: the reason, at least one next action and the stage as it is. With no call to name,
-    the next action is the guide."""
+    """The refusal of FR-010: the reason, at least one next action and the stage as it is. Each step it names is
+    judged by the transition's own preflight for its exact arguments, and one it refuses gives the prerequisite
+    that refusal names, or nothing (`vetted_actions`). With no call left to name, the next action is the guide."""
     actions = _reopened_first(call, tuple(next_actions) or (_guide(reason),))
+    if call.vet:
+        actions = vetted_actions(actions, _bare_preflight(call)) or (_guide(reason),)
     return FlowResult(
         EnvelopeStatus.refused, _stage(call), reason, tuple(findings), actions, gate_view=gate_view
     )
@@ -330,8 +354,13 @@ def _reopened_first(
     first = _reopened_step(call)
     if first is None:
         return distinct
-    same = (first.tool, first.arguments)
-    return (first, *(a for a in distinct if (a.tool, a.arguments) != same))
+    return (first, *(a for a in distinct if not _same_call(a, first)))
+
+
+def _same_call(one: EnvelopeNextAction, other: EnvelopeNextAction) -> bool:
+    """Whether two actions are one call: the same tool and arguments, and for a question the same reason too."""
+    same = (one.tool, one.arguments) == (other.tool, other.arguments)
+    return same and (one.tool != GUIDE_TOOL or one.reason == other.reason)
 
 
 def _reopened_step(call: TransitionState) -> EnvelopeNextAction | None:
@@ -354,14 +383,8 @@ def _describe(edge: FlowEdge) -> str:
 
 
 def _asks(call: TransitionState, edge: FlowEdge) -> bool:
-    """Whether the step on `edge` waits for the user: only a gate step that needs an approval does. A staged gate's
-    provisional step, its next step while it is open or void, never takes one (FR-014, FR-040)."""
-    if edge.gate is None or call.policy is None:
-        return False
-    gate = _gate(call, edge.gate)
-    if gate is not None and gate.kind is Kind.provisional_full_human and gate.state in ("open", "void"):
-        return False
-    return call.policy.needs_approval(edge.gate)
+    """Whether the step on `edge` waits for the user (`asks_user`); none does before the gate state is derived."""
+    return call.context is not None and asks_user(call.context, edge)
 
 
 def _gate(call: TransitionState, gate_id: str) -> DerivedGate | None:
@@ -376,10 +399,16 @@ def _step_call(call: TransitionState, edge: FlowEdge, why: str) -> EnvelopeNextA
         return _ask_unrecorded(call, held)
     return EnvelopeNextAction(
         tool=TRANSITION_TOOL,
-        arguments={"to": edge.to.value},
+        arguments=_step_arguments(call, edge),
         reason=f"{why}: {_describe(edge)}.",
         needs_user=_asks(call, edge),
     )
+
+
+def _step_arguments(call: TransitionState, edge: FlowEdge) -> dict[str, str]:
+    """The arguments of the step on `edge`: its `to`, and the version a gate step names (`step_version`)."""
+    version = step_version(None if edge.gate is None else _gate(call, edge.gate), call.request.version)
+    return {"to": edge.to.value} | ({} if version is None else {"version": version})
 
 
 # --- the steps ----------------------------------------------------------------------------------------------
@@ -435,6 +464,14 @@ def _sealed_version(call: TransitionState, root: Path, record: Record, label: st
     return read_sealed_version(root, record, checked, legacy_record=call.legacy_record)
 
 
+def _item_states(call: TransitionState, root: Path, record: Record) -> ItemStates | None:
+    """The item states the commitments' currency is judged on; None for a record with no commitment, which has
+    nothing to judge."""
+    if not record.product.flow.commitments:
+        return None
+    return current_item_states(root, record, Selector.of(call.flow, call.cel))
+
+
 def _load(call: TransitionState) -> FlowResult | None:
     """The record, validated, the effective policy and the gate states, read once under the project lock. Either
     one that doesn't load is the call's result."""
@@ -456,7 +493,9 @@ def _load(call: TransitionState) -> FlowResult | None:
         for label in sorted(_labels(call, read.record))
         if (found := _sealed_version(call, root, read.record, label))
     }
-    call.policy, call.sealed, call.notes = loaded.policy, sealed, loaded.findings
+    call.states = _item_states(call, root, read.record)
+    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states)
+    call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
     call.read_stage = read.record.product.flow.stage
     _derive(call)
     call.reopening = call.pending
@@ -467,7 +506,8 @@ def _derive(call: TransitionState) -> None:
     """The gate states of the record the call judges, and its pending VOIDs with the stage they reopen."""
     record = _record_of(call)
     assert call.policy is not None
-    call.context = gate_context(GateInputs(call.flow, record, call.policy, call.facts), call.cel, call.sealed)
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states)
+    call.context = gate_context(inputs, call.cel, call.sealed)
     call.pending, call.reopened = _pending_voids(call.context.gates, record.product.flow.stage)
 
 
@@ -621,8 +661,8 @@ def _resolve_edge(call: TransitionState) -> FlowResult | None:
     if len(chosen) == 1:
         call.edge_index, call.edge = chosen[0]
         call.recorded = chosen[0] in recorded or chosen[0] in settled
-        # STUB(bhn-bnny): the gate decision's transition is the one edge through its gate, until spec 16's decision
-        # names the transition it approves; the request carries the target, so the decision takes this edge.
+        # The request now carries the resolved target, so the decision writer names this edge as the decision's
+        # `transition` (AP-2).
         call.request = call.request.model_copy(update={"to": call.edge.to})
         return None
     actions = [_step_call(call, edge, "The next valid step") for _, edge in leaving]
@@ -662,7 +702,7 @@ def _check_destination(call: TransitionState) -> FlowResult | None:
     assert edge is not None and call.context is not None and call.record is not None
     if call.recorded:
         return None
-    traced = _traced_edges(call.record)
+    traced = traced_edges(call.record)
     behind = [
         found
         for found in unapproved_edges(call.flow, call.context.gates, edge.to, traced)
@@ -675,97 +715,72 @@ def _check_destination(call: TransitionState) -> FlowResult | None:
         f"the step {_describe(edge)} would leave the stage past gate {first.gate}, "
         f"with no decision that approves its edge {first.from_.value} to {first.to.value}"
     )
+    if _held(call, first.gate) is not None:  # the held gate takes no step, so the reason names the hold
+        reason = (
+            f"the step {_describe(edge)} would leave the stage past gate {first.gate}, which a pending VOID the "
+            "engine can't record holds, so no step goes through it until the hold ends"
+        )
     return _refused(call, reason, [_step_call(call, first, "Take the missing step")])
 
 
 def _unreached(call: TransitionState, leaving: Sequence[FlowEdge], ambiguous: bool) -> str:
-    """Why no one edge out of the stage is the call's, naming each step that does leave it."""
+    """Why no one edge out of the stage is the call's, naming each step that does leave it. A step through a gate
+    whose pending VOID the engine can't record is never named: the gate takes no step, so the reason names the
+    gate's hold instead, as its next action does (`_step_call`)."""
     stage = _stage(call)
     at = stage.value if stage else "the stage"
-    steps = "; ".join(_describe(edge) for edge in leaving)
     if not leaving:
         return f"no edge leaves {at}"
+    steps = "; ".join(_describe(edge) for edge in leaving if _held(call, edge.gate) is None)
     if ambiguous:
-        return f"more than one edge leaves {at}: {steps}; name `to`"
-    target = call.request.to.value if call.request.to else "that target"
-    return f"no edge leaves {at} for {target}; the next step is {steps}"
-
-
-def _closed(gate: DerivedGate, edge: FlowEdge) -> bool:
-    """Whether the stage may stand past `edge`: a single human gate holds a decision that approves this very edge, and a
-    staged gate has begun, so it isn't open or void, on a decision that names this very edge (FR-063)."""
-    named = (edge.from_.value, edge.to.value)
-    if gate.kind is Kind.provisional_full_human:
-        return gate.state not in ("open", "void") and gate.transition == named
-    return judged_on(gate, named).approved
-
-
-def unapproved_edges(
-    flow: LoadedFlow, gates: Sequence[DerivedGate], stage: Stage, traced: Collection[tuple[str, str]] = ()
-) -> tuple[FlowEdge, ...]:
-    """The gated edges the stage `stage` stands past, in stage order, whose gate no decision closes: the state a hand
-    edit of `flow.stage` leaves (FR-018). A gate on more than one edge is closed by a decision that names any one of
-    them, so the edge the record didn't take needs none; it is reported once, by its first edge. `traced` holds the
-    (from, to) edge each migrated gate approval's trace names (spec 012, FR-053): for this order check only, a trace
-    closes the gate of the very edge it names (lead ruling 2026-12-17, FR-039)."""
-    by_id = {gate.id: gate for gate in gates}
-    behind = [
-        edge
-        for edge in flow.flow.edges
-        if edge.gate is not None and STAGES.index(edge.to) <= STAGES.index(stage)
-    ]
-    closed = {
-        edge.gate
-        for edge in behind
-        if _closed(by_id[edge.gate or ""], edge) or (edge.from_.value, edge.to.value) in traced
-    }
-    behind.sort(key=lambda edge: STAGES.index(edge.to))
-    first: dict[str, FlowEdge] = {}
-    for edge in behind:
-        if edge.gate not in closed:
-            first.setdefault(edge.gate or "", edge)
-    return tuple(first.values())
-
-
-def stage_findings(edges: Sequence[FlowEdge]) -> tuple[Finding, ...]:
-    """One `flow.stage.unapproved` for the gate of each edge of `unapproved_edges`."""
-    return tuple(
-        error(
-            STAGE_UNAPPROVED,
-            PRODUCT,
-            _UNAPPROVED,
-            pointer=pointer("flow", "stage"),
-            subject=edge.gate,
-            action=_UNAPPROVED_ACTION,
+        named = (
+            f"more than one edge leaves {at}: {steps}; name `to`"
+            if steps
+            else f"more than one edge leaves {at}"
         )
-        for edge in edges
-    )
+    else:
+        target = call.request.to.value if call.request.to else "that target"
+        named = f"no edge leaves {at} for {target}" + (f"; the next step is {steps}" if steps else "")
+    return named + _holds_named(call, leaving)
 
 
-def _traced_edges(record: Record) -> frozenset[tuple[str, str]]:
-    """The (from, to) edge each migrated gate approval of `record` names in its trace, which only `record migrate`
-    writes (FR-053). An approval the trace doesn't find, such as a proposed or rejected one, gives none."""
-    return frozenset(
-        (front.migrated_gate.from_.value, front.migrated_gate.to.value)
-        for front in migrated_gate_approvals(record.decisions)
-        if front.migrated_gate is not None
+def _holds_named(call: TransitionState, leaving: Sequence[FlowEdge]) -> str:
+    """The clause that names each gate of `leaving` a pending VOID the engine can't record holds, or nothing."""
+    held = list(dict.fromkeys(edge.gate for edge in leaving if _held(call, edge.gate) is not None))
+    if not held:
+        return ""
+    return (
+        f"; a pending VOID the engine can't record holds gate {', '.join(str(gate) for gate in held)}, "
+        "so no step goes through it until the hold ends"
     )
 
 
 def _check_order(call: TransitionState) -> FlowResult | None:
-    """Refuse a transition from a stage that stands past an unapproved gate, reporting each such gate and naming the
-    first one's step (FR-018). Nothing prevents the hand edit itself. A migrated gate approval passes the gate its
-    trace names here and nowhere else: it still covers no items and stays unconfirmed (spec 012, FR-039, FR-041)."""
+    """Refuse a transition from a stage that stands past an unapproved gate, reporting each such gate (FR-018). The
+    refusal's next action is the question for the user that names the first one's repair (`stage_question`): the
+    gate's own step is refused here too, and no step repairs the stage yet. Nothing prevents the hand edit itself.
+    A migrated gate approval passes the gate its trace names here and nowhere else: it still covers no items and
+    stays unconfirmed (spec 012, FR-039, FR-041)."""
     assert call.context is not None and call.record is not None
     stage = _stage(call)
-    traced = _traced_edges(call.record)
+    traced = traced_edges(call.record)
     behind = unapproved_edges(call.flow, call.context.gates, stage, traced) if stage else ()
     if not behind:
         return None
     first = behind[0]
     edge = f"{first.from_.value} to {first.to.value}"
     reason = f"the stage is past gate {first.gate} with no decision that approves its edge {edge}"
-    return _refused(call, reason, [_step_call(call, first, "Take the missing step")], stage_findings(behind))
+    findings = stage_findings(behind, _product_stage_line(call))
+    return _refused(call, reason, [stage_question(first)], findings)
+
+
+def _product_stage_line(call: TransitionState) -> int | None:
+    """The line of `flow.stage` in product.yaml, for the findings of the order check (FR-041); None when the file
+    doesn't read now. It locates the findings only: the record the call judges was read once, in `_load`."""
+    try:
+        return stage_line(read_text(root_path(call.boundary.root), PRODUCT))
+    except RecordError:
+        return None
 
 
 def _listing(call: TransitionState, scope: ItemScope, digest: str | None) -> Listing:
@@ -1318,13 +1333,7 @@ def _moved_product(call: TransitionState, stage: Stage, lowered: Lowered | None 
 
 def _withdrawn(call: TransitionState, gate: DerivedGate) -> GateDecision | None:
     """The decision the gate's pending VOID withdraws: its latest effective decision on the version it voids."""
-    assert call.record is not None
-    found = [
-        front
-        for front in effective_gate_decisions(call.flow, call.record)
-        if front.gate == gate.id and front.version == gate.version and front.status is not Status.void
-    ]
-    return found[-1] if found else None
+    return withdrawn_decision(call.flow, _record_of(call), gate)
 
 
 def _check_hidden(call: TransitionState) -> FlowResult | None:
@@ -1381,14 +1390,33 @@ def _unrecorded(call: TransitionState, reason: str, first: DerivedGate) -> FlowR
     findings = [
         error(
             VOID_UNRECORDED,
-            documents.DECISIONS_DIR,
+            path,
             _VOID_UNRECORDED,
+            pointer=at,
+            line=line,
             subject=gate.id,
             action=_unrecorded_action(call, gate),
         )
         for gate in call.pending
+        for path, at, line in (_withdrawn_location(call, gate),)
     ]
     return _refused(call, reason, [_ask_unrecorded(call, first)], findings)
+
+
+def _withdrawn_location(call: TransitionState, gate: DerivedGate) -> tuple[str, str | None, int | None]:
+    """Where a `flow.transition.void_unrecorded` finding points (FR-041): the file of the decision the gate's pending
+    VOID withdraws, at `evidence_sha256` on its front-matter line (`decision_line`), with no line when its file
+    doesn't read now; the decisions folder when that decision isn't on the record."""
+    withdrawn = _withdrawn(call, gate)
+    found = None if withdrawn is None else _record_of(call).decisions.get(withdrawn.id)
+    if found is None:
+        return documents.DECISIONS_DIR, None, None
+    path = documents.decision_path(found.file_name)
+    try:
+        text = read_text(root_path(call.boundary.root), path)
+    except RecordError:
+        return path, pointer("evidence_sha256"), None
+    return path, pointer("evidence_sha256"), decision_line(text)
 
 
 def _ask_unrecorded(call: TransitionState, gate: DerivedGate) -> EnvelopeNextAction:
@@ -1396,17 +1424,8 @@ def _ask_unrecorded(call: TransitionState, gate: DerivedGate) -> EnvelopeNextAct
 
 
 def _unrecorded_action(call: TransitionState, gate: DerivedGate) -> str:
-    """What the user is told about `gate`'s pending VOID the engine can't record, and what clears it: a VOID of the
-    decision it withdraws on the record, which no transition writes, or the end of the result that voids it."""
-    withdrawn = _withdrawn(call, gate)
-    named = "the decision it withdraws" if withdrawn is None else withdrawn.id
-    return (
-        f"Ask the user how to go on: gate {gate.id} stays void on {gate.version} and takes no step. The engine "
-        f"can't record the VOID of {named}, which holds no evidence digest, and a VOID the user names through "
-        f"flow.transition needs that digest too. The gate clears once a VOID of {named} is on the record or the "
-        f"result that voids {gate.version} no longer stands. Don't take another step, a wrapper or another tool "
-        "to get past this gate."
-    )
+    """What the user is told about `gate`'s pending VOID the engine can't record, and what ends its hold."""
+    return held_question(call.flow, _record_of(call), gate)
 
 
 # The states of a gate that doesn't stand passed or begun: a VOID leaves its own gate `void` and reopens others.
@@ -1427,7 +1446,8 @@ def _derived_after(call: TransitionState) -> tuple[DerivedGate, ...]:
     except RecordError:  # no id is left: the write refuses with the allocator's finding
         return _context_of(call).gates
     record = _with(_record_of(call), _numbered(call.decision, key), _written_stage(call))
-    return gate_context(GateInputs(call.flow, record, call.policy, call.facts), call.cel, call.sealed).gates
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states)
+    return gate_context(inputs, call.cel, call.sealed).gates
 
 
 def _written_stage(call: TransitionState) -> Stage:
@@ -1501,7 +1521,8 @@ def _own_stage(call: TransitionState) -> Stage:
 
 _GATE_STEPS = {Kind.single_human: _human_approval, Kind.provisional_full_human: _staged_step}
 
-_STEPS = (
+# Every step the call runs before it writes: the preflight `check_transition` runs, and `transition` runs first.
+_PREFLIGHT = (
     _load,
     _project_voids,
     _merge,
@@ -1513,24 +1534,35 @@ _STEPS = (
     _check_requirements,
     _check_freeze,
     _check_hidden,
-    _write,
 )
 
 
-def _run(call: TransitionState) -> FlowResult:
-    for step in _STEPS:
+def _preflight(call: TransitionState) -> FlowResult | None:
+    """Run every step before the write: None when the call is to write its step, else the result that ends it."""
+    for step in _PREFLIGHT:
         result = step(call)
         if result is not None:
             return result
-    raise AssertionError("the last step gives the call's result")
+    return None
 
 
-def _once(
-    state: TransitionState, to: Stage | None, version: str | None, request: TransitionRequest | None
-) -> FlowResult:
-    """One run of the steps on a fresh copy of `state`, under the project lock. A lock wait that runs out, or a
-    record journal that can't settle, is the result with status `error`, before any file is read."""
-    call = dataclasses.replace(
+def _run(call: TransitionState) -> FlowResult:
+    """The call: the preflight, then the write of the step it allows."""
+    result = _preflight(call) or _write(call)
+    assert result is not None, "the write gives the call's result"
+    return result
+
+
+def _fresh(
+    state: TransitionState,
+    to: Stage | None,
+    version: str | None,
+    request: TransitionRequest | None,
+    vet: bool = True,
+) -> TransitionState:
+    """A fresh copy of `state` for one call: the caller's fields, the call's `to`, `version` and `request`, and
+    nothing derived yet. Without `vet`, its refusals give their next actions unjudged."""
+    return dataclasses.replace(
         state,
         to=to,
         version=version,
@@ -1553,7 +1585,21 @@ def _once(
         read_stage=None,
         reopening=(),
         notes=(),
+        vet=vet,
     )
+
+
+def _file_failure(failure: FlowFileError | RecordTooLargeError) -> FlowResult:
+    found = (failure.finding(),) if isinstance(failure, FlowFileError) else tuple(failure.findings())
+    return FlowResult(EnvelopeStatus.error, None, findings=found)
+
+
+def _once(
+    state: TransitionState, to: Stage | None, version: str | None, request: TransitionRequest | None
+) -> FlowResult:
+    """One run of the steps on a fresh copy of `state`, under the project lock. A lock wait that runs out, or a
+    record journal that can't settle, is the result with status `error`, before any file is read."""
+    call = _fresh(state, to, version, request)
     try:
         with call.boundary.write([PRODUCT]) as session:
             call.session = session
@@ -1563,8 +1609,60 @@ def _once(
     except JournalRefusedError as refusal:
         return FlowResult(EnvelopeStatus.error, None, findings=tuple(refusal.findings()))
     except (FlowFileError, RecordTooLargeError) as failure:
-        found = (failure.finding(),) if isinstance(failure, FlowFileError) else tuple(failure.findings())
-        return FlowResult(EnvelopeStatus.error, None, findings=found)
+        return _file_failure(failure)
+
+
+def check_transition(
+    state: TransitionState,
+    to: Stage | None = None,
+    version: str | None = None,
+    request: TransitionRequest | None = None,
+) -> FlowResult | None:
+    """The transition's preflight: every check `transition` runs before it writes, on the same call, in the same
+    order, and nothing written. None when `transition` would take the call as asked and write its step (or find
+    the provisional decision it recorded), else the result it would give: a refusal with its reason, findings and
+    next actions, an error, or the result of a repeat that writes nothing. It reads the project without the lock,
+    so it is advice: `transition` judges the call again under the lock."""
+    return _check(state, to, version, request)
+
+
+def _check(
+    state: TransitionState,
+    to: Stage | None,
+    version: str | None,
+    request: TransitionRequest | None,
+    vet: bool = True,
+) -> FlowResult | None:
+    try:
+        return _preflight(_fresh(state, to, version, request, vet))
+    except (FlowFileError, RecordTooLargeError) as failure:
+        return _file_failure(failure)
+
+
+def _bare_preflight(state: TransitionState) -> Preflight:
+    """`check_transition` on the project `state` names, whose refusals give their next actions unjudged: the
+    preflight that judges a refusal's next actions, or the gate state's steps, never judges its own."""
+
+    def preflight(
+        to: Stage | None, version: str | None, request: TransitionRequest | None = None
+    ) -> FlowResult | None:
+        return _check(state, to, version, request, vet=False)
+
+    return preflight
+
+
+def next_actions_for(state: TransitionState, version: str | None = None) -> tuple[EnvelopeNextAction, ...]:
+    """The next actions of the project `state` names for a result on `version` (FR-038 to FR-040): its gate state,
+    read as a call on `version` reads it, and each step judged by `check_transition`. Nothing when the record
+    doesn't read, as a call would fail there too."""
+    call = _fresh(state, None, version, None)
+    try:
+        failed = _load(call)
+    except (FlowFileError, RecordTooLargeError):
+        return ()
+    if failed is not None:
+        return ()
+    return next_actions(_context_of(call), version, _bare_preflight(state))
 
 
 def transition(
