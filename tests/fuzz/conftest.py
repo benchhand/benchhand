@@ -21,7 +21,6 @@ import importlib.util
 import os
 import secrets
 import shutil
-import subprocess
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -37,7 +36,7 @@ from release_eval.guard import installed_run_failure
 from release_eval.job_fuzz import HostPlace, flags_with_jobs_start
 from release_eval.oracles import volatile_fields
 from release_eval.paths import RULES_FOLDER
-from release_eval.runner import ChildLimits, Lane, Placement, child_environment
+from release_eval.runner import ChildLimits, Lane, Placement, build_celcheck, child_environment
 from release_eval.tree_states import git
 
 register_profiles(settings)
@@ -184,14 +183,7 @@ def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
             pytest.fail("go not installed: F5's valid seed needs the compile tool, and CI installs go")
         return None
     out = tmp_path_factory.mktemp("celcheck") / "benchhand-celcheck"
-    subprocess.run(  # noqa: S603
-        ["go", "build", "-trimpath", "-o", str(out), "."],  # noqa: S607
-        cwd=CHECKOUT / "tools" / "celcheck",
-        env={**os.environ, "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"},
-        check=True,
-        capture_output=True,
-        timeout=600,
-    )
+    build_celcheck(CHECKOUT / "tools" / "celcheck", out)
     return out
 
 
