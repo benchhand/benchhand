@@ -61,9 +61,7 @@ FIFTH = (
     "smallest-feature limits?"
 )
 # FR-087: the storage question asks spec 003's three-value storage choice in place of a yes or no.
-STORAGE = (
-    "How should sealed generated binaries (STEP, GLB, renders) be tracked: out of git, in Git LFS, or in plain git?"
-)
+STORAGE = "How should sealed generated binaries (STEP, GLB, renders) be tracked: out of git, in Git LFS, or in plain git?"
 EXPECTED_QUESTIONS = [*ORACLE_QUESTIONS[:4], FIFTH, *ORACLE_QUESTIONS[5:7], STORAGE]
 
 FDM = "/flow/profile/processes/fdm"
