@@ -269,6 +269,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/transition.py:_unavailable": {
         "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
+    "flow/transition.py:_sweep_unproved": {
+        "'approval.unproved_intervals'": "an `approval.*` code of spec 001 FR-016, outside the flow catalogue"
+    },
     "flow/evidence_binding.py:_changed": {
         "'approval.evidence_changed'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },

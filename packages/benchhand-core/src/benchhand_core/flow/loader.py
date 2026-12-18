@@ -77,6 +77,7 @@ from benchhand_core.flow.findings import (
     DUPLICATE_GATE,
     DUPLICATE_KEY,
     EXPRESSION,
+    FREEZE_EDGE_STAGED,
     FULL_SWEEP_REMAPPED,
     LIMIT_EXCEEDED,
     LOAD_FIDELITY_NONE,
@@ -607,6 +608,27 @@ def _sweep_rule(document: _Document) -> list[LoadIssue]:
             )
             issues.append(document.issue(SWEEP_RULE_MISSING, at, message))
     return issues
+
+
+def _freeze_edge_gate(document: _Document) -> list[LoadIssue]:
+    """The design freeze edge goes through no staged gate: its freeze check reads the listing a single human gate's
+    step shows, which a staged gate's provisional step has none of (FR-061). A flow with commitments binds the
+    freeze gate's kind already (`_commitment_bindings`), so only a flow without them is checked here."""
+    if _field(document.data, "commitments") is not None:
+        return []
+    staged = {
+        gate.get("id")
+        for _, gate in _entries(document.data, "gates")
+        if gate.get("kind") == Kind.provisional_full_human.value
+    }
+    message = "the design freeze edge goes through a staged gate, and only a single human gate may guard it"
+    return [
+        document.issue(FREEZE_EDGE_STAGED, json_pointer("edges", index, "gate"), message)
+        for index, edge in _entries(document.data, "edges")
+        if (edge.get("from"), edge.get("to")) == (Stage.design_freeze.value, Stage.release.value)
+        and edge.get("gate") in staged
+        and _edge_clear(document, index)
+    ]
 
 
 _NO_STAGE = "stage"
@@ -1154,6 +1176,7 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
         _commitment_bindings,
         _asks_user,
         _sweep_rule,
+        _freeze_edge_gate,
         _finding_routes,
         _check_evidence,
         _check_ids,

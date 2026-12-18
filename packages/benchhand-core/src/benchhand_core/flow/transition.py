@@ -145,6 +145,12 @@ _UNAPPROVED = "the stage is past a gate that no decision approves"
 _UNAPPROVED_ACTION = "Take the gate's step with flow.transition; the stage stays where it is."
 _TARGET_AMBIGUOUS = "more than one step could take this call, one of them a recorded step, so it needs `to`"
 _TARGET_AMBIGUOUS_ACTION = "Repeat the call with `to` naming the stage of one of the candidate edges."
+_UNPROVED = "a staged gate's human step needs the full sweep of its version to leave no between-sample interval unproved"
+_UNPROVED_ACTION = (
+    "Run the full sweep on the version until it proves every interval; no decision accepts them yet."
+)
+# The design freeze edge, whose gate is a single human gate: its freeze check reads a human step's listing.
+_FREEZE_EDGE = (Stage.design_freeze, Stage.release)
 
 
 @dataclass(frozen=True)
@@ -345,18 +351,26 @@ def _outgoing(call: TransitionState) -> list[tuple[int, FlowEdge]]:
     return [(index, edge) for index, edge in enumerate(call.flow.flow.edges) if edge.from_ == stage]
 
 
-def _recorded_on(gate: DerivedGate | None, edge: FlowEdge) -> bool:
-    """Whether `edge` is `gate`'s recorded step: a staged gate whose provisional decision names this very edge, and
-    whose human step is still to come, as it reads `provisional` or `full_passed`."""
+# The states of a staged gate whose recorded edge is a step still to take, and the state of one whose human step
+# approved it, so a repeat of that step on its version changes nothing.
+_RECORDED_STATES = ("provisional", "full_passed")
+_SETTLED_STATES = ("approved",)
+
+
+def _recorded_on(gate: DerivedGate | None, edge: FlowEdge, states: Sequence[str] = _RECORDED_STATES) -> bool:
+    """Whether `edge` is `gate`'s recorded step: a staged gate whose decision names this very edge and whose state
+    is one of `states`, by default `provisional` or `full_passed`, with its human step still to come."""
     return (
         gate is not None
         and gate.kind is Kind.provisional_full_human
-        and gate.state in ("provisional", "full_passed")
+        and gate.state in states
         and gate.transition == (edge.from_.value, edge.to.value)
     )
 
 
-def _recorded_steps(call: TransitionState) -> list[tuple[int, FlowEdge]]:
+def _recorded_steps(
+    call: TransitionState, states: Sequence[str] = _RECORDED_STATES
+) -> list[tuple[int, FlowEdge]]:
     """The recorded steps the stage has already advanced past (spec 012, FR-062): each staged gate's recorded edge
     that ends at or before the current stage, also after later advances."""
     stage = _stage(call)
@@ -367,7 +381,7 @@ def _recorded_steps(call: TransitionState) -> list[tuple[int, FlowEdge]]:
         (index, edge)
         for index, edge in enumerate(call.flow.flow.edges)
         if edge.gate is not None
-        and _recorded_on(_gate(call, edge.gate), edge)
+        and _recorded_on(_gate(call, edge.gate), edge, states)
         and STAGES.index(edge.to) <= reached
     ]
 
@@ -382,31 +396,40 @@ def _on_version(call: TransitionState, steps: Sequence[tuple[int, FlowEdge]]) ->
 
 
 def _candidates(
-    call: TransitionState, recorded: list[tuple[int, FlowEdge]], leaving: list[tuple[int, FlowEdge]]
+    call: TransitionState,
+    recorded: list[tuple[int, FlowEdge]],
+    leaving: list[tuple[int, FlowEdge]],
+    settled: list[tuple[int, FlowEdge]],
 ) -> list[tuple[int, FlowEdge]]:
-    """The steps the call's `to` names: a recorded step first, then an edge out of the stage (spec 012, FR-062).
-    Without `to`, a recorded step on the request's version, else every edge out of the stage."""
+    """The steps the call's `to` names: a recorded step first, then an edge out of the stage, then a staged gate's
+    edge its human step already approved (spec 012, FR-062). Without `to`, a recorded step on the request's version,
+    else every edge out of the stage."""
     if call.request.to is None:
         return _on_version(call, recorded) or leaving
-    named = [(index, edge) for index, edge in recorded if edge.to == call.request.to]
-    return named or [(index, edge) for index, edge in leaving if edge.to == call.request.to]
+    for pool in (recorded, leaving, settled):
+        named = [(index, edge) for index, edge in pool if edge.to == call.request.to]
+        if named:
+            return named
+    return []
 
 
 def _resolve_edge(call: TransitionState) -> FlowResult | None:
     """The one step the call takes, resolved once: a staged gate's recorded step that `to` names, even after later
     advances, or else the edge out of the current stage that `to` names, or the only one there is (spec 012,
-    FR-062). A call without `to` that a recorded step on its version and any other step could both take is refused
-    as ambiguous, and so is one that several edges out of the stage could take; a target no step reaches is refused.
+    FR-062). A call whose `to` names a staged gate's edge that its human step approved is a repeat of that step. A
+    call without `to` that a recorded step on its version and any other step could both take is refused as
+    ambiguous, and so is one that several edges out of the stage could take; a target no step reaches is refused.
     The next actions are the candidate steps (FR-010)."""
     leaving = _outgoing(call)
     recorded = _recorded_steps(call)
     mine = _on_version(call, recorded) if call.request.to is None else []
     if mine and len(mine) + len(leaving) > 1:
         return _recorded_ambiguous(call, [edge for _, edge in (*mine, *leaving)])
-    chosen = _candidates(call, recorded, leaving)
+    settled = _recorded_steps(call, _SETTLED_STATES)
+    chosen = _candidates(call, recorded, leaving, settled)
     if len(chosen) == 1:
         call.edge_index, call.edge = chosen[0]
-        call.recorded = chosen[0] in recorded
+        call.recorded = chosen[0] in recorded or chosen[0] in settled
         # STUB(bhn-bnny): the gate decision's transition is the one edge through its gate, until spec 16's decision
         # names the transition it approves; the request carries the target, so the decision takes this edge.
         call.request = call.request.model_copy(update={"to": call.edge.to})
@@ -650,6 +673,9 @@ def _check_approval(call: TransitionState) -> FlowResult | None:
     if edge.gate is None:
         return None
     gate = next(found for found in call.context.gates if found.id == edge.gate)
+    if gate.kind is Kind.provisional_full_human and (edge.from_, edge.to) == _FREEZE_EDGE:
+        reason = f"the design freeze edge takes a single human gate, and gate {gate.id} is staged, so it takes no step"
+        return _refused(call, reason, ())
     return _GATE_STEPS[gate.kind](call, gate)
 
 
@@ -695,28 +721,83 @@ def _evidence_refusal(call: TransitionState, digest: str | None) -> FlowResult |
 
 
 def _staged_step(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
-    """A staged gate's step. On its recorded step, a call with an approval takes the human step, and one without is
-    a replay of the provisional step; an edge out of the stage is the provisional step (spec 012, FR-062). Neither is
-    taken on a version whose full check failed (FR-072)."""
+    """A staged gate's step. On its recorded step, the human step is the one a call with an approval takes, and the
+    one a call without takes once the provisional decision is on its version and the full check passed there, as an
+    agent-owned human step needs no approval (FR-011); any other call there is a replay of the provisional step. An
+    edge out of the stage is the provisional step (spec 012, FR-062), and a repeat of a human step that approved the
+    gate changes nothing. No step is taken on a version that failed a check for good (FR-072)."""
     assert call.edge is not None
     failed = _failed_version(call, gate)
     if failed is not None:
         return failed
-    if call.recorded and call.request.approval is not None:
-        return _human_opens(call, gate) or _human_approval(call, gate)
+    if call.recorded and gate.state in _SETTLED_STATES:
+        return _approved_repeat(call, gate)
+    if call.recorded and (call.request.approval is not None or _human_due(call, gate)):
+        return _human_opens(call, gate) or _sweep_unproved(call, gate) or _human_approval(call, gate)
     call.step = "provisional"
-    return _provisional_approval(call)
+    return _provisional_approval(call, gate)
+
+
+def _human_due(call: TransitionState, gate: DerivedGate) -> bool:
+    """Whether the recorded step's human step is the one due: its provisional decision is on the request's version,
+    for this gate and edge, and the full check passed there."""
+    return gate.state == "full_passed" and gate.version is not None and gate.version == call.request.version
+
+
+def _approved_repeat(call: TransitionState, gate: DerivedGate) -> FlowResult:
+    """A repeat of the human step that approved a staged gate on this edge: on the approved version it writes
+    nothing and gives the approval's id; on another version it is refused, since the gate is already passed."""
+    assert call.edge is not None
+    if gate.version == call.request.version:
+        return FlowResult(EnvelopeStatus.ok, _stage(call), decision_id=gate.decision)
+    reason = (
+        f"gate {gate.id} is approved on {gate.version} for {_describe(call.edge)}, so it takes no other step"
+    )
+    return _refused(call, reason, ())
 
 
 def _failed_version(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
-    """Refuse a step on a version whose full check failed: that version is ineligible for good, and only a new one
-    can pass the gate (FR-072). A repeat of its provisional step would otherwise find the recorded decision."""
+    """Refuse a step on a version whose full check failed, or that holds a failed applicable result a rerun never
+    clears (`VersionFacts.failed`): that version is ineligible for good, and only a new one can pass the gate
+    (FR-072). A repeat of its provisional step would otherwise find the recorded decision."""
     version = call.request.version
     sealed = call.sealed.get(version or "")
-    if sealed is None or sealed.full_check is None or sealed.full_check.status is not Outcome.fail:
+    if sealed is None:
         return None
-    reason = f"the full check of {version} failed, so gate {gate.id} can't pass on it; only a new version can"
+    if sealed.full_check is not None and sealed.full_check.status is Outcome.fail:
+        reason = (
+            f"the full check of {version} failed, so gate {gate.id} can't pass on it; only a new version can"
+        )
+    elif sealed.version.failed:
+        checks = ", ".join(sealed.version.failed)
+        reason = (
+            f"{version} failed {checks} for good, so gate {gate.id} can't pass on it; only a new version can"
+        )
+    else:
+        return None
     return _refused(call, reason, ())
+
+
+def _sweep_unproved(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
+    """Refuse a staged gate's human step, before any gate view is offered, unless the full check of its version has
+    sweep facts that leave no between-sample interval unproved (FR-016). This holds whatever the flow's sweep
+    requirement says. STUB(bhn-bdbzh): no decision accepts unproved intervals until a decision field says so, so
+    any interval left refuses the step."""
+    sealed = call.sealed.get(call.request.version or "")
+    full = None if sealed is None else sealed.full_check
+    if full is not None and full.sweep is not None and not full.sweep.unproved_intervals:
+        return None
+    finding = error(
+        "approval.unproved_intervals",
+        documents.DECISIONS_DIR,
+        _UNPROVED,
+        pointer="/version",
+        action=_UNPROVED_ACTION,
+    )
+    reason = (
+        f"the human step of gate {gate.id} needs a full sweep on {gate.version} with no interval unproved"
+    )
+    return _refused(call, reason, (), [finding])
 
 
 def _human_opens(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
@@ -744,12 +825,17 @@ def _human_opens(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
     return None
 
 
-def _provisional_approval(call: TransitionState) -> FlowResult | None:
+def _provisional_approval(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
     """The provisional step's decision, which the engine records itself with channel `auto` on the named version
     whose required fast checks passed and are current, citing their result files (FR-014). A replay for the same
     gate and version revalidates those checks and finds the recorded decision, so nothing new is recorded (spec 012,
-    FR-023, FR-070). Like an approval, it binds a version whose snapshot read and checked (FR-066, FR-068)."""
+    FR-023, FR-070), as long as the gate still counts that decision. Like an approval, it binds a version whose
+    snapshot read and checked (FR-066, FR-068): once the request's approval and version pass, a version with no
+    digest is refused before its prerequisites are judged."""
+    assert call.edge is not None
     digest = _digest(call) if _snapshot(call) is not None else None
+    if digest is None and call.request.approval is None and call.request.version is not None:
+        return _no_evidence(call, call.edge)
     sealed = call.sealed.get(call.request.version or "")
     context = dataclasses.replace(
         _request_context(call, digest, None),
@@ -761,10 +847,31 @@ def _provisional_approval(call: TransitionState) -> FlowResult | None:
     except GateDecisionError as refusal:
         return _approval_refusal(call, refusal)
     if isinstance(decided, Decision):
-        call.decision, front = decided, decided.front
-    else:
-        call.found, front = decided.id, decided
-    return _other_edge(call, front) or _evidence_refusal(call, digest)
+        call.decision = decided
+        return _other_edge(call, decided.front)
+    call.found = decided.id
+    return _other_edge(call, decided) or _no_longer_counts(call, gate, decided)
+
+
+def _no_longer_counts(call: TransitionState, gate: DerivedGate, found: GateDecision) -> FlowResult | None:
+    """Refuse a replay of the provisional decision `found` that the derived gate state no longer counts for this
+    gate, edge and version, such as one a pending VOID withdrew: the stage never moves on a decision the next read
+    rejects (FR-018). A gate whose human step approved the same edge and version still counts it."""
+    edge = call.edge
+    assert edge is not None
+    counts = (
+        gate.state in (*_RECORDED_STATES, *_SETTLED_STATES)
+        and (gate.decision == found.id or gate.state in _SETTLED_STATES)
+        and gate.version == found.version
+        and gate.transition == (edge.from_.value, edge.to.value)
+    )
+    if counts:
+        return None
+    reason = (
+        f"gate {gate.id} reads {gate.state}, so its provisional decision {found.id} on {found.version} "
+        f"no longer counts and the stage stays"
+    )
+    return _refused(call, reason, ())
 
 
 class _Evaluated:
@@ -842,7 +949,7 @@ def _check_freeze(call: TransitionState) -> FlowResult | None:
     this edge is checked; ordinary progress to the next person's gate goes on."""
     edge = call.edge
     assert edge is not None
-    if (edge.from_, edge.to) != (Stage.design_freeze, Stage.release):
+    if (edge.from_, edge.to) != _FREEZE_EDGE:
         return None
     remaining = check_freeze(*_freeze_entries(call))
     if not remaining:
