@@ -11,6 +11,7 @@ from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import (
     EdgeFailed,
     Host,
+    UsageFailed,
     build_edge,
     parse_limit_options,
     print_config_findings,
@@ -19,7 +20,7 @@ from benchhand.cli.edge import (
     require_readable_settings,
     require_valid_cli_limits,
 )
-from benchhand.cli.output import print_edge_failure, wants_json
+from benchhand.cli.output import print_edge_failure, print_usage_failure
 
 
 def main(args: Sequence[str] | None = None) -> None:
@@ -31,17 +32,25 @@ def main(args: Sequence[str] | None = None) -> None:
     if invocation.help:
         cli_app(args=argv, prog_name="benchhand")
         return
+    host = Host.current()
+    home = host.resolved_home()
     try:
         cli_limits = parse_limit_options(invocation.limits)
-        edge = build_edge(invocation.project, Host.current(), cli_limits)
+        edge = build_edge(invocation.project, host, cli_limits)
         require_valid_cli_limits(edge)
         require_readable_settings(edge, argv)
         require_known_limits(edge, argv)
         print_config_findings(edge, argv)
-    except EdgeFailed as failed:
-        # An edge failure before dispatch: the finding on stderr, with --json one error envelope on stdout, and exit 2
+    except UsageFailed as failed:
+        # A usage error of the edge, such as a malformed --limit: the finding on stderr, nothing on stdout, exit 2
         # (FR-064).
-        raise SystemExit(print_edge_failure(str(failed), failed.findings, as_json=wants_json(argv))) from None
+        raise SystemExit(print_usage_failure(str(failed), failed.findings, home=home)) from None
+    except EdgeFailed as failed:
+        # An edge failure before dispatch: the finding on stderr, with --json, as the command that runs parsed it,
+        # one error envelope on stdout, and exit 2 (FR-064).
+        raise SystemExit(
+            print_edge_failure(str(failed), failed.findings, as_json=invocation.json, home=home)
+        ) from None
     cli_app(args=argv, obj=edge, prog_name="benchhand")
 
 

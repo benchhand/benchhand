@@ -15,10 +15,13 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Annotated
 
 import pytest
+import typer
+from benchhand import cli as cli_package
 from benchhand.cli import main
-from benchhand.cli.edge import REGISTRY_UNREADABLE, Edge, Host
+from benchhand.cli.edge import REGISTRY_UNREADABLE, Edge, EdgeFailed, Host, JsonOption, LimitOption
 from benchhand.cli.output import (
     EDGE_FAILED,
     print_envelope,
@@ -26,8 +29,11 @@ from benchhand.cli.output import (
     render_text,
 )
 from benchhand_contracts import Envelope
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.envelope import ResultParts, build
 from benchhand_core.middleware import Surface
 from benchhand_core.middleware.registry import REGISTRY_FILE
+from benchhand_core.record import finding as core_finding
 
 MakeEdge = Callable[..., Edge]
 
@@ -160,7 +166,40 @@ def test_text_prints_each_finding_on_a_line_and_its_fix_on_the_next(
     )
 
 
-def test_the_first_actionable_finding_comes_first() -> None:
+def test_text_keeps_the_order_of_a_core_built_envelope() -> None:
+    """Research R5: the renderer keeps the envelope's finding order, which spec 008's builder sets (errors, then
+    warnings, then information, the producer's order within a severity). A warning with a fix does not move ahead
+    of an error with none."""
+    built = build(
+        ResultParts(
+            status=EnvelopeStatus.ok,
+            findings=(
+                core_finding.info("a.info_note", "design/a.yaml", "an info note"),
+                core_finding.warning("c.warning_fix", "design/c.yaml", "a warning", action="do c"),
+                core_finding.error("b.error_no_fix", "design/b.yaml", "an error"),
+                core_finding.error("d.error_fix", "design/d.yaml", "another error", action="do d"),
+            ),
+        )
+    )
+    assert [found.code for found in built.findings] == [
+        "b.error_no_fix",
+        "d.error_fix",
+        "c.warning_fix",
+        "a.info_note",
+    ]
+
+    assert render_text(built) == (
+        "error b.error_no_fix design/b.yaml: an error\n"
+        "error d.error_fix design/d.yaml: another error\n"
+        "  fix: do d\n"
+        "warning c.warning_fix design/c.yaml: a warning\n"
+        "  fix: do c\n"
+        "info a.info_note design/a.yaml: an info note\n"
+    )
+
+
+def test_text_does_not_sort_the_findings_it_is_given() -> None:
+    """The text is the envelope's order whatever it is, so the renderer holds no second sort."""
     envelope = _envelope(
         "ok",
         verdict="fail",
@@ -168,19 +207,12 @@ def test_the_first_actionable_finding_comes_first() -> None:
             _finding("a.info_note", "info"),
             _finding("b.error_no_fix"),
             _finding("c.warning_fix", "warning", action="do c"),
-            _finding("d.error_fix", action="do d"),
         ),
     )
 
-    lines = render_text(envelope).splitlines()
+    codes = [line.split()[1] for line in render_text(envelope).splitlines() if not line.startswith("  ")]
 
-    assert [line.split()[1].rstrip(":") for line in lines if not line.startswith("  ")] == [
-        "d.error_fix",
-        "c.warning_fix",
-        "b.error_no_fix",
-        "a.info_note",
-    ]
-    assert lines[1] == "  fix: do d"
+    assert codes == ["a.info_note", "b.error_no_fix", "c.warning_fix"]
 
 
 def test_text_locates_a_file_by_the_file_alone_and_an_argument_by_its_pointer() -> None:
@@ -213,9 +245,9 @@ def test_a_host_path_under_home_prints_as_a_tilde() -> None:
     )
 
     assert render_text(envelope, home).splitlines() == [
+        "error settings.parse_error ~/.config/benchhand/benchhand.toml:2: settings.parse_error happened",
         "error other.place tool: in /home/adam/x and ~",
         "  fix: see ~/notes",
-        "error settings.parse_error ~/.config/benchhand/benchhand.toml:2: settings.parse_error happened",
     ]
 
 
@@ -271,6 +303,148 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
+KINDS = {
+    "pass": (_envelope("ok", verdict="pass"), 0, "emit: pass\n"),
+    "fail": (
+        _envelope("ok", verdict="fail", findings=(_finding("access.denied", action="grant it"),)),
+        1,
+        "emit: fail\n",
+    ),
+    "refused": (_envelope("refused", findings=(_finding("flow.out_of_order"),)), 1, ""),
+    "error": (_envelope("error", findings=(_finding("tool.failed"),)), 1, ""),
+}
+"""Each result an ``emit`` command prints, with its exit code and the stderr of the table (FR-064)."""
+HOME_FINDING_MESSAGE = "cannot read {home}/.config/benchhand/benchhand.toml"
+
+
+@pytest.fixture
+def emit_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Swap the CLI app for one whose ``emit`` command declares ``--json`` and calls the shared printer, as a command
+    that prints an envelope does. No registered command does yet; the first production adopter adds its own test of
+    the same checks. ``--name`` takes a value and the words after ``--`` are arguments, so a test can spell
+    ``--json`` where it is not the option."""
+    stand_in = typer.Typer()
+
+    @stand_in.command("emit")
+    def emit(  # noqa: PLR0913  (the options a test sets)
+        ctx: typer.Context,
+        words: Annotated[list[str] | None, typer.Argument()] = None,
+        kind: Annotated[str, typer.Option("--kind")] = "pass",
+        name: Annotated[str | None, typer.Option("--name")] = None,
+        as_json: JsonOption = False,
+        limit: LimitOption = None,
+    ) -> None:
+        edge = ctx.find_object(Edge)
+        assert edge is not None
+        if kind == "home":
+            home = edge.home
+            assert home is not None
+            envelope = _envelope(
+                "error",
+                findings=(
+                    _finding(
+                        "settings.parse_error",
+                        host_path=f"{home}/.config/benchhand/benchhand.toml",
+                        message=HOME_FINDING_MESSAGE.format(home=home),
+                        action=f"see {home}/notes",
+                    ),
+                ),
+            )
+        else:
+            envelope = KINDS[kind][0]
+        raise typer.Exit(print_envelope(envelope, command="emit", as_json=as_json, home=edge.home))
+
+    monkeypatch.setattr(cli_package, "cli_app", stand_in)
+
+
+@pytest.mark.usefixtures("emit_app", "project")
+@pytest.mark.parametrize("kind", list(KINDS))
+def test_json_through_main_is_one_envelope_and_the_status_is_on_stderr(
+    kind: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-x2rw: through ``main`` and a command that declares ``--json`` and calls the shared printer, stdout
+    parses as exactly one envelope for a pass, a fail, a refusal and an error, stderr holds the status, and the
+    exit code is FR-006's."""
+    envelope, expected_exit, expected_err = KINDS[kind]
+
+    code, out, err = _main(["emit", "--kind", kind, "--json"], capsys)
+
+    assert code == expected_exit
+    assert Envelope.model_validate(json.loads(out)) == envelope
+    assert out.count("\n") == 1
+    assert err == expected_err
+
+
+@pytest.mark.usefixtures("emit_app", "project")
+def test_text_through_main_has_the_findings_on_stdout_and_the_status_on_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, out, err = _main(["emit", "--kind", "fail"], capsys)
+
+    assert (code, err) == (1, "emit: fail\n")
+    assert out == "error access.denied tool: access.denied happened\n  fix: grant it\n"
+
+
+@pytest.mark.usefixtures("emit_app", "project")
+def test_text_through_main_shows_the_home_as_a_tilde_and_the_json_is_as_built(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """FR-065, research R5: the text stdout shows a path under the host's home as ``~`` with no home passed by the
+    test, as the edge resolved it; the JSON envelope is as built, as the MCP surface sends it."""
+    home = Path.home().resolve()
+    file = f"{home}/.config/benchhand/benchhand.toml"
+
+    code, out, err = _main(["emit", "--kind", "home"], capsys)
+
+    assert (code, err) == (1, "")
+    assert out == (
+        "error settings.parse_error ~/.config/benchhand/benchhand.toml: "
+        "cannot read ~/.config/benchhand/benchhand.toml\n  fix: see ~/notes\n"
+    )
+    assert str(home) not in out
+
+    code, out, err = _main(["emit", "--kind", "home", "--json"], capsys)
+
+    finding = json.loads(out)["findings"][0]
+    assert (code, err) == (1, "")
+    assert (finding["host_path"], finding["message"]) == (file, HOME_FINDING_MESSAGE.format(home=home))
+
+
+@pytest.mark.usefixtures("emit_app", "project")
+@pytest.mark.parametrize("extra", [[], ["--json"]])
+def test_an_edge_failure_shows_the_home_as_a_tilde_on_stderr_and_the_envelope_is_as_built(
+    extra: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = Path.home().resolve()
+    failing = core_finding.Finding.model_validate(
+        {
+            "code": "settings.parse_error",
+            "severity": "error",
+            "message": f"cannot read {home}/a.toml",
+            "action": f"see {home}/notes",
+            "subject": "benchhand",
+        }
+    )
+
+    def refuse(*_args: object, **_kwargs: object) -> Edge:
+        raise EdgeFailed([failing], f"the file {home}/a.toml is refused")
+
+    monkeypatch.setattr(cli_package, "build_edge", refuse)
+
+    code, out, err = _main(["emit", *extra], capsys)
+
+    assert code == 2
+    assert err == (
+        "error the file ~/a.toml is refused\n  settings.parse_error: cannot read ~/a.toml\n  fix: see ~/notes\n"
+    )
+    if extra:
+        envelope = json.loads(out)
+        assert envelope["findings"][0]["message"] == f"the file {home}/a.toml is refused"
+        assert envelope["findings"][1]["message"] == f"cannot read {home}/a.toml"
+    else:
+        assert out == ""
+
+
 def test_output_table_usage_error(capsys: pytest.CaptureFixture[str], project: Path) -> None:
     for extra in ([], ["--json"]):
         code, out, err = _main(["version", "--no-such-option", *extra], capsys)
@@ -278,9 +452,24 @@ def test_output_table_usage_error(capsys: pytest.CaptureFixture[str], project: P
         assert "No such option" in err
 
 
-@pytest.mark.usefixtures("broken_registry", "project")
+@pytest.mark.usefixtures("emit_app", "project")
+@pytest.mark.parametrize("limit", ["noequals", "chain.max_arguments_bytes=abc", "chain.no_such_limit=5"])
+def test_a_usage_error_of_the_edge_prints_nothing_on_stdout_with_json(
+    limit: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-064: a bad ``--limit`` is a usage error, so stdout is empty in both modes and stderr says why, exit 2. It
+    is not an edge failure, which prints an envelope with ``--json``."""
+    for extra in ([], ["--json"]):
+        code, out, err = _main(["emit", "--limit", limit, *extra], capsys)
+
+        assert (code, out) == (2, "")
+        assert err.startswith("error --limit ")
+        assert "infra." not in err
+
+
+@pytest.mark.usefixtures("broken_registry", "project", "emit_app")
 def test_output_table_corrupt_registry_with_json(capsys: pytest.CaptureFixture[str]) -> None:
-    code, out, err = _main(["version", "--json"], capsys)
+    code, out, err = _main(["emit", "--json"], capsys)
 
     assert code == 2
     envelope = Envelope.model_validate(json.loads(out))
@@ -290,9 +479,31 @@ def test_output_table_corrupt_registry_with_json(capsys: pytest.CaptureFixture[s
     assert err == f"error {REGISTRY_UNREADABLE}\n"
 
 
+@pytest.mark.usefixtures("broken_registry", "project", "emit_app")
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["emit"], id="no-option"),
+        pytest.param(["emit", "--name", "--json"], id="option-value"),
+        pytest.param(["emit", "--", "--json"], id="positional-after-double-dash"),
+    ],
+)
+def test_output_table_corrupt_registry_without_json(
+    args: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The option is what the parser read for the command that runs: a word spelled ``--json`` that is another
+    option's value or a positional argument is not it, so stdout stays empty and the finding is on stderr."""
+    code, out, err = _main(args, capsys)
+
+    assert (code, out) == (2, "")
+    assert err == f"error {REGISTRY_UNREADABLE}\n"
+
+
 @pytest.mark.usefixtures("broken_registry", "project")
-def test_output_table_corrupt_registry_without_json(capsys: pytest.CaptureFixture[str]) -> None:
-    code, out, err = _main(["version"], capsys)
+def test_corrupt_registry_prints_no_envelope_for_a_positional_json_of_a_real_command(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, out, err = _main(["record", "migrate", "--", "--json"], capsys)
 
     assert (code, out) == (2, "")
     assert err == f"error {REGISTRY_UNREADABLE}\n"
@@ -397,7 +608,8 @@ def test_seeded_secret_absent_from_a_refused_call(
         assert out.strip()
 
 
-@pytest.mark.parametrize("args", [["version"], ["version", "--json"]])
+@pytest.mark.usefixtures("emit_app")
+@pytest.mark.parametrize("args", [["emit"], ["emit", "--json"]])
 def test_seeded_secret_absent_from_a_malformed_config(
     args: list[str], project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
