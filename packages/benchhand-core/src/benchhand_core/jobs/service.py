@@ -60,6 +60,7 @@ from benchhand_contracts.models.jobs.tools_schema import JobResult
 from pydantic import JsonValue
 
 from benchhand_core.jobs.errors import (
+    LAUNCH_FAILED,
     JobError,
     JobNotSucceeded,
     JobResultTooLarge,
@@ -123,7 +124,6 @@ JOB_FILE_PATH_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobFilePath"
 # The kinds only their own tool starts. Every other kind is started through jobs.start, whose caller can't choose
 # where the worker's output goes (FR-051).
 OWN_TOOL_KINDS = frozenset(kind.value for kind in OwnToolJobKind)
-LAUNCH_FAILED = "jobs.launch_failed: the job's program could not be started"  # FR-050
 ERROR_MAX_CHARS = 500  # the contract's bound on a row's `error`
 LEGACY_RUN_FOLDER_ACTION = (
     "delete .benchhand/runs/ by hand once no server runs for the project; nothing reads it"
@@ -325,6 +325,17 @@ def _unchanged(holder: JobJournalEntry, judged: JobJournalEntry) -> bool:
 def _revised(entry: JobJournalEntry, **changes: Any) -> JobJournalEntry:
     """A validated copy of `entry` with `changes`."""
     return JobJournalEntry.model_validate(entry.model_dump() | changes)
+
+
+def _with_process(entry: JobJournalEntry, work: JobWork) -> JobJournalEntry:
+    """`entry` naming `work`'s process when it names none yet, or `entry` when the identity doesn't read: the row
+    then names no supervisor, which a seal's collection never counts as gone."""
+    if entry.process is not None:
+        return entry
+    try:
+        return _revised(entry, process=work.identity)
+    except Exception:  # noqa: BLE001 - an identity that doesn't read leaves the row as it is
+        return entry
 
 
 def _ended(entry: JobJournalEntry, code: int | None, *, cancelled: bool) -> JobJournalEntry:
@@ -973,16 +984,18 @@ class JobService:
 
     def _launch_failed(self, job: _Job, error: BaseException) -> NoReturn:
         """Stop the work the launch left, if any, record the job failed and raise. The caller holds the lock."""
+        entry = job.entry
         if job.work is not None:
+            # The failed row names the work's supervisor, so a seal's collection waits until it is gone: a stop
+            # that raised can't confirm the work's group ended (`staging.job_ended`).
+            entry = _with_process(entry, job.work)
             with suppress(Exception):  # the launch error is the one raised
                 job.work.terminate(self.grace_seconds)
             job.work = None
         job.finaliser = None  # a failed launch is never reaped, so nothing else releases it, written or not
         # A refused write of the failed row raises here, as itself: then nothing runs, and nothing claims the row
         # says failed.
-        self._record(
-            job, _revised(job.entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now())
-        )
+        self._record(job, _revised(entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now()))
         self._prune_after_final()
         if isinstance(error, ValueError) or not isinstance(error, Exception):
             raise error  # a launcher's refusal of its input is a caller's bug (FR-051), and an interrupt stays one
