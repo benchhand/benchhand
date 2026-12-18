@@ -349,7 +349,9 @@ def test_the_specs_page_has_one_row_for_the_freecad_runtime_spec() -> None:
     page = (REPO_ROOT / PAGE_FILE).read_text(encoding="utf-8")
     rows = [line for line in page.splitlines() if line.startswith("| [freecad-runtime](")]
 
-    assert rows == ["| [freecad-runtime](freecad-runtime.md) | FreeCAD runtime | approved | `freecad-runtime` | 7 | 1 S, 3 M, 3 L |"]
+    assert rows == [
+        "| [freecad-runtime](freecad-runtime.md) | FreeCAD runtime | approved | `freecad-runtime` | 7 | 1 S, 3 M, 3 L |"
+    ]
 
 
 def test_the_freecad_runtime_spec_closes_or_defers_every_register_entry_joined_to_it() -> None:
