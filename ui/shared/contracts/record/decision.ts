@@ -236,6 +236,7 @@ export interface DesignDecision {
   chosen_options?: [string, ...string[]];
   carry_forward?: CarryForward;
   policy?: PolicyScope;
+  recheck?: RecheckScope;
 }
 /**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result
@@ -314,6 +315,46 @@ export interface CarryForward {
 export interface PolicyScope {
   before: string;
   after: string;
+}
+/**
+ * The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). Only the flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change
+ */
+export interface RecheckScope {
+  /**
+   * A flow stage, in flow order
+   */
+  from:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * A flow stage, in flow order
+   */
+  to:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  impact: string;
 }
 export interface DecisionFrontMatter2 {
   /**
@@ -411,4 +452,44 @@ export interface MigratedGate1 {
     | "reconcile"
     | "design_freeze"
     | "release";
+}
+/**
+ * A lowered recheck threshold: from, the recorded flow.recheck_from before the change; to, the lowered value; impact, the sha256 of the RFC 8785 canonical JSON of the change-impact payload whose proposed_recheck_from was applied. to is earlier than from: the flow engine's decision writer checks that, and the schema doesn't
+ */
+export interface RecheckScope1 {
+  /**
+   * A flow stage, in flow order
+   */
+  from:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * A flow stage, in flow order
+   */
+  to:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  impact: string;
 }
