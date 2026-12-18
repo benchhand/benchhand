@@ -10,7 +10,9 @@ manifest sha256; none reads open), and runs them through `routing.route_findings
 profile's route table names.
 
 A disposition's status counts only when what backs it stands, as the evidence assessor judges it. A `resolved` one
-with replacement evidence stands on that evidence. Any other needs its decision to approve (`cites_approval`), and an
+that cites replacement evidence stands only when every id it cites is one the assessor takes as replacement evidence
+on the version (`assess.replacement_evidence`, the judgment `assess._dispose` applies): a missing id, or an entry
+that doesn't pass, leaves the finding open. Any other needs its decision to approve (`cites_approval`), and an
 `accepted_waiver` one its waiver's decision too. A recheck record, or any decision that approves nothing, leaves the
 finding open, so it clears no requirement that reads the findings (spec 013, FR-043).
 
@@ -27,7 +29,7 @@ call names, so a count would take an unchanged rerun for an attempt and miss the
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from typing import Any
 
 from benchhand_contracts.models.flow.activation_schema import FindingFacts, VersionFindings
@@ -64,11 +66,12 @@ def _disposition(found: Sequence[Disposition], finding: Mapping[str, Any], produ
     return named[-1] if named else None
 
 
-def _stands(disposition: Disposition, decisions: Mapping[str, Decision]) -> bool:
-    """Whether what backs the disposition's status stands: replacement evidence for a `resolved` one that cites
-    it, else each decision it cites approves (`cites_approval`), the waiver's too for an `accepted_waiver` one."""
+def _stands(disposition: Disposition, decisions: Mapping[str, Decision], replacements: Set[str]) -> bool:
+    """Whether what backs the disposition's status stands: for a `resolved` one that cites replacement evidence,
+    every id it cites is among `replacements`; else each decision it cites approves (`cites_approval`), the
+    waiver's too for an `accepted_waiver` one."""
     if disposition.status is Status.resolved and disposition.replacement_evidence:
-        return True
+        return all(ident in replacements for ident in disposition.replacement_evidence)
     cited = [disposition.decision]
     if disposition.status is Status.accepted_waiver:
         cited.append(getattr(disposition.waiver, "decision", None))
@@ -77,13 +80,13 @@ def _stands(disposition: Disposition, decisions: Mapping[str, Decision]) -> bool
 
 def _fact(
     found: Sequence[Disposition],
-    decisions: Mapping[str, Decision],
+    backing: tuple[Mapping[str, Decision], Set[str]],
     packet: Packet,
     finding: Mapping[str, Any],
 ) -> FindingFacts:
     producer = ProducerBundle(bundle=packet.bundle, manifest_sha256=packet.manifest_sha256)
     disposition = _disposition(found, finding, producer)
-    if disposition is not None and not _stands(disposition, decisions):
+    if disposition is not None and not _stands(disposition, *backing):
         disposition = None
     fields = {
         key: finding[key] for key in ("id", "code", "obligation", "severity", "outcome") if key in finding
@@ -96,12 +99,13 @@ def _fact(
 
 
 def _read(
-    found: Sequence[Disposition], decisions: Mapping[str, Decision], packets: Sequence[Packet]
+    found: Sequence[Disposition], backing: tuple[Mapping[str, Decision], Set[str]], packets: Sequence[Packet]
 ) -> VersionFindings:
-    """Each finding the packets of one version give, in packet order."""
+    """Each finding the packets of one version give, in packet order; `backing` is the record's decisions and the
+    version's replacement evidence ids."""
     return VersionFindings(
         items=[
-            _fact(found, decisions, packet, finding)
+            _fact(found, backing, packet, finding)
             for packet in packets
             for finding in packet.data.get("findings", [])
         ]
@@ -109,13 +113,19 @@ def _read(
 
 
 def version_findings(
-    flow: Flow, record: Record, packets: Mapping[str, Sequence[Packet]]
+    flow: Flow,
+    record: Record,
+    packets: Mapping[str, Sequence[Packet]],
+    replacements: Mapping[str, Set[str]],
 ) -> dict[str, VersionFindings]:
     """The routed findings of each version in `packets`, by label: the packets of each version whose check
-    bundles all read. No finding has `attempts` (see the module's STUB)."""
+    bundles all read. `replacements` holds, by label, the ledger entry ids the evidence assessor takes as
+    replacement evidence on that version; a label it lacks has none. No finding has `attempts` (see the module's
+    STUB)."""
     found = _dispositions(record)
-    decisions = record.decisions
     return {
-        label: route_findings(flow, _read(found, decisions, given), {}).findings
+        label: route_findings(
+            flow, _read(found, (record.decisions, replacements.get(label, frozenset())), given), {}
+        ).findings
         for label, given in packets.items()
     }

@@ -46,7 +46,7 @@ from benchhand_core.record.model import Decision
 from benchhand_core.record.store import render_new_decision
 from record.evidence.conftest import build_legacy as build
 from record.evidence.conftest import seal, sha256
-from record.evidence.test_evidence import APPROVED, ROUTE, packet
+from record.evidence.test_evidence import APPROVED, ROUTE, ledger_entry, packet, write_ledger
 
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
@@ -497,17 +497,24 @@ def _open_major_free(activation: dict[str, Any]) -> bool:
         pytest.param("recheck", "open", False, id="recheck-record"),
         pytest.param("DR-099", "open", False, id="no-such-decision"),
         pytest.param(APPROVED, "resolved", True, id="approving-decision"),
-        pytest.param("evidence", "resolved", True, id="replacement-evidence"),
+        pytest.param(("EV-001", "pass"), "resolved", True, id="passing-replacement"),
+        pytest.param(("EV-999", "pass"), "open", False, id="missing-replacement"),
+        pytest.param(("EV-001", "fail"), "open", False, id="failing-replacement"),
     ],
 )
 def test_a_resolution_clears_the_open_major_requirement_only_on_an_approval_or_replacement_evidence(
-    lamp_arm: Path, hybrid_flow: LoadedFlow, backing: str, status: str, holds: bool
+    lamp_arm: Path, hybrid_flow: LoadedFlow, backing: str | tuple[str, str], status: str, holds: bool
 ) -> None:
     """r2 P1: a `resolved` disposition whose only backing is a recheck record, or any decision that approves
-    nothing, leaves its finding open in the routed activation, so the gate requirement still fails (FR-043)."""
-    bundle = _failed_route(lamp_arm, build(lamp_arm))
-    if backing == "evidence":
-        _resolve(lamp_arm, bundle, replacement_evidence=["EV-001"])
+    nothing, leaves its finding open in the routed activation, so the gate requirement still fails (FR-043).
+    r3 P1: one citing replacement evidence stands only when the cited ledger entry earns a pass, as the evidence
+    assessor judges it; a missing id or a failing entry beside the recheck record leaves the finding open."""
+    sha = build(lamp_arm)
+    bundle = _failed_route(lamp_arm, sha)
+    if isinstance(backing, tuple):
+        cited, result = backing
+        write_ledger(lamp_arm, ledger_entry(lamp_arm, sha, result=result))
+        _resolve(lamp_arm, bundle, decision=_recheck(lamp_arm), replacement_evidence=[cited])
     else:
         _resolve(lamp_arm, bundle, decision=_recheck(lamp_arm) if backing == "recheck" else backing)
 

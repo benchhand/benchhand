@@ -63,7 +63,7 @@ FINDINGS = f"{documents.MANUFACTURING_DIR}/findings.yaml"
 EVIDENCE = f"{documents.MANUFACTURING_DIR}/evidence.yaml"
 PRODUCT = documents.PRODUCT.path
 NOT_COMPUTED = "not_computed"
-__all__ = ["EvidenceAssessment", "assess"]
+__all__ = ["EvidenceAssessment", "assess", "replacement_evidence"]
 
 
 def _finding(code: str, severity: str, path: str, message: str, **optional: str | None) -> Finding:
@@ -398,6 +398,12 @@ def _disposition(state: _State, item: JsonMap, packet: Packet) -> JsonMap | None
     return found
 
 
+def _replaces(state: _State, ident: str) -> bool:
+    """Whether the ledger entry `ident` stands as replacement evidence: every row of it passes and none is one the
+    record decides or does not expect (FR-059, FR-060)."""
+    return ident not in state.decided_ids and state.entry_results.get(ident) == "pass"
+
+
 def _dispose(
     state: _State, item: JsonMap, disposition: JsonMap | None, obligation: Obligation | None, bundle: str
 ) -> bool:
@@ -409,9 +415,7 @@ def _dispose(
     if status == "resolved":
         replacements = items(disposition.get("replacement_evidence"))
         if replacements:
-            return all(
-                e not in state.decided_ids and state.entry_results.get(e) == "pass" for e in replacements
-            )
+            return all(_replaces(state, e) for e in replacements)
         return state.record.approves(disposition.get("decision"))
     if status != "accepted_waiver":
         return False
@@ -662,10 +666,9 @@ def _acceptance(state: _State) -> dict[str, Any]:
     return {"status": "formed", "evidence_sha256": acceptance_digest(found), "inventory": found}
 
 
-def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessment:
-    """The evidence assessment of `record` for the built version `built`; `today` judges valid_until.
-    AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055): no
-    status, facet or digest is formed over it."""
+def _ledger_state(record: Record, built: BuiltVersion, today: date) -> _State:
+    """The assessment's state of `record` on `built` up to its ledger step, which judges every ledger entry.
+    AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055)."""
     refuse_too_large(as_json(record.assembly))
     record_view = fp.with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
     placed, _ = inventory(record.assembly, record.parts)
@@ -689,6 +692,22 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     _guideline_refusals(state)
     _unread_inputs(state)
     _ledger_sources(state)
+    return state
+
+
+def replacement_evidence(record: Record, built: BuiltVersion, today: date) -> frozenset[str]:
+    """The ledger entry ids that stand as a `resolved` disposition's replacement evidence on `built`, as `assess`
+    judges them: the same judgment, so a reader of the dispositions credits no other (spec 013, FR-043).
+    AssemblyTooLargeError as `assess` raises it."""
+    state = _ledger_state(record, built, today)
+    return frozenset(ident for ident in state.entry_results if _replaces(state, ident))
+
+
+def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessment:
+    """The evidence assessment of `record` for the built version `built`; `today` judges valid_until.
+    AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055): no
+    status, facet or digest is formed over it."""
+    state = _ledger_state(record, built, today)
     _path_refusals(state)
     _dispositions(state)
     _acceptances(state)
@@ -700,7 +719,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
             "version": built.label,
             "manifest_sha256": built.manifest_sha256,
             "build_staleness": "computed" if isinstance(built.staleness, ChangedSinceBuild) else NOT_COMPUTED,
-            "expected_sha256": expected_digest(as_json(o) for o in expected),
+            "expected_sha256": expected_digest(as_json(o) for o in state.expected),
             "statuses": statuses,
             "facets": table,
             "findings": [as_json(f) for f in state.findings],
