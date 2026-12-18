@@ -298,15 +298,16 @@ class BuildWriter:
             PATH_REFUSED, f"{entry.name} isn't a regular file", "build outputs are regular files"
         )
 
-    def _hash_outputs(self) -> dict[str, str]:
-        """The sha256 of every file below `build/`, by its path there. Anything that isn't a regular file, or
-        resolves outside `build/`, is refused, and so is a link to a directory: the walk never follows one, so it
-        can neither leave `build/` nor loop."""
+    def _hash_outputs(self) -> tuple[dict[str, str], int]:
+        """The sha256 of every file below `build/`, by its path there, and the sum of their sizes. Anything that
+        isn't a regular file, or resolves outside `build/`, is refused, and so is a link to a directory: the walk
+        never follows one, so it can neither leave `build/` nor loop."""
 
         def fail(error: OSError) -> None:
             raise error
 
         outputs: dict[str, str] = {}
+        size = 0
         for folder, names, files in os.walk(self.build_dir, onerror=fail):
             for name in names:
                 if Path(folder, name).is_symlink():
@@ -318,7 +319,8 @@ class BuildWriter:
             for name in files:
                 entry = Path(folder, name)
                 outputs[entry.relative_to(self.build_dir).as_posix()] = self._hash_output(entry)
-        return outputs
+                size += entry.stat().st_size
+        return outputs, size
 
     def complete(
         self,
@@ -329,19 +331,22 @@ class BuildWriter:
         lock: ProjectLock | None = None,
     ) -> str:
         """Hash `build/`, then, under the project lock, create `results/` and write `build.json` last, by an
-        atomic rename. Returns the build digest. `inputs` maps each record file the build read to its sha256.
+        atomic rename. Returns the build digest. `inputs` maps each record file the build read to its sha256, and
+        `build.json` records the sum of the outputs' sizes as `output_bytes` (FR-064).
         A folder that is gone gives `staging.build_gone`, with no `build.json` and nothing recreated; a full disk
         gives `storage.disk_full`, with no `build.json`. A record that changed since `start` raises
         `RecordChangedError` (`version.record_changed`), with no `build.json`."""
         with self._guard():
             self._require_open()
+            outputs, output_bytes = self._hash_outputs()
             manifest = StagedBuildManifest(
                 job_id=self.job_id,
                 completed_at=completed_at or datetime.now(UTC),
                 inputs=dict(inputs),
-                outputs=self._hash_outputs(),
+                outputs=outputs,
                 binaries=sorted(self._binaries),
                 parts=dict(parts or {}),
+                output_bytes=output_bytes,
             )
             _check_part_outputs(manifest)
             document = manifest.model_dump(mode="json", exclude_none=True)
