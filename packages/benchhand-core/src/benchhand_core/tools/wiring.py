@@ -20,6 +20,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand_core.cel.rules_compile import rules_compile_body
 from benchhand_core.config.tools import config_get_body, config_list_body, config_set_body
+from benchhand_core.env.tools import env_setup_body
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
@@ -83,6 +84,11 @@ def built_factory(make: Callable[[], ToolBody]) -> BodyFactory:
     return factory
 
 
+def _env_setup(inputs: RunInputs) -> ToolBody:
+    """Spec 009's ``env.setup`` body, over the run's inputs, with the run's record bound in force."""
+    return built_factory(lambda: env_setup_body(inputs))(inputs)
+
+
 # Each built body reads the project root from each call, not the run's inputs.
 _flow_migrate = built_factory(flow_migrate_body)
 """Spec 001's ``flow.migrate`` body. It fails closed with ``flow.migration.profile_unavailable`` until bhn-fl87
@@ -116,7 +122,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.list": config_list_body,
         "config.set": config_set_body,
         "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
-        "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
+        "env.setup": _env_setup,
         "evidence.assess": _not_built("evidence.assess"),  # STUB(bhn-f9nh)
         "evidence.digest": _not_built("evidence.digest"),  # STUB(bhn-f9nh)
         "flow.guide": _placeholder("flow.guide"),  # STUB(bhn-itwi)

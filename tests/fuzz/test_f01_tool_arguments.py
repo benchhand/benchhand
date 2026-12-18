@@ -83,7 +83,6 @@ STRATEGIES = {name: argument_strategies(schema, fallback_strategy) for name, sch
 NOT_BUILT = "tool.not_built"
 STUB_BEADS = {
     "env.doctor": "bhn-95yf",
-    "env.setup": "bhn-wqqi",
     "evidence.assess": "bhn-f9nh",
     "evidence.digest": "bhn-f9nh",
     "flow.guide": "bhn-itwi",
