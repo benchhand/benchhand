@@ -365,6 +365,7 @@ def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: 
     assert cell.budget.spent, cell.budget.report()
 
 
+@pytest.mark.fuzz_generation
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("tool", TOOLS)
 def test_f01_in_process_cell(
@@ -373,6 +374,7 @@ def test_f01_in_process_cell(
     spend(f01_run, tool, case_id(tool, kind), debug_view, cell_context.round_dir)
 
 
+@pytest.mark.fuzz_generation
 @pytest.mark.skipif(
     not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
 )

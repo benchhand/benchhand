@@ -5017,37 +5017,37 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/config.py:76
+      - packages/benchhand/src/benchhand/cli/config.py:83
     phase: 3
     access: admin
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/config.py:75
+      ref: packages/benchhand/src/benchhand/cli/config.py:82
   - name: config get
     descriptor: config.get
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/config.py:87
+      - packages/benchhand/src/benchhand/cli/config.py:94
     phase: 3
     access: admin
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/config.py:86
+      ref: packages/benchhand/src/benchhand/cli/config.py:93
   - name: config set
     descriptor: config.set
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/config.py:99
+      - packages/benchhand/src/benchhand/cli/config.py:106
     phase: 3
     access: admin
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/config.py:98
+      ref: packages/benchhand/src/benchhand/cli/config.py:105
   - name: policy get
     capability: gate-policy
     status: planned
