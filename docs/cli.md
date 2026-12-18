@@ -19,7 +19,7 @@ Every command takes `--limit NAME=VALUE` (see [Limits](#limits)). Each command t
 | `setup [--yes]` | Plans the steps that install what is missing, and runs them with consent. | `admin` (`env.setup`) | 3 | Not built. |
 | `policy get`, `policy set` | Reads or changes a gate's policy through spec 001's tools. | `read`, `admin` | 3 | Not built. |
 | `rules compile` | Compiles each rule list under a folder into its bundle (spec 002). | `admin` (`rules.compile`) | 3 | The tool is built; the command isn't. |
-| `debug call TOOL [JSON]` | Calls a tool through the same chain as an MCP call, with surface `debug`. | none, a runner | 3 | Built for tools that finish in one call. |
+| `debug call TOOL [JSON]` | Calls a tool through the same chain as an MCP call, with surface `debug`. | none, a runner | 3 | Built for tools that finish in one call; the wait for a job is not. |
 | `config list`, `config get`, `config set` | Shows and writes the [limits](#limits) in `benchhand.toml`. | `admin` | 3 | Built. |
 | `version` | Prints the installed benchhand version. | none | 3 | Built. |
 | `record migrate` | Dry run of migrating a prototype record to record version 3. Experimental, behind the `record-migration` flag, off by default. It writes nothing, and refuses `--apply`, `--resume` and `--undo` with `migrate.deprecated`. | none | 3 | Built. |
@@ -39,7 +39,10 @@ An `admin` tool runs only from its command. The registry leaves it out of the `m
 - An unknown name or an `admin` name is a usage error: nothing on stdout, the names the surface offers on stderr, exit 2.
 - Text that isn't JSON gives the finding `cli.debug.json_invalid` at the argument, an `error` envelope, and exit 1.
 - Valid JSON goes to the chain unchanged, so a schema failure or an argument over the budget is the chain's own finding.
+- A call with no JSON argument sends `{}`. Standard input is read up to one byte past the chain's argument bound, so the chain refuses an oversized input with its own finding.
+- The output is the envelope with `--json`. Without it, the text output shows the findings, then the payload as indented JSON.
 - The exit code is the envelope's, by the table below.
+- A tool that runs as a job answers `pending`. Waiting for its final result is not built yet (bead `bhn-mol-rk7c.2`). Until then the command prints the `pending` envelope on stderr, leaves stdout empty and exits 1, so the start of a job never passes for its result.
 
 ## Exit codes
 

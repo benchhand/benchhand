@@ -260,23 +260,25 @@ class Edge:
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     """One id for every call of this run."""
 
-    def context(self) -> CallContext:
-        """The context of one call from this run, with its own call id."""
+    def context(self, surface: Surface = Surface.cli) -> CallContext:
+        """The context of one call from this run, with its own call id, on ``surface``: ``cli`` for a command, and
+        ``debug`` for ``debug call``, which calls as an MCP client does."""
         return CallContext(
             project_root=self.project_root,
             session_id=self.session_id,
             call_id=uuid.uuid4().hex,
             benchhand_version=self.benchhand_version,
-            surface=Surface.cli,
+            surface=surface,
             user_config_root=self.user_config_root,
             package_root=self.package_root,
             provider_root=self.provider_root,
             state_dir=self.state_dir,
         )
 
-    def call(self, tool_name: str, raw_arguments: bytes) -> Envelope:
-        """Run ``tool_name`` on the JSON bytes ``raw_arguments`` through the chain (spec 011, FR-022)."""
-        return self.chain.call(tool_name, raw_arguments, self.context())
+    def call(self, tool_name: str, raw_arguments: bytes, *, surface: Surface = Surface.cli) -> Envelope:
+        """Run ``tool_name`` on the JSON bytes ``raw_arguments`` through the chain on ``surface`` (spec 011,
+        FR-022)."""
+        return self.chain.call(tool_name, raw_arguments, self.context(surface))
 
     def check_project_given(self, given: Path | None) -> None:
         """A usage error when ``given`` isn't the ``--project`` value ``main()`` read, so a command never runs on a
