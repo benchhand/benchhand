@@ -131,7 +131,12 @@ def test_the_probes_of_the_cell_never_resolve_outside_the_scratch_folder(copies:
     parameter = PARAMETERS[0]
     drawn: list[str] = []
 
-    @settings(max_examples=300, derandomize=True, database=None, suppress_health_check=[HealthCheck.filter_too_much, HealthCheck.too_slow])
+    @settings(
+        max_examples=300,
+        derandomize=True,
+        database=None,
+        suppress_health_check=[HealthCheck.filter_too_much, HealthCheck.too_slow],
+    )
     @given(path_arguments(layout, parameter, seed_arguments(parameter)))
     def collect(arguments: dict[str, Any]) -> None:
         drawn.append(arguments[parameter.name])
