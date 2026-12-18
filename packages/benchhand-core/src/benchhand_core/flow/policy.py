@@ -381,7 +381,10 @@ def _gate_mode(
     if policy is None:
         return GateMode(Mode.ask, Source.no_policy, None, asks_user)
     entry = (policy.gates or {}).get(gate)
-    if entry is not None and _relaxes(entry.mode, entry.decision, decisions):
+    if entry is not None and not _relaxes(entry.mode, entry.decision, decisions):
+        # A rejected entry never inherits the default's mode.
+        return GateMode(Mode.ask, Source.default, None, asks_user)
+    if entry is not None:
         return GateMode(entry.mode, Source.gate, entry.decision, asks_user=True)
     default, decision = _default(policy, decisions)
     if default is Mode.auto and gate in KEY_GATES:

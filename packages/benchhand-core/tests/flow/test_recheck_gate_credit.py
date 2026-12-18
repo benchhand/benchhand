@@ -274,3 +274,23 @@ def test_an_approved_gate_decision_never_cites_a_recheck_record_as_its_relaxatio
 
     assert front.approval is not None and front.approval.channel is Channel.chat
     assert front.relaxation == (None if cited == RECHECK_ID else cited)
+
+
+def test_a_rejected_override_under_an_approved_auto_default_resolves_to_ask_not_auto(
+    lamp_arm: Path, asking_analysis: Flow
+) -> None:
+    """The gate's own entry cites a recheck record, so it is dropped with the warning. The gate then asks: it
+    doesn't inherit the approved `auto` default, which would record an approval without a person."""
+    cited = _recheck(lamp_arm)
+    policy = {
+        "default": "auto",
+        "decision": "DR-004",
+        "gates": {"analysis": {"mode": "chat", "decision": cited}},
+    }
+    context = _gated(lamp_arm, asking_analysis, policy, Stage.analysis)
+
+    assert context.policy is not None
+    assert context.policy.mode("analysis").mode is Mode.ask
+    assert context.policy.mode("detail").mode is Mode.auto  # an untouched gate keeps the approved default
+    refusal = _refused(lamp_arm, context, _request(to="critique", version="v3"))
+    assert refusal.finding.code == "decision.approval_missing"
