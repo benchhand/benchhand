@@ -1,0 +1,16 @@
+...@../../classes
+direction: right
+
+"env_freecad_install": {
+  class: document
+  label: "freecad-install  «document»"
+  shape: sql_table
+  "version": "FreecadVersionNumber" { constraint: "req" }
+  "platform": "FreecadPlatformName = macos-arm64|linux-x86_64|linux-aarch64" { constraint: "req" }
+  "kind": "FreecadArchiveKind = dmg|appimage" { constraint: "req" }
+  "url": "https_url" { constraint: "req" }
+  "sha256": "Sha256" { constraint: "req" }
+  "freecadcmd": "string" { constraint: "req" }
+  "installed_at": "Timestamp" { constraint: "req" }
+}
+

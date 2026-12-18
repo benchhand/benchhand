@@ -873,3 +873,15 @@ def test_the_provider_admin_command_row_has_no_mcp_entry() -> None:
     catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
     rows = {command["name"]: command for command in catalogue.cli}
     assert rows["<provider> <admin-cmd>"].get("mcp", []) == []
+
+
+def test_the_committed_catalogue_names_the_freecad_runtimes_host_package_and_contracts() -> None:
+    """Spec 015, plan Decisions: the host side lives in benchhand-core, and F1 publishes the three env contracts."""
+    capability = load_catalogue(REPO_ROOT / CATALOGUE_FILE).capability("freecad-runtime")
+    assert capability["owner"] == ["packages/benchhand-core", "providers/freecad"]
+    assert capability["contracts"] == [
+        "provider/manifest.schema.json",
+        "env/freecad-versions.schema.json",
+        "env/freecad-install.schema.json",
+        "env/freecad-probe.schema.json",
+    ]
