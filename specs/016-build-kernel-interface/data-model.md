@@ -97,12 +97,15 @@ A tree, counted from its root at depth 0, nests at most 288 deep (spec 006's cei
 ### `KernelInspectParams` and `KernelInspectResult`
 
 - **Params**: `input.operation`, one of `measure`, `section`, `mass_props`, `interference`, `inspect`, `step_query` or `diff`, with that operation's arguments.
-  - Every operation but `step_query` and `diff` requires `input.geometry`, the `PartGeometry[]`, 1 or more, of the version the host resolved, and only the declarations that operation reads, such as a part's material for `mass_props` (FR-037, FR-065).
+  - Every operation but `step_query` and `diff` requires `input.geometry`, the `PartGeometry[]`, 1 or more, of the version the host resolved, and only the declarations that operation reads (FR-037, FR-065). The operation-specific fields:
+    - `mass_props`: optional `parts`, and optional `densities`, a list of `{pn, gPerCm3}` (`gPerCm3` above 0), each part's density from its record's material. A part without one gets no mass.
+    - `interference`: required `occurrences`, the placed leaves to check (2 or more), and optional `pairs`, a list of `{a, b}` occurrence slugs (at most 10,000). Without `pairs`, every pair is checked.
+    - `section`: required `plane` (`origin`, `normal`), optional `parts`, and an optional `svg`, the absolute destination of the section drawing that the host chose under `outDir` before dispatch (FR-069). Without `svg`, no drawing is made.
   - `step_query` takes `input.step`, `{path: AbsPath, sha256}`, which passed spec 011's containment and regular-file checks (011 FR-065), and `input.select`: `faces`, `bounds`, or `distance` with `from` and `to`, each a face index or a point in millimetres (FR-035).
-  - `diff` takes only `input.pairs`, one `{pn, a?: PartGeometry, b?: PartGeometry}` per part the fast path didn't settle, each with `a` or `b` or both, and `input.budget_s`, a number above 0: the budget in force that the host computed from its remaining deadline (FR-040; research R13). It has no `geometry`, `a` or `b` of its own: the pairs carry the resolved geometry, and the host keeps the version labels.
+  - `diff` takes only `input.pairs`, one `{pn, a?: PartGeometry, b?: PartGeometry}` per part the fast path didn't settle (1 to 10,000), each with `a` or `b` or both, and `input.budget_s`, a number above 0: the budget in force that the host computed from its remaining deadline (FR-040; research R13). It has no `geometry`, `a` or `b` of its own: the pairs carry the resolved geometry, and the host keeps the version labels.
 - **Result**: `output.operation`, the request's operation, and `output.kernel`, `{name, version}`, as in `KernelBuildResult` (FR-005). Then one of:
   - `output.values`, keyed by the operation. Values carry the measured value and its unit, never a verdict over the record (FR-034).
-  - `output.rows`, for `diff`: one `Model.Diff.DiffRow` per pair, and nothing else. **The host** builds the `VersionDiffResult`: it merges these rows with its fast-path rows in part-number order and adds `a`, `b`, `budget_s` and `complete`.
+  - `output.rows`, for `diff`: one `Model.Diff.DiffRow` per pair (1 to 10,000), and nothing else. **The host** builds the `VersionDiffResult`: it merges these rows with its fast-path rows in part-number order and adds `a`, `b`, `budget_s` and `complete`.
   - `output.invalid`, `{code, message}`: the one refusal finding, with no value. `code` is `kernel.query_invalid` for a malformed query (FR-035), or `kernel.input_missing`, `kernel.input_unreadable`, `kernel.input_too_large` or `kernel.geometry_mismatch` for an input file the provider couldn't use (FR-070).
 
 ## `model/*`: the tools

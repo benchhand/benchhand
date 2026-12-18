@@ -1712,7 +1712,7 @@ class KernelDiffInput(ContractModel):
     )
     operation: Literal["diff"]
     budget_s: Annotated[float, Field(gt=0.0, le=480.0)]
-    pairs: Annotated[list[KernelDiffPair1 | KernelDiffPair2], Field(max_length=5000, min_length=1)]
+    pairs: Annotated[list[KernelDiffPair1 | KernelDiffPair2], Field(max_length=10000, min_length=1)]
 
 
 class KernelBuildOutput(RootModel[KernelBuildPartsOutput | KernelBuildAssembleOutput]):
@@ -1791,7 +1791,7 @@ class KernelDiffOutput(ContractModel):
             | diff_schema.DiffUnknownRow
             | diff_schema.DiffErrorRow
         ],
-        Field(max_length=5000, min_length=1),
+        Field(max_length=10000, min_length=1),
     ]
 
 

@@ -73,7 +73,7 @@ direction: right
     shape: sql_table
     "operation": "const diff" { constraint: "req" }
     "budget_s": "number" { constraint: "req" }
-    "pairs": "KernelDiffPair[1..5000]" { constraint: "req" }
+    "pairs": "KernelDiffPair[1..10000]" { constraint: "req" }
   }
   "provider_protocol__KernelDiffPair": {
     class: owned
@@ -140,4 +140,4 @@ direction: right
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair" -> "provider_protocol__PartGeometry": "a, b [0..1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair": "pairs [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair": "pairs [1..10000]" { class: composition }

@@ -820,7 +820,7 @@ model KernelDiffInput {
   budget_s: float64;
 
   @minItems(1)
-  @maxItems(5000)
+  @maxItems(10000)
   pairs: KernelDiffPair[];
 }
 
@@ -990,7 +990,7 @@ model KernelDiffOutput {
   kernel: KernelIdentity;
 
   @minItems(1)
-  @maxItems(5000)
+  @maxItems(10000)
   rows: Models.Diff.DiffRow[];
 }
 
@@ -2665,7 +2665,7 @@ union ErrorCodes {
     kernel: #{ name: "build123d", version: "0.9.1" },
     invalid: #{
       code: "kernel.geometry_mismatch",
-      message: "the STEP of LMP-0003 in v4 does not hash to its sha256",
+      message: "the STEP of LMP-0003 on side A does not hash to its sha256",
     },
   }
 );

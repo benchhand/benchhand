@@ -852,7 +852,7 @@ export interface KernelDiffInput {
   budget_s: number;
   /**
    * @minItems 1
-   * @maxItems 5000
+   * @maxItems 10000
    */
   pairs: [KernelDiffPair, ...KernelDiffPair[]];
 }
@@ -990,7 +990,7 @@ export interface KernelDiffOutput {
   kernel: KernelIdentity;
   /**
    * @minItems 1
-   * @maxItems 5000
+   * @maxItems 10000
    *
    * Items: One part's row: one of the combinations data-model.md's table lists, and no other (FR-041). unchanged by hash or exact, with no field; changed by exact, with the three volumes; changed by approximate, with the three volumes and the pitch; added or removed, with no method and no field; unknown by unknown, with its reason; error by the method that failed, with its message
    */

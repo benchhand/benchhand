@@ -70,7 +70,7 @@ Relationships in diagram 3:
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
 | KernelDiffOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelDiffOutput | association via `rows` | DiffRow (model/diff) | 1..5000 |
+| KernelDiffOutput | association via `rows` | DiffRow (model/diff) | 1..10000 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelDiffOutput | — |
 | KernelQueryInvalidOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelQueryInvalidOutput | composition via `invalid` | KernelQueryInvalidOutput.invalid | 1 |
@@ -103,7 +103,7 @@ Relationships in diagram 4:
 | KernelInspectInput | inheritance (the source is the parent) | KernelStepQueryInput | — |
 | KernelDiffPair | composition via `a` | PartGeometry | 0..1 |
 | KernelDiffPair | composition via `b` | PartGeometry | 0..1 |
-| KernelDiffInput | composition via `pairs` | KernelDiffPair | 1..5000 |
+| KernelDiffInput | composition via `pairs` | KernelDiffPair | 1..10000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelDiffInput | — |
 
 ### 5. `KernelStepQueryInput`
@@ -544,7 +544,7 @@ The diff's rows, one per pair the host sent, and nothing else. The host builds m
 |---|---|---|---|
 | `operation` | `const diff` | yes |  |
 | `kernel` | `KernelIdentity` | yes |  |
-| `rows` | `DiffRow[1..5000]` | yes |  |
+| `rows` | `DiffRow[1..10000]` | yes |  |
 
 ### `KernelQueryInvalidOutput`
 
@@ -669,7 +669,7 @@ The diff operation: the parts the host's fast path couldn't decide, each with it
 |---|---|---|---|
 | `operation` | `const diff` | yes |  |
 | `budget_s` | `number` | yes |  |
-| `pairs` | `KernelDiffPair[1..5000]` | yes |  |
+| `pairs` | `KernelDiffPair[1..10000]` | yes |  |
 
 ### `KernelDiffPair`
 

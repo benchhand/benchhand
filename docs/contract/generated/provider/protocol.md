@@ -2270,7 +2270,7 @@ Type: object
 |---|---|---|---|
 | `operation` | `"diff"` | yes |  |
 | `budget_s` | number | yes | `exclusiveMinimum: 0`, `maximum: 480` |
-| `pairs` | array of [`KernelDiffPair`](#kerneldiffpair) | yes | `minItems: 1`, `maxItems: 5000` |
+| `pairs` | array of [`KernelDiffPair`](#kerneldiffpair) | yes | `minItems: 1`, `maxItems: 10000` |
 
 No other properties are allowed.
 
@@ -2735,7 +2735,7 @@ Type: object
 |---|---|---|---|
 | `operation` | `"diff"` | yes |  |
 | `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
-| `rows` | array of [`DiffRow`](../model/diff.md#diffrow) | yes | `minItems: 1`, `maxItems: 5000` |
+| `rows` | array of [`DiffRow`](../model/diff.md#diffrow) | yes | `minItems: 1`, `maxItems: 10000` |
 
 No other properties are allowed.
 
@@ -2816,7 +2816,7 @@ Example:
   },
   "invalid": {
     "code": "kernel.geometry_mismatch",
-    "message": "the STEP of LMP-0003 in v4 does not hash to its sha256"
+    "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
   }
 }
 ```

@@ -2994,7 +2994,7 @@
           "items": {
             "$ref": "#/$defs/KernelDiffPair"
           },
-          "maxItems": 5000,
+          "maxItems": 10000,
           "minItems": 1
         }
       },
@@ -3728,7 +3728,7 @@
           "items": {
             "$ref": "../model/diff.schema.json#/$defs/DiffRow"
           },
-          "maxItems": 5000,
+          "maxItems": 10000,
           "minItems": 1
         }
       },
@@ -3835,7 +3835,7 @@
           },
           "invalid": {
             "code": "kernel.geometry_mismatch",
-            "message": "the STEP of LMP-0003 in v4 does not hash to its sha256"
+            "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
           }
         }
       ]

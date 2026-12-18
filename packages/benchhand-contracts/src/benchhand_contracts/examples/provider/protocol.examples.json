@@ -6914,7 +6914,7 @@
           },
           "invalid": {
             "code": "kernel.geometry_mismatch",
-            "message": "the STEP of LMP-0003 in v4 does not hash to its sha256"
+            "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
           }
         }
       ],
@@ -6978,7 +6978,7 @@
             },
             "invalid": {
               "code": "kernel.geometry_mismatch",
-              "message": "the STEP of LMP-0003 in v4 does not hash to its sha256"
+              "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
             }
           }
         },
@@ -6994,7 +6994,7 @@
             },
             "invalid": {
               "code": "kernel.geometry_mismatch",
-              "message": "the STEP of LMP-0003 in v4 does not hash to its sha256"
+              "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
             },
             "x-conformance-unknown": true
           }
@@ -7011,7 +7011,7 @@
             },
             "invalid": {
               "code": "kernel.geometry_mismatch",
-              "message": "the STEP of LMP-0003 in v4 does not hash to its sha256"
+              "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
             }
           }
         }

@@ -679,6 +679,16 @@ def test_a_diff_request_carries_its_pairs_and_a_budget_above_zero() -> None:
     assert _paths(_def("KernelDiffInput"), request) == [("", f"{_def('KernelDiffInput')}/required")]
 
 
+@pytest.mark.parametrize("count", [5001, 10000])
+def test_a_diff_request_and_its_rows_accept_up_to_10000_entries(count: int) -> None:
+    request = _example("KernelDiffInput")
+    request["pairs"] = [request["pairs"][1]] * count
+    assert _paths(_def("KernelDiffInput"), request) == []
+    reply = _example("KernelDiffOutput")
+    reply["rows"] = [{"pn": "LMP-0001", "state": "added"}] * count
+    assert _paths(_def("KernelDiffOutput"), reply) == []
+
+
 def test_a_diff_request_takes_only_its_pairs_and_budget_and_names_no_version_or_geometry() -> None:
     request = _example("KernelDiffInput")
     assert set(request) == {"operation", "budget_s", "pairs"}
@@ -821,11 +831,17 @@ OVERSIZED = {
         "c" * 501,
         "KernelExportOutput/properties/checks/items/properties/crack/maxLength",
     ),
-    "more than 5,000 diff rows": (
+    "more than 10,000 diff rows": (
         "KernelDiffOutput",
         "/rows",
-        [{"pn": "LMP-0001", "state": "added"}] * 5001,
+        [{"pn": "LMP-0001", "state": "added"}] * 10001,
         "KernelDiffOutput/properties/rows/maxItems",
+    ),
+    "more than 10,000 diff pairs": (
+        "KernelDiffInput",
+        "/pairs",
+        [{"pn": "LMP-0001", "b": _example("KernelDiffInput")["pairs"][1]["b"]}] * 10001,
+        "KernelDiffInput/properties/pairs/maxItems",
     ),
     "more than 10,000 interference pairs": (
         "KernelInterferenceInput",
