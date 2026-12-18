@@ -22,9 +22,10 @@ Two exits are not envelopes: a usage error exits 2 before any call (Click), and 
 chain, such as an unreadable ``registry.json``, exits 2 in ``main()``. The CLI keeps no list of finding codes:
 the producer of an infrastructure failure puts an ``infra.`` finding first (FR-006).
 
-``record migrate`` and ``require_project`` print plain text, not an envelope, and exit 1 on a refusal (the
-feature is off, or the folder is not a project) or a failed migration. That 1 is the table's 1: a refusal or a
-failure, never a pass, never a usage error or an infrastructure failure. They need no row of their own."""
+``record migrate`` prints plain text, not an envelope, and exits 1 on a refusal (the feature is off) or a failed
+migration. ``require_project`` prints a ``refused`` envelope, ``cli.project_required``, so it exits 1 by the table.
+That 1 is the table's 1: a refusal or a failure, never a pass, never a usage error or an infrastructure failure.
+They need no row of their own."""
 
 from __future__ import annotations
 

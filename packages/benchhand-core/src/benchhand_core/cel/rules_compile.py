@@ -9,10 +9,14 @@ The body finds each ``*.celpolicy`` under ``root`` and runs ``compile_rule_list`
 The root, resolved with its links followed, must lie in one of the folders a compile may write to, or the run is
 ``rules.compile.root_invalid`` and nothing is listed. The folder it lies in is the lists' origin, which decides where
 their bundles go, as spec 002's FR-013 says: a root under the project's ``design/rules/`` is a project's own lists,
-whose bundles the compile writes under ``.benchhand/rules/`` and nothing into ``design/``, exactly as a host load
-does; any other folder of the project is refused. A root under the ``package`` root holds benchhand's own lists, and
-one under the ``provider`` root a provider's; those bundles go beside the list. A bundle carries no MAC and no
-per-user key (ADR-0026).
+whose bundles the compile writes under the project's resolved ``.benchhand/rules/`` and nothing into ``design/``,
+exactly as a host load does; any other folder of the project is refused. A root under ``PACKAGED_RULES``, the
+folder of benchhand's own shipped lists, holds benchhand's lists, and one under the ``provider`` root a provider's;
+those bundles go beside the list. A bundle carries no MAC and no per-user key (ADR-0026).
+
+Write authority and provenance are separate (FR-043, FR-058). The call's ``package`` root is where the stamp names
+the files read from benchhand's packages, which an installed wheel puts in one ``site-packages`` with every other
+distribution, so it never authorizes a write: only ``PACKAGED_RULES`` and the ``provider`` root do.
 
 The tool is found first, by spec 002's lookup (``compile.find_celcheck``): the installed wheel's binary, else a build
 that ``BENCHHAND_CELCHECK`` selects and that lies outside the loaded project and the root, else
@@ -22,7 +26,9 @@ Either way the run has one finding and no bundle (FR-045).
 
 Every read goes through ``ToolReport.open_input`` and ``bundle``'s confined read, so a list or a link that resolves
 outside its root is refused, and the stamp names each list read and each scope's profile manifest under its root
-(FR-058). A scope whose manifest lies under no root of the call can't be stamped, so its lists aren't compiled:
+(FR-058). Each list must also resolve under the root that was asked for, so a list of a folder under
+``design/rules/`` that links to a sibling folder is ``cel.path.outside_root`` and gets no bundle (FR-069); its
+entry keeps the path from ``design/rules/``. A scope whose manifest lies under no root of the call can't be stamped, so its lists aren't compiled:
 each is ``rules.compile.manifest_unreported``. The walk follows no link to a directory: one that leaves the root is a finding, and one that stays inside
 is reached by its target. The walk has no entry, depth or list-count bound (FR-069, ADR-0026). Each list is bounded by
 spec 002's FR-048: past a bound the list has spec 002's finding and no entry, and the other lists still compile.
@@ -86,11 +92,15 @@ CELCHECK_PREFIX: Final = "infra.celcheck."
 """The codes of a compile that never ran: the tool is missing or isn't of record. They end the whole run."""
 
 _ROOT_ACTION = (
-    "Give the directory that holds the rule lists, the project's design/rules/ or a folder in it, or one under"
-    " the package or the provider root: an absolute path, or one relative to the project."
+    "Give the directory that holds the rule lists, the project's design/rules/ or a folder in it, benchhand's"
+    " own shipped rule lists, or a folder under the provider root: an absolute path, or one relative to the"
+    " project."
 )
 _MANIFEST_ACTION = "Run the compile with the package root that holds benchhand's profile manifests."
 _KINDS = ", ".join(kind.value for kind in RuleListKind)
+PACKAGED_RULES: Final = Path(__file__).resolve().parents[1] / "flow" / "data"
+"""The folder of benchhand's own shipped rule lists, ``benchhand_core/flow/data/``: the one folder of the installed
+packages whose lists get their bundles beside them (FR-043)."""
 
 
 def rules_compile_body() -> ToolBody:
@@ -160,7 +170,8 @@ def _target(root: str, context: CallContext) -> _Target | Finding:
     target = _origin(directory, project, context)
     if target is None:
         return _invalid(
-            "the root lies outside the project's design/rules/, the package and the provider root"
+            "the root lies outside the project's design/rules/, benchhand's shipped rule lists and the provider"
+            " root"
         )
     if not directory.is_dir():
         return _invalid("the root isn't a directory")
@@ -169,17 +180,16 @@ def _target(root: str, context: CallContext) -> _Target | Finding:
 
 def _origin(directory: Path, project: Path | None, context: CallContext) -> _Target | None:
     """The target of ``directory`` by the origin folder that holds it, or None when none does. A folder of the
-    project outside ``design/rules/``, ``design/`` itself among them, is no origin's, whatever else holds it."""
+    project outside ``design/rules/``, ``design/`` itself among them, is no origin's, whatever else holds it.
+    A folder of the installed packages is benchhand's only under ``PACKAGED_RULES``."""
     if project is not None:
         lists = (project / PROJECT_LISTS).resolve()
         if directory.is_relative_to(lists):
             return _Target(Origin.project, project, directory, lists)
         if directory.is_relative_to(project):
             return None
-    for origin, folder in (
-        (Origin.benchhand, context.package_root),
-        (Origin.provider, context.provider_root),
-    ):
+    # the package root is provenance only: a wheel's site-packages holds every distribution's files
+    for origin, folder in ((Origin.benchhand, PACKAGED_RULES), (Origin.provider, context.provider_root)):
         resolved = _resolved(folder)
         if resolved is not None and directory.is_relative_to(resolved):
             return _Target(origin, directory, directory, directory)
@@ -315,6 +325,10 @@ class _Run:
             self.findings.append(_note(Severity.error, KIND_UNKNOWN, message))
             return
         source = RuleListSource(self.target.origin, kind, file, self.target.base)
+        if not self._under_root(file):
+            message = f"the path {file} resolves outside its root"
+            self.findings.append(_finding(source, None, PATH_OUTSIDE_ROOT, message))
+            return
         text = self._read(source)
         if text is None:
             return
@@ -329,6 +343,14 @@ class _Run:
             if refused.findings[0].code.startswith(CELCHECK_PREFIX):
                 self.stopped = refused.findings
             self.findings.extend(refused.findings)
+
+    def _under_root(self, file: str) -> bool:
+        """Whether the list ``file``, with its links followed, lies under the root the run was asked for, not only
+        under its origin's folder, which for a project is all of ``design/rules/`` (FR-069)."""
+        try:
+            return (self.target.anchor / file).resolve().is_relative_to(self.target.directory)
+        except (OSError, RuntimeError):
+            return False
 
     def _read(self, source: RuleListSource) -> bytes | None:
         """The list's bytes, read once through the call's report, or None with the finding of the refusal."""

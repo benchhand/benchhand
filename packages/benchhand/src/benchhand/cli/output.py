@@ -51,7 +51,8 @@ is 2 by the mapping, whatever the findings after it are (FR-064)."""
 EDGE_FAILED_FIX = "run `benchhand doctor` for each file and setting, or fix what the message names"
 USAGE_EXIT = 2
 _FIX_PREFIX = "  fix: "
-_NO_PROVIDER = "no provider ran"
+NO_PROVIDER = "no provider ran"
+"""The warm reason of an envelope the CLI builds itself, as no call ran."""
 _PRINTED_STATUSES = frozenset({EnvelopeStatus.ok, EnvelopeStatus.pending})
 """The statuses of a tool result, which print a status line on stderr."""
 
@@ -142,7 +143,7 @@ def edge_failure_envelope(message: str, findings: Sequence[FindingModel]) -> Env
     return Envelope(
         status=EnvelopeStatus.error,
         warm=True,
-        warm_reason=_NO_PROVIDER,
+        warm_reason=NO_PROVIDER,
         findings=[first, *(finding.model_copy(deep=True) for finding in findings)],
         next_actions=[],
     )

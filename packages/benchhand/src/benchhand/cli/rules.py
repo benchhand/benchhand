@@ -22,6 +22,7 @@ from benchhand_contracts import Envelope
 from benchhand.cli.edge import Edge, JsonOption, LimitOption, ProjectOption
 from benchhand.cli.output import print_envelope
 
+TOOL = "rules.compile"
 PROJECT_RULES = "design/rules"
 """The folder of a project's own rule lists, which ``rules compile`` takes by default."""
 
@@ -64,11 +65,11 @@ def rules_compile(  # noqa: PLR0913  (each command takes --limit, --project and 
         raise typer.Exit(2)
     if root is None:
         # the default root is the project's, so a run outside a project is the refusal of FR-011
-        folder = edge.require_project(project) / PROJECT_RULES
+        folder = edge.require_project(project, tool=TOOL, as_json=json_output) / PROJECT_RULES
     else:
         edge.check_project_given(project)
         folder = root.absolute()
-    envelope = edge.call("rules.compile", json.dumps({"root": str(folder)}).encode())
+    envelope = edge.call(TOOL, json.dumps({"root": str(folder)}).encode())
     raise typer.Exit(
         print_envelope(
             envelope, command="rules compile", as_json=json_output, home=edge.home, show=_show_bundles

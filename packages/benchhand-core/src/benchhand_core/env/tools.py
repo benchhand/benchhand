@@ -17,9 +17,10 @@ only places its outcome in an envelope:
   ``setup.plan_changed`` and the new plan; a plan that couldn't be made in full is ``refused`` with
   ``setup.source_failed`` and what it could make. A refusal runs no step and writes nothing.
 
-The body reports what it reads (FR-058): each ``benchhand.toml`` the loader read, through the run's inputs, and the
-product record ``design/product.yaml`` that the plan reads, so the stamp names the bytes read under their roots. The
-managed files are rendered by code, so no file of the package is read for them."""
+The body reports what it reads (FR-058): each ``benchhand.toml`` the loader read, through the run's inputs, and each
+project file a source plans from, such as the product record ``design/product.yaml``, which the planner reads once
+through the call's ``ToolReport.open_input``, so the stamp names the very bytes the plan was made from. The managed
+files are rendered by code, so no file of the package is read for them."""
 
 from __future__ import annotations
 
@@ -36,11 +37,9 @@ from benchhand_core.env.setup import (
     installed_sources,
 )
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
+from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.middleware.build import RunInputs
-from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity
-from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 __all__ = ["env_setup_body"]
 
@@ -63,21 +62,10 @@ def env_setup_body(inputs: RunInputs) -> ToolBody:
         root = call.context.project_root
         if root is None:
             return _no_project()
-        _report_product(call)
-        outcome = SetupPlanner(installed_sources(), inputs.home).call(root, arguments)
-        return _envelope(outcome)
+        planner = SetupPlanner(installed_sources(), inputs.home, call.report.open_input)
+        return _envelope(planner.call(root, arguments))
 
     return body
-
-
-def _report_product(call: CallState) -> None:
-    """Name the product record in the stamp, with the bytes read now. A record that can't be read, or lies outside
-    the project, is the planner's to refuse (``setup.source_failed``), not this report's."""
-    try:
-        with call.report.open_input(documents.PRODUCT.path) as handle:
-            handle.read(MAX_TEXT_BYTES + 1)
-    except (InputOutsideRoots, OSError):
-        pass
 
 
 def _no_project() -> Envelope:

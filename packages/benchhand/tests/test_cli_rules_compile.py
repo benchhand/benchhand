@@ -19,12 +19,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import benchhand_core
 import pytest
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge, installed_packages
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
-from benchhand_core.cel import CelHost
+from benchhand_core.cel import CelHost, rules_compile
 from benchhand_core.cel import compile as celcompile
 from benchhand_core.cel.bundle import Origin, RuleListSource, load_bundle
 from benchhand_core.cel.host import PACKAGED_PROFILES
@@ -267,3 +268,155 @@ def test_compile_audit_not_written_keeps_the_outcome(
 def test_the_package_root_of_a_run_holds_the_profile_manifests() -> None:
     """``Host.current()`` gives the folder that holds ``benchhand_contracts/cel/``, so the stamp can name them."""
     assert Path(str(PACKAGED_PROFILES)).is_relative_to(installed_packages())
+
+
+# --- one write rule: each destination against the root that authorizes its kind (FR-043, FR-069) -------------
+
+TYPE_ERROR = FIXTURES / "policy-refusals" / "condition-type.celpolicy"
+PACKAGE = Path(str(PACKAGED_PROFILES)).parent
+"""The folder that holds the profile manifests, given as the provider root where a case needs the stamp to name
+them under a root the case's own package root doesn't cover."""
+
+
+@pytest.mark.parametrize("target", ["design", "design/rules"])
+def test_a_project_cache_redirected_into_design_is_refused_and_writes_nothing(  # noqa: PLR0913
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path, target: str
+) -> None:
+    project = project_with(tmp_path / "project", "dispatch.celpolicy")
+    (project / ".benchhand" / "rules").symlink_to(project / target)
+    before = tree(project, under="design")
+
+    result = run(make_edge, monkeypatch, ["rules", "compile", "--json"], cwd=project)
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (1, "error")
+    assert [finding["code"] for finding in envelope["findings"]] == ["cel.path.outside_root"]
+    assert envelope["payload"]["bundles"] == []
+    assert tree(project, under="design") == before  # nothing written into design/
+
+
+def test_a_subroot_compile_refuses_a_list_that_links_to_a_sibling_folder(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    project = project_with(tmp_path / "project", "other/dispatch.celpolicy")
+    lists = project / "design" / "rules"
+    listing(lists, "sub/checks_by_iteration.celpolicy", CHECKS)
+    (lists / "sub" / "dispatch.celpolicy").symlink_to(lists / "other" / "dispatch.celpolicy")
+
+    result = run(make_edge, monkeypatch, ["rules", "compile", "design/rules/sub", "--json"], cwd=project)
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (1, "error")
+    assert [(f["code"], f.get("path")) for f in envelope["findings"]] == [("cel.path.outside_root", None)]
+    assert "sub/dispatch.celpolicy" in envelope["findings"][0]["message"]
+    assert [(b["file"], b["bundle"]) for b in envelope["payload"]["bundles"]] == [
+        ("sub/checks_by_iteration.celpolicy", ".benchhand/rules/sub/checks_by_iteration.celbundle.json")
+    ]
+    assert sorted(p.relative_to(project).as_posix() for p in project.rglob("*.celbundle.json")) == [
+        ".benchhand/rules/sub/checks_by_iteration.celbundle.json"
+    ]
+    inputs = [item["path"] for item in envelope["provenance"]["inputs"] if item.get("root") is None]
+    assert inputs == ["design/rules/sub/checks_by_iteration.celpolicy"]  # the linked list is never read
+
+
+def test_another_distribution_in_the_package_root_gets_no_bundle(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    """For a wheel the package root is all of site-packages: it names what the stamp reads, and authorizes no
+    write beside another distribution's lists."""
+    site = tmp_path / "site-packages"
+    other = site / "otherdist"
+    listing(other, "dispatch.celpolicy")
+
+    result = run(
+        make_edge,
+        monkeypatch,
+        ["rules", "compile", str(other), "--json"],
+        cwd=tmp_path,
+        provider=PACKAGE,
+        package_dir=site,
+    )
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (1, "error")
+    assert [finding["code"] for finding in envelope["findings"]] == ["rules.compile.root_invalid"]
+    assert list(other.glob("*.celbundle.json")) == []
+
+
+def test_benchhands_own_shipped_lists_get_their_bundles_beside_them(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    site = tmp_path / "site-packages"
+    shipped = site / "benchhand_core" / "flow" / "data"
+    listing(shipped, "dispatch.celpolicy")
+    listing(site / "otherdist", "dispatch.celpolicy")
+    monkeypatch.setattr(rules_compile, "PACKAGED_RULES", shipped)  # the wheel's copy of benchhand_core
+
+    result = run(
+        make_edge,
+        monkeypatch,
+        ["rules", "compile", str(shipped), "--json"],
+        cwd=tmp_path,
+        provider=PACKAGE,
+        package_dir=site,
+    )
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (0, "ok"), result.output
+    assert [b["bundle"] for b in envelope["payload"]["bundles"]] == ["dispatch.celbundle.json"]
+    assert ("package", "benchhand_core/flow/data/dispatch.celpolicy") in [
+        (item.get("root"), item["path"]) for item in envelope["provenance"]["inputs"]
+    ]
+    assert sorted(p.relative_to(site).as_posix() for p in site.rglob("*.celbundle.json")) == [
+        "benchhand_core/flow/data/dispatch.celbundle.json"
+    ]
+
+
+def test_the_shipped_rules_folder_is_benchhand_cores_own() -> None:
+    assert rules_compile.PACKAGED_RULES == Path(benchhand_core.__file__).resolve().parent / "flow" / "data"
+    assert sorted(path.name for path in rules_compile.PACKAGED_RULES.glob("*.celpolicy"))
+
+
+def test_a_refused_list_in_a_fresh_project_leaves_no_cache_folder(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    project = tmp_path / "project"
+    listing(project / "design" / "rules", "dispatch.celpolicy", TYPE_ERROR)
+
+    result = run(make_edge, monkeypatch, ["rules", "compile", "--json"], cwd=project)
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (1, "error")
+    assert envelope["findings"][0]["code"] == "cel.compile.failed"
+    assert not (project / ".benchhand" / "rules").exists()
+
+
+def test_a_refused_list_beside_a_published_one_keeps_the_published_bundle(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    project = project_with(tmp_path / "project", "dispatch.celpolicy")
+    listing(project / "design" / "rules", "bad/dispatch.celpolicy", TYPE_ERROR)
+
+    result = run(make_edge, monkeypatch, ["rules", "compile", "--json"], cwd=project)
+
+    assert envelope_of(result)["status"] == "error"
+    assert sorted(
+        p.relative_to(project).as_posix() for p in (project / ".benchhand" / "rules").rglob("*")
+    ) == [
+        ".benchhand/rules/dispatch.celbundle.json"  # the refused list's bad/ folder is gone again
+    ]
+
+
+def test_the_default_root_outside_a_project_prints_the_refusal_envelope(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = run(make_edge, monkeypatch, ["rules", "compile", "--json"], cwd=tmp_path)
+
+    assert result.exit_code == 1
+    envelope = envelope_of(result)  # stdout is the one envelope
+    assert (envelope["status"], [f["code"] for f in envelope["findings"]]) == (
+        "refused",
+        ["cli.project_required"],
+    )
+    assert "--project" in envelope["findings"][0]["action"]
+    assert [(a["tool"], a["needs_user"]) for a in envelope["next_actions"]] == [("rules.compile", True)]

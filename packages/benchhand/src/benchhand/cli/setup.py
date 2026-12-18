@@ -17,7 +17,9 @@ The tool body can't prompt, so the edge makes the calls and holds the user's ans
 4. A no at the prompt ends with call 1's envelope, exit 0: the user asked for nothing.
 
 Each call is audited by the chain. A plan the chain refuses (``setup.source_failed``) ends the run with that
-envelope. Usage errors and help make no call."""
+envelope. An apply refused with ``setup.plan_changed`` prints the new plan the refusal holds, as call 1's plan was
+printed, and applies nothing. Outside a project the run is refused before any call, with the one ``refused``
+envelope on stdout for ``--json``. Usage errors and help make no call."""
 
 from __future__ import annotations
 
@@ -29,7 +31,13 @@ import typer
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.env.setup_schema import SetupResult
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_core.env.setup import FREECAD_DOWNLOAD_STEP, SOURCE_FAILED, SetupOutcome, render_plan
+from benchhand_core.env.setup import (
+    FREECAD_DOWNLOAD_STEP,
+    PLAN_CHANGED,
+    SOURCE_FAILED,
+    SetupOutcome,
+    render_plan,
+)
 
 from benchhand.cli.edge import Edge, JsonOption, LimitOption, ProjectOption
 from benchhand.cli.output import print_envelope
@@ -106,7 +114,7 @@ def setup(  # noqa: PLR0913  (each command takes --limit, --project and --json)
     edge = ctx.find_object(Edge)
     if edge is None:
         raise typer.Exit(2)
-    edge.require_project(project)
+    edge.require_project(project, tool=TOOL, as_json=json_output)
     planned = _call(edge, {"apply": False})
     plan = _plan_of(planned)
     if plan is not None:
@@ -124,7 +132,19 @@ def setup(  # noqa: PLR0913  (each command takes --limit, --project and --json)
         "download_freecad": answers[1],
         "plan_sha256": plan.plan_sha256,
     }
-    _finish(edge, _call(edge, arguments), json_output)
+    applied = _call(edge, arguments)
+    _show_replacement(applied, as_json=json_output)
+    _finish(edge, applied, json_output)
+
+
+def _show_replacement(envelope: Envelope, *, as_json: bool) -> None:
+    """Print the new plan of an apply refused with ``setup.plan_changed``, as the first plan was printed: the user
+    reviews it before any later run applies it, and this run applies nothing (FR-059, FR-067). The envelope's
+    payload holds the same plan for ``--json``."""
+    replacement = _plan_of(envelope)
+    if replacement is not None and any(finding.code == PLAN_CHANGED for finding in envelope.findings):
+        typer.echo("The plan changed after it was reviewed. The new plan:", err=as_json)
+        _show_plan(envelope, replacement, as_json=as_json)
 
 
 def _finish(edge: Edge, envelope: Envelope, as_json: bool) -> None:

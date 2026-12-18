@@ -38,7 +38,8 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -300,14 +301,15 @@ def compile_rule_list(
             *_project_path(source),
             "-",
         ]  # fmt: skip
-        ran = _start(source, argv, text, work)
-    _judge_run(source, ran)
+        with _folders_for(source, root):
+            _judge_run(source, _start(source, argv, text, work))
+            sha256 = _published_sha256(source, text)
     return RuleListCompile.model_validate(
         {
             "file": source.file,
             "reason": reason.value,
             "bundle": _bundle_name(source),
-            "sha256": _published_sha256(source, text),
+            "sha256": sha256,
         }
     )
 
@@ -353,15 +355,45 @@ def _bundle_name(source: RuleListSource) -> str:
 
 
 def _destination(source: RuleListSource) -> Path:
-    """The folder the bundle goes into, made inside the project's folder when it is missing."""
+    """The folder the bundle goes into, resolved: the project's ``.benchhand/rules/`` for a project's list, else the
+    list's own root. The bundle's folder must resolve inside it, so a cache path that a link redirects anywhere
+    else, ``design/`` or another folder of the project among them, is refused before anything is written
+    (FR-043, FR-069). The bundle file itself is the tool's to judge: it never replaces one that isn't regular."""
     relative = PROJECT_BUNDLES if source.origin is Origin.project else "."
     try:
-        root = inside(source.root, relative)
-    except PathOutsideRootError:
-        message = f"the path {relative} resolves outside its root"
+        root = source.root.resolve() / relative
+        folder = (root / source.bundle_file).parent.resolve()
+    except (OSError, RuntimeError):
+        message = f"the path {relative} can't be resolved"
         raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)]) from None
-    root.mkdir(parents=True, exist_ok=True)
+    if not folder.is_relative_to(root):
+        message = f"the path {relative} resolves outside its root"
+        raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)])
     return root
+
+
+@contextmanager
+def _folders_for(source: RuleListSource, root: Path) -> Iterator[None]:
+    """Make ``root``, the bundle's resolved destination, when it is missing, for the run of the tool, which needs
+    it there and makes the folders below it. When the compile is refused, each folder of the bundle's path that
+    was missing before this attempt and is still empty is removed again, deepest first, so a list that publishes
+    no bundle leaves no folder behind: a project's ``.benchhand/rules/`` appears once a bundle is published (R9)."""
+    top = source.root.resolve()
+    folder = (root / source.bundle_file).parent
+    missing = [path for path in (folder, *folder.parents) if path.is_relative_to(top) and path != top]
+    missing = [path for path in missing if not path.exists()]
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        message = "the bundle's folder can't be made"
+        raise CompileRefused([_finding(source, None, COMPILE_FAILED, message)]) from None
+    try:
+        yield
+    except CompileRefused:
+        for path in missing:
+            with suppress(OSError):
+                path.rmdir()  # only an empty folder goes: another list's bundle keeps its folder
+        raise
 
 
 def _project_path(source: RuleListSource) -> list[str]:

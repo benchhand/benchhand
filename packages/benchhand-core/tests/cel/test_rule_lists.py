@@ -969,6 +969,33 @@ class TestCompile:
         assert found.code == "cel.path.outside_root"
         assert (list(elsewhere.iterdir()), project.snapshot()) == ([], before)
 
+    @pytest.mark.parametrize("target", ["design", "design/rules"])
+    def test_a_compile_destination_redirected_into_design_is_refused(
+        self, project: Project, host: CelHost, selected: Path, target: str
+    ) -> None:
+        """A project's bundle goes only under its resolved ``.benchhand/rules/``: a cache path that a link sends
+        to another folder of the project, ``design/`` among them, is refused and nothing is written (FR-043)."""
+        (project.root / ".benchhand" / "rules").symlink_to(project.root / target)
+        before = project.snapshot()
+
+        found = only(refused_load(host, project))
+
+        assert found.code == "cel.path.outside_root"
+        assert project.snapshot() == before
+
+    def test_a_refused_compile_leaves_no_cache_folder(
+        self, tmp_path: Path, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A compile that publishes no bundle removes the folders it made for one: the host load's compile, like
+        ``rules compile``, makes ``.benchhand/rules/`` appear only with a bundle in it (R9)."""
+        project = Project(tmp_path / "fresh", "sub/dispatch.celpolicy")
+        select(monkeypatch, fake_tool(tmp_path / "tool", "sys.exit(1)"))
+
+        refused = refused_load(host, project)
+
+        assert refused.findings[0].code == "cel.compile.failed"
+        assert sorted(path.name for path in (project.root / ".benchhand").iterdir()) == ["flow.json"]
+
 
 class TestCompileFailures:
     @pytest.mark.parametrize(

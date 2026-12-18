@@ -12,6 +12,7 @@ storage source on a real project."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -24,6 +25,7 @@ from benchhand.cli import setup as setup_cli
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge
 from benchhand_contracts.models.env.setup_schema import SetupStep
+from benchhand_core.env import steps as env_steps
 from benchhand_core.env import tools as env_tools
 from benchhand_core.env.setup import FREECAD_DOWNLOAD_STEP, SetupContext, StepDone, StepOutcome
 from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource
@@ -128,6 +130,31 @@ def snapshot(tmp_path: Path) -> dict[str, bytes]:
 def run(make_edge: MakeEdge, args: list[str], *, answers: str | None = None) -> Result:
     edge = make_edge(args)
     return CliRunner().invoke(cli_app, args, obj=edge, input=answers)
+
+
+@dataclass
+class ChangingSource:
+    """The source double whose plan changes between the review and the apply, as an ordinary edit can make it:
+    the first plan is the double's, every later one a single other step."""
+
+    double: Source
+    plans: int = 0
+    name: str = "double.source"
+
+    def plan(self, context: SetupContext) -> list[SetupStep]:
+        self.plans += 1
+        if self.plans == 1:
+            return self.double.plan(context)
+        return [planned_step("double.extra", destination="~/effects/double.extra")]
+
+    def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
+        return self.double.run(step, context)
+
+
+def run_with(make_edge: MakeEdge, args: list[str], source: ChangingSource) -> Result:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(env_tools, "installed_sources", lambda: (source,))
+        return run(make_edge, args)
 
 
 def envelope_of(result: Result) -> dict[str, Any]:
@@ -327,6 +354,7 @@ def test_setup_audit_not_written_keeps_the_outcome(
 def test_setup_stamp_inputs(
     project: Path, make_edge: MakeEdge, source: Source, user_config_dir: Path
 ) -> None:
+    """The stamp names what the call read: the source double reads no project file, so only the configuration."""
     (user_config_dir / "benchhand.toml").write_text("[audit]\nretention_days = 20\n")
 
     result = run(make_edge, ["setup", "--yes", "--json"])
@@ -336,9 +364,88 @@ def test_setup_stamp_inputs(
     # the managed files are rendered by code, so no file of the package is read for them
     assert [(item.get("root"), item["path"]) for item in inputs] == [
         (None, "benchhand.toml"),
-        (None, "design/product.yaml"),
         ("user-config", "benchhand.toml"),
     ]
+
+
+def test_the_stamp_names_the_product_bytes_the_real_storage_source_planned_from(
+    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ordinary edit of ``design/product.yaml`` lands in each call just before the plan reads the record: the
+    stamp of every call must name the bytes that plan read, not an earlier read's."""
+    monkeypatch.setattr(env_tools, "installed_sources", lambda: (StorageSource(),))
+    product = project / "design" / "product.yaml"
+    settled = env_steps.settled_transaction_state
+    edits: list[str] = []
+
+    def edited_then_settled(root: Path) -> Any:
+        edits.append(f"# edit {len(edits) + 1}\n")
+        product.write_text(product.read_text() + edits[-1])
+        return settled(root)
+
+    monkeypatch.setattr(env_steps, "settled_transaction_state", edited_then_settled)
+
+    result = run(make_edge, ["setup", "--yes", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert len(edits) == 2  # one plan for each call
+    inputs = json.loads(result.stdout)["provenance"]["inputs"]
+    [stamped] = [item for item in inputs if item["path"] == "design/product.yaml"]
+    assert (stamped.get("root"), stamped["sha256"]) == (
+        None,
+        hashlib.sha256(product.read_bytes()).hexdigest(),
+    )
+
+
+def test_a_plan_that_changed_after_review_prints_the_new_plan_and_applies_nothing(
+    project: Path, make_edge: MakeEdge, source: Source, tmp_path: Path
+) -> None:
+    changing = ChangingSource(source)
+    before = snapshot(tmp_path)
+
+    result = run_with(make_edge, ["setup", "--yes"], changing)
+
+    assert result.exit_code == 1
+    out = result.stdout
+    assert "1. Set up double.restore (setup runs this step)" in out  # the plan reviewed
+    assert "The plan changed after it was reviewed. The new plan:" in out
+    new_plan = out[out.index("The new plan:") :]
+    assert "1. Set up double.extra (setup runs this step)" in new_plan
+    assert "error setup.plan_changed" in new_plan
+    assert out.endswith("refused: The plan changed after it was reviewed, so no step ran.\n")
+    assert (source.ran, snapshot(tmp_path)) == ([], before)
+
+
+def test_with_json_a_changed_plan_is_the_envelopes_payload_and_shown_on_stderr(
+    project: Path, make_edge: MakeEdge, source: Source
+) -> None:
+    result = run_with(make_edge, ["setup", "--yes", "--json"], ChangingSource(source))
+
+    assert result.exit_code == 1
+    envelope = json.loads(result.stdout)  # nothing else is on stdout
+    assert (envelope["status"], envelope["findings"][0]["code"]) == ("refused", "setup.plan_changed")
+    assert [step["id"] for step in envelope["payload"]["steps"]] == ["double.extra"]
+    assert envelope["payload"]["applied"] is False
+    assert "1. Set up double.extra (setup runs this step)" in result.stderr
+    assert source.ran == []
+
+
+@pytest.mark.parametrize("args", [["setup", "--json"], ["setup", "--yes", "--json"]])
+def test_setup_outside_a_project_prints_the_refusal_envelope(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    result = run(make_edge, args)
+
+    assert result.exit_code == 1
+    envelope = json.loads(result.stdout)  # stdout is the one envelope
+    assert (envelope["status"], [f["code"] for f in envelope["findings"]]) == (
+        "refused",
+        ["cli.project_required"],
+    )
+    assert [(a["tool"], a["needs_user"]) for a in envelope["next_actions"]] == [("env.setup", True)]
+    assert result.stderr == ""
 
 
 def test_the_real_storage_source_restores_the_managed_files(

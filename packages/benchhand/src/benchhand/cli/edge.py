@@ -32,9 +32,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
 import benchhand_contracts
+import benchhand_core
 import typer
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
@@ -72,6 +75,7 @@ from platformdirs import user_config_path
 from typer.core import TyperGroup
 
 import benchhand
+from benchhand.cli.output import NO_PROVIDER, print_envelope
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
@@ -158,9 +162,10 @@ class Host:
     """The platform's user configuration directory for benchhand, the folder of the ``user-config`` root."""
     home: Path | None
     package_dir: Path
-    """The folder of the ``package`` root: the folder that holds the installed ``benchhand`` and
+    """The folder of the ``package`` root: the folder that holds the installed ``benchhand``, ``benchhand_core`` and
     ``benchhand_contracts`` packages, so the stamp can name the profile manifests that a rule-list compile reads
-    from the latter (``installed_packages``)."""
+    from the latter (``installed_packages``). It is provenance only and authorizes no write: for a wheel it is all
+    of ``site-packages`` (``rules_compile.PACKAGED_RULES``)."""
     flag_provider: Callable[[], FeatureProvider]
     registry_folder: Traversable = REGISTRY_FOLDER
     environ: Mapping[str, str] = field(default_factory=dict)
@@ -186,9 +191,14 @@ class Host:
 
 
 def installed_packages() -> Path:
-    """The folder that holds the ``benchhand`` and ``benchhand_contracts`` packages: ``site-packages`` for an
-    installed wheel, the workspace's ``packages/`` folder for a checkout."""
-    folders = (Path(benchhand.__file__).parent, Path(benchhand_contracts.__file__).parent)
+    """The folder that holds the ``benchhand``, ``benchhand_core`` and ``benchhand_contracts`` packages:
+    ``site-packages`` for an installed wheel, the workspace's ``packages/`` folder for a checkout. The stamp names
+    what a call reads under it; it never decides where a call may write."""
+    folders = (
+        Path(benchhand.__file__).parent,
+        Path(benchhand_core.__file__).parent,
+        Path(benchhand_contracts.__file__).parent,
+    )
     return Path(os.path.commonpath([_resolved(folder) for folder in folders]))
 
 
@@ -290,19 +300,44 @@ class Edge:
         if given != self.project_given:
             raise typer.BadParameter(f"{PROJECT_OPTION}: give it once, as {PROJECT_OPTION} DIR")
 
-    def require_project(self, given: Path | None) -> Path:
-        """The project root for a command that works on a project, whose ``--project`` value is ``given``. Outside
-        a project, print the refusal with its fix and exit 1 (FR-011). A value that isn't the one ``main()`` read
-        is a usage error, so a command never runs on a project the edge didn't resolve."""
+    def require_project(self, given: Path | None, *, tool: str, as_json: bool) -> Path:
+        """The project root for a command that works on a project, whose ``--project`` value is ``given`` and
+        which runs ``tool``. Outside a project, print the refusal with its fix through the shared printer, the one
+        ``refused`` envelope on stdout with ``as_json``, and exit 1 (FR-008, FR-011). A value that isn't the one ``main()`` read is a usage
+        error, so a command never runs on a project the edge didn't resolve."""
         self.check_project_given(given)
         if self.project_root is None:
             where = "the folder given" if given is not None else "the working directory"
-            typer.echo(
-                f"error {PROJECT_REQUIRED}: {where} is not a project: it has no {RECORD_FOLDER}/ folder"
-            )
-            typer.echo(f"  fix: run this in a project folder, or name one with {PROJECT_OPTION} DIR")
-            raise typer.Exit(1)
+            refusal = project_refusal(f"{where} is not a project: it has no {RECORD_FOLDER}/ folder", tool)
+            raise typer.Exit(print_envelope(refusal, command="", as_json=as_json, home=self.home))
         return self.project_root
+
+
+def project_refusal(message: str, tool: str) -> Envelope:
+    """The ``refused`` envelope of a command that works on a project, run outside one (FR-011): the finding
+    ``cli.project_required`` with its fix, which names ``--project``, and the call of ``tool`` again, which waits
+    for the user to name a project. No call ran."""
+    finding = Finding(
+        code=PROJECT_REQUIRED,
+        severity=Severity.error,
+        subject=PROJECT_OPTION,
+        message=message,
+        action=f"run this in a project folder, or name one with {PROJECT_OPTION} DIR",
+    )
+    return Envelope(
+        status=EnvelopeStatus.refused,
+        warm=True,
+        warm_reason=NO_PROVIDER,
+        reason="the command works on a project, and there is none here",
+        findings=[finding],
+        next_actions=[
+            EnvelopeNextAction(
+                tool=tool,
+                reason=f"Run the command again in a project folder, or name one with {PROJECT_OPTION} DIR.",
+                needs_user=True,
+            )
+        ],
+    )
 
 
 @dataclass(frozen=True)

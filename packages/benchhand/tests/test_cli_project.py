@@ -83,7 +83,7 @@ def where(
     takes a value, so a word after it is never read as ``--project``."""
     edge = ctx.find_object(Edge)
     assert edge is not None
-    typer.echo(edge.require_project(project))
+    typer.echo(edge.require_project(project, tool="synthetic.where", as_json=False))
 
 
 def _project(folder: Path) -> Path:
@@ -99,7 +99,7 @@ def test_a_project_command_outside_a_project_exits_1_with_a_fix_naming_project(
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(project_app, argv, obj=make_edge(argv, app=project_app))
     assert result.exit_code == 1
-    assert result.output.startswith("error cli.project_required: ")
+    assert result.output.startswith("error cli.project_required --project: ")
     assert "fix: run this in a project folder, or name one with --project DIR" in result.output
 
 
