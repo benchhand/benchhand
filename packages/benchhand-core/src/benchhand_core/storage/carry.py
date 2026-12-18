@@ -50,6 +50,7 @@ from benchhand_contracts.models.version.seal_schema import CarriedEntry, NotCarr
 from benchhand_core.storage.bundles import (
     MANIFEST,
     MANIFEST_CAP,
+    SEAL_ASSEMBLY_PREFIX,
     assemble_bundle,
     check_manifest_size,
     manifest_bytes,
@@ -313,12 +314,33 @@ def _publish(
         files=files,
         binaries=binaries,
         fields=_sealed_fields(document, label, version_sha256),
+        prefix=SEAL_ASSEMBLY_PREFIX,  # published by the seal, under the project lock
     )
     try:
         publish_bundle(layout, staged)
     except BaseException:
         shutil.rmtree(staged.folder, ignore_errors=True)
         raise
+
+
+def sealed_manifest_bytes(
+    document: Mapping[str, Any], entry: CarriedEntry, label: str, version_sha256: str
+) -> bytes:
+    """The `manifest.json` bytes that `publish_carried` writes at `entry.sealed_path` for the verified staged
+    manifest `document`, so that a recovery can tell a bundle that stands there with the same bytes."""
+    return manifest_bytes(
+        entry.sealed_path,
+        entry.kind,
+        document["files"],
+        list(document.get("binaries") or ()),
+        _sealed_fields(document, label, version_sha256),
+    )
+
+
+def listed_carried(entry: CarriedEntry, folder: Path, manifest: BundleManifest) -> Carried:
+    """A check a seal intent lists, as carried from its staged `folder`, whose verified manifest is `manifest`."""
+    binaries = tuple(manifest.binaries or ())
+    return Carried(entry, folder, tuple(key for key in manifest.files if key not in binaries), binaries)
 
 
 def publish_carried(
