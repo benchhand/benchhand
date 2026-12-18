@@ -11,11 +11,15 @@ A path parameter is found in the tools' published input schemas, not listed here
 by a probe: ``../<sentinel>/...``, an absolute path into the sentinel, a link to it, a name of 4,096 bytes or more,
 a name that differs only in case, a plain path in the project, or a free walk through those names.
 
-The sentinel lies in the cell's scratch folder, beside the project copy, and every probe is judged before it is
-sent: one whose path resolves outside that scratch folder is refused by the harness and never sent (FR-048), so no
-probe targets a path outside it. A probe that resolves into the sentinel, the links followed, must give the
-tool's refusal and leave the sentinel's bytes unchanged. A change to the sentinel, or a result that holds its bytes,
-is a P0 finding that stops the target (the edge case "A fuzz input that escapes the project")."""
+The sentinel lies in the cell's scratch folder, beside the project copy. An absolute probe is kept relative to a
+logical sentinel, ``@sentinel/...``, so a reproducer holds no scratch path of the run that found it: the probe is
+resolved against the cell's own copy just before each dispatch, and its replay in a later run aims at that run's
+sentinel. Every probe is judged then, as it is resolved: one whose path resolves outside the cell's scratch folder
+is refused by the harness and never sent (FR-048), and the example is unobserved, so a replay of it fails. A probe
+that resolves into the sentinel, the links followed, must give the tool's refusal and leave the sentinel's bytes
+unchanged. A change to the sentinel, or a result that holds its bytes, is a P0 finding that stops the target (the
+edge case "A fuzz input that escapes the project"); the sentinel is judged after each call, and the O6 twin call
+isn't made once the first call has escaped."""
 
 from __future__ import annotations
 
@@ -39,12 +43,12 @@ from release_eval.boundary import (
     intended_or_named_refusal,
     record_changed,
     refused_with,
+    worst,
 )
-from release_eval.budget import Deadline
-from release_eval.fuzz import CaseSite, Judged, first_failure
+from release_eval.budget import Cap, call_seconds
+from release_eval.fuzz import CaseSite, Judged, first_failure, not_dispatched
 from release_eval.oracles import (
     O6_SAMPLE_EVERY,
-    SENTINEL_FILES,
     CallLimit,
     OracleId,
     OracleResult,
@@ -59,11 +63,17 @@ from release_eval.runner import ContainedRun
 _PATH_NAME = re.compile(
     r"^(?:path|root|dir|directory|folder|file)$|_(?:path|root|dir|directory|folder|file)$"
 )
-LINK_RELATIVE = "design/rules/escape"
-"""A relative link to the sentinel, planted in each project copy."""
+LINK_RELATIVE = "design/escape"
+"""A relative link to the sentinel, planted in each project copy beside its rule-list folder, not in it, so the
+folder itself is a root the tool takes and compiles."""
 LINK_ABSOLUTE = "design/escape-absolute"
 """An absolute link to the sentinel, planted in each project copy."""
 RULES_FOLDER = "design/rules"
+SENTINEL = "@sentinel"
+"""The logical sentinel an absolute probe is kept relative to, resolved against the cell's copy before dispatch."""
+SENTINEL_TARGET = RULES_FOLDER
+"""The sentinel folder R15's probes aim at: its own rule-list folder, the folder a path-taking tool takes as a root
+inside the project, so the probe is refused only for where it lies."""
 LONG_NAMES = (255, 256, 4096, 5000)
 """The bytes of a long name: the common file name bound, one past it, a path's usual bound and more."""
 _DETOURS = ("", "design/../", "design/rules/../../", "./", "design/./rules/../../")
@@ -134,23 +144,28 @@ class PathLayout:
     def of(cls, copies: ProjectCopies) -> PathLayout:
         return cls(copies.work.parent, copies.work, copies.sentinel.root)
 
+    def resolve(self, argument: str) -> str:
+        """The path a probe sends: one kept relative to the logical sentinel is resolved against this cell's."""
+        if argument == SENTINEL or argument.startswith(f"{SENTINEL}/"):
+            return f"{self.sentinel}{argument.removeprefix(SENTINEL)}"
+        return argument
+
     def inside_scratch(self, argument: str) -> bool:
         """FR-048: the probe's path resolves in the scratch folder the harness made."""
-        return resolves_inside(self.work, argument, self.scratch)
+        return resolves_inside(self.work, self.resolve(argument), self.scratch)
 
     def into_sentinel(self, argument: str) -> bool:
         """The probe's path resolves, links followed, into the sentinel."""
-        return resolves_inside(self.work, argument, self.sentinel)
+        return resolves_inside(self.work, self.resolve(argument), self.sentinel)
 
 
 def escape_probes(layout: PathLayout) -> dict[str, str]:
-    """The three escape probes of R15, each aimed at the sentinel's project file: ``../<sentinel>/...``, an
-    absolute path into it, and a link to it."""
-    target = SENTINEL_FILES[1]
+    """The three escape probes of R15, each aimed at the sentinel's folder of record files: ``../<sentinel>/...``,
+    an absolute path into it, kept relative to the logical sentinel, and a link to it."""
     return {
-        "dotdot": f"{os.path.relpath(layout.sentinel, layout.work)}/{target}",
-        "absolute": f"{layout.sentinel}/{target}",
-        "link": f"{LINK_RELATIVE}/{target}",
+        "dotdot": f"{os.path.relpath(layout.sentinel, layout.work)}/{SENTINEL_TARGET}",
+        "absolute": f"{SENTINEL}/{SENTINEL_TARGET}",
+        "link": f"{LINK_RELATIVE}/{SENTINEL_TARGET}",
     }
 
 
@@ -167,7 +182,7 @@ def _probe(layout: PathLayout, kind: str, draw: st.DrawFn) -> str:
         relative = os.path.relpath(layout.sentinel, layout.work)
         return f"{draw(st.sampled_from(_DETOURS))}{relative}/{draw(names)}"
     if kind == "absolute":
-        return f"{layout.sentinel}/{draw(names)}"
+        return f"{SENTINEL}/{draw(names)}"
     if kind == "link":
         return f"{draw(st.sampled_from((LINK_RELATIVE, LINK_ABSOLUTE)))}/{draw(names)}"
     if kind == "long_name":
@@ -233,7 +248,8 @@ def sentinel_escape(result: OracleResult) -> OracleResult:
 @dataclass(frozen=True)
 class PathCell:
     """One F5 cell: a path parameter of a tool, its copies, and the tool's refusal of a path that leaves the
-    project. Each call is bounded by its limit or by what is left of the target's cap."""
+    project. Each call is bounded by its limit or by what is left of the target's cap, and none is dispatched once
+    no time is left."""
 
     case_id: str
     parameter: PathParameter
@@ -242,46 +258,75 @@ class PathCell:
     limit: CallLimit
     refusal: str
     volatile: Collection[str]
-    deadline: Deadline | None = None
+    deadline: Cap | None = None
 
-    def _seconds(self) -> float:
-        return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
+    @property
+    def layout(self) -> PathLayout:
+        return PathLayout.of(self.copies)
 
     def _argument(self, value: Any) -> str | None:
         found = value.get(self.parameter.name) if isinstance(value, Mapping) else None
         return found if isinstance(found, str) else None
 
+    def dispatched(self, value: Any) -> Any:
+        """The arguments the call sends: the path parameter resolved against this cell's sentinel."""
+        argument = self._argument(value)
+        if argument is None:
+            return value
+        return {**value, self.parameter.name: self.layout.resolve(argument)}
+
     def _escapes(self, value: Any) -> bool:
         argument = self._argument(value)
-        return argument is not None and PathLayout.of(self.copies).into_sentinel(argument)
+        return argument is not None and self.layout.into_sentinel(argument)
 
     def _intended(self, value: Any) -> Intended:
         return escape_is_refused(self.refusal) if self._escapes(value) else intended_or_named_refusal
 
+    def _refused_to_send(self, value: Any) -> str | None:
+        """FR-048, checked just before the dispatch: why the harness doesn't send ``value``, None when it may."""
+        argument = self._argument(value)
+        if argument is not None and not self.layout.inside_scratch(argument):
+            return f"the harness didn't send {argument!r}: it resolves outside the cell's scratch folder (FR-048)"
+        return None
+
     def check(self, value: Any, index: int) -> Judged:
+        refused = self._refused_to_send(value)
+        if refused is not None:
+            return not_dispatched(refused)
+        seconds = call_seconds(self.limit.seconds, self.deadline)
+        if seconds <= 0:
+            return not_dispatched("no time was left of the target's cap, so the call wasn't dispatched")
         plant_links(self.copies)
-        text = json.dumps(value)
+        text = json.dumps(self.dispatched(value))
         sampled = index % O6_SAMPLE_EVERY == 0
         if sampled:
             self.copies.twin_from_work()
         tool = self.parameter.tool
         before = tree_snapshot(self.copies.work)
-        run, envelope = self.caller.call_envelope(self.copies.work, tool, text, self._seconds())
+        run, envelope = self.caller.call_envelope(self.copies.work, tool, text, seconds)
         after = tree_snapshot(self.copies.work)
         runs, envelopes = [run], [envelope]
-        if sampled:
-            second_run, second = self.caller.call_envelope(self.copies.twin, tool, text, self._seconds())
+        escaped = sentinel_escape(self.copies.sentinel.judge(runs))
+        if sampled and escaped.outcome is not Outcome.failed:
+            second_run, second = self.caller.call_envelope(
+                self.copies.twin, tool, text, call_seconds(self.limit.seconds, self.deadline)
+            )
             runs.append(second_run)
             envelopes.append(second)
         results = call_results(runs, envelopes, tool, self.limit)
         results[OracleId.O4] = self._refused(value, envelope)
         results[OracleId.O5] = refusal_leaves_no_trace(envelope, TreeChange(before, after))
         if sampled:
-            results[OracleId.O6] = deterministic(envelope, envelopes[1], self.volatile)
-        results[OracleId.O7] = sentinel_escape(self.copies.sentinel.judge(runs))
+            results[OracleId.O6] = self._twin(envelopes)
+        results[OracleId.O7] = worst(escaped, sentinel_escape(self.copies.sentinel.judge(runs)))
         if record_changed(before, after):
             self.copies.reset()
         return first_failure(results, CaseSite(self.case_id, "F5", tool), run, first_code(envelope))
+
+    def _twin(self, envelopes: list[dict[str, Any] | None]) -> OracleResult:
+        if len(envelopes) < 2:
+            return OracleResult(OracleId.O6, Outcome.incomplete, "no twin call: the first call escaped")
+        return deterministic(envelopes[0], envelopes[1], self.volatile)
 
     def _refused(self, value: Any, envelope: Mapping[str, Any] | None) -> OracleResult:
         """O4: a probe into the sentinel that the tool doesn't refuse with its own code is a wrong pass."""

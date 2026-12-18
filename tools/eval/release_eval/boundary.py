@@ -26,8 +26,8 @@ from typing import Any, Protocol
 
 from benchhand_contracts.validation import violations
 
-from release_eval.budget import Deadline
-from release_eval.fuzz import CaseSite, Judged, first_failure
+from release_eval.budget import Cap, call_seconds
+from release_eval.fuzz import CaseSite, Judged, first_failure, not_dispatched
 from release_eval.mutate import contract_problems, csv_problems, document_text
 from release_eval.oracles import (
     O6_SAMPLE_EVERY,
@@ -217,7 +217,7 @@ class CallCell:
     volatile: Collection[str]
     refuses: Callable[[Any], bool | None] = _never_refuses
     """Whether the published schema refuses an input, None when it can't tell: O4 is then unobserved."""
-    deadline: Deadline | None = None
+    deadline: Cap | None = None
 
     def _seconds(self) -> float:
         return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
@@ -307,7 +307,7 @@ class RecordReader(Protocol):
 class RecordCell:
     """One F2 or F3 cell: a record file kind, at its path in the seeded project, and how its documents are read. A
     CSV kind read by header name names its columns in ``keyed_columns``. Each read is bounded by its limit or by
-    what is left of the target's cap."""
+    what is left of the target's cap, and none is dispatched once no time is left."""
 
     case_id: str
     path: str
@@ -318,14 +318,14 @@ class RecordCell:
     limit: CallLimit
     volatile: Collection[str]
     keyed_columns: tuple[str, ...] | None = None
-    deadline: Deadline | None = None
+    deadline: Cap | None = None
     render: Callable[[Any], str] | None = None
     """How a document becomes its file's text, for a kind that isn't plain YAML or CSV: F3's decision record, a
     front matter and a body. Its contract is then that of the document."""
     target: str = "F2"
 
     def _seconds(self) -> float:
-        return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
+        return call_seconds(self.limit.seconds, self.deadline)
 
     def _text(self, document: Any) -> str:
         return document_text(document, self.csv_rows) if self.render is None else self.render(document)
@@ -343,6 +343,8 @@ class RecordCell:
         return contract_problems(self.contract, document, csv_rows=False)
 
     def check(self, document: Any, index: int) -> Judged:
+        if self._seconds() <= 0:
+            return not_dispatched("no time was left of the target's cap, so the read wasn't dispatched")
         target = self.copies.work / self.path
         original = target.read_bytes() if target.is_file() else None
         target.parent.mkdir(parents=True, exist_ok=True)

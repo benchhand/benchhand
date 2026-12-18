@@ -8,27 +8,41 @@ Each scope the host packages is its own expression cell, and the mutated rule li
 scopes, their variables and their output types come from the packaged scope declarations, and the bases of the
 rule-list cell are benchhand's own shipped lists with their bundles, so no shape is written here (FR-029). The
 debug-entry worker checks each expression through ``CelHost.check`` and judges each project rule list through
-``cel.bundle.load_bundle``, outside this process (``release_eval.cel_fuzz``)."""
+``cel.bundle.load_bundle``, outside this process (``release_eval.cel_fuzz``).
+
+Where the published contract gives a scope example activations (``rule_list.dispatch`` and
+``rule_list.fidelity``), expressions that read its variables there are evaluated by ``CelHost.eval`` and must give
+the result the harness knows, and an accepted shipped list of that kind is evaluated on each and must give the
+result the list states (US5 scenario 3). The other scopes' contracts give no example activation yet."""
 
 from __future__ import annotations
 
+import base64
+import copy
+import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from release_eval.boundary import ProjectCopies
-from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
+from release_eval.budget import CAP_SECONDS, BudgetCounter, TargetCap, target_budget
 from release_eval.cel_fuzz import (
     ExpressionCell,
+    KnownResult,
+    RuleListBase,
     RuleListCell,
     Scope,
+    expectation,
     expressions,
+    known_reads,
     rule_lists,
     scopes,
     shipped_rule_lists,
 )
-from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
+from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, Halt
 from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
 
 pytestmark = pytest.mark.fuzz
@@ -39,6 +53,21 @@ RULE_LISTS_CELL = "F4/rule_list_or_bundle"
 EXPRESSION_CELLS = [scope.cell for scope in SCOPES.values()]
 CELCHECK_ISSUE = "cel.check.failed"
 LIMIT = declared_limit("cel.check", None)
+EVALUATED = {name: scope for name, scope in SCOPES.items() if scope.activations}
+"""The scopes whose published contract gives example activations, which F4 evaluates expressions on."""
+SHIPPED_RESULTS = {
+    "dispatch": ("process.fdm.orientation", "purchase.identity"),
+    "fidelity": ("F2",),
+}
+"""What each shipped list gives on its scope's contract examples, in order: the fdm orientation obligation of an
+fdm operation is handled by its own family, as is a bought part's identity; a part at stage parts is at F2."""
+KNOWN = {
+    kind: [
+        KnownResult(activation, result)
+        for activation, result in zip(SCOPES[f"rule_list.{kind}"].activations, results, strict=True)
+    ]
+    for kind, results in SHIPPED_RESULTS.items()
+}
 
 
 @pytest.fixture
@@ -91,17 +120,98 @@ def test_each_scope_s_invalid_variant_expression_is_refused_with_a_named_issue(
     assert (reply["accepted"], [issue["code"] for issue in reply["issues"]]) == (False, [CELCHECK_ISSUE])
 
 
+def seed_evaluation(scope: Scope, path: str, value: str) -> tuple[str, Any]:
+    """The plainest expression of the scope's output type over the read ``path``, and the result it gives."""
+    if scope.output_type == "bool":
+        return f"{path} == {json.dumps(value)}", True
+    if scope.output_type == "string":
+        return path, value
+    return f"[{path}]", [value]
+
+
+def test_the_scopes_f4_evaluates_are_those_whose_contract_gives_example_activations() -> None:
+    assert sorted(EVALUATED) == ["rule_list.dispatch", "rule_list.fidelity"]
+
+
+@pytest.mark.parametrize("scope", EVALUATED.values(), ids=list(EVALUATED))
+def test_each_expression_that_reads_a_contract_example_activation_gives_its_known_result(
+    scope: Scope, debug_worker: DebugWorker
+) -> None:
+    reads = [
+        (activation, read) for activation in scope.activations for read in known_reads(scope, activation)
+    ]
+    assert reads, f"{scope.name}'s contract examples give no field an expression reads"
+
+    for activation, (path, value) in reads:
+        expression, result = seed_evaluation(scope, path, value)
+        _, reply = debug_worker.cel_check(scope.name, expression, 60.0, activation)
+
+        assert reply is not None
+        assert (reply["accepted"], reply.get("evaluation")) == (
+            True,
+            {"value": result, "unknown": None, "refused": []},
+        ), expression
+
+
+def place(copies: ProjectCopies, base: RuleListBase, text: str, bundle: Any) -> None:
+    cell = RuleListCell(RULE_LISTS_CELL, None, BASES, copies, LIMIT)  # type: ignore[arg-type]
+    cell._place({"list": text, "bundle": json.dumps(bundle)}, base)  # noqa: SLF001
+
+
 @pytest.mark.parametrize("kind", sorted(BASES))
-def test_each_shipped_rule_list_with_its_bundle_is_accepted_as_a_project_s_own(
+def test_each_shipped_rule_list_with_its_bundle_is_accepted_and_gives_its_known_results(
     kind: str, debug_worker: DebugWorker, copies: ProjectCopies
 ) -> None:
     base = BASES[kind]
-    cell = RuleListCell(RULE_LISTS_CELL, debug_worker, BASES, copies, LIMIT)
-    cell._place({"list": base.text, "bundle": __import__("json").dumps(base.bundle)}, base)  # noqa: SLF001
+    place(copies, base, base.text, base.bundle)
+    known = KNOWN.get(kind, [])
+
+    _, reply = debug_worker.rule_list(copies.work, kind, base.file, 60.0, [item.activation for item in known])
+
+    evaluations = [{"value": item.result, "unknown": None, "refused": []} for item in known]
+    assert reply == {"accepted": True, "findings": [], "evaluations": evaluations}
+
+
+def _bundle_edits() -> dict[str, Callable[[dict[str, Any]], None]]:
+    def set_at(*path: str, value: Any) -> Callable[[dict[str, Any]], None]:
+        def edit(bundle: dict[str, Any]) -> None:
+            node = bundle
+            for key in path[:-1]:
+                node = node[key]
+            node[path[-1]] = value
+
+        return edit
+
+    other_hash = "0" * 64
+    return {
+        "source_sha256": set_at("rule_list", "source_sha256", value=other_hash),
+        "output_sha256": set_at("output", "sha256", value=other_hash),
+        "output_payload": set_at("output", "payload", value=base64.b64encode(b"not a checked expr").decode()),
+        "profile_sha256": set_at("profile_sha256", value=other_hash),
+        "checker_version": set_at("checker", "version", value="9.9.9"),
+        "rule_list_file": set_at("rule_list", "file", value="other.celpolicy"),
+    }
+
+
+BUNDLE_EDITS = _bundle_edits()
+
+
+@pytest.mark.parametrize("edit", sorted(BUNDLE_EDITS))
+@pytest.mark.parametrize("kind", sorted(BASES))
+def test_a_bundle_its_contract_takes_but_whose_hashes_or_identity_differ_is_refused(
+    kind: str, edit: str, debug_worker: DebugWorker, copies: ProjectCopies
+) -> None:
+    base = BASES[kind]
+    bundle = copy.deepcopy(base.bundle)
+    BUNDLE_EDITS[edit](bundle)
+    place(copies, base, base.text, bundle)
 
     _, reply = debug_worker.rule_list(copies.work, kind, base.file, 60.0)
 
-    assert reply == {"accepted": True, "findings": []}
+    assert expectation({"kind": kind, "list": base.text, "bundle": json.dumps(bundle)}, base) == "refuse"
+    assert reply is not None
+    assert reply["accepted"] is False
+    assert [finding["code"] for finding in reply["findings"]][0].startswith("cel.bundle.")
 
 
 @pytest.mark.parametrize("kind", sorted(BASES))
@@ -109,8 +219,7 @@ def test_a_rule_list_whose_text_changed_is_refused_as_not_the_one_its_bundle_nam
     kind: str, debug_worker: DebugWorker, copies: ProjectCopies
 ) -> None:
     base = BASES[kind]
-    cell = RuleListCell(RULE_LISTS_CELL, debug_worker, BASES, copies, LIMIT)
-    cell._place({"list": base.text + "\n# edited\n", "bundle": __import__("json").dumps(base.bundle)}, base)  # noqa: SLF001
+    place(copies, base, base.text + "\n# edited\n", base.bundle)
 
     _, reply = debug_worker.rule_list(copies.work, kind, base.file, 60.0)
 
@@ -126,10 +235,11 @@ def test_a_rule_list_whose_text_changed_is_refused_as_not_the_one_its_bundle_nam
 
 @dataclass(frozen=True)
 class CelContext:
-    """What every F4 cell of a run shares: the budget counter and the run's seed."""
+    """What every F4 cell of a run shares: the budget counter, the run's seed and the target's stop switch."""
 
     counter: BudgetCounter
     seed: int
+    halt: Halt
 
 
 def build_f04_run(
@@ -138,15 +248,16 @@ def build_f04_run(
     tmp_path_factory: pytest.TempPathFactory,
     context: CelContext,
 ) -> FuzzRun:
-    """Every F4 cell, each made on first use on its own project copies, under the target's one 60-minute cap."""
-    deadline = Deadline.after(CAP_SECONDS["F4"])
+    """Every F4 cell, each made on first use on its own project copies, under the target's one 60-minute cap, which
+    the replay starts afresh. The cells share the target's stop switch: a sentinel change stops the target."""
+    deadline = TargetCap(CAP_SECONDS["F4"])
     profile = os.environ.get("HYPOTHESIS_PROFILE", "ci")
 
     def make(case: str) -> FuzzCell:
         project = ProjectCopies.plant(tmp_path_factory.mktemp("f04-cell"), seed_project)
         if case == RULE_LISTS_CELL:
             kind = "rule_list_or_bundle"
-            check = RuleListCell(case, debug_worker, BASES, project, LIMIT, deadline).check
+            check = RuleListCell(case, debug_worker, BASES, project, LIMIT, deadline, KNOWN).check
         else:
             kind = "expression"
             check = ExpressionCell(
@@ -160,9 +271,12 @@ def build_f04_run(
             applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F4", index),
             seed=context.seed,
             deadline=deadline,
+            halt=context.halt,
         )
 
-    return FuzzRun("F4", frozenset([*EXPRESSION_CELLS, RULE_LISTS_CELL]), make)
+    return FuzzRun(
+        "F4", frozenset([*EXPRESSION_CELLS, RULE_LISTS_CELL]), make, halt=context.halt, cap=deadline
+    )
 
 
 @pytest.fixture(scope="session")
@@ -177,7 +291,11 @@ def f04_run(
         debug_worker,
         seed_project,
         tmp_path_factory,
-        CelContext(request.getfixturevalue("fuzz_budget"), request.getfixturevalue("fuzz_seed")),
+        CelContext(
+            request.getfixturevalue("fuzz_budget"),
+            request.getfixturevalue("fuzz_seed"),
+            request.getfixturevalue("target_halts")["F4"],
+        ),
     )
 
 

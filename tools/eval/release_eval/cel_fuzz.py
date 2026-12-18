@@ -30,23 +30,28 @@ accepted; the rest is named by the host's finding."""
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeIs
+from urllib.parse import urldefrag, urljoin
 
 import yaml
+from benchhand_contracts import schema_at
 from benchhand_contracts.validation import violations
 from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES
 from benchhand_core.cel.profile import DECLARATION_SUFFIX, read_scope_declaration
 from hypothesis import strategies as st
 
 from release_eval.boundary import FINDING_ID, ProjectCopies, call_bounded, record_changed, worst
-from release_eval.budget import Deadline
-from release_eval.fuzz import CaseSite, Judged, first_failure
+from release_eval.budget import Cap, call_seconds
+from release_eval.fuzz import CaseSite, Judged, first_failure, not_dispatched
 from release_eval.mutate import mutated_documents
 from release_eval.oracles import (
     O6_SAMPLE_EVERY,
@@ -71,15 +76,31 @@ EXPECTATIONS = ("accept", "refuse", "either")
 
 @dataclass(frozen=True)
 class Scope:
-    """One packaged scope: its name, the output type of its slot and the names of its variables."""
+    """One packaged scope: its name, the output type of its slot and the names of its variables, with the schema
+    node that types each variable and the published contract's example activations of the scope, none when its
+    contract gives none."""
 
     name: str
     output_type: str
     variables: tuple[str, ...]
+    nodes: tuple[tuple[str, str], ...] = ()
+    """Each variable's name and the ``$id#pointer`` of the schema node that types it, from the declaration."""
+    activations: tuple[dict[str, Any], ...] = ()
 
     @property
     def cell(self) -> str:
         return f"F4/expression/{self.name}"
+
+
+def contract_activations(nodes: Sequence[tuple[str, str]]) -> tuple[dict[str, Any], ...]:
+    """The examples the published contract gives of the activation whose properties type ``nodes``: the schema
+    object each variable's pointer names a property of. None when the variables aren't the properties of one
+    object, or it has no examples."""
+    parents = {node.rsplit("/properties/", 1)[0] for _, node in nodes}
+    if len(parents) != 1:
+        return ()
+    examples = schema_at(parents.pop()).get("examples", [])
+    return tuple(example for example in examples if isinstance(example, dict))
 
 
 def scopes() -> list[Scope]:
@@ -93,8 +114,87 @@ def scopes() -> list[Scope]:
     for name in names:
         declaration = read_scope_declaration(PACKAGED_PROFILES, name)
         output_type = SLOT_OUTPUT_TYPES[declaration.slot]
-        found.append(Scope(name, output_type, tuple(variable.name for variable in declaration.variables)))
+        nodes = tuple(
+            (variable.name, f"{variable.schema_}#{variable.pointer}") for variable in declaration.variables
+        )
+        variables = tuple(variable.name for variable in declaration.variables)
+        found.append(Scope(name, output_type, variables, nodes, contract_activations(nodes)))
     return found
+
+
+# Evaluations with a known result
+
+
+_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
+_PLAIN_TEXT = re.compile(r"^[ -!#-\[\]-~]*$")
+"""Printable ASCII without a quote or a backslash, which a CEL string literal holds as it is."""
+MAX_READ_DEPTH = 8
+
+
+def _node(reference: str, base: str) -> tuple[Any, str]:
+    """The schema node ``reference`` names, relative to the document ``base``, and that node's document."""
+    target = urljoin(base, reference)
+    return schema_at(target), urldefrag(target).url
+
+
+def _string_reads(node: Any, base: str, value: Any, path: str, depth: int = 0) -> Iterator[tuple[str, str]]:
+    while isinstance(node, Mapping) and "$ref" in node and depth <= MAX_READ_DEPTH:
+        node, base = _node(node["$ref"], base)
+        depth += 1
+    if not isinstance(node, Mapping) or depth > MAX_READ_DEPTH:
+        return
+    if node.get("type") == "string" and isinstance(value, str) and _PLAIN_TEXT.fullmatch(value):
+        yield path, value
+        return
+    properties = node.get("properties")
+    if not isinstance(properties, Mapping) or not isinstance(value, Mapping):
+        return
+    for name in node.get("required", []):
+        if name in properties and name in value and _IDENTIFIER.fullmatch(name):
+            yield from _string_reads(properties[name], base, value[name], f"{path}.{name}", depth + 1)
+
+
+def known_reads(scope: Scope, activation: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Each string field of ``activation`` that an expression of ``scope`` reads with no presence guard, by its
+    CEL path, and its value: a field the published schema requires, reached through required fields alone."""
+    reads = []
+    for name, node in scope.nodes:
+        if name in activation:
+            reads.extend(_string_reads({"$ref": node}, node, activation[name], name))
+    return reads
+
+
+def _known_result(output_type: str, path: str, value: str, draw: st.DrawFn) -> tuple[str, Any]:
+    """An expression of ``output_type`` over the read ``path``, whose value is ``value``, and its known result."""
+    other = draw(st.text(alphabet="abcxyz", min_size=1, max_size=4))
+    if output_type == "bool":
+        equal = draw(st.booleans())
+        literal = json.dumps(value if equal else value + other)
+        return f"{path} == {literal}", equal
+    if output_type == "string":
+        return f"{path} + {json.dumps(other)}", value + other
+    return f"[{path}, {json.dumps(other)}]", [value, other]
+
+
+def evaluations(scope: Scope) -> st.SearchStrategy[dict[str, Any]] | None:
+    """Expressions that read the scope's variables on one of its contract's example activations, each with the
+    result it must give there: ``{"expression", "expect": "accept", "activation", "value"}``. None when the
+    contract gives the scope no example activation with a field such an expression reads."""
+    reads = [
+        (activation, path, value)
+        for activation in scope.activations
+        for path, value in known_reads(scope, activation)
+    ]
+    if not reads:
+        return None
+
+    @st.composite
+    def drawn(draw: st.DrawFn) -> dict[str, Any]:
+        activation, path, value = draw(st.sampled_from(reads))
+        expression, result = _known_result(scope.output_type, path, value, draw)
+        return {"expression": expression, "expect": "accept", "activation": activation, "value": result}
+
+    return drawn()
 
 
 # Expressions
@@ -258,13 +358,26 @@ def _shape(scope: Scope, draw: st.DrawFn) -> str:
     return draw(st.sampled_from(_ODD))
 
 
-def expressions(scope: Scope) -> st.SearchStrategy[dict[str, str]]:
-    """The examples of one expression cell: ``{"expression": text, "expect": accept | refuse | either}``."""
+def expressions(scope: Scope) -> st.SearchStrategy[dict[str, Any]]:
+    """The examples of one expression cell: ``{"expression": text, "expect": accept | refuse | either}``, and, for
+    a scope whose contract gives example activations, expressions that read its variables there, which must be
+    accepted and give their known result."""
+    evaluated = evaluations(scope)
+    families = (
+        "accept",
+        "type",
+        "name",
+        "syntax",
+        "either",
+        *(("evaluate",) if evaluated is not None else ()),
+    )
 
     @st.composite
-    def drawn(draw: st.DrawFn) -> dict[str, str]:
-        family = draw(st.sampled_from(("accept", "type", "name", "syntax", "either")))
+    def drawn(draw: st.DrawFn) -> dict[str, Any]:
+        family = draw(st.sampled_from(families))
         output_type = scope.output_type
+        if family == "evaluate" and evaluated is not None:
+            return draw(evaluated)
         if family == "accept":
             return {"expression": draw(typed_expressions(output_type)), "expect": "accept"}
         if family == "type":
@@ -287,10 +400,18 @@ def _issue_problem(issue: Any, expression: str) -> str | None:
     code, line, column = issue.get("code"), issue.get("line"), issue.get("column")
     if not isinstance(code, str) or CEL_CODE.fullmatch(code) is None:
         return f"issue code {code!r} isn't a named cel code"
-    lines = expression.count("\n") + 1
-    if not (isinstance(line, int) and isinstance(column, int) and 1 <= line <= lines and column >= 1):
-        return f"issue at line {line}, column {column} lies outside the {lines} line(s) of the expression"
+    lines = expression.split("\n")
+    if not _coordinate(line) or not _coordinate(column) or line > len(lines):
+        return f"issue at line {line!r}, column {column!r} lies outside the {len(lines)} line(s) of the expression"
+    if column > len(lines[line - 1]) + 1:
+        return f"issue at line {line}, column {column} lies past the end of that line"
     return None
+
+
+def _coordinate(value: Any) -> TypeIs[int]:
+    """A 1-based line or column: an integer, never a bool, of at least 1. A column may be one past its line's last
+    code point, the end of the input, where the checker places a fault at the end."""
+    return type(value) is int and value >= 1
 
 
 def reply_contract(reply: Mapping[str, Any] | None, scope: Scope, expression: str) -> OracleResult:
@@ -325,15 +446,46 @@ def fails_closed(reply: Mapping[str, Any] | None, expect: str, subject: str) -> 
     return OracleResult(OracleId.O4, Outcome.passed)
 
 
+def _evaluation_problem(evaluation: Any, expected: Any) -> str | None:
+    if not isinstance(evaluation, Mapping):
+        return "the host gave no evaluation"
+    if evaluation.get("refused") or evaluation.get("unknown"):
+        return f"the evaluation failed: {evaluation.get('refused') or evaluation.get('unknown')}"
+    if evaluation.get("value") != expected:
+        return f"the evaluation gave {evaluation.get('value')!r}, not {expected!r}"
+    return None
+
+
+def gives_known_result(reply: Mapping[str, Any] | None, value: Mapping[str, Any]) -> OracleResult:
+    """O4 over an expression the harness knows the result of on its activation: once accepted, its evaluation must
+    give that result. An input with no known result, and one the host refused, which ``fails_closed`` judges,
+    pass here."""
+    if "value" not in value or reply is None or reply.get("accepted") is not True:
+        return OracleResult(OracleId.O4, Outcome.passed)
+    problem = _evaluation_problem(reply.get("evaluation"), value["value"])
+    if problem is not None:
+        return OracleResult(OracleId.O4, Outcome.failed, f"{problem} on the contract's example activation")
+    return OracleResult(OracleId.O4, Outcome.passed)
+
+
 class CelWorker(Protocol):
     """The debug-entry worker's CEL operations."""
 
     def cel_check(
-        self, scope: str, expression: str, deadline_seconds: float
+        self,
+        scope: str,
+        expression: str,
+        deadline_seconds: float,
+        activation: Mapping[str, Any] | None = None,
     ) -> tuple[ContainedRun, dict[str, Any] | None]: ...
 
     def rule_list(
-        self, project: Path, kind: str, file: str, deadline_seconds: float
+        self,
+        project: Path,
+        kind: str,
+        file: str,
+        deadline_seconds: float,
+        activations: Sequence[Mapping[str, Any]] = (),
     ) -> tuple[ContainedRun, dict[str, Any] | None]: ...
 
 
@@ -355,26 +507,37 @@ class ExpressionCell:
     worker: CelWorker
     copies: ProjectCopies
     limit: CallLimit
-    deadline: Deadline | None = None
+    deadline: Cap | None = None
 
     def _seconds(self) -> float:
-        return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
+        return call_seconds(self.limit.seconds, self.deadline)
+
+    def _check(self, value: Mapping[str, Any]) -> tuple[ContainedRun, dict[str, Any] | None]:
+        activation = value.get("activation")
+        if isinstance(activation, Mapping):
+            return self.worker.cel_check(self.scope.name, value["expression"], self._seconds(), activation)
+        return self.worker.cel_check(self.scope.name, value["expression"], self._seconds())
 
     def check(self, value: Any, index: int) -> Judged:
+        if self._seconds() <= 0:
+            return not_dispatched("no time was left of the target's cap, so the check wasn't dispatched")
         expression, expect = value["expression"], value["expect"]
         before = tree_snapshot(self.copies.work)
-        run, reply = self.worker.cel_check(self.scope.name, expression, self._seconds())
+        run, reply = self._check(value)
         after = tree_snapshot(self.copies.work)
         runs, replies = [run], [reply]
         if index % O6_SAMPLE_EVERY == 0:
-            second_run, second = self.worker.cel_check(self.scope.name, expression, self._seconds())
+            second_run, second = self._check(value)
             runs.append(second_run)
             replies.append(second)
         results = {
             OracleId.O1: worst(*(no_crash(each, DOCUMENTED_EXIT_CODES) for each in runs)),
             OracleId.O2: worst(*(call_bounded(each, self.limit) for each in runs)),
             OracleId.O3: worst(*(reply_contract(each, self.scope, expression) for each in replies)),
-            OracleId.O4: fails_closed(reply, expect, f"a {expect}-by-construction expression"),
+            OracleId.O4: worst(
+                fails_closed(reply, expect, f"a {expect}-by-construction expression"),
+                gives_known_result(reply, value),
+            ),
             OracleId.O5: _unchanged(before, after),
             OracleId.O7: self.copies.sentinel.judge(runs),
         }
@@ -394,10 +557,17 @@ class RuleListBase:
     file: str
     text: str
     bundle: dict[str, Any]
+    checkers: tuple[dict[str, Any], ...] = ()
+    """The checkers of record of the list's scope, as its packaged profile names them."""
 
     @property
     def bundle_file(self) -> str:
         return self.file.removesuffix(".celpolicy") + ".celbundle.json"
+
+
+def _checkers_of_record(scope: str) -> tuple[dict[str, Any], ...]:
+    profile = json.loads((PACKAGED_PROFILES / f"{scope}.profile.json").read_text("utf-8"))
+    return tuple(profile["checkers_of_record"])
 
 
 def shipped_rule_lists() -> list[RuleListBase]:
@@ -407,7 +577,8 @@ def shipped_rule_lists() -> list[RuleListBase]:
     for kind in ("checks_by_iteration", "dispatch", "fidelity", "rigor"):
         file = f"{kind.replace('_', '-')}.celpolicy"
         bundle = json.loads((folder / file.replace(".celpolicy", ".celbundle.json")).read_text("utf-8"))
-        found.append(RuleListBase(kind, file, (folder / file).read_text("utf-8"), bundle))
+        checkers = _checkers_of_record(f"rule_list.{kind}")
+        found.append(RuleListBase(kind, file, (folder / file).read_text("utf-8"), bundle, checkers))
     return found
 
 
@@ -449,14 +620,51 @@ def _bundle_problems(text: str) -> list[str]:
     return [str(found) for found in violations(BUNDLE_SCHEMA_ID, document)]
 
 
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _payload_problem(name: str, expression: Any) -> str | None:
+    try:
+        decoded = base64.b64decode(expression["payload"], validate=True)
+    except (binascii.Error, ValueError):
+        return f"the {name} payload isn't base64"
+    if _sha256(decoded) != expression["sha256"]:
+        return f"the {name} payload's SHA-256 isn't that of its bytes"
+    return None
+
+
+def _identity_problems(document: Mapping[str, Any], text: str, base: RuleListBase) -> Iterator[str]:
+    """What the harness itself finds wrong with a bundle its contract takes, for the list ``text`` (spec 002
+    FR-045): the list it names, the profile and checker, the source hash and each payload's hash."""
+    named = document["rule_list"]
+    expected = {**base.bundle["rule_list"], "source_sha256": _sha256(text.encode("utf-8"))}
+    for key in ("file", "scope", "kind", "output_type", "source_sha256"):
+        if named.get(key) != expected[key]:
+            yield f"the bundle's rule_list.{key} isn't the list's"
+    if document["profile_sha256"] != base.bundle["profile_sha256"]:
+        yield "the bundle's profile digest isn't the packaged profile's"
+    if document["checker"] not in base.checkers:
+        yield "the bundle's checker isn't one of record"
+    if ("explanation" in document) != ("explanation" in base.bundle):
+        yield "the bundle's explanation doesn't match the list's choices"
+    for name in ("output", "explanation"):
+        problem = _payload_problem(name, document[name]) if name in document else None
+        if problem is not None:
+            yield problem
+
+
 def expectation(value: Mapping[str, str], base: RuleListBase) -> str:
     """What the host must do with the pair, from what the harness knows: ``refuse`` when the bundle breaks its
-    contract or the list's text isn't the one the bundle's source hash names, ``accept`` when neither changed,
-    else ``either``."""
-    problems = _bundle_problems(value["bundle"])
-    if problems or value["list"] != base.text:
+    contract, when the list's text isn't the one the bundle's source hash names, and when the harness's own check
+    of the bundle's list, profile, checker or payload hashes fails; ``accept`` when nothing changed; else
+    ``either``."""
+    if _bundle_problems(value["bundle"]) or value["list"] != base.text:
         return "refuse"
-    if json.loads(value["bundle"]) == base.bundle:
+    document = json.loads(value["bundle"])
+    if next(_identity_problems(document, value["list"], base), None) is not None:
+        return "refuse"
+    if document == base.bundle:
         return "accept"
     return "either"
 
@@ -478,6 +686,28 @@ def list_reply_contract(reply: Mapping[str, Any] | None) -> OracleResult:
 
 
 @dataclass(frozen=True)
+class KnownResult:
+    """An activation of a rule list's scope and the result its shipped list gives there."""
+
+    activation: dict[str, Any]
+    result: Any
+
+
+def loaded_list_results(reply: Mapping[str, Any] | None, known: Sequence[KnownResult]) -> OracleResult:
+    """O4 over a rule list the host accepted: evaluated on each known activation, it gives the known result."""
+    if not known or reply is None or reply.get("accepted") is not True:
+        return OracleResult(OracleId.O4, Outcome.passed)
+    evaluations = reply.get("evaluations")
+    if not isinstance(evaluations, list) or len(evaluations) != len(known):
+        return OracleResult(OracleId.O4, Outcome.failed, "the host gave no evaluation of each activation")
+    for evaluation, expected in zip(evaluations, known, strict=True):
+        problem = _evaluation_problem(evaluation, expected.result)
+        if problem is not None:
+            return OracleResult(OracleId.O4, Outcome.failed, f"the loaded list: {problem}")
+    return OracleResult(OracleId.O4, Outcome.passed)
+
+
+@dataclass(frozen=True)
 class RuleListCell:
     """The F4 rule-list cell: the worker that judges a project's list, the shipped bases and the cell's copies, in
     which each example writes its list and its bundle."""
@@ -487,10 +717,20 @@ class RuleListCell:
     bases: Mapping[str, RuleListBase]
     copies: ProjectCopies
     limit: CallLimit
-    deadline: Deadline | None = None
+    deadline: Cap | None = None
+    known: Mapping[str, Sequence[KnownResult]] = field(default_factory=dict)
+    """Each kind's activations with the result the shipped list gives there: a list the host accepts is evaluated
+    on each, and must give it."""
 
     def _seconds(self) -> float:
-        return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
+        return call_seconds(self.limit.seconds, self.deadline)
+
+    def _judge(self, project: Path, base: RuleListBase) -> tuple[ContainedRun, dict[str, Any] | None]:
+        activations = [known.activation for known in self.known.get(base.kind, ())]
+        return self.worker.rule_list(project, base.kind, base.file, self._seconds(), activations)
+
+    def _known_results(self, reply: Mapping[str, Any] | None, base: RuleListBase) -> OracleResult:
+        return loaded_list_results(reply, self.known.get(base.kind, ()))
 
     def _place(self, value: Mapping[str, str], base: RuleListBase) -> None:
         project = self.copies.work
@@ -502,29 +742,32 @@ class RuleListCell:
             path.write_text(text, encoding="utf-8")
 
     def check(self, value: Any, index: int) -> Judged:
+        if self._seconds() <= 0:
+            return not_dispatched("no time was left of the target's cap, so the load wasn't dispatched")
         base = self.bases[value["kind"]]
         self._place(value, base)
         before = tree_snapshot(self.copies.work)
-        run, reply = self.worker.rule_list(self.copies.work, base.kind, base.file, self._seconds())
+        run, reply = self._judge(self.copies.work, base)
         after = tree_snapshot(self.copies.work)
         runs, replies = [run], [reply]
         if index % O6_SAMPLE_EVERY == 0:
-            second_run, second = self.worker.rule_list(
-                self.copies.work, base.kind, base.file, self._seconds()
-            )
+            second_run, second = self._judge(self.copies.work, base)
             runs.append(second_run)
             replies.append(second)
         results = {
             OracleId.O1: worst(*(no_crash(each, DOCUMENTED_EXIT_CODES) for each in runs)),
             OracleId.O2: worst(*(call_bounded(each, self.limit) for each in runs)),
             OracleId.O3: worst(*(list_reply_contract(each) for each in replies)),
-            OracleId.O4: fails_closed(reply, expectation(value, base), f"a {base.kind} list and bundle"),
+            OracleId.O4: worst(
+                fails_closed(reply, expectation(value, base), f"a {base.kind} list and bundle"),
+                self._known_results(reply, base),
+            ),
             OracleId.O5: _unchanged(before, after),
             OracleId.O7: self.copies.sentinel.judge(runs),
         }
         if len(replies) == 2:
             results[OracleId.O6] = deterministic(replies[0], replies[1], ())
         code = None
-        if reply and reply.get("findings"):
+        if reply and isinstance(reply.get("findings"), list) and reply["findings"]:
             code = reply["findings"][0].get("code")
         return first_failure(results, CaseSite(self.case_id, "F4", "cel.bundle"), run, code)

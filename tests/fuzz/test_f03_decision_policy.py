@@ -22,8 +22,8 @@ from typing import Any
 import pytest
 from benchhand_core.record import documents
 from release_eval.boundary import READ_TOOL, ProjectCopies, RecordCell
-from release_eval.budget import CAP_SECONDS, Deadline, target_budget
-from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
+from release_eval.budget import CAP_SECONDS, TargetCap, target_budget
+from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, Halt
 from release_eval.mutate import (
     contract_examples,
     front_matter_text,
@@ -132,9 +132,11 @@ def build_f03_run(
     seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
     context: RecordContext,
+    halt: Halt,
 ) -> FuzzRun:
-    """Every F3 cell, each made on first use on its own project copies, under the target's one 30-minute cap."""
-    deadline = Deadline.after(CAP_SECONDS["F3"])
+    """Every F3 cell, each made on first use on its own project copies, under the target's one 30-minute cap, which
+    the replay starts afresh. The cells share the target's stop switch: a sentinel change stops the target."""
+    deadline = TargetCap(CAP_SECONDS["F3"])
     budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F3", "document")
 
     def make(case: str) -> FuzzCell:
@@ -162,9 +164,10 @@ def build_f03_run(
             applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F3", index),
             seed=context.seed,
             deadline=deadline,
+            halt=halt,
         )
 
-    return FuzzRun("F3", frozenset(f"F3/{kind}" for kind in KINDS), make)
+    return FuzzRun("F3", frozenset(f"F3/{kind}" for kind in KINDS), make, halt=halt, cap=deadline)
 
 
 @pytest.fixture(scope="session")
@@ -184,6 +187,7 @@ def f03_run(
             request.getfixturevalue("fuzz_budget"),
             request.getfixturevalue("fuzz_seed"),
         ),
+        request.getfixturevalue("target_halts")["F3"],
     )
 
 

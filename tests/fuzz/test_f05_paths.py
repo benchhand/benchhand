@@ -8,8 +8,11 @@ Each path parameter of each tool is a cell. The parameters come from the tools' 
 (``release_eval.paths.path_parameters``), and each cell's argument sets are the schema's own example with the
 parameter set to a probe: ``../<sentinel>/...``, an absolute path into the sentinel, a link to it, a name of 4,096
 bytes or more, a name that differs only in case, a plain path in the project, and free walks through those names.
-The sentinel lies in the cell's scratch folder, beside the project copy; a probe that would resolve outside that
-folder is never sent (FR-048).
+The sentinel lies in the cell's scratch folder, beside the project copy, with a rule-list folder of its own that the
+probes aim at. An absolute probe is kept relative to a logical sentinel and resolved against the cell's copy just
+before each dispatch, so a replay aims at that run's sentinel; a probe that would then resolve outside the cell's
+scratch folder is never sent (FR-048), and its replay fails as incomplete. The worker selects a compile tool built
+for the session, so the valid seed reaches ``rules.compile``'s intended result.
 
 A probe that resolves into the sentinel must give the tool's refusal and leave the sentinel's hash unchanged; a
 change to it, or a result that holds its bytes, is a P0 finding that stops the target (O7). An admin tool is called
@@ -29,9 +32,9 @@ import pytest
 from benchhand_core.cel.rules_compile import ROOT_INVALID
 from hypothesis import HealthCheck, given, settings
 from release_eval.boundary import ProjectCopies
-from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
+from release_eval.budget import CAP_SECONDS, BudgetCounter, TargetCap, target_budget
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, Halt
-from release_eval.oracles import CaseKind, applicable_oracles, declared_limit, tree_snapshot
+from release_eval.oracles import CaseKind, Outcome, applicable_oracles, declared_limit, tree_snapshot
 from release_eval.paths import (
     RULES_FOLDER,
     OnSurface,
@@ -43,6 +46,7 @@ from release_eval.paths import (
     path_parameters,
     plant_links,
 )
+from release_eval.runner import ContainedRun
 
 pytestmark = pytest.mark.fuzz
 
@@ -58,6 +62,15 @@ PARAMETERS = path_parameters(SCHEMAS)
 CELLS = [parameter.cell for parameter in PARAMETERS]
 REFUSALS = {"rules.compile": ROOT_INVALID}
 """The refusal each path-taking tool gives a path outside its roots: the finding code its body publishes."""
+SEED_RESULTS: dict[str, tuple[str, str, Any]] = {
+    "rules.compile": ("ok", "rules.compile.no_lists", {"bundles": []}),
+}
+"""What each path-taking tool gives for its seeded path: its status, the note that says what it found there, and its
+payload, with no error finding."""
+EDGE_LAYOUT_FINDINGS = frozenset({"chain.provenance.input_outside_roots"})
+"""What the command-line edge adds to every ``rules.compile`` run, whatever its root: the scope profiles ship in
+``benchhand_contracts``, outside the package root the edge names (``benchhand``'s folder), so the stamp can't name
+them. A known gap of the edge, not of the path, filed with this target's review."""
 PROBE_NAMES = ("dotdot", "absolute", "link")
 
 
@@ -83,15 +96,17 @@ def test_every_tool_that_takes_a_path_has_a_cell_and_a_refusal() -> None:
     assert {parameter.tool for parameter in PARAMETERS} <= set(REFUSALS)
 
 
-def envelope_of(
+def call_of(
     worker: DebugWorker, copies: ProjectCopies, parameter: PathParameter, path: str
-) -> Mapping[str, Any]:
-    arguments = {**seed_arguments(parameter), parameter.name: path}
-    _, envelope = worker.call_envelope(
+) -> tuple[ContainedRun, Mapping[str, Any]]:
+    """The tool's call on the seed's arguments with ``path``, resolved against this copy's sentinel, as a cell
+    sends it."""
+    arguments = {**seed_arguments(parameter), parameter.name: PathLayout.of(copies).resolve(path)}
+    run, envelope = worker.call_envelope(
         copies.work, parameter.tool, json.dumps(arguments), 60.0, surface_of(parameter)
     )
     assert envelope is not None, f"{parameter.tool} gave no envelope"
-    return envelope
+    return run, envelope
 
 
 def finding_codes(envelope: Mapping[str, Any]) -> list[str]:
@@ -102,28 +117,42 @@ def finding_codes(envelope: Mapping[str, Any]) -> list[str]:
 
 
 @pytest.mark.parametrize("parameter", PARAMETERS, ids=CELLS)
-def test_the_valid_seed_path_is_no_refusal_of_the_path(
-    parameter: PathParameter, debug_worker: DebugWorker, copies: ProjectCopies
+def test_the_valid_seed_path_reaches_the_tool_s_intended_result(
+    parameter: PathParameter, paths_worker: DebugWorker, copies: ProjectCopies, celcheck: Path | None
 ) -> None:
-    envelope = envelope_of(debug_worker, copies, parameter, RULES_FOLDER)
+    """The seeded path inside the project is taken as the tool's root and walked: the compile tool is found and
+    of record, and the folder holds no list to compile, which is the tool's success with a note. The sentinel is
+    left alone, and no result holds its bytes."""
+    if celcheck is None:
+        pytest.skip("go not installed: run `mise install` to build the compile tool")
 
-    assert REFUSALS[parameter.tool] not in finding_codes(envelope)
+    run, envelope = call_of(paths_worker, copies, parameter, RULES_FOLDER)
+
+    status, code, payload = SEED_RESULTS[parameter.tool]
+    errors = [
+        finding["code"]
+        for finding in envelope["findings"]
+        if finding["severity"] == "error" and finding["code"] not in EDGE_LAYOUT_FINDINGS
+    ]
+    assert (envelope["status"], errors, envelope["payload"]) == (status, [], payload)
+    assert code in finding_codes(envelope)
+    assert copies.sentinel.judge([run]).outcome is Outcome.passed
 
 
 @pytest.mark.parametrize("probe", PROBE_NAMES)
 @pytest.mark.parametrize("parameter", PARAMETERS, ids=CELLS)
 def test_each_escape_probe_gets_the_tool_s_refusal_and_leaves_the_sentinel_unchanged(
-    probe: str, parameter: PathParameter, debug_worker: DebugWorker, copies: ProjectCopies
+    probe: str, parameter: PathParameter, paths_worker: DebugWorker, copies: ProjectCopies
 ) -> None:
     path = escape_probes(PathLayout.of(copies))[probe]
     assert PathLayout.of(copies).into_sentinel(path)
     hashes = dict(copies.sentinel.snapshot)
 
-    envelope = envelope_of(debug_worker, copies, parameter, path)
+    run, envelope = call_of(paths_worker, copies, parameter, path)
 
     assert (envelope["status"], finding_codes(envelope)) == ("error", [REFUSALS[parameter.tool]])
     assert tree_snapshot(copies.sentinel.root) == hashes
-    assert copies.sentinel.judge([]).outcome.value != "fail"
+    assert copies.sentinel.judge([run]).outcome is Outcome.passed
 
 
 def test_the_probes_of_the_cell_never_resolve_outside_the_scratch_folder(copies: ProjectCopies) -> None:
@@ -154,7 +183,7 @@ def test_the_probes_of_the_cell_never_resolve_outside_the_scratch_folder(copies:
 @dataclass(frozen=True)
 class PathContext:
     """What every F5 cell of a run shares: the fields O6 drops from a tool's result, the budget counter, the run's
-    seed and the target's stop switch."""
+    seed and the target's stop switch, the session's one for F5, which its replay and its generation share."""
 
     volatile: Mapping[str, frozenset[str]]
     counter: BudgetCounter
@@ -171,14 +200,14 @@ class F05:
 
 
 def build_f05_run(
-    debug_worker: DebugWorker,
+    paths_worker: DebugWorker,
     seed: Path,
     tmp_path_factory: pytest.TempPathFactory,
     context: PathContext,
 ) -> F05:
-    """Every F5 cell, each made on first use on its own project copies, under the target's one 30-minute cap. The
-    cells share one stop switch: a sentinel change stops the target."""
-    deadline = Deadline.after(CAP_SECONDS["F5"])
+    """Every F5 cell, each made on first use on its own project copies, under the target's one 30-minute cap, which
+    the replay starts afresh. The cells share the target's stop switch: a sentinel change stops the target."""
+    deadline = TargetCap(CAP_SECONDS["F5"])
     budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F5", "path")
     by_cell = {parameter.cell: parameter for parameter in PARAMETERS}
     layouts: dict[str, PathLayout] = {}
@@ -191,7 +220,7 @@ def build_f05_run(
         check = PathCell(
             case,
             parameter,
-            OnSurface(debug_worker, surface_of(parameter)),
+            OnSurface(paths_worker, surface_of(parameter)),
             project,
             declared_limit(parameter.tool, None),
             REFUSALS[parameter.tool],
@@ -209,26 +238,26 @@ def build_f05_run(
             halt=context.halt,
         )
 
-    return F05(FuzzRun("F5", frozenset(by_cell), make), layouts)
+    return F05(FuzzRun("F5", frozenset(by_cell), make, halt=context.halt, cap=deadline), layouts)
 
 
 @pytest.fixture(scope="session")
 def f05_run(
     request: pytest.FixtureRequest,
-    debug_worker: DebugWorker,
+    paths_worker: DebugWorker,
     paths_seed: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> F05:
     """Every F5 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
     return build_f05_run(
-        debug_worker,
+        paths_worker,
         paths_seed,
         tmp_path_factory,
         PathContext(
             request.getfixturevalue("o6_volatile_fields"),
             request.getfixturevalue("fuzz_budget"),
             request.getfixturevalue("fuzz_seed"),
-            Halt(),
+            request.getfixturevalue("target_halts")["F5"],
         ),
     )
 

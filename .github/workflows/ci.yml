@@ -161,7 +161,8 @@ jobs:
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: just provider-sheet-flatmat
 
-  # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`).
+  # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). Go
+  # builds the compile tool, which F5's valid seed needs to reach `rules.compile`'s intended result.
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -170,6 +171,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
       - run: uv sync --all-packages --locked
       - name: The fuzz targets, serially
         run: just test-fuzz

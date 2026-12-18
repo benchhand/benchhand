@@ -5,7 +5,10 @@
 """The corpus replay of every fuzz target (spec 017 FR-030, SEC-008): one test item, which runs before any
 generation because the fuzz targets run serially and this file is collected first (lead ruling on bhn-ma9cz).
 The committed corpus replays for every cell of every target, then the open findings' reproducers. Any failed or
-incomplete replay fails this item; the generation items don't look at replays."""
+incomplete replay fails this item; the generation items don't look at replays. F3 to F5 share their target's one stop
+switch with their generation, so a replay that escapes stops that target's generation too, and a stopped target
+ends its own replay without keeping the others from theirs. Each of their caps starts when its target's replay
+begins, so an earlier target's replay takes no time from a later one's."""
 
 from __future__ import annotations
 
@@ -37,6 +40,7 @@ def test_every_target_s_corpus_replays_before_any_generation(
 ) -> None:
     volatile = request.getfixturevalue("o6_volatile_fields")
     seed: int = request.getfixturevalue("fuzz_seed")
+    halts: dict[str, Halt] = request.getfixturevalue("target_halts")
     counter = BudgetCounter()
     stdio = (
         stdio_caller(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
@@ -61,13 +65,14 @@ def test_every_target_s_corpus_replays_before_any_generation(
             seed_project,
             tmp_path_factory,
             RecordContext(volatile.get(READ_TOOL, frozenset()), counter, seed),
+            halts["F3"],
         ),
-        build_f04_run(debug_worker, seed_project, tmp_path_factory, CelContext(counter, seed)),
+        build_f04_run(debug_worker, seed_project, tmp_path_factory, CelContext(counter, seed, halts["F4"])),
         build_f05_run(
             debug_worker,
             request.getfixturevalue("paths_seed"),
             tmp_path_factory,
-            PathContext(volatile, counter, seed, Halt()),
+            PathContext(volatile, counter, seed, halts["F5"]),
         ).run,
         build_f08_run(
             debug_worker, request.getfixturevalue("stampable_project"), tmp_path_factory, counter, seed

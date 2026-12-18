@@ -19,7 +19,7 @@ import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 from release_eval.oracles import OracleId, OracleResult, Outcome
 
@@ -126,6 +126,47 @@ class Deadline:
     def bound(self, seconds: float) -> float:
         """A call's deadline: its own ``seconds``, or what is left of the cap when that is less."""
         return min(seconds, self.left())
+
+
+class Cap(Protocol):
+    """A wall-clock cap a cell checks between examples and bounds each call by: a ``Deadline`` or a
+    ``TargetCap``."""
+
+    def left(self) -> float: ...
+
+    @property
+    def passed(self) -> bool: ...
+
+    def bound(self, seconds: float) -> float: ...
+
+
+class TargetCap:
+    """A target's cap that each phase starts afresh: the replay starts it when the target's replay begins, and the
+    generation run holds its own, started when that run is built. So the time an earlier target's replay took never
+    comes out of a later target's, and the replay's never out of the generation's (FR-028, FR-030)."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self._deadline = Deadline.after(seconds)
+
+    def restart(self) -> None:
+        self._deadline = Deadline.after(self.seconds)
+
+    def left(self) -> float:
+        return self._deadline.left()
+
+    @property
+    def passed(self) -> bool:
+        return self._deadline.passed
+
+    def bound(self, seconds: float) -> float:
+        return self._deadline.bound(seconds)
+
+
+def call_seconds(limit_seconds: float, cap: Cap | None) -> float:
+    """A call's deadline: its own limit, or what is left of ``cap`` when that is less; 0 when no time remains, and
+    then the call isn't dispatched."""
+    return limit_seconds if cap is None else cap.bound(limit_seconds)
 
 
 def observed_all(applicable: Collection[OracleId], results: Mapping[OracleId, OracleResult]) -> bool:
