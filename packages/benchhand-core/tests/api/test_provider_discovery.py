@@ -1738,9 +1738,7 @@ def test_remaining_deadline_follows_a_lowered_override_of_the_projects_benchhand
         host.close()
 
 
-def test_remaining_deadline_over_the_class_ceiling_raises_the_refusal(
-    tmp_path: Path, site: Path
-) -> None:
+def test_remaining_deadline_over_the_class_ceiling_raises_the_refusal(tmp_path: Path, site: Path) -> None:
     host = seam_host(tmp_path, site, manifest_timeout=4801)
     try:
         with host.lease("synth") as lease:
