@@ -26,7 +26,7 @@ Either way the run has one finding and no bundle (FR-045).
 
 Every read goes through ``ToolReport.open_input`` and ``bundle``'s confined read, so a list or a link that resolves
 outside its root is refused, and the stamp names each list read and each scope's profile manifest under its root
-(FR-058). Each list must also resolve under the root that was asked for, so a list of a folder under
+(FR-058). Each list must also resolve under the root that was asked for, and is read through that one resolution, so a list of a folder under
 ``design/rules/`` that links to a sibling folder is ``cel.path.outside_root`` and gets no bundle (FR-069); its
 entry keeps the path from ``design/rules/``. A scope whose manifest lies under no root of the call can't be stamped, so its lists aren't compiled:
 each is ``rules.compile.manifest_unreported``. The walk follows no link to a directory: one that leaves the root is a finding, and one that stays inside
@@ -325,10 +325,6 @@ class _Run:
             self.findings.append(_note(Severity.error, KIND_UNKNOWN, message))
             return
         source = RuleListSource(self.target.origin, kind, file, self.target.base)
-        if not self._under_root(file):
-            message = f"the path {file} resolves outside its root"
-            self.findings.append(_finding(source, None, PATH_OUTSIDE_ROOT, message))
-            return
         text = self._read(source)
         if text is None:
             return
@@ -344,18 +340,12 @@ class _Run:
                 self.stopped = refused.findings
             self.findings.extend(refused.findings)
 
-    def _under_root(self, file: str) -> bool:
-        """Whether the list ``file``, with its links followed, lies under the root the run was asked for, not only
-        under its origin's folder, which for a project is all of ``design/rules/`` (FR-069)."""
-        try:
-            return (self.target.anchor / file).resolve().is_relative_to(self.target.directory)
-        except (OSError, RuntimeError):
-            return False
-
     def _read(self, source: RuleListSource) -> bytes | None:
-        """The list's bytes, read once through the call's report, or None with the finding of the refusal."""
+        """The list's bytes, read once through the call's report, or None with the finding of the refusal. The
+        read is confined to the root the run was asked for, not only to its origin's folder, which for a project is
+        all of ``design/rules/``: the list is resolved once against that root, checked and read (FR-069)."""
         try:
-            return _Files(source, self.report.open_input).list_bytes()
+            return _Files(source, self.report.open_input).list_bytes(self.target.directory)
         except BundleRefused as refused:
             self.findings.extend(refused.findings)
         except OSError:

@@ -932,7 +932,7 @@ class TestCompile:
         self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         bundle = json.dumps(_valid() | {"rule_list": _valid()["rule_list"] | {"source_sha256": "e" * 64}})
-        publish = f"open({str(project.bundle)!r}, 'w').write({bundle!r})"
+        publish = f"open(sys.argv[sys.argv.index('--out') + 1], 'w').write({bundle!r})"
         select(monkeypatch, fake_tool(tmp_path / "tool", publish))
 
         found = only(refused_load(host, project))
@@ -946,8 +946,8 @@ class TestCompile:
         if old:
             project.publish(_set(("profile_sha256",), "a" * 64))
         before = project.bundle.read_bytes() if old else None
-        partial = project.bundle.with_name(".dispatch.celbundle.json.partial.tmp")
-        stall = f"os.makedirs({str(partial.parent)!r}, exist_ok=True)\nopen({str(partial)!r}, 'w').write('{{\"profile')\ntime.sleep(60)"
+        out = "sys.argv[sys.argv.index('--out') + 1]"
+        stall = f"open({out} + '.partial.tmp', 'w').write('{{\"profile')\ntime.sleep(60)"
         select(monkeypatch, fake_tool(tmp_path / "tool", stall))
         monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 0.5)
 
@@ -955,6 +955,9 @@ class TestCompile:
 
         assert found.code == "cel.compile.timeout"
         assert (project.bundle.read_bytes() if project.bundle.exists() else None) == before
+        assert sorted(path.name for path in project.bundle.parent.glob("*")) == (
+            [project.bundle.name] if old else []
+        )
 
     def test_compile_destination_outside_root(
         self, tmp_path: Path, project: Project, host: CelHost, selected: Path
@@ -983,17 +986,30 @@ class TestCompile:
         assert found.code == "cel.path.outside_root"
         assert project.snapshot() == before
 
-    def test_a_refused_compile_leaves_no_cache_folder(
-        self, tmp_path: Path, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("ending", ["refused", "timeout"])
+    def test_a_compile_makes_no_cache_folder_before_it_publishes(
+        self, tmp_path: Path, host: CelHost, monkeypatch: pytest.MonkeyPatch, ending: str
     ) -> None:
-        """A compile that publishes no bundle removes the folders it made for one: the host load's compile, like
-        ``rules compile``, makes ``.benchhand/rules/`` appear only with a bundle in it (R9)."""
+        """The tool writes into a staging folder and the host makes ``.benchhand/rules/`` only to publish a bundle
+        it has checked: the cache is absent while the tool runs, and after a compile that is refused or runs out
+        of time, a partial file written to ``--out`` included (R9)."""
         project = Project(tmp_path / "fresh", "sub/dispatch.celpolicy")
-        select(monkeypatch, fake_tool(tmp_path / "tool", "sys.exit(1)"))
+        cache = project.root / ".benchhand" / "rules"
+        seen = tmp_path / "seen"
+        out = "sys.argv[sys.argv.index('--out') + 1]"
+        body = (
+            f"open({str(seen)!r}, 'w').write(str(os.path.lexists({str(cache)!r})))\n"
+            f"os.makedirs(os.path.dirname({out}), exist_ok=True)\nopen({out}, 'w').write('{{\"profile')\n"
+            + ("sys.exit(1)" if ending == "refused" else "time.sleep(60)")
+        )
+        select(monkeypatch, fake_tool(tmp_path / "tool", body))
+        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 1.0)
 
         refused = refused_load(host, project)
 
-        assert refused.findings[0].code == "cel.compile.failed"
+        expected = "cel.compile.failed" if ending == "refused" else "cel.compile.timeout"
+        assert refused.findings[0].code == expected
+        assert seen.read_text(encoding="utf-8") == "False"  # absent while the tool ran
         assert sorted(path.name for path in (project.root / ".benchhand").iterdir()) == ["flow.json"]
 
 
@@ -1344,7 +1360,7 @@ class TestCompileLaunch:
         load_bundle(host, project.source, compiler=CountingCompiler())
 
         launch = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
-        rules = str(project.root / ".benchhand" / "rules")
+        rules = f"{launch['cwd']}/bundle"  # the staging folder: the host publishes the bundle after the tool
         manifest = f"{launch['cwd']}/profile/{MANIFEST.name}"  # the copy of the profile the load read
         assert launch["argv"] == [
             str(tool), "compile", "--scope", manifest, "--kind", "dispatch",

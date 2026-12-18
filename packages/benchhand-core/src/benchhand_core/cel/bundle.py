@@ -40,6 +40,7 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -298,13 +299,18 @@ class _Files:
         self._opener = opener
         self.reads: list[BundleFile] = []
 
-    def list_bytes(self) -> bytes:
+    def list_bytes(self, within: Path | None = None) -> bytes:
         """The list's bytes, read once. Raises ``BundleRefused`` for a path outside its root, a file that isn't
-        regular, no file and a list past the text-read cap."""
+        regular, no file and a list past the text-read cap. ``within``, a resolved folder under the list's root,
+        confines the read further: the list is resolved once against it, checked, and that resolved path is read,
+        while the list keeps its name from the root (FR-069)."""
         source = self._source
         place = source.list_place
+        root, relative = source.list_root, source.file
+        if within is not None:
+            root, relative = within, os.path.relpath(source.list_root.resolve() / source.file, within)
         try:
-            return self._read(source.list_root, source.file, MAX_TEXT_BYTES, place, self._opener)
+            return self._read(root, relative, MAX_TEXT_BYTES, place, self._opener)
         except FileNotFoundError:
             message = f"{place.name}: the list isn't there"
             raise BundleRefused([_finding(source, place, BUNDLE_MISSING, message)], self.reads) from None
@@ -314,7 +320,7 @@ class _Files:
                 [_finding(source, place, LIMIT_EXCEEDED, message, SOURCE_ACTION)], self.reads
             ) from None
         except _OutsideRoot as outside:
-            raise self._outside(outside) from None
+            raise self._outside(_OutsideRoot(source.file, outside.why)) from None
 
     def bundle_bytes(self) -> bytes | _Oversized | None:
         """The bundle's bytes, ``_Oversized`` when the cap stopped the read, or None when it has no file."""

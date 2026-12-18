@@ -18,9 +18,14 @@ with the scope manifest's checkers of record: another one is ``infra.celcheck.ve
 The host reads the list's bytes once and feeds them to the tool on standard input, so the bundle's
 ``source_sha256`` is the hash of those bytes (FR-046). A load hands the compile the scope's profile as the load
 read it: the version check reads that manifest's checkers of record, and the tool reads copies of those manifest
-and descriptor-set bytes, written to its working folder, so it compiles against the profile the load reported. The tool publishes the bundle whole, a temporary file in
-the destination folder and a rename inside the confined open of that folder; the host publishes nothing itself.
-The tool runs from a direct argument list, in a fresh working folder, with an environment of ``HOME`` and
+and descriptor-set bytes, written to its working folder, so it compiles against the profile the load reported.
+
+Stage, then publish. The tool writes the bundle into a staging folder of its working folder, never into the
+destination. The host reads the staged bundle and checks that its ``source_sha256`` is the hash of the bytes it
+fed; only then does it make the destination folder and any folder above it that is missing, and rename the bundle
+into place whole, a temporary file beside it then a rename (``storage.atomic``). A compile that is refused, fails
+or runs out of time makes and touches nothing at the destination, so a project's ``.benchhand/rules/`` appears
+only with a published bundle in it (R9). The tool runs from a direct argument list, in a fresh working folder, with an environment of ``HOME`` and
 ``TMPDIR`` only. It has ``COMPILE_TIMEOUT_SECONDS`` and ``MAX_OUTPUT_BYTES``; a child past either is killed with its
 process group, the compile is refused and nothing is evaluated. Its error stream goes to ``/dev/null``: it is
 never read, so it is cut at no bytes and can't reach a finding (FR-048, FR-049). A refusal relays the tool's
@@ -38,8 +43,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -62,6 +66,7 @@ from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.limits import COMPILE_TIMEOUT_SECONDS, MAX_ARTIFACT_BYTES, MAX_OUTPUT_BYTES
 from benchhand_core.cel.profile import PROFILE_SUFFIX, ScopeProfile, ScopeRefused, read_scope_profile
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.storage.atomic import PublishedSyncError, make_dirs, write_atomic
 from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
 
 DISTRIBUTION: Final = "benchhand-celcheck"
@@ -274,7 +279,8 @@ def compile_rule_list(
 ) -> RuleListCompile:
     """Compile ``source`` from ``text``, the list's bytes as the caller read them once, and return the compile it
     ran. ``profile`` is the scope's profile as the caller read it; without one the packaged profile is read here.
-    The bundle is published by the tool at ``source.bundle_root``. Raises ``CompileRefused`` for no trusted
+    The tool writes the bundle into a staging folder; the host publishes it at ``source.bundle_root`` once it has
+    checked it, and not before. Raises ``CompileRefused`` for no trusted
     tool, a tool that isn't of record, a list that doesn't compile, a bound passed and a bundle that isn't the
     list's."""
     try:
@@ -289,27 +295,29 @@ def compile_rule_list(
         profile = profile if profile is not None else _packaged_profile(source)
         _confirm_version(source, tool, work, profile)
         manifest = _write_profile(source, profile, work)
-        root = _destination(source)
+        _destination(source)  # a redirected destination is refused before the tool runs
+        stage = work / STAGE_FOLDER
+        stage.mkdir()
         argv = [
             str(tool),
             "compile",
             "--scope", str(manifest),
             "--kind", source.kind.value,
-            "--root", str(root),
+            "--root", str(stage),
             "--file", source.file,
-            "--out", str(root / source.bundle_file),
+            "--out", str(stage / source.bundle_file),
             *_project_path(source),
             "-",
         ]  # fmt: skip
-        with _folders_for(source, root):
-            _judge_run(source, _start(source, argv, text, work))
-            sha256 = _published_sha256(source, text)
+        _judge_run(source, _start(source, argv, text, work))
+        data = _staged_bundle(source, stage, text)
+        _publish(source, data)
     return RuleListCompile.model_validate(
         {
             "file": source.file,
             "reason": reason.value,
             "bundle": _bundle_name(source),
-            "sha256": sha256,
+            "sha256": hashlib.sha256(data).hexdigest(),
         }
     )
 
@@ -322,6 +330,8 @@ def _packaged_profile(source: RuleListSource) -> ScopeProfile:
         raise CompileRefused(list(refused.findings)) from None
 
 
+STAGE_FOLDER: Final = "bundle"
+"""The folder in the tool's working folder that the tool writes the bundle into, before the host publishes it."""
 PROFILE_FOLDER: Final = "profile"
 """The folder in the tool's working folder that holds the copies of the profile the compile was handed."""
 
@@ -358,7 +368,7 @@ def _destination(source: RuleListSource) -> Path:
     """The folder the bundle goes into, resolved: the project's ``.benchhand/rules/`` for a project's list, else the
     list's own root. The bundle's folder must resolve inside it, so a cache path that a link redirects anywhere
     else, ``design/`` or another folder of the project among them, is refused before anything is written
-    (FR-043, FR-069). The bundle file itself is the tool's to judge: it never replaces one that isn't regular."""
+    (FR-043, FR-069). Resolving writes nothing: the folders are made only when the bundle is published."""
     relative = PROJECT_BUNDLES if source.origin is Origin.project else "."
     try:
         root = source.root.resolve() / relative
@@ -372,28 +382,22 @@ def _destination(source: RuleListSource) -> Path:
     return root
 
 
-@contextmanager
-def _folders_for(source: RuleListSource, root: Path) -> Iterator[None]:
-    """Make ``root``, the bundle's resolved destination, when it is missing, for the run of the tool, which needs
-    it there and makes the folders below it. When the compile is refused, each folder of the bundle's path that
-    was missing before this attempt and is still empty is removed again, deepest first, so a list that publishes
-    no bundle leaves no folder behind: a project's ``.benchhand/rules/`` appears once a bundle is published (R9)."""
-    top = source.root.resolve()
-    folder = (root / source.bundle_file).parent
-    missing = [path for path in (folder, *folder.parents) if path.is_relative_to(top) and path != top]
-    missing = [path for path in missing if not path.exists()]
+def _publish(source: RuleListSource, data: bytes) -> None:
+    """Publish ``data``, the staged bundle the host has checked, at the bundle's destination: the last step of a
+    compile. The destination is resolved and checked again, its missing folders are made, and the bundle goes into
+    place whole by a rename; a file there that isn't regular is never replaced (FR-043)."""
+    root = _destination(source)
+    target = root / source.bundle_file
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        message = f"the path {source.bundle_file} isn't a regular file, which a bundle never replaces"
+        raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)])
     try:
-        root.mkdir(parents=True, exist_ok=True)
+        make_dirs(target.parent)
+        write_atomic(target, data)
+    except PublishedSyncError:
+        pass  # the bundle is in place under its name; only the folder's sync failed
     except OSError:
-        message = "the bundle's folder can't be made"
-        raise CompileRefused([_finding(source, None, COMPILE_FAILED, message)]) from None
-    try:
-        yield
-    except CompileRefused:
-        for path in missing:
-            with suppress(OSError):
-                path.rmdir()  # only an empty folder goes: another list's bundle keeps its folder
-        raise
+        raise _refusal(source, COMPILE_FAILED, "the bundle can't be published") from None
 
 
 def _project_path(source: RuleListSource) -> list[str]:
@@ -510,17 +514,18 @@ def _tool_finding(line: bytes) -> _ToolFinding | None:
     return _ToolFinding(document["code"], where)
 
 
-def _published_sha256(source: RuleListSource, text: bytes) -> str:
-    """The SHA-256 of the bundle the tool published, once its ``source_sha256`` is the hash of ``text`` (FR-046)."""
+def _staged_bundle(source: RuleListSource, stage: Path, text: bytes) -> bytes:
+    """The bytes of the bundle the tool wrote into ``stage``, once its ``source_sha256`` is the hash of ``text``
+    (FR-046)."""
     try:
-        data = read_regular(inside(source.bundle_root, source.bundle_file), MAX_ARTIFACT_BYTES)
+        data = read_regular(inside(stage, source.bundle_file), MAX_ARTIFACT_BYTES)
         recorded = json.loads(data)["rule_list"]["source_sha256"]
     except PathOutsideRootError:
         raise CompileRefused(
             [_finding(source, None, PATH_OUTSIDE_ROOT, "the bundle resolves outside its root")]
         ) from None
     except (OSError, ValueError, KeyError, TypeError):
-        raise _refusal(source, COMPILE_FAILED, "the compile tool published no readable bundle") from None
+        raise _refusal(source, COMPILE_FAILED, "the compile tool wrote no readable bundle") from None
     if recorded != hashlib.sha256(text).hexdigest():
         raise _refusal(source, COMPILE_FAILED, "the bundle records another source hash than the list's bytes")
-    return hashlib.sha256(data).hexdigest()
+    return data
