@@ -461,6 +461,7 @@ _OWN: Mapping[str, str] = {
     "settings.invalid_value": "a settings value is invalid, or too large or too deep to check",
     "settings.limit_out_of_range": "a limit given on the command line is out of its range",
     "settings.limit_unknown": "a limit given on the command line isn't a limit",
+    "settings.no_project": "a config command names a project, or targets its file, where there is no project with a design/ folder",
     "settings.outside_roots": "a settings file leads outside the roots it may be read from, so it isn't read",
     "settings.parse_error": "a settings file isn't valid TOML",
     "settings.provider_not_selectable": "providers.select names a provider that no authorized provider has",

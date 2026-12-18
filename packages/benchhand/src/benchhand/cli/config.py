@@ -12,10 +12,12 @@ tools hold the work; the command only parses its arguments."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 from benchhand_contracts import Envelope
+from benchhand_core.config.tools import refuse_no_project
 
 from benchhand.cli.edge import Edge, LimitOption, ProjectOption, parse_limit_number
 from benchhand.cli.output import JsonOption, finish
@@ -45,9 +47,18 @@ def _edge(ctx: typer.Context) -> Edge:
     return edge
 
 
-def _call(ctx: typer.Context, tool: str, arguments: dict[str, Any], *, as_json: bool) -> None:
-    envelope = _edge(ctx).call(tool, json.dumps(arguments).encode())
-    finish(envelope, as_json=as_json, show=_show_limits)
+def _call(
+    ctx: typer.Context, tool: str, arguments: dict[str, Any], *, project: Path | None, as_json: bool
+) -> None:
+    """Run ``tool`` and print its envelope. An explicit ``--project`` that isn't a project is one refusal, as an
+    envelope in both modes, before any call: the merge never quietly drops the layer the user named. With no
+    ``--project`` the merge is the user's and the defaults outside a project."""
+    edge = _edge(ctx)
+    if project is not None:
+        edge.check_project_given(project)
+        if edge.project_root is None:
+            finish(refuse_no_project(given=True), as_json=as_json)
+    finish(edge.call(tool, json.dumps(arguments).encode()), as_json=as_json, show=_show_limits)
 
 
 def _show_limits(envelope: Envelope) -> None:
@@ -69,7 +80,7 @@ def config_list(
     json_output: JsonOption = False,
 ) -> None:
     """Show every limit with its value, default, minimum, ceiling and source. Writes nothing."""
-    _call(ctx, "config.list", {}, as_json=json_output)
+    _call(ctx, "config.list", {}, project=project, as_json=json_output)
 
 
 @config.command("get")
@@ -81,7 +92,7 @@ def config_get(  # noqa: PLR0913  (each command takes --limit, --project and --j
     json_output: JsonOption = False,
 ) -> None:
     """Show one limit with its value, default, minimum, ceiling and source. Writes nothing."""
-    _call(ctx, "config.get", {"name": name}, as_json=json_output)
+    _call(ctx, "config.get", {"name": name}, project=project, as_json=json_output)
 
 
 @config.command("set")
@@ -96,10 +107,13 @@ def config_set(  # noqa: PLR0913  (each command takes --limit, --project and --j
     """Write one limit into the user's benchhand.toml, or with --project DIR into that project's. Keeps the file's
     comments and layout, and refuses an unknown name or a value out of range, writing nothing."""
     number = parse_limit_number(value)
-    if number is None:
-        raise typer.BadParameter("VALUE must be a whole number", param_hint="VALUE")
-    if project is not None:
-        _edge(ctx).require_project(project)
     target = "user" if project is None else "project"
-    arguments = {"name": name, "value": max(-JSON_SAFE, min(JSON_SAFE, number)), "target": target}
-    _call(ctx, "config.set", arguments, as_json=json_output)
+    # A value that is no whole number goes to the chain as text, which its input check refuses with a coded finding.
+    given: int | str = value if number is None else max(-JSON_SAFE, min(JSON_SAFE, number))
+    _call(
+        ctx,
+        "config.set",
+        {"name": name, "value": given, "target": target},
+        project=project,
+        as_json=json_output,
+    )

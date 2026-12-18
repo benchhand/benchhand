@@ -45,6 +45,7 @@ LIMIT_OPTION = "--limit"
 LIMIT_USAGE = "--limit takes NAME=VALUE, a limit's name and a whole number, given once per limit"
 SETTINGS_LIMIT_UNKNOWN = "settings.limit_unknown"
 SETTINGS_LIMIT_OUT_OF_RANGE = "settings.limit_out_of_range"
+SETTINGS_NO_PROJECT = "settings.no_project"
 """The contract's own spelling, written out here so a change of it fails these tests."""
 LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
 BYTES = "chain.max_arguments_bytes"
@@ -627,15 +628,27 @@ def test_config_set_then_get_shows_the_value_from_the_user_file(
     assert (got["value"], got["source"], got["file"]) == (4096, "user", _user_file_shown())
 
 
-def test_config_set_keeps_the_comments_order_and_other_keys_of_the_file(
+PRESERVED = (
+    b"# my limits\n[chain]\nmax_arguments_depth = 10  # shallow\n"
+    b"max_arguments_bytes = 2000   # raised for the big sketch\nmystery   =   'kept as it is'\n\n"
+    b"[audit]\nretention_days = 7\n"
+)
+"""A user file with a comment on the edited key, an unknown key with its own spacing, and other tables."""
+
+
+def test_config_set_keeps_every_other_byte_of_the_file(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    user = _write_user(COMMENTED)
+    """FR-075: only the edited key's value changes: its inline comment, an unknown key (which the loader reports and
+    keeps), the comments, the order and the spacing stay as the bytes were."""
+    user = _write_user("")
+    user.write_bytes(PRESERVED)
 
     status, _, err = _run(["config", "set", BYTES, "4096"], capsys)
 
-    assert (status, err) == (0, "")
-    assert user.read_text(encoding="utf-8") == COMMENTED.replace("= 2000", "= 4096")
+    assert status == 0
+    assert "settings.unknown_key" in err  # the unknown key is reported, and kept
+    assert user.read_bytes() == PRESERVED.replace(b"= 2000 ", b"= 4096 ")
 
 
 def test_config_set_with_project_writes_that_projects_file(
@@ -698,34 +711,14 @@ def test_config_set_of_the_user_file_reports_the_project_value_that_overrides_it
 
 
 REFUSALS = {
-    "unknown": (["chain.no_such_limit", "5"], SETTINGS_LIMIT_UNKNOWN, "chain.no_such_limit is not a limit"),
-    "retired": (
-        ["jobs.max_arguments_bytes", "5"],
-        SETTINGS_LIMIT_UNKNOWN,
-        "jobs.max_arguments_bytes is not a limit",
-    ),
-    "below": (
-        [BYTES, "0"],
-        SETTINGS_LIMIT_OUT_OF_RANGE,
-        f"{BYTES} is out of range: it must be 1 to 16777216 bytes",
-    ),
-    "above": (
-        [BYTES, "16777217"],
-        SETTINGS_LIMIT_OUT_OF_RANGE,
-        f"{BYTES} is out of range: it must be 1 to 16777216 bytes",
-    ),
-    "very-long": (
-        [BYTES, "9" * 400],
-        SETTINGS_LIMIT_OUT_OF_RANGE,
-        f"{BYTES} is out of range: it must be 1 to 16777216 bytes",
-    ),
-    "negative": (
-        [DEPTH, "--", "-3"],
-        SETTINGS_LIMIT_OUT_OF_RANGE,
-        f"{DEPTH} is out of range: it must be 1 to 256 levels",
-    ),
+    "unknown": (["chain.no_such_limit", "5"], SETTINGS_LIMIT_UNKNOWN, ""),
+    "retired": (["jobs.max_arguments_bytes", "5"], SETTINGS_LIMIT_UNKNOWN, ""),
+    "below": ([BYTES, "0"], SETTINGS_LIMIT_OUT_OF_RANGE, "it must be 1 to 16777216 bytes"),
+    "above": ([BYTES, "16777217"], SETTINGS_LIMIT_OUT_OF_RANGE, "it must be 1 to 16777216 bytes"),
+    "very-long": ([BYTES, "9" * 400], SETTINGS_LIMIT_OUT_OF_RANGE, "it must be 1 to 16777216 bytes"),
+    "negative": ([DEPTH, "--", "-3"], SETTINGS_LIMIT_OUT_OF_RANGE, "it must be 1 to 256 levels"),
 }
-"""Each refused ``config set``: its arguments, the finding's code and its message."""
+"""Each refused ``config set``: its arguments, the finding's code and the range its message ends on."""
 
 
 @pytest.mark.parametrize("target", ["user", "project"])
@@ -733,7 +726,7 @@ REFUSALS = {
 def test_a_refused_config_set_exits_1_with_its_code_and_leaves_the_file_byte_for_byte(
     case: tuple[list[str], str, str], target: str, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    arguments, code, message = case
+    arguments, code, range_text = case
     user = _write_user(COMMENTED)
     (project / CONFIG_FILE).write_text(COMMENTED.replace("2000", "3000"), encoding="utf-8")
     before = (user.read_bytes(), (project / CONFIG_FILE).read_bytes())
@@ -745,7 +738,11 @@ def test_a_refused_config_set_exits_1_with_its_code_and_leaves_the_file_byte_for
     assert (status, err) == (1, "")
     envelope = _envelope(out)
     assert envelope.status is EnvelopeStatus.refused
-    assert [(finding.code, finding.message) for finding in envelope.findings] == [(code, message)]
+    assert [finding.code for finding in envelope.findings] == [code]
+    if code == SETTINGS_LIMIT_OUT_OF_RANGE:
+        assert range_text in envelope.findings[0].message
+    else:
+        assert envelope.findings[0].message == f"{name} is not a limit"
     assert "9999999" not in out  # the refused value is never echoed
     assert (user.read_bytes(), (project / CONFIG_FILE).read_bytes()) == before
 
@@ -780,30 +777,178 @@ def test_config_get_of_an_unknown_name_is_refused(project: Path, capsys: pytest.
     assert _codes(envelope) == [SETTINGS_LIMIT_UNKNOWN]
 
 
-def test_config_set_with_project_outside_a_project_is_refused_and_writes_nothing(
-    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+INVALID_PROJECT = {
+    "list": ["config", "list"],
+    "get": ["config", "get", BYTES],
+    "set": ["config", "set", BYTES, "5000"],
+}
+
+
+@pytest.mark.parametrize("as_json", [True, False], ids=["json", "text"])
+@pytest.mark.parametrize("command", INVALID_PROJECT.values(), ids=INVALID_PROJECT.keys())
+def test_an_explicit_project_that_is_not_a_project_is_one_refusal_by_each_config_command(
+    command: list[str], as_json: bool, tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """The layer the user named is never quietly dropped: list, get and set refuse with ``settings.no_project``, as
+    an envelope in text and in ``--json``, and read and write nothing."""
     folder = tmp_path / "not-a-project"
     folder.mkdir()
+    _write_user("[chain]\nmax_arguments_bytes = 1500\n")
+    before = _tree(tmp_path)
 
-    status, out, _ = _run(["config", "set", BYTES, "5000", "--project", str(folder)], capsys)
+    status, out, err = _run([*command, "--project", str(folder), *(["--json"] if as_json else [])], capsys)
 
-    assert status == 1
-    assert out.startswith("error cli.project_required: the folder given is not a project")
-    assert list(folder.iterdir()) == []
-    assert not (user_config_path(APP_NAME) / CONFIG_FILE).exists()
+    assert (status, err) == (1, "")
+    if as_json:
+        envelope = _envelope(out)
+        assert envelope.status is EnvelopeStatus.refused
+        assert [(f.code, f.subject) for f in envelope.findings] == [(SETTINGS_NO_PROJECT, CONFIG_FILE)]
+    else:
+        assert out.startswith(f"error {SETTINGS_NO_PROJECT} {CONFIG_FILE}: the folder given is not a project")
+        assert "  fix: run this in a project folder, or name one with --project DIR\n" in out
+        assert out.rstrip().splitlines()[-1].startswith("refused: ")
+    assert _tree(tmp_path) == before
+
+
+def test_a_project_that_is_not_a_project_is_only_refused_when_it_was_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no ``--project``, outside a project, the merge is the user's file over the defaults."""
+    folder = tmp_path / "elsewhere"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    _write_user("[chain]\nmax_arguments_bytes = 1500\n")
+
+    status, out, err = _run(["config", "get", BYTES, "--json"], capsys)
+
+    assert (status, err) == (0, "")
+    assert _limit_of(_envelope(out), BYTES)["value"] == 1500
 
 
 @pytest.mark.parametrize("value", ["abc", "1.5", "", "1_000"])
-def test_config_set_of_a_value_that_is_no_whole_number_is_a_usage_error(
+def test_config_set_of_a_value_that_is_no_whole_number_is_a_coded_finding_of_the_chain(
     value: str, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    status, out, err = _run(["config", "set", BYTES, value], capsys)
+    user = _write_user(COMMENTED)
+
+    status, out, err = _run(["config", "set", BYTES, value, "--json"], capsys)
+
+    assert (status, err) == (1, "")
+    envelope = _envelope(out)
+    assert envelope.status is EnvelopeStatus.error
+    assert _codes(envelope) == [codes.VALIDATION_ARGUMENT_INVALID]
+    assert user.read_text(encoding="utf-8") == COMMENTED
+    assert not (project / CONFIG_FILE).exists()
+
+
+def test_config_set_of_a_value_that_is_no_whole_number_in_text_prints_the_finding(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, out, err = _run(["config", "set", BYTES, "1.5"], capsys)
+
+    assert (status, err) == (1, "")
+    assert out.startswith("error chain.validation.argument_invalid")
+    assert "1.5" not in out
+    assert not (user_config_path(APP_NAME) / CONFIG_FILE).exists()
+
+
+def test_an_out_of_range_value_names_the_user_file_and_the_line_of_the_key(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_user(COMMENTED)
+    shown = _user_file_shown()
+
+    status, out, _ = _run(["config", "set", BYTES, "0", "--json"], capsys)
+
+    assert status == 1
+    [finding] = _envelope(out).findings
+    assert finding.code == SETTINGS_LIMIT_OUT_OF_RANGE
+    assert finding.message == (
+        f"{BYTES} is out of range: it must be 1 to 16777216 bytes "
+        f"(not written to the user file {shown}; the key is on line 4 of it)"
+    )
+    assert (finding.host_path, finding.line) == (shown, 4)
+
+
+def test_an_out_of_range_value_names_the_project_file_and_the_line_of_the_key(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / CONFIG_FILE).write_text("# mine\n\n[chain]\nmax_arguments_bytes = 2000\n", encoding="utf-8")
+
+    status, out, _ = _run(["config", "set", BYTES, "99999999", "--project", str(project), "--json"], capsys)
+
+    assert status == 1
+    [finding] = _envelope(out).findings
+    assert finding.message == (
+        f"{BYTES} is out of range: it must be 1 to 16777216 bytes "
+        f"(not written to the project file {CONFIG_FILE}; the key is on line 4 of it)"
+    )
+    assert (finding.path, finding.line) == (CONFIG_FILE, 4)
+
+
+def test_an_out_of_range_value_for_a_key_the_file_lacks_names_the_file_and_no_line(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_user("[audit]\nretention_days = 7\n")
+
+    status, out, _ = _run(["config", "set", BYTES, "0", "--json"], capsys)
+
+    assert status == 1
+    [finding] = _envelope(out).findings
+    assert finding.message.endswith(
+        f"(not written to the user file {_user_file_shown()}; the file has no such key yet)"
+    )
+    assert finding.line is None
+
+
+MALFORMED = "[chain]\nmax_arguments_bytes = \n"
+
+
+@pytest.mark.parametrize("where", ["user", "project"])
+def test_config_set_json_with_a_malformed_file_prints_the_loaders_finding_in_one_error_envelope(
+    where: str, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-064: an edge failure before dispatch, with ``--json``, is one ``error`` envelope whose first finding is
+    ``infra.``, then the loader's own finding with its file and line; exit 2; the file is left as it was."""
+    file = _write_user(MALFORMED) if where == "user" else project / CONFIG_FILE
+    if where == "project":
+        file.write_text(MALFORMED, encoding="utf-8")
+    elsewhere = ["--project", str(project)] if where == "project" else []
+
+    status, out, err = _run(["config", "set", BYTES, "4096", *elsewhere, "--json"], capsys)
 
     assert status == 2
-    assert out == ""
-    assert "VALUE must be a whole number" in err
-    assert not (user_config_path(APP_NAME) / CONFIG_FILE).exists()
+    envelope = _envelope(out)
+    assert envelope.status is EnvelopeStatus.error
+    assert _codes(envelope) == ["infra.edge_failed", "settings.parse_error"]
+    loader = envelope.findings[1]
+    assert loader.line == 2
+    assert (loader.path if where == "project" else loader.host_path) == (
+        CONFIG_FILE if where == "project" else _user_file_shown()
+    )
+    assert "settings.parse_error" in err  # stderr keeps the finding, FR-064
+    assert file.read_text(encoding="utf-8") == MALFORMED
+
+
+def test_config_set_with_a_malformed_file_in_text_prints_nothing_on_stdout(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_user(MALFORMED)
+
+    status, out, err = _run(["config", "set", BYTES, "4096"], capsys)
+
+    assert (status, out) == (2, "")
+    assert "settings.parse_error" in err
+
+
+def test_a_bad_limit_prints_nothing_on_stdout_even_with_json(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A usage error is not an edge failure's envelope (FR-064)."""
+    status, out, err = _run(["config", "list", "--limit", "chain.no_such=5", "--json"], capsys)
+
+    assert (status, out) == (2, "")
+    assert "settings.limit_unknown" in err
 
 
 def test_config_get_reports_the_file_it_read_to_provenance(

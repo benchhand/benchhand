@@ -188,7 +188,12 @@ SWEEP = [
     (["config", "get"], ["chain.no_such_limit"], REFUSED, "error settings.limit_unknown"),
     (["config", "get"], ["\x00"], REFUSED, "chain.validation.argument_invalid"),
     (["config", "set"], [], USAGE, "Missing argument"),
-    (["config", "set"], ["chain.max_arguments_bytes", "abc"], USAGE, "VALUE must be a whole number"),
+    (
+        ["config", "set"],
+        ["chain.max_arguments_bytes", "abc"],
+        REFUSED,
+        "error chain.validation.argument_invalid",
+    ),
     (["config", "set"], ["chain.no_such_limit", "5"], REFUSED, "error settings.limit_unknown"),
     (["config", "set"], ["chain.max_arguments_bytes", "0"], REFUSED, "error settings.limit_out_of_range"),
 ]

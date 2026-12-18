@@ -20,6 +20,7 @@ above the written file overrides it (the project's file over the user's, or ``--
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -41,13 +42,16 @@ from benchhand_core.config.limits import (
     LimitValue,
     ResolvedLimits,
 )
+from benchhand_core.config.lines import key_positions
 from benchhand_core.config.load import CONFIG_FILE, file_label
 from benchhand_core.config.write import ConfigWriteRefusedError, set_key
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.middleware.build import RunInputs
 from benchhand_core.record.finding import Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage.atomic import PublishedSyncError
+from benchhand_core.storage.inside import read_regular
 
 __all__ = [
     "SETTINGS_LIMIT_OUT_OF_RANGE",
@@ -56,16 +60,34 @@ __all__ = [
     "config_get_body",
     "config_list_body",
     "config_set_body",
+    "refuse_no_project",
 ]
 
 SETTINGS_NO_PROJECT = "settings.no_project"
-"""A ``config.set`` that targets the project's file in a call that names no project."""
+"""A ``config`` command that names a project folder with no ``design/`` folder, a ``config.set`` that targets the
+project's file in a call with no project, or one with no user configuration folder."""
 
 _RANK = {LimitSource.default: 0, LimitSource.user: 1, LimitSource.project: 2, LimitSource.cli: 3}
 """A layer's place in the precedence: a later one overrides the ones before it (FR-074)."""
 _LISTED = "See every limit and its range"
 _SHOWN = "See the limit and its range"
 _LIST_FIX = "run `benchhand config list` to see each limit's name and range"
+
+
+@dataclass(frozen=True)
+class _Where:
+    """The file a refused ``set`` would have written, as a finding names it (FR-065): a project's file by its path,
+    the user's by its label, with the line of the key in it when the file has one."""
+
+    label: str
+    in_project: bool
+    line: int | None
+
+    def fields(self) -> dict[str, object]:
+        fields: dict[str, object] = {"path" if self.in_project else "host_path": self.label}
+        if self.line is not None:
+            fields["line"] = self.line
+        return fields
 
 
 def _arguments[T](call: CallState, expected: type[T]) -> T:
@@ -101,16 +123,22 @@ def _ok(reports: list[dict[str, object]]) -> Envelope:
     )
 
 
-def _refused(code: str, name: str, message: str, *, again: str, why: str) -> Envelope:
-    finding = Finding.model_validate(
-        {
-            "code": code,
-            "severity": Severity.error,
-            "message": message,
-            "subject": name,
-            "action": _LIST_FIX,
-        }
-    )
+def _finding(
+    code: str, name: str, message: str, *, fix: str = _LIST_FIX, where: _Where | None = None
+) -> Finding:
+    fields: dict[str, object] = {
+        "code": code,
+        "severity": Severity.error,
+        "message": message,
+        "subject": name,
+        "action": fix,
+    }
+    if where is not None:
+        fields |= where.fields()
+    return Finding.model_validate(fields)
+
+
+def _refusal(finding: Finding, *, again: str, why: str) -> Envelope:
     next_action = EnvelopeNextAction(tool="config.list", arguments={}, reason=again, needs_user=False)
     return build(
         ResultParts(
@@ -120,6 +148,10 @@ def _refused(code: str, name: str, message: str, *, again: str, why: str) -> Env
             next_actions=[next_action],
         )
     )
+
+
+def _refused(code: str, name: str, message: str, *, again: str, why: str) -> Envelope:
+    return _refusal(_finding(code, name, message), again=again, why=why)
 
 
 def _unknown(name: str) -> Envelope:
@@ -162,6 +194,19 @@ def config_get_body(inputs: RunInputs) -> ToolBody:
     return body
 
 
+def refuse_no_project(given: bool) -> Envelope:
+    """The refusal of a ``config`` command whose project folder isn't a project: ``given`` says whether ``--project``
+    named it, or the working directory is it. Nothing was read or written."""
+    folder = "the folder given" if given else "the working directory"
+    finding = _finding(
+        SETTINGS_NO_PROJECT,
+        CONFIG_FILE,
+        f"{folder} is not a project: it has no design/ folder",
+        fix="run this in a project folder, or name one with --project DIR",
+    )
+    return _refusal(finding, again=_LISTED, why="The folder is not a project, so nothing was read or written")
+
+
 def _target_file(call: CallState, target: Target) -> tuple[LimitSource, Path] | Envelope:
     """The layer and the file ``target`` names, or the refusal when the call has no such folder."""
     context = call.context
@@ -193,6 +238,36 @@ def _after_write(entry: LimitEntry, written: LimitValue, limits: ResolvedLimits)
     return _report(entry, current if _RANK[current.source] > _RANK[written.source] else written)
 
 
+def _existing_line(file: Path, entry: LimitEntry) -> int | None:
+    """The line of ``entry``'s key in ``file``, or None when the file has no such key or can't be read: the line is a
+    help for the refusal, never a reason to fail it."""
+    try:
+        text = read_regular(file, MAX_TEXT_BYTES).decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    table, key = entry.key_path
+    found = key_positions(text).get((*table.split("."), key))
+    return None if found is None else found.line
+
+
+def _out_of_range(entry: LimitEntry, source: LimitSource, file: Path, label: str) -> Envelope:
+    """The refusal of a value out of ``entry``'s range: the range, the file the value was bound for and the line of
+    the key's existing value there, when it has one. The value itself is never quoted."""
+    line = _existing_line(file, entry)
+    in_project = source is LimitSource.project
+    bound = f"{'project' if in_project else 'user'} file {label}"
+    held = f"; the key is on line {line} of it" if line is not None else "; the file has no such key yet"
+    finding = _finding(
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        entry.name,
+        f"{entry.range_text()} (not written to the {bound}{held})",
+        where=_Where(label, in_project, line),
+    )
+    return _refusal(
+        finding, again=_SHOWN, why="The value is outside the limit's range, so nothing was written"
+    )
+
+
 def config_set_body(inputs: RunInputs) -> ToolBody:
     """The body of ``config.set``: one limit written into the user's or the project's ``benchhand.toml``."""
 
@@ -202,18 +277,13 @@ def config_set_body(inputs: RunInputs) -> ToolBody:
         entry = _entry(arguments.name)
         if entry is None:
             return _unknown(arguments.name)
-        if not entry.allows(arguments.value):
-            return _refused(
-                SETTINGS_LIMIT_OUT_OF_RANGE,
-                entry.name,
-                entry.range_text(),
-                again=_SHOWN,
-                why="The value is outside the limit's range, so nothing was written",
-            )
         placed = _target_file(call, arguments.target)
         if isinstance(placed, Envelope):
             return placed
         source, file = placed
+        label = CONFIG_FILE if source is LimitSource.project else file_label(file, inputs.home)
+        if not entry.allows(arguments.value):
+            return _out_of_range(entry, source, file, label)
         table, key = entry.key_path
         try:
             set_key(file, table, key, arguments.value)
@@ -221,7 +291,6 @@ def config_set_body(inputs: RunInputs) -> ToolBody:
             return _refused_write(refused.finding)
         except PublishedSyncError:
             pass  # the new file is in place; only the folder's sync failed (write.py)
-        label = CONFIG_FILE if source is LimitSource.project else file_label(file, inputs.home)
         return _ok(
             [_after_write(entry, LimitValue(entry.name, arguments.value, source, label), inputs.limits)]
         )
