@@ -26,7 +26,7 @@ from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
 
-from .conftest import sha256
+from .conftest import build, sha256
 from .test_evidence import (
     READBACK,
     TODAY,
@@ -260,3 +260,29 @@ def test_a_bundle_added_to_the_new_roots_version_folder_after_sealing_earns_no_c
 
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert "evidence.unsealed_version_file" in codes(result)
+
+
+def test_a_bundle_the_new_roots_version_folder_lists_earns_credit(lamp_arm: Path) -> None:
+    """Review delta2 of #595, P1: the same bundle with extra/manifest.json in place before sealing, listed in the
+    version's manifest with its matching hash. The bundle is judged by its manifest, a confirmed member of the
+    version, so the row is credited (the folder itself is no file a manifest lists)."""
+    extra = lamp_arm / ".benchhand/sealed/versions/v1/extra"
+    build(lamp_arm)
+    extra.mkdir()
+    (extra / "manifest.json").write_text("{}", encoding="utf-8")
+    version = lamp_arm / ".benchhand/sealed/versions/v1/manifest.json"
+    sealed = json.loads(version.read_text(encoding="utf-8"))
+    sealed["files"]["extra/manifest.json"] = sha256(extra / "manifest.json")
+    version.write_text(json.dumps(sealed, indent=1, sort_keys=True), encoding="utf-8")
+    bundle = {
+        "path": extra.relative_to(lamp_arm).as_posix(),
+        "manifest_sha256": sha256(extra / "manifest.json"),
+    }
+    entry = ledger_entry(lamp_arm, sha256(version), bundle=bundle)
+    del entry["artifacts"]
+    write_ledger(lamp_arm, entry)
+
+    result = assessed(lamp_arm)
+
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert "evidence.unsealed_version_file" not in codes(result)

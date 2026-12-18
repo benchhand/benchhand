@@ -329,16 +329,17 @@ def _unsealed_version_file(entry: JsonMap, index: int, ctx: EntryContext) -> Ent
     """The refusal of an entry that rests on a file below a versions/<V>/ folder of either sealed root that the
     reader didn't confirm against the built version's manifest (`BuiltVersion.sealed_version_files`), or None. A
     file added to a version folder after sealing, or one of another version, hashes like any file, but no seal
-    holds it, so it earns no credit. A listed binary held as an LFS pointer is not confirmed byte for byte either."""
+    holds it, so it earns no credit. A listed binary held as an LFS pointer is not confirmed byte for byte either. A
+    cited bundle folder is judged by its manifest.json, which `entry_citations` lists beside it."""
     sealed = ctx.built.sealed_version_files
-    cited = _read_at([path for paths in entry_citations(entry) for path in paths], ctx)
+    bundle = mapping(entry.get("bundle")).get("path")
+    paths = [path for paths in entry_citations(entry) for path in paths if path != bundle]
+    cited = _read_at(paths, ctx)
     found = next((p for p in cited if p.startswith(_VERSIONS) and p not in sealed), None)
     if found is None:
         return None
     ident = entry.get("id")
-    message = (
-        f"{ident} cites {found}, which the sealed version's manifest doesn't list, so it earns no credit"
-    )
+    message = f"{ident} cites {found}, which isn't confirmed against the sealed version's manifest, so it earns no credit"
     finding = entry_finding("evidence.unsealed_version_file", index, message)
     return EntryJudgement("unknown", (f"{ident} cites a version file no seal holds",), (finding,))
 
