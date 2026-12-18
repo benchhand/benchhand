@@ -76,8 +76,8 @@ fixes. Neither mark says whether the feature works.
 - [x] CHK014 - Does the acceptance cover SIGHUP? [Coverage: FR-006; US6; SC-005] **Gap:** FR-006 lists SIGHUP. US6's
   independent test and SC-005 name only end of input, SIGTERM and SIGINT.
   **Fixed by analyze:** US6 independent test and SC-005 name SIGHUP.
-- [x] CHK015 - Is the outcome of a job operation queued at shutdown defined? [Edge case: FR-006; R11] **Pass (FR-006;
-  edge cases; data model, JobThread):** It never runs, and its call gets an audited `refused` envelope.
+- [x] CHK015 - Is the outcome of a job operation queued at shutdown defined? [Edge case: FR-006, R11] **Pass (FR-006,
+  edge cases, data model, JobThread):** It never runs, and its call gets an audited `refused` envelope.
 
 ## Loopback HTTP
 

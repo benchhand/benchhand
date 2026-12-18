@@ -19,8 +19,8 @@ fixes. Neither mark says whether the feature works.
 
 ## Project resolution
 
-- [x] CHK001 - Is the order of project sources defined, with what "holds a record" means? [Completeness: FR-026;
-  Assumptions] **Pass (FR-026; Assumptions; research R8):** `--project`, the one client root with a record, then
+- [x] CHK001 - Is the order of project sources defined, with what "holds a record" means? [Completeness: FR-026,
+  Assumptions] **Pass (FR-026, Assumptions, research R8):** `--project`, the one client root with a record, then
   the working directory, with spec 003's `design/` product file as the test.
 - [x] CHK002 - Is the case of several roots that each hold a record defined? [Edge case: FR-026; edge cases] **Pass
   (FR-026 step 2; edge cases):** The root equal to the working directory wins, and with none, nothing binds and
@@ -83,8 +83,8 @@ fixes. Neither mark says whether the feature works.
 - [x] CHK017 - Is one session's job reachable from a second HTTP client? [Completeness: FR-050, FR-051] **Pass
   (FR-050, FR-051; US7 scenario 3):** Status, result and cancel act on the same job, with the Phase 3 job started
   through spec 004's service.
-- [x] CHK018 - Are the Phase 3 and Phase 4 job scenarios kept apart? [Consistency: US4; FR-035; SC-008] **Pass (US4;
-  FR-051; SC-008):** Replays and the dropped starting call are Phase 4.
+- [x] CHK018 - Are the Phase 3 and Phase 4 job scenarios kept apart? [Consistency: US4, FR-035, SC-008] **Pass (US4,
+  FR-051, SC-008):** Replays and the dropped starting call are Phase 4.
 
 ## Conformance
 

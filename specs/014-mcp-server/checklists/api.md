@@ -79,8 +79,8 @@ fixes. Neither mark says whether the feature works.
 
 ## The jobs tools
 
-- [x] CHK017 - Are the four job tools' bindings and the `jobs.start` flag defined by phase? [Completeness: FR-035;
-  plan, ruling D2] **Pass (FR-035; plan B5, B5c, B5b):** `jobs.status`, `jobs.result` and `jobs.cancel` in B5;
+- [x] CHK017 - Are the four job tools' bindings and the `jobs.start` flag defined by phase? [Completeness: FR-035,
+  plan, ruling D2] **Pass (FR-035, plan B5, B5c, B5b):** `jobs.status`, `jobs.result` and `jobs.cancel` in B5;
   `jobs.start`'s body only behind `jobs-start` in B5c; listing and replays in Phase 4.
 - [x] CHK018 - Is the `jobs.result` audit beside the kept result's digest defined? [Clarity: FR-037] **Pass (FR-037;
   US4 scenario 3):** The outer call has its own audit entry and stamp, and the inner result keeps its finaliser's
