@@ -455,7 +455,7 @@ class TestNeverInstalledPacket:
         report = ops.check_order(ops.normalize(as_json(record.assembly)), placed)
         obligations = required_checks(view(record)).obligations
         expected = [as_json(o) for o in obligations if o.family == "assembly.order"]
-        bundle = root / "hw" / "checks" / "v1" / "assembly-access"
+        bundle = root / ".benchhand" / "sealed" / "checks" / "v1" / "assembly-access"
         bundle.mkdir(parents=True)
         (bundle / "result.json").write_text(
             json.dumps(check_packet(expected, report), indent=1), encoding="utf-8"

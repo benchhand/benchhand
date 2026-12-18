@@ -31,7 +31,7 @@ from benchhand_core.record.evidence.obligations import (
     uncovered_route,
 )
 from benchhand_core.record.evidence.packets import GUIDELINE_CATALOG_MISSING
-from benchhand_core.record.evidence.paths import SEALED_ROOT, entry_paths
+from benchhand_core.record.evidence.paths import BUNDLE_KINDS, SEALED_ROOT, SEALED_ROOTS, entry_paths
 from benchhand_core.record.evidence.paths import entry_problems as path_problems
 from benchhand_core.record.evidence.results import LEVELS, PHYSICAL
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
@@ -72,9 +72,12 @@ REQUIRED_DOMAINS: Mapping[str, Mapping[str, frozenset[str]]] = {
         PHYSICAL: frozenset({"geometry", "criterion", "use_case"}),
     },
 }
-# STUB(bhn-9rr9): the version-bound roots below hw/ (layout.json bundle.* entries, and versions/).
-BUNDLE_ROOTS = ("versions", "checks", "drawings", "renders", "captures", "motion", "analysis")
-_OWNER = re.compile(rf"^{SEALED_ROOT}/(?:{'|'.join(BUNDLE_ROOTS)})/(v[1-9][0-9]*)(?:/|$)")
+# The version a path is sealed under: <sealed root>/<kind>/<V>/..., the kinds being the bundle folders.
+_OWNER = re.compile(
+    rf"^(?:{'|'.join(map(re.escape, SEALED_ROOTS))})/(?:{'|'.join(sorted(BUNDLE_KINDS))})/(v[1-9][0-9]*)(?:/|$)"
+)
+# The checks folder below each sealed root: `.benchhand/sealed/checks`, and the prototype's `hw/checks`.
+_CHECKS = tuple(f"{root}/checks" for root in SEALED_ROOTS)
 # The required fields of manufacturing-evidence `physical` (contracts/record/manufacturing-evidence.tsp).
 PHYSICAL_FIELDS = (
     "specimen",
@@ -279,18 +282,73 @@ def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement |
     ident = entry.get("id")
     found = citation_mismatch(entry, ctx.built.files)
     if found is None:
-        return _stale_citation(entry, index, ctx)
+        return (
+            _stale_citation(entry, index, ctx)
+            or _unverified_bundle(entry, index)
+            or _unsealed_version_file(entry, index, ctx)
+        )
     finding = entry_finding("evidence.hash_mismatch", index, f"{ident} cites {found.message()}")
     shown = "does not match" if found.read is not None else "that does not read"
     return EntryJudgement("unknown", (f"{ident} cites a bundle manifest {shown}",), (finding,))
+
+
+# The folders below `.benchhand/sealed/` whose bundles the reader verifies before it credits them: each check bundle
+# checks/<V>/<S>/, through its packet, and each version folder versions/<V>/ (FR-012).
+_VERIFIED_KINDS = frozenset({"checks", "versions"})
+
+
+def _unverified_bundle(entry: JsonMap, index: int) -> EntryJudgement | None:
+    """The refusal of an entry that cites a path below `.benchhand/sealed/` in no folder the reader verifies
+    (`_VERIFIED_KINDS`), such as an analysis or render bundle, or None. Its manifest and members are never checked,
+    so it earns no credit, fail closed; the warning names the path (FR-012)."""
+    backing, context = entry_citations(entry)
+    bundle = mapping(entry.get("bundle")).get("path")
+    cited = [*backing, *context, *([bundle] if isinstance(bundle, str) else [])]
+    sealed = f"{SEALED_ROOT}/"
+    found = next(
+        (
+            p
+            for p in cited
+            if p.startswith(sealed) and p.removeprefix(sealed).split("/")[0] not in _VERIFIED_KINDS
+        ),
+        None,
+    )
+    if found is None:
+        return None
+    ident = entry.get("id")
+    message = f"{ident} cites {found}, a sealed bundle no check verifies, so it earns no credit"
+    data = {"code": "evidence.unverified_bundle", "severity": "warning", "path": EVIDENCE}
+    finding = Finding.model_validate({**data, "pointer": f"/entries/{index}", "message": message})
+    return EntryJudgement("unknown", (f"{ident} cites a sealed bundle no check verifies",), (finding,))
+
+
+_VERSIONS = tuple(f"{root}/versions/" for root in SEALED_ROOTS)
+
+
+def _unsealed_version_file(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """The refusal of an entry that rests on a file below a versions/<V>/ folder of either sealed root that the
+    reader didn't confirm against the built version's manifest (`BuiltVersion.sealed_version_files`), or None. A
+    file added to a version folder after sealing, or one of another version, hashes like any file, but no seal
+    holds it, so it earns no credit. A listed binary held as an LFS pointer is not confirmed byte for byte either. A
+    cited bundle folder is judged by its manifest.json, which `entry_citations` lists beside it."""
+    sealed = ctx.built.sealed_version_files
+    bundle = mapping(entry.get("bundle")).get("path")
+    paths = [path for paths in entry_citations(entry) for path in paths if path != bundle]
+    cited = _read_at(paths, ctx)
+    found = next((p for p in cited if p.startswith(_VERSIONS) and p not in sealed), None)
+    if found is None:
+        return None
+    ident = entry.get("id")
+    message = f"{ident} cites {found}, which isn't confirmed against the sealed version's manifest, so it earns no credit"
+    finding = entry_finding("evidence.unsealed_version_file", index, message)
+    return EntryJudgement("unknown", (f"{ident} cites a version file no seal holds",), (finding,))
 
 
 def _foreign_check(ident: object, index: int, cited: Sequence[str], label: str) -> EntryJudgement | None:
     """The refusal of an entry that cites a check bundle of another version than the built `label`, by its bundle
     or a file below it, or None. The reader re-hashes only the built version's check bundles (`_stale_citation`),
     so another version's seal can't be confirmed, and no impact decision makes up for that."""
-    checks = f"{SEALED_ROOT}/checks/"
-    found = sorted(p for p in cited if p.startswith(checks) and owning_version(p) not in (None, label))
+    found = sorted(p for p in cited if _check_backed(p) and owning_version(p) not in (None, label))
     if not found:
         return None
     message = (
@@ -360,10 +418,14 @@ def _physical_gap(entry: JsonMap) -> list[str]:
     return [name for name in PHYSICAL_FIELDS if not physical.get(name)]
 
 
+def _checks_folder(path: str) -> str | None:
+    """The checks folder of a sealed root (`_CHECKS`) that `path` is or lies below, or None."""
+    return next((checks for checks in _CHECKS if path == checks or path.startswith(f"{checks}/")), None)
+
+
 def _check_backed(path: str) -> bool:
-    """Whether the backing citation `path` may rest on a check: it lies in the checks folder (SEALED_ROOT/checks)."""
-    checks = f"{SEALED_ROOT}/checks"
-    return path == checks or path.startswith(f"{checks}/")
+    """Whether the backing citation `path` may rest on a check: it lies in a checks folder (`_CHECKS`)."""
+    return _checks_folder(path) is not None
 
 
 def _assessed(bundle: str, obligation: str, ctx: EntryContext) -> str | None:
@@ -378,13 +440,16 @@ def _assessed(bundle: str, obligation: str, ctx: EntryContext) -> str | None:
 
 
 def _uncredited(path: str, obligation: str, ctx: EntryContext) -> str | None:
-    """Why the check bundle hw/checks/<V>/<S> the backing citation `path` is or lies below credits no pass of
-    `obligation`, or None when it does or `path` lies in no check (`_check_backed`), judged where it is read."""
+    """Why the check bundle <sealed root>/checks/<V>/<S> the backing citation `path` is or lies below credits no
+    pass of `obligation`, or None when it does or `path` lies in no check (`_check_backed`), judged where it is
+    read."""
     [path] = _read_at([path], ctx)
-    if not _check_backed(path):
+    checks = _checks_folder(path)
+    if checks is None:
         return None
-    bundle = "/".join(path.split("/")[:4])
-    return _assessed(bundle, obligation, ctx) if bundle.count("/") == 3 else f"no packet of {path} was read"
+    below = path.removeprefix(checks).split("/")[1:3]
+    bundle = "/".join((checks, *below))
+    return _assessed(bundle, obligation, ctx) if len(below) == 2 else f"no packet of {path} was read"
 
 
 def _unshown_pass(
