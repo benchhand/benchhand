@@ -31,6 +31,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
+import benchhand_contracts
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
@@ -157,7 +158,9 @@ class Host:
     """The platform's user configuration directory for benchhand, the folder of the ``user-config`` root."""
     home: Path | None
     package_dir: Path
-    """The installed ``benchhand`` package, the folder of the ``package`` root."""
+    """The folder of the ``package`` root: the folder that holds the installed ``benchhand`` and
+    ``benchhand_contracts`` packages, so the stamp can name the profile manifests that a rule-list compile reads
+    from the latter (``installed_packages``)."""
     flag_provider: Callable[[], FeatureProvider]
     registry_folder: Traversable = REGISTRY_FOLDER
     environ: Mapping[str, str] = field(default_factory=dict)
@@ -176,10 +179,17 @@ class Host:
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
             home=Path.home(),
-            package_dir=Path(benchhand.__file__).parent,
+            package_dir=installed_packages(),
             flag_provider=file_provider,
             environ=os.environ,
         )
+
+
+def installed_packages() -> Path:
+    """The folder that holds the ``benchhand`` and ``benchhand_contracts`` packages: ``site-packages`` for an
+    installed wheel, the workspace's ``packages/`` folder for a checkout."""
+    folders = (Path(benchhand.__file__).parent, Path(benchhand_contracts.__file__).parent)
+    return Path(os.path.commonpath([_resolved(folder) for folder in folders]))
 
 
 @dataclass(frozen=True)

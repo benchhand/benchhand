@@ -11,6 +11,7 @@ import typer
 
 from benchhand.cli.config import config
 from benchhand.cli.edge import Edge, LimitOption
+from benchhand.cli.rules import rules
 from benchhand.flags import FLAGS_FILE, RECORD_MIGRATION
 
 if TYPE_CHECKING:
@@ -20,6 +21,7 @@ app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical
 record = typer.Typer(no_args_is_help=True, help="Work on a project's design/ record.")
 app.add_typer(record, name="record")
 app.add_typer(config, name="config")
+app.add_typer(rules, name="rules")
 
 
 @app.callback()

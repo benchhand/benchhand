@@ -7,6 +7,9 @@ so no test reads the real user's ``benchhand.toml``."""
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -23,6 +26,26 @@ from benchhand_core.tools import wiring
 from openfeature.provider import FeatureProvider
 
 MakeEdge = Callable[..., Edge]
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture(scope="session")
+def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The compile tool, built once per session from ``tools/celcheck/`` as spec 002's tests build it. A missing
+    ``go`` skips locally; in CI it fails, so the cases can't drop out unseen."""
+    if shutil.which("go") is None:
+        if os.environ.get("CI"):
+            pytest.fail("go not installed: the compile cases need the compile tool, and CI installs go")
+        pytest.skip("go not installed: run `mise install` to build the compile tool")
+    out = tmp_path_factory.mktemp("celcheck") / "benchhand-celcheck"
+    environment = {**os.environ, "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"}
+    subprocess.run(  # noqa: S603
+        ["go", "build", "-trimpath", "-o", str(out), "."],  # noqa: S607
+        cwd=REPO_ROOT / "tools" / "celcheck",
+        env=environment,
+        check=True,
+    )
+    return out
 
 
 @pytest.fixture(autouse=True)
@@ -67,21 +90,23 @@ def make_edge(
     tmp_path: Path, user_config_dir: Path, edge_environ: Mapping[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> MakeEdge:
     """Build an edge as ``main()`` does, from ``argv`` of ``app`` in the current working directory. ``bodies``, when
-    given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060)."""
+    given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060).
+    ``package_dir`` is the folder of the ``package`` root, the ``benchhand`` package by default."""
 
-    def make(
+    def make(  # noqa: PLR0913  (each knob of the edge a test may set)
         argv: Sequence[str] = (),
         *,
         app: typer.Typer = cli_app,
         provider: Callable[[], FeatureProvider] = file_provider,
         bodies: Mapping[str, BodyFactory] | None = None,
         registry_folder: Path | None = None,
+        package_dir: Path | None = None,
     ) -> Edge:
         host = Host(
             cwd=Path.cwd(),
             user_config_dir=user_config_dir,
             home=tmp_path,
-            package_dir=Path(edge_module.__file__).parent.parent,
+            package_dir=Path(edge_module.__file__).parent.parent if package_dir is None else package_dir,
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
             environ=edge_environ,
