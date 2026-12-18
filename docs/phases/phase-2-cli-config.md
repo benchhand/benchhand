@@ -65,3 +65,15 @@ The user file sat in a separate folder of `$SCRATCH`, so the loader had nothing 
 - **The copy is empty by the gate's rule.** The task copies `design/` and `benchhand.toml` only. The test project holds neither, so the tree digest is the digest of an empty tree.
 - **Scenario 2a steps 3 to 6** (`config list`, `config set`, `doctor --limit`) need the CLI commands of Phase 3 and weren't run. Scenario 10 asks for steps 1 and 2 only in Phase 2.
 - **One run on one machine.** The run had no user configuration directory of its own: the user file was passed by path.
+
+## Rerun on the real record (lead, 2026-12-18)
+
+The first run copied the test project's top level, which holds no record, so its copy was empty. The test project keeps its record in `hw/`. The lead reran the loader on a copy of `hw/`, without `versions/`, `checks/`, `releases/` and `.cad/`, which is 1,298 files and no `benchhand.toml`. It ran with the same user file (`[audit] retention_days = 14`).
+
+| Check | Result |
+| --- | --- |
+| `load_config(ConfigPaths(user_file, None, home=$SCRATCH))` | No finding. One layer, the user file, with `audit.retention_days` 14. |
+| Tree hash before | `4be76840fbe568dd92e37e744e10fc5da5390d82fcadb26ce496f3117d435cd8` |
+| Tree hash after | The same value. The loader wrote nothing to the copy. |
+
+The scratch folder was deleted by its exact path.
