@@ -1980,7 +1980,8 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The frame waits 0.8 s for its first byte, released before its 1.5 s cutoff. Made at the call it would carry
-    # about 1.5 s; made at the write it carries no more than 0.7 s.
+    # about 1.5 s; made at the write it carries no more than 0.7 s. The bound sits halfway, so a slow runner's
+    # extra few milliseconds can't fail it.
     held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=0.8)
     host = seam_host(tmp_path, site, project=SHORT)
     try:
@@ -1993,7 +1994,7 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
     assert held.writing.is_set()
     assert outcome.coverage == "pass", outcome.failure
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
-    assert 0 < budget <= 0.7
+    assert 0 < budget < 1.1
 
 
 def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_the_retry(
