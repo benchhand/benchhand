@@ -11,7 +11,7 @@ from benchhand_contracts.base import ContractModel
 
 class WarmUpValue(Enum):
     """
-    A warm-up value: missing (no environment and no warm-up yet), running (a warm-up builds it), stopped (a bound passed or the server ended, and the partial files were removed) or finished (the warm-up ended, built or failed)
+    A warm-up value: missing (no warm-up recorded for this environment, which implies nothing about the cache), running (a warm-up builds it), stopped (a bound passed or the server ended, and the partial files were removed) or finished (the warm-up ended, built or failed)
     """
 
     missing = "missing"
@@ -22,7 +22,7 @@ class WarmUpValue(Enum):
 
 class WarmState(ContractModel):
     """
-    Provisional: the warm-up state of one provider environment, which spec 009's doctor report reads (spec 010, FR-036; spec 009, FR-024). state is one of the four warm-up values. progress is the build tool's last output line, filtered and cut to 512 bytes, or resolving while the environment key resolves; only a running warm-up has one, and a running one may have none yet. Availability and the failure are reported apart from it
+    Provisional: the warm-up state of one provider environment, which spec 009's doctor report reads (spec 010, FR-036; spec 009, FR-024). state is one of the four warm-up values. progress is the build tool's last output line, truncated to 512 bytes by the producer and never holding a line feed, or resolving while the environment key resolves; only a running warm-up has one, and a running one may have none yet. Availability and the failure are reported apart from it
     """
 
     model_config = ConfigDict(
@@ -31,7 +31,7 @@ class WarmState(ContractModel):
         populate_by_name=True,
     )
     state: WarmUpValue
-    progress: Annotated[str | None, Field(max_length=512, min_length=1)] = None
+    progress: Annotated[str | None, Field(max_length=512, min_length=1, pattern="^[^\\n\\r]*$")] = None
     """
-    The build tool's last output line, or resolving while the key resolves. Only for a running warm-up
+    The build tool's last output line, truncated to 512 bytes by the producer and on one line, or resolving while the key resolves. Only for a running warm-up
     """

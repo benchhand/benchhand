@@ -19,6 +19,8 @@ from benchhand_contracts import violations
 from benchhand_contracts.models.provider.warm_state_schema import WarmState, WarmUpValue
 from benchhand_core.providers.environments import builder
 from contracts_gen.bump import VERSIONING_DOC, has_history
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 
 WARM_STATE_ID = "https://benchhand.github.io/benchhand/contracts/provider/warm-state.schema.json"
 SCHEMAS = files("benchhand_contracts") / "schemas"
@@ -47,6 +49,9 @@ REFUSED: list[tuple[dict[str, Any], str]] = [
     ({"state": "finished", "progress": "Installed 12 packages"}, ""),
     ({"state": "running", "progress": ""}, "/progress"),
     ({"state": "running", "progress": "x" * 513}, "/progress"),
+    ({"state": "running", "progress": "one\ntwo"}, "/progress"),
+    ({"state": "running", "progress": "one\rtwo"}, "/progress"),
+    ({"state": "running", "progress": "one\n"}, "/progress"),
     ({"state": "running", "availability": "ready"}, ""),
 ]
 
@@ -76,6 +81,24 @@ def test_a_progress_line_off_a_running_warm_up_or_an_unknown_value_is_refused(
     instance: dict[str, Any], pointer: str
 ) -> None:
     assert {violation.pointer for violation in violations(WARM_STATE_ID, instance)} == {pointer}
+
+
+def test_a_schema_that_refers_to_warm_state_resolves_it_and_refuses_a_multiline_progress() -> None:
+    referrer = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://benchhand.github.io/benchhand/contracts/env/referrer.schema.json",
+        "type": "object",
+        "properties": {"warm": {"$ref": "../provider/warm-state.schema.json"}},
+        "required": ["warm"],
+    }
+    registry: Registry[Any] = Registry().with_resource(WARM_STATE_ID, Resource.from_contents(_schema()))
+    validator = Draft202012Validator(referrer, registry=registry)
+
+    def errors(warm: dict[str, Any]) -> list[str]:
+        return [error.json_path for error in validator.iter_errors({"warm": warm})]
+
+    assert errors({"state": "running", "progress": "resolving"}) == []
+    assert errors({"state": "running", "progress": "one\ntwo"}) == ["$.warm.progress"]
 
 
 def test_just_contracts_generates_the_python_model() -> None:
