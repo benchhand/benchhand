@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Targeted edits of YAML text: rename a key, replace a scalar value, insert or remove mapping entries.
+"""Targeted edits of YAML text: rename a key, replace a scalar value, insert or remove mapping entries, add a key
+after another, remove block-sequence items and append block-sequence entries.
 
 Each edit is a splice at the character positions PyYAML's composer reports for the nodes it touches, so every
 other byte of the file (comments, key order, quoting, flow or block style, indentation, line endings) stays as
@@ -46,6 +47,7 @@ SHARED_FIX = "Write the shared node out in full in place of its anchor (&) and i
 PLAIN_FIX = "Remove the YAML tag (!!) or anchor (&) from it, writing the value in full, then migrate again."
 BLOCK_FIX = "Write the mapping in block style, one entry per line, then migrate again."
 EXPLICIT_FIX = "Write the entry as `key: value` on one line, without the ? explicit-key marker, then migrate."
+BLOCK_SEQUENCE_FIX = "Write the sequence in block style, one `- item` per line, then migrate again."
 
 
 @dataclass(frozen=True, order=True)
@@ -274,6 +276,64 @@ class Document:
         at = mapping.value[0][0].start_mark.index if mapping.value else mapping.start_mark.index
         self.splices.append(Splice(at, at, lines.replace("\n", newline)))
 
+    def insert_after(self, target: Target, after: str, key: str, plain: str, newline: str = "\n") -> None:
+        """Add the entry `key: plain` (a name or a number, which needs no escaping) right after `after`'s, in a
+        block mapping on its own line at `after`'s indentation, or in a flow mapping after its value."""
+        index = self._locate(target, after)
+        if index is None:
+            message = f"{after} is missing, so there is no place to add {key}"
+            raise LayoutError((*target.steps, after), message, BLOCK_FIX)
+        self._refuse_shared(target, key)
+        name, value = target.mapping.value[index]
+        self._check_plain(target, after, value)
+        end = _content_end(value)
+        if target.mapping.flow_style:
+            self._check_braces(target)
+            self.splices.append(Splice(end, end, f", {key}: {plain}"))
+            return
+        entry_text = f"{' ' * name.start_mark.column}{key}: {plain}"
+        self.splices.append(_line_splice(self.text, _after_line(self.text, end), entry_text, newline))
+
+    def remove_items(self, target: Target, key: str, values: frozenset[str]) -> None:
+        """Remove the items of `values` (plain scalars) from the block sequence at `key`, each with its own line.
+        The caller keeps one item at least: a sequence left empty is removed with `remove_entries`."""
+        index = self._locate(target, key)
+        sequence = None if index is None else target.mapping.value[index][1]
+        if not isinstance(sequence, SequenceNode):
+            return
+        if sequence.flow_style:
+            raise LayoutError((*target.steps, key), f"{key} is a flow sequence", BLOCK_SEQUENCE_FIX)
+        for item in sequence.value:
+            if isinstance(item, ScalarNode) and item.value in values:
+                self._check_plain(target, key, item)
+                self.splices.append(self._item_line(target, key, item))
+
+    def _item_line(self, target: Target, key: str, item: ScalarNode) -> Splice:
+        """The splice that removes `item`'s own line of a block sequence."""
+        start = item.start_mark.index
+        before = self.text[_line_start(self.text, start) : start].strip()
+        if before != "-":
+            raise LayoutError((*target.steps, key), f"an item of {key} shares its line", BLOCK_SEQUENCE_FIX)
+        return Splice(_line_start(self.text, start), _after_line(self.text, item.end_mark.index), "")
+
+    def append_items(
+        self, target: Target, key: str, items: list[dict[str, object]], newline: str = "\n"
+    ) -> None:
+        """Add `items` (mappings), in order, after the last entry of the block sequence at `key`, dashed at the
+        column the sequence's own dashes use. One splice holds them all, so their order stays as given."""
+        index = self._locate(target, key)
+        sequence = None if index is None else target.mapping.value[index][1]
+        if not isinstance(sequence, SequenceNode) or not sequence.value:
+            raise LayoutError((*target.steps, key), f"{key} is not a list with an entry", BLOCK_SEQUENCE_FIX)
+        if sequence.flow_style:
+            raise LayoutError((*target.steps, key), f"{key} is a flow sequence", BLOCK_SEQUENCE_FIX)
+        dumped = yaml.safe_dump(items, sort_keys=False, allow_unicode=True, width=1 << 30)
+        pad = " " * sequence.start_mark.column
+        text = "".join(f"{pad}{line}{newline}" for line in dumped.splitlines())
+        self.splices.append(
+            _line_splice(self.text, _after_line(self.text, _content_end(sequence.value[-1])), text, newline)
+        )
+
     def remove_entries(self, target: Target, keys: tuple[str, ...]) -> None:
         """Remove the entries of `keys` from `target`; a mapping left empty becomes {}. An anchor inside a
         removed entry refuses the edit, since an alias elsewhere may name it."""
@@ -290,6 +350,15 @@ class Document:
             self.splices.extend(_flow_removal(self.text, target.mapping, removed))
         else:
             self.splices.extend(_block_removal(self.text, target.mapping, removed))
+
+
+def _line_splice(text: str, at: int, lines: str, newline: str) -> Splice:
+    """Insert `lines` (each ending in a line break, or a single line without one) as whole lines at `at`, a line
+    start or the end of a text with no final line break, which then gets one first."""
+    body = lines if lines.endswith(newline) else lines + newline
+    if at == len(text) and not text.endswith("\n"):
+        return Splice(at, at, newline + body[: -len(newline)])
+    return Splice(at, at, body)
 
 
 def _scalar_splice(node: ScalarNode, plain: str) -> Splice:

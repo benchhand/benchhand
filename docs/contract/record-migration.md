@@ -70,9 +70,19 @@ The prototype at `reference_commit` 412b5d9 reads `record_version: 2` only and h
 | `verification-column` | `hw/verification.csv` | `requirement_id` header cell | 164ab11c |
 | `evidence-configuration-rev` | `hw/manufacturing/evidence.yaml` | `entries[].configuration.part_rev` | b0bce410 |
 | `waiver-valid-until` | `evidence.yaml`, `findings.yaml` | a waiver's `expires` | b0bce410 |
+| `assembly-bench-sub-build` | `hw/assembly.yaml` | keys each bench unit to a record subassembly: `sub_build` on the bench step and every step of its unit, the install's `part` becomes the key | IR-005, the test project's local bench kind (no prototype commit) |
 | `decision-gate` | `hw/decisions/DR-*.md` | renames `gate: {from, to}` to `migrated_gate` and reports it; refuses a `gate` value the trace can't hold | 6575b883 (#318) |
 | `decision-deprecated` | `hw/decisions/DR-*.md` | refuses `status: deprecated` without `superseded-by` | 1a7efb7e (#110) |
 | `decision-front-matter` | `hw/decisions/DR-*.md` | adds `id`, `kind: design`, `title`; renames `decision-makers`, `superseded-by`; status `superseded` | 1a7efb7e (#110) |
+
+**`assembly-bench-sub-build`** (IR-005, spec 006 FR-021, FR-023 and FR-024) walks the steps in record order:
+
+- A `bench` step opens a unit with its `part` as the base. A later step joins an open unit when its `into` is a member, or, with no `into`, when its `part` is. Its `part` then becomes a member.
+- A step whose `part` is an open unit's base and whose `into` is outside the unit installs the unit and closes it. A unit installed into another open unit is refused with `migrate.sub_build_nested`.
+- The unit's key is the bench step's id without `-bench`, then `-unit`. A one-letter tag that leads the id moves to the end, so `s-collar-bench` gives `collar-unit-s`. A subassembly that holds exactly the unit's members is used under its own id. Else a child subassembly with that key is written, with the base's subassembly as its parent. It takes the members from the subassemblies that list them, and a subassembly left with no member is refused with `migrate.unsupported_layout`.
+- Every step of the unit gets `sub_build`, and the step that installs the unit takes the key as its `part`. The joints are not changed: a joining install's `verify_joint` and the joint's child, the base, stay as the record has them.
+- `migrate.sub_build_id_taken`: the key is already another subassembly's or unit's. `migrate.sub_build_id_clash`: it is a step's or an occurrence's id. `migrate.sub_build_id_invalid`: it is not a lowercase name. A refusal changes nothing in the file.
+- A bench step that already has `sub_build` is a converted unit and is left alone. The splices are three: a key added after `kind` in a block or flow step, items removed from a block sequence, and items appended to the `subassemblies` block sequence. A flow sequence in `parts` or `occurrences` is refused with `migrate.unsupported_layout`.
 
 The prototype read BOM numbers with `int()` and `float()`, which accept surrounding white space. The record v3 reader stays strict, so `bom-number-spacing` strips the ASCII white space (space, tab, CR, LF, form feed, vertical tab) around a number in those cells, and nothing else. It reports one info finding per file, `migrate.csv_number_spacing`. `int()` and `float()` also read spellings record v3 doesn't, such as non-ASCII digits (`０`), digit grouping (`1_000`), `inf`, and padding with a no-break space. The migration doesn't rewrite these. It refuses the file with `migrate.csv_number_unreadable`, one finding per cell, naming the file, the row, the column and the value.
 

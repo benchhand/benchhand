@@ -1,0 +1,8 @@
+subassemblies:
+- id: kit
+  title: The kit
+  parts: [PN-0001, PN-0002, PN-0003]
+operations:
+- {id: body-bench, kind: bench, part: PN-0001}
+- {id: body-nut, kind: fasten, part: PN-0003, into: PN-0001}
+- {id: body-fit, kind: place, part: PN-0001, into: PN-0002}

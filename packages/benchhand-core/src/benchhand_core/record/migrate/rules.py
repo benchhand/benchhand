@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from benchhand_core.record.documents import LEGACY
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import FormatError
-from benchhand_core.record.migrate import decisions, product
+from benchhand_core.record.migrate import decisions, product, sub_builds
 from benchhand_core.record.migrate.inventory import matches
 from benchhand_core.record.migrate.renames import csv_columns, csv_numbers, yaml_keys
 from benchhand_core.record.migrate.rule import Rule
@@ -105,6 +105,18 @@ RULES: tuple[Rule, ...] = (
         transform=yaml_keys(
             (("entries", ANY, "waiver"), ("dispositions", ANY, "waiver")), {"expires": "valid_until"}
         ),
+    ),
+    Rule(
+        id="assembly-bench-sub-build",
+        documents=(f"{LEGACY}/assembly.yaml",),
+        changes="each bench step's unit becomes a record subassembly: sub_build is added to the bench step and to "
+        "every step of its unit, a subassembly that holds exactly the unit's members is keyed, or a child "
+        "subassembly is written (parent: the base's subassembly) and takes the members, and the step that "
+        "installs the unit takes the key as its part. Refuses a unit installed into another open unit, a key "
+        "another subassembly or unit has, and a key that is a step's or an occurrence's id",
+        source="the test project's local bench kind (IR-005; no prototype commit)",
+        fixture=_fixture("assembly-bench-sub-build"),
+        transform=sub_builds.bench_sub_build,
     ),
     Rule(
         id="decision-gate",
