@@ -98,7 +98,9 @@ def _tar(path: Path, *members: tuple[tarfile.TarInfo, bytes]) -> Path:
 
 
 def _member(name: str, kind: bytes = tarfile.REGTYPE, link: str = "") -> tarfile.TarInfo:
-    return tarfile.TarInfo(name).replace(type=kind, linkname=link, mode=0o644, deep=False)
+    info = tarfile.TarInfo(name)
+    info.type = kind
+    return info.replace(linkname=link, mode=0o644, deep=False)
 
 
 def _zip(path: Path, *members: tuple[str, bytes]) -> Path:
