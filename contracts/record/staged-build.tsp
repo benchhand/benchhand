@@ -15,7 +15,7 @@ namespace Records.StagedBuild;
 /** Provisional: build.json, the staged build manifest of .benchhand/staging/<job-id>/ and its copy in the version that seals the build. A build writes it last, as its complete mark. The build digest identifies the build: the sha256 of this document in RFC 8785 canonical JSON. It is a different value from a version digest, the sha256 of the raw bytes of a version's manifest.json. A staged build has no version label. Staged builds are ordered by completed_at, then by job_id, and a seal takes the latest. That each binaries entry and each part's output is a key of outputs is a tool rule, not a schema rule */
 @summary("benchhand staged build manifest (build.json), provisional")
 @id("https://benchhand.github.io/benchhand/contracts/record/staged-build.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model StagedBuildManifest {
   /** The build's job, which names its staging folder */
@@ -36,6 +36,10 @@ model StagedBuildManifest {
 
   /** The parts the build built, by PN; empty when there are none */
   parts: Record<BundleManifest.version_part>;
+
+  /** The sum of the sizes in bytes of the outputs, as the build wrote them, so a seal can report what staging keeps without walking it; absent in a build.json that records no size, which a reader takes as not known, never as 0 */
+  @minValue(0)
+  output_bytes?: integer;
 }
 
 @@example(
@@ -59,6 +63,7 @@ model StagedBuildManifest {
         outputs: #["parts/LMP-0001.step"],
       },
     },
+    output_bytes: 2097152,
   }
 );
 @@example(
