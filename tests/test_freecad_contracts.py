@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -190,7 +191,11 @@ def test_a_supported_probe_needs_a_supported_listed_status() -> None:
 
 
 def test_a_deprecated_unsupported_or_unknown_probe_needs_a_fix() -> None:
-    for verdict, status in (("deprecated", "deprecated"), ("unsupported", "supported"), ("unknown", "unlisted")):
+    for verdict, status in (
+        ("deprecated", "deprecated"),
+        ("unsupported", "supported"),
+        ("unknown", "unlisted"),
+    ):
         report = {**PROBE, "verdict": verdict, "version_status": status}
         assert _pointers(PROBE_ID, report) == [""], verdict
         assert _pointers(PROBE_ID, {**report, "fix": "Run benchhand setup."}) == [], verdict
@@ -202,3 +207,11 @@ def test_the_probe_has_no_absent_verdict_and_reuses_doctors_facts() -> None:
     schema = json.loads((CONTRACTS / "schemas" / "env" / "freecad-probe.schema.json").read_text())
     assert schema["properties"]["facts"]["items"] == {"$ref": "doctor.schema.json#/$defs/DoctorFact"}
     assert _pointers(PROBE_ID, {**PROBE, "facts": [{"name": "version"}]}) == ["/facts/0"]
+
+
+def test_versioning_lists_the_three_contracts_at_0_1_0_provisional() -> None:
+    text = (Path(__file__).resolve().parents[1] / "docs" / "contract" / "versioning.md").read_text(
+        encoding="utf-8"
+    )
+    for contract in ("freecad-versions", "freecad-install", "freecad-probe"):
+        assert f"`env/{contract}.schema.json` (version `0.1.0`) is provisional" in text, contract
