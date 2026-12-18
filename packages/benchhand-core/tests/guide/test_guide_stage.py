@@ -16,10 +16,12 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import violations
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.flow.guide_schema import GuideRequest
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.codes import CODES
+from benchhand_core.config.load import ConfigRead
 from benchhand_core.guide.fragments import GuidePackage, GuideReader
 from benchhand_core.guide.service import FlowState, NoProject, RecordItem, guide, render_fragment
 from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, ToolRegistry
@@ -145,9 +147,17 @@ def test_unknown_role_is_still_refused_with_a_stage() -> None:
 
 @dataclass(frozen=True)
 class _Inputs:
-    """A run's inputs as the body factories of the wiring read them: only the YAML bound is read."""
+    """A run's inputs as the body factories of the wiring see them, with no configuration file."""
 
+    project_root: Path | None = None
+    config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+
+    def config(self) -> BenchhandConfig:
+        return BenchhandConfig()
+
+    def report_config(self, call: CallState) -> None:
+        return None
 
 
 def _registry_with_the_guide_body() -> ToolRegistry:
