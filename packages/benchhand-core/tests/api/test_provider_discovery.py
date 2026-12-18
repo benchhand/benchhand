@@ -1999,14 +1999,19 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
 def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_the_retry(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The pipe takes nothing of the frame for 0.8 s, then room comes, before the 1.5 s cutoff.
+    # The pipe takes nothing of the frame for 0.8 s, then room comes, before the 1.5 s cutoff. The frame is made
+    # again before each try, so the budget it carries is no more than what the call had left, less the time up to
+    # the last try that found the pipe full. Made at the first try, it would be about 0.8 s over that. The bound
+    # is read off the same clock, so a slow runner moves it with the budget.
     take = connection_module._write_nonblocking
     began: list[float] = []
+    last_full: list[float] = []
 
     def full_for_a_while(stream: Any, view: memoryview) -> int:
         if b'"/project/out/budgeted"' in bytes(view):
             began.append(began[0] if began else time.monotonic())
             if time.monotonic() - began[0] < 0.8:
+                last_full.append(time.monotonic())
                 return 0
         return take(stream, view)
 
@@ -2014,12 +2019,13 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
     host = seam_host(tmp_path, site, project=SHORT)
     try:
         with host.lease("synth") as lease:
-            outcome = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM).result(
-                WAIT_SECONDS
-            )
+            call = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM)
+            returned = time.monotonic()  # the deadline was set inside the call, so no later than this
+            outcome = call.result(WAIT_SECONDS)
     finally:
         host.close()
     assert outcome.coverage == "pass", outcome.failure
     assert len(began) > 1  # it tried again
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
-    assert 0 < budget <= 0.7
+    assert last_full
+    assert 0 < budget < returned + (6.0 - HEADROOM) - last_full[-1]
