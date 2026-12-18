@@ -14,11 +14,21 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/env/freecad-install/")
 namespace Env.FreecadInstall;
 
-/** Provisional: what the managed download installed (spec 015, FR-013 to FR-019; ADR-0005), kept as install.json in the install folder. It is written last, so a folder without a valid record is not an install. The lookup checks no ownership or ancestry of the folder (ADR-0026) */
+/** Provisional: what the managed download installed (spec 015, FR-013 to FR-019, FR-065; ADR-0005), kept as install.json in the install folder. The download step completes the tree and this record in staging, before the one rename that publishes the folder, so a published install always holds it and a folder without a valid record is not an install. The platform and kind fit together as in env/freecad-versions: macos-arm64 is a dmg, and each Linux platform an appimage. The examples are the compatibility suite's installs of the 1.1.4 candidate (FR-054). The lookup checks no ownership or ancestry of the folder (ADR-0026) */
 @summary("benchhand managed FreeCAD install record, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/env/freecad-install.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ platform: #{ `const`: "macos-arm64" } } },
+      then: #{ properties: #{ kind: #{ `const`: "dmg" } } },
+      `else`: #{ properties: #{ kind: #{ `const`: "appimage" } } },
+    }
+  ]
+)
 model FreecadInstall {
   /** The version, as in the list entry the install came from */
   version: Env.FreecadVersions.FreecadVersionNumber;
@@ -38,7 +48,7 @@ model FreecadInstall {
   @extension("not", #{ pattern: "(^|/)\\.\\.(/|$)|[\\u0000-\\u001f\\u007f]" })
   freecadcmd: string;
 
-  /** When the install was published */
+  /** When the record was written in staging, just before the folder was published */
   installed_at: Jobs.Job.Timestamp;
 }
 

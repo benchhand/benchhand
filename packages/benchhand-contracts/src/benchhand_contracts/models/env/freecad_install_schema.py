@@ -11,7 +11,7 @@ from . import freecad_versions_schema
 
 class FreecadInstall(ContractModel):
     """
-    Provisional: what the managed download installed (spec 015, FR-013 to FR-019; ADR-0005), kept as install.json in the install folder. It is written last, so a folder without a valid record is not an install. The lookup checks no ownership or ancestry of the folder (ADR-0026)
+    Provisional: what the managed download installed (spec 015, FR-013 to FR-019, FR-065; ADR-0005), kept as install.json in the install folder. The download step completes the tree and this record in staging, before the one rename that publishes the folder, so a published install always holds it and a folder without a valid record is not an install. The platform and kind fit together as in env/freecad-versions: macos-arm64 is a dmg, and each Linux platform an appimage. The examples are the compatibility suite's installs of the 1.1.4 candidate (FR-054). The lookup checks no ownership or ancestry of the folder (ADR-0026)
     """
 
     model_config = ConfigDict(
@@ -45,5 +45,5 @@ class FreecadInstall(ContractModel):
     """
     installed_at: AwareDatetime
     """
-    When the install was published
+    When the record was written in staging, just before the folder was published
     """

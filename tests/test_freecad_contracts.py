@@ -53,10 +53,10 @@ PROBE: dict[str, Any] = {
     "verdict": "supported",
     "executable": "/usr/bin/freecadcmd",
     "found_via": "path",
-    "version": "1.1.4",
+    "version": "1.2.0",
     "version_status": "supported",
-    "modules": {"Part": True, "Import": True, "TechDraw": True},
-    "facts": [{"name": "version", "value": "1.1.4"}],
+    "modules": {"Part": True, "TechDraw": True, "Assembly": True},
+    "facts": [{"name": "version", "value": "1.2.0"}],
 }
 
 
@@ -180,14 +180,62 @@ def test_the_install_record_refuses_an_unknown_field() -> None:
     assert _pointers(INSTALL_ID, {**INSTALL, "owner_uid": 1000}) == [""]
 
 
+def test_the_install_record_refuses_a_kind_that_does_not_fit_the_platform() -> None:
+    """FR-065 reuses or refuses an install by its record, so it holds the list's platform and kind pairs."""
+    assert _pointers(INSTALL_ID, {**INSTALL, "kind": "dmg"}) == ["/kind"]
+    assert _pointers(INSTALL_ID, {**INSTALL, "platform": "macos-arm64"}) == ["/kind"]
+    assert _pointers(INSTALL_ID, {**INSTALL, "platform": "macos-arm64", "kind": "dmg"}) == []
+
+
 def test_a_supported_probe_needs_every_module_imported() -> None:
     assert _pointers(PROBE_ID, PROBE) == []
-    failed_import = {**PROBE, "modules": {"Part": True, "TechDraw": False}}
+    failed_import = {**PROBE, "modules": {**PROBE["modules"], "TechDraw": False}}
     assert _pointers(PROBE_ID, failed_import) == ["/modules/TechDraw"]
 
 
+@pytest.mark.parametrize(("verdict", "status"), [("supported", "supported"), ("deprecated", "deprecated")])
+@pytest.mark.parametrize("missing", [["Part", "TechDraw", "Assembly"], ["Assembly"], ["TechDraw"]])
+def test_a_passing_probe_needs_part_techdraw_and_assembly_reported(
+    verdict: str, status: str, missing: list[str]
+) -> None:
+    """FR-037, FR-039: a module the job didn't report is false, so a pass needs all three keys."""
+    modules = {name: True for name in PROBE["modules"] if name not in missing}
+    report = {**PROBE, "verdict": verdict, "version_status": status, "modules": modules, "fix": "Upgrade."}
+    assert set(_pointers(PROBE_ID, report)) == {"/modules"}, missing
+    assert _pointers(PROBE_ID, {**report, "modules": PROBE["modules"]}) == [], verdict
+
+
+@pytest.mark.parametrize("verdict", ["supported", "deprecated", "unsupported"])
+def test_an_unlisted_probe_is_always_unknown(verdict: str) -> None:
+    """FR-009, FR-057: an unlisted selection gives unknown, never a pass or a plain failure."""
+    report = {
+        **PROBE,
+        "verdict": verdict,
+        "version_status": "unlisted",
+        "fix": "Install a supported FreeCAD.",
+    }
+    assert "/verdict" in _pointers(PROBE_ID, report)
+    assert _pointers(PROBE_ID, {**report, "verdict": "unknown"}) == []
+
+
+@pytest.mark.parametrize("verdict", ["unsupported", "unknown"])
+def test_a_removed_version_gets_no_probe_report(verdict: str) -> None:
+    """FR-009, FR-037: the lookup refuses a removed version, so no report holds it; the list still does."""
+    report = {**PROBE, "verdict": verdict, "version_status": "removed", "fix": "Upgrade FreeCAD."}
+    assert "/version_status" in _pointers(PROBE_ID, report)
+
+
+def test_the_probe_examples_offer_no_1_1_4_download_and_hold_it_only_as_unlisted() -> None:
+    """FR-054: 1.1.4 ships as a candidate, so no example lists it as supported or offers setup's download of it."""
+    for _, report in _examples("freecad-probe"):
+        if report.get("version") == "1.1.4":
+            assert (report["version_status"], report["verdict"]) == ("unlisted", "unknown")
+        assert "download FreeCAD 1.1.4" not in report.get("fix", "")
+
+
 def test_a_supported_probe_needs_a_supported_listed_status() -> None:
-    assert _pointers(PROBE_ID, {**PROBE, "version_status": "unlisted"}) == ["/version_status"]
+    assert "/version_status" in _pointers(PROBE_ID, {**PROBE, "version_status": "unlisted"})
+    assert _pointers(PROBE_ID, {**PROBE, "version_status": "deprecated"}) == ["/version_status"]
 
 
 def test_a_deprecated_unsupported_or_unknown_probe_needs_a_fix() -> None:

@@ -12,7 +12,7 @@ from . import doctor_schema
 
 class FreecadProbeVerdict(Enum):
     """
-    supported: a supported version that exited cleanly and imported every module. deprecated: the same, for a deprecated version. unsupported: a failed import or a non-zero exit. unknown: an unlisted, candidate or unreadable version that --allow-unsupported let run, so no check that depends on FreeCAD may pass (FR-009)
+    supported: a supported version that exited cleanly and imported Part, TechDraw and Assembly. deprecated: the same, for a deprecated version. unsupported: a listed version with a failed or missing import or a non-zero exit. unknown: an unlisted, candidate or unreadable version that --allow-unsupported let run, whatever its imports and exit, so no check that depends on FreeCAD may pass (FR-009, FR-057)
     """
 
     supported = "supported"
@@ -23,12 +23,11 @@ class FreecadProbeVerdict(Enum):
 
 class FreecadListedStatus(Enum):
     """
-    What the list holds for the version: its status, or unlisted when the list doesn't hold it or no version was read. A candidate is reported as unlisted, because the lookup treats it as one (FR-054)
+    What the list holds for the version: its status, or unlisted when the list doesn't hold it or no version was read. A candidate is reported as unlisted, because the lookup treats it as one (FR-054). removed is not here: the lookup refuses a removed version, so it gets no report (FR-009, FR-037)
     """
 
     supported = "supported"
     deprecated = "deprecated"
-    removed = "removed"
     unlisted = "unlisted"
 
 
@@ -46,7 +45,7 @@ class FreecadLookupSource(Enum):
 
 class FreecadProbeReport(ContractModel):
     """
-    Provisional: the FreeCAD probe's report (spec 015, FR-036 to FR-038; ADR-0005) on the FreeCAD the lookup selected, run headless. An absent or refused FreeCAD gets no report: the lookup's refusal is the answer (ruling D3). verdict says whether this FreeCAD can be used: supported and deprecated need a listed version of that status, a clean exit and every module imported. version_status says only what the list holds for the version. facts and fix are env/doctor's, so doctor and the probe say the same thing
+    Provisional: the FreeCAD probe's report (spec 015, FR-036 to FR-039, FR-057; ADR-0005) on the FreeCAD the lookup selected, run headless. An absent or refused FreeCAD, a removed version among them, gets no report: the lookup's refusal is the answer (ruling D3). verdict says whether this FreeCAD can be used: supported and deprecated need a listed version of that status, a clean exit and the modules Part, TechDraw and Assembly reported and imported, with no other module failed. An unlisted selection is always unknown (FR-009, FR-057). version_status says only what the list holds for the version. facts and fix are env/doctor's, so doctor and the probe say the same thing
     """
 
     model_config = ConfigDict(
@@ -67,7 +66,7 @@ class FreecadProbeReport(ContractModel):
     version_status: FreecadListedStatus
     modules: dict[str, bool] | None = None
     """
-    Whether each module of the probe's base cases imported, by name (FR-039). A module the job didn't report is false. Absent when the job gave no report
+    Whether each module of the probe's base cases imported, by name: Part, TechDraw and Assembly (FR-039). A module the job didn't report is false, so a supported or deprecated verdict needs all three keys. Absent when the job gave no report
     """
     facts: list[doctor_schema.DoctorFact]
     """

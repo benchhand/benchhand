@@ -8,17 +8,17 @@
           "verdict": "supported",
           "executable": "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
           "found_via": "macos-app",
-          "version": "1.1.4",
+          "version": "1.2.0",
           "version_status": "supported",
           "modules": {
             "Part": true,
-            "Import": true,
-            "TechDraw": true
+            "TechDraw": true,
+            "Assembly": true
           },
           "facts": [
             {
               "name": "version",
-              "value": "1.1.4"
+              "value": "1.2.0"
             },
             {
               "name": "location",
@@ -30,17 +30,17 @@
           "verdict": "unsupported",
           "executable": "/usr/bin/freecadcmd",
           "found_via": "path",
-          "version": "1.1.4",
+          "version": "1.2.0",
           "version_status": "supported",
           "modules": {
             "Part": true,
-            "Import": true,
-            "TechDraw": false
+            "TechDraw": false,
+            "Assembly": true
           },
           "facts": [
             {
               "name": "version",
-              "value": "1.1.4"
+              "value": "1.2.0"
             },
             {
               "name": "location",
@@ -51,34 +51,30 @@
               "value": "TechDraw"
             }
           ],
-          "fix": "Install a FreeCAD build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.1.4."
+          "fix": "Install a FreeCAD 1.2.0 build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.2.0."
         },
         {
           "verdict": "unknown",
-          "executable": "/opt/freecad-1.2.0/bin/freecadcmd",
+          "executable": "/opt/freecad-1.1.4/bin/freecadcmd",
           "found_via": "environment",
-          "version": "1.2.0",
+          "version": "1.1.4",
           "version_status": "unlisted",
           "modules": {
             "Part": true,
-            "Import": true,
-            "TechDraw": true
+            "TechDraw": true,
+            "Assembly": true
           },
           "facts": [
             {
               "name": "version",
-              "value": "1.2.0"
+              "value": "1.1.4"
             },
             {
               "name": "location",
-              "value": "/opt/freecad-1.2.0/bin/freecadcmd"
-            },
-            {
-              "name": "supported_versions",
-              "value": "1.1.4"
+              "value": "/opt/freecad-1.1.4/bin/freecadcmd"
             }
           ],
-          "fix": "Results under an unlisted FreeCAD are UNKNOWN. Install a supported FreeCAD (1.1.4) or run benchhand setup."
+          "fix": "FreeCAD 1.1.4 is not a supported version yet, so results under it are UNKNOWN. Use a supported FreeCAD once the list holds one."
         }
       ],
       "invalid": [
@@ -89,17 +85,17 @@
           "instance": {
             "executable": "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
             "found_via": "macos-app",
-            "version": "1.1.4",
+            "version": "1.2.0",
             "version_status": "supported",
             "modules": {
               "Part": true,
-              "Import": true,
-              "TechDraw": true
+              "TechDraw": true,
+              "Assembly": true
             },
             "facts": [
               {
                 "name": "version",
-                "value": "1.1.4"
+                "value": "1.2.0"
               },
               {
                 "name": "location",
@@ -116,17 +112,17 @@
             "verdict": "supported",
             "executable": "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
             "found_via": "macos-app",
-            "version": "1.1.4",
+            "version": "1.2.0",
             "version_status": "supported",
             "modules": {
               "Part": true,
-              "Import": true,
-              "TechDraw": true
+              "TechDraw": true,
+              "Assembly": true
             },
             "facts": [
               {
                 "name": "version",
-                "value": "1.1.4"
+                "value": "1.2.0"
               },
               {
                 "name": "location",
@@ -144,17 +140,17 @@
             "verdict": 12345,
             "executable": "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
             "found_via": "macos-app",
-            "version": "1.1.4",
+            "version": "1.2.0",
             "version_status": "supported",
             "modules": {
               "Part": true,
-              "Import": true,
-              "TechDraw": true
+              "TechDraw": true,
+              "Assembly": true
             },
             "facts": [
               {
                 "name": "version",
-                "value": "1.1.4"
+                "value": "1.2.0"
               },
               {
                 "name": "location",
@@ -170,17 +166,17 @@
           "instance": {
             "executable": "/usr/bin/freecadcmd",
             "found_via": "path",
-            "version": "1.1.4",
+            "version": "1.2.0",
             "version_status": "supported",
             "modules": {
               "Part": true,
-              "Import": true,
-              "TechDraw": false
+              "TechDraw": false,
+              "Assembly": true
             },
             "facts": [
               {
                 "name": "version",
-                "value": "1.1.4"
+                "value": "1.2.0"
               },
               {
                 "name": "location",
@@ -191,7 +187,7 @@
                 "value": "TechDraw"
               }
             ],
-            "fix": "Install a FreeCAD build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.1.4."
+            "fix": "Install a FreeCAD 1.2.0 build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.2.0."
           }
         },
         {
@@ -202,17 +198,17 @@
             "verdict": "unsupported",
             "executable": "/usr/bin/freecadcmd",
             "found_via": "path",
-            "version": "1.1.4",
+            "version": "1.2.0",
             "version_status": "supported",
             "modules": {
               "Part": true,
-              "Import": true,
-              "TechDraw": false
+              "TechDraw": false,
+              "Assembly": true
             },
             "facts": [
               {
                 "name": "version",
-                "value": "1.1.4"
+                "value": "1.2.0"
               },
               {
                 "name": "location",
@@ -223,7 +219,7 @@
                 "value": "TechDraw"
               }
             ],
-            "fix": "Install a FreeCAD build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.1.4.",
+            "fix": "Install a FreeCAD 1.2.0 build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.2.0.",
             "x-conformance-unknown": true
           }
         },
@@ -235,17 +231,17 @@
             "verdict": 12345,
             "executable": "/usr/bin/freecadcmd",
             "found_via": "path",
-            "version": "1.1.4",
+            "version": "1.2.0",
             "version_status": "supported",
             "modules": {
               "Part": true,
-              "Import": true,
-              "TechDraw": false
+              "TechDraw": false,
+              "Assembly": true
             },
             "facts": [
               {
                 "name": "version",
-                "value": "1.1.4"
+                "value": "1.2.0"
               },
               {
                 "name": "location",
@@ -256,7 +252,7 @@
                 "value": "TechDraw"
               }
             ],
-            "fix": "Install a FreeCAD build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.1.4."
+            "fix": "Install a FreeCAD 1.2.0 build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.2.0."
           }
         },
         {
@@ -264,30 +260,26 @@
           "mutation": "remove-property",
           "pointer": "/verdict",
           "instance": {
-            "executable": "/opt/freecad-1.2.0/bin/freecadcmd",
+            "executable": "/opt/freecad-1.1.4/bin/freecadcmd",
             "found_via": "environment",
-            "version": "1.2.0",
+            "version": "1.1.4",
             "version_status": "unlisted",
             "modules": {
               "Part": true,
-              "Import": true,
-              "TechDraw": true
+              "TechDraw": true,
+              "Assembly": true
             },
             "facts": [
               {
                 "name": "version",
-                "value": "1.2.0"
+                "value": "1.1.4"
               },
               {
                 "name": "location",
-                "value": "/opt/freecad-1.2.0/bin/freecadcmd"
-              },
-              {
-                "name": "supported_versions",
-                "value": "1.1.4"
+                "value": "/opt/freecad-1.1.4/bin/freecadcmd"
               }
             ],
-            "fix": "Results under an unlisted FreeCAD are UNKNOWN. Install a supported FreeCAD (1.1.4) or run benchhand setup."
+            "fix": "FreeCAD 1.1.4 is not a supported version yet, so results under it are UNKNOWN. Use a supported FreeCAD once the list holds one."
           }
         },
         {
@@ -296,30 +288,26 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "verdict": "unknown",
-            "executable": "/opt/freecad-1.2.0/bin/freecadcmd",
+            "executable": "/opt/freecad-1.1.4/bin/freecadcmd",
             "found_via": "environment",
-            "version": "1.2.0",
+            "version": "1.1.4",
             "version_status": "unlisted",
             "modules": {
               "Part": true,
-              "Import": true,
-              "TechDraw": true
+              "TechDraw": true,
+              "Assembly": true
             },
             "facts": [
               {
                 "name": "version",
-                "value": "1.2.0"
+                "value": "1.1.4"
               },
               {
                 "name": "location",
-                "value": "/opt/freecad-1.2.0/bin/freecadcmd"
-              },
-              {
-                "name": "supported_versions",
-                "value": "1.1.4"
+                "value": "/opt/freecad-1.1.4/bin/freecadcmd"
               }
             ],
-            "fix": "Results under an unlisted FreeCAD are UNKNOWN. Install a supported FreeCAD (1.1.4) or run benchhand setup.",
+            "fix": "FreeCAD 1.1.4 is not a supported version yet, so results under it are UNKNOWN. Use a supported FreeCAD once the list holds one.",
             "x-conformance-unknown": true
           }
         },
@@ -329,30 +317,26 @@
           "pointer": "/verdict",
           "instance": {
             "verdict": 12345,
-            "executable": "/opt/freecad-1.2.0/bin/freecadcmd",
+            "executable": "/opt/freecad-1.1.4/bin/freecadcmd",
             "found_via": "environment",
-            "version": "1.2.0",
+            "version": "1.1.4",
             "version_status": "unlisted",
             "modules": {
               "Part": true,
-              "Import": true,
-              "TechDraw": true
+              "TechDraw": true,
+              "Assembly": true
             },
             "facts": [
               {
                 "name": "version",
-                "value": "1.2.0"
+                "value": "1.1.4"
               },
               {
                 "name": "location",
-                "value": "/opt/freecad-1.2.0/bin/freecadcmd"
-              },
-              {
-                "name": "supported_versions",
-                "value": "1.1.4"
+                "value": "/opt/freecad-1.1.4/bin/freecadcmd"
               }
             ],
-            "fix": "Results under an unlisted FreeCAD are UNKNOWN. Install a supported FreeCAD (1.1.4) or run benchhand setup."
+            "fix": "FreeCAD 1.1.4 is not a supported version yet, so results under it are UNKNOWN. Use a supported FreeCAD once the list holds one."
           }
         }
       ]
