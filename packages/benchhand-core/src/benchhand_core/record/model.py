@@ -74,7 +74,11 @@ class Decision:
 
     @property
     def approves(self) -> bool:
-        """Whether citing this decision approves: a gate approved or a design accepted."""
+        """Whether citing this decision approves: a gate approved or a design accepted. A design decision that
+        records a lowered recheck threshold (`recheck`) is the flow engine's record and approves nothing, so no
+        citation of it commits, freezes, accepts or waives (spec 013, FR-043; lead ruling 12-18)."""
+        if getattr(self.front, "recheck", None) is not None:
+            return False
         status = (self.front.kind, getattr(self.front.status, "value", None))
         return status in (("gate", "approved"), ("design", "accepted"))
 

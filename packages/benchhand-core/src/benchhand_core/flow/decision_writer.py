@@ -25,6 +25,10 @@ The engine fills both from the request and the record; the writer refuses a gate
 that names a transition where there is no edge, with a finding that carries a stable code, the decision file's
 path, the field's JSON pointer and the action that fixes it (FR-044).
 
+A new design decision that records a lowered recheck threshold (`recheck`, spec 013 FR-043) must lower it: its
+`to` must be earlier than its `from`, which the schema doesn't check. The writer refuses another pair with
+`decision.recheck_not_lower` (lead ruling 12-18).
+
 The writer also refuses a gate decision whose gate and transition the loaded flow doesn't declare as an edge, naming
 both, with `decision.transition_undeclared` (FR-016). It takes the flow's edges (`declared_edges`) when it is built.
 A writer built without them knows no edge, so it refuses every gate decision that names a transition. A decision for
@@ -45,7 +49,8 @@ from dataclasses import dataclass
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.flow.flow_schema import GateView
-from benchhand_contracts.models.record.decision_schema import GateDecision
+from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.decision_schema import DesignDecision, GateDecision
 
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import KIND_CHANGED
@@ -72,6 +77,9 @@ _KIND_CHANGED_ACTION = (
     "Keep the decision's kind; record a new decision for the other kind. Nothing was written."
 )
 _UPDATE_ACTION = "Keep the field the decision file has, or set it; nothing was written."
+_RECHECK_ACTION = "Record a recheck decision only for a threshold it lowers; nothing was written."
+# The stages in flow order, as the record's Common.stage lists them.
+_STAGES: tuple[Stage, ...] = tuple(Stage)
 
 
 class GateDecisionError(RecordError):
@@ -161,6 +169,22 @@ def _check_gate_fields(decision: Decision, path: str, edges: DeclaredEdges) -> N
         raise _edge_undeclared(path, front)
 
 
+def _check_recheck(decision: Decision, path: str) -> None:
+    """Refuse a design decision whose `recheck` doesn't lower the threshold: its `to` must be earlier than its
+    `from` (lead ruling 12-18)."""
+    front = decision.front
+    if not isinstance(front, DesignDecision) or front.recheck is None:
+        return
+    scope = front.recheck
+    if _STAGES.index(scope.to) < _STAGES.index(scope.from_):
+        return
+    message = (
+        f"the recheck decision moves recheck_from from {scope.from_.value} to {scope.to.value}, "
+        "and a recheck decision records only a lower threshold"
+    )
+    raise _refusal(path, "decision.recheck_not_lower", "recheck", message, _RECHECK_ACTION)
+
+
 def check_update(old: Decision, new: Decision, path: str) -> None:
     """Refuse an update of the decision file at `path`, `old` as it reads, to `new` that a new write would refuse
     for a field the update takes away or never had: it raises `GateDecisionError` for a change of kind, for a
@@ -190,6 +214,7 @@ class FlowDecisionWriter:
     def render(self, decision: Decision) -> tuple[str, str]:
         path, text = render_new_decision(decision)
         _check_gate_fields(decision, path, self.edges)
+        _check_recheck(decision, path)
         return path, text
 
     def render_update(self, decision: Decision) -> tuple[str, str]:

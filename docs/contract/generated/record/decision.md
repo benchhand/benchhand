@@ -590,7 +590,7 @@ Type: object
 | `chosen_options` | array of [`nonblank_text`](common.md#nonblank_text) | no | The options the decision chose, each a non-blank name, at least one and each once (spec 012, FR-018) `minItems: 1`, `uniqueItems: true` |
 | `carry_forward` | [`carry_forward`](#carry_forward) | no | The carry-forward disposition: the evidence the decision carries onto a version. Evidence it doesn't list isn't carried (spec 012, FR-018) |
 | `policy` | [`policy_scope`](#policy_scope) | no | The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052) |
-| `recheck` | [`recheck_scope`](#recheck_scope) | no | The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). Only the flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change |
+| `recheck` | [`recheck_scope`](#recheck_scope) | no | The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it |
 
 No other properties are allowed.
 

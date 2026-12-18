@@ -50,6 +50,15 @@ def status_of(front: Any) -> object:
     return getattr(front.status, "value", front.status)
 
 
+def described(front: Any) -> str:
+    """A decision as a citation finding names it: its kind and status, and for a recheck decision that it records a
+    lowered threshold and approves nothing (spec 013, FR-043). Raises what `status_of` raises."""
+    named = f"{front.kind} decision with status {status_of(front)}"
+    if getattr(front, "recheck", None) is not None:
+        return f"{named} that records a lowered recheck threshold and approves nothing"
+    return named
+
+
 def references(node: Any, *where: str | int) -> Iterator[tuple[Where, str]]:
     """Every decision id `node` cites, with its path: a `decision`, `relaxation` or `accepts_intervals` value, or an
     item of a `decisions`, `supersedes` or `superseded_by` list."""
@@ -129,7 +138,7 @@ def _anchor_finding(key: str, rule: str, ref: str, decision: Decision) -> Findin
             return None
         front = decision.front
         message = (
-            f"flow/{key} cites {ref}, a {front.kind} decision with status {status_of(front)}; {rule}: "
+            f"flow/{key} cites {ref}, a {described(front)}; {rule}: "
             "a gate approved or a design decision accepted"
         )
     except UNREADABLE:
@@ -203,8 +212,8 @@ def _citation_findings(
         return
     if not cited.approves:
         message = (
-            f"{decision.id} cites {cited.id} in {field}, a {cited.front.kind} decision with status "
-            f"{status_of(cited.front)}; the cited decision must approve: a gate approved or a design decision accepted"
+            f"{decision.id} cites {cited.id} in {field}, a {described(cited.front)}; "
+            "the cited decision must approve: a gate approved or a design decision accepted"
         )
         yield error("decision.not_approving", path, message, pointer=at, subject=cited.id)
     if field == "accepts_intervals" and not _same_version(front.version, _version_of(cited)):

@@ -325,3 +325,54 @@ def test_the_generated_models_read_the_new_fields() -> None:
     ).root
     assert isinstance(design, DesignDecision) and design.carry_forward is not None
     assert design.carry_forward.evidence == ["EV-002"]
+
+
+# The 2.2.0 recheck scope of a design decision: a lowered flow.recheck_from (spec 013, FR-043; lead ruling 12-18).
+RECHECK = {"from": "layout", "to": "specify", "impact": BASIS}
+
+
+def _recheck(**fields: Any) -> dict[str, Any]:
+    return (
+        _design(
+            title="Recheck from specify (was layout)",
+            decision_makers=["benchhand flow engine"],
+            recheck=RECHECK,
+        )
+        | fields
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"from": "layout", "to": "specify"},
+        {"from": "layout", "to": "specify", "impact": "not a digest"},
+        {"from": "layout", "to": "nowhere", "impact": BASIS},
+        {**RECHECK, "reason": "extra"},
+    ],
+    ids=["no-impact", "impact-not-sha256", "to-not-a-stage", "unknown-field"],
+)
+def test_a_design_decision_records_a_lowered_recheck_from_as_from_to_and_the_impact_digest(
+    invalid: dict[str, Any],
+) -> None:
+    assert violations(DECISION_ID, _recheck()) == []
+    assert violations(DECISION_ID, _recheck(recheck=invalid)) != []
+
+
+def test_the_recheck_scope_stays_off_a_gate_decision() -> None:
+    assert violations(DECISION_ID, _gate(recheck=RECHECK)) != []
+
+
+def test_the_schema_leaves_the_lowering_of_a_recheck_scope_to_the_writer() -> None:
+    # `to` earlier than `from` is the engine writer's check, not the schema's (lead ruling 12-18).
+    assert violations(DECISION_ID, _recheck(recheck={**RECHECK, "to": "parts"})) == []
+
+
+def test_the_generated_model_reads_the_recheck_scope() -> None:
+    design = DecisionFront.model_validate(_recheck()).root
+    assert isinstance(design, DesignDecision) and design.recheck is not None
+    assert (design.recheck.from_.value, design.recheck.to.value, design.recheck.impact) == (
+        "layout",
+        "specify",
+        BASIS,
+    )

@@ -66,6 +66,7 @@ _OWN: Mapping[str, str] = {
     "decision.not_approving": "a decision cites a decision that doesn't approve",
     "decision.policy_scope": "a change of design/policy.yaml has no decision that names it",
     "decision.reference": "a decision reference names no decision, itself, or a value that isn't a decision id",
+    "decision.recheck_not_lower": "a recheck decision doesn't lower recheck_from, the only change it records",
     "decision.request_blank": "a decision request leaves a required field blank",
     "decision.request_channel": "a decision request names a channel that can't record a person's approval",
     "decision.target_ambiguous": "a transition request matches more than one edge, so it names no one target",
