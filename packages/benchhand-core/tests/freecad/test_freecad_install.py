@@ -4,20 +4,24 @@
 
 """Unpacking a managed FreeCAD download inside its staging folder (spec 015, FR-015 to FR-017 and FR-021; SC-004;
 spec 009 FR-068; ADR-0026): the tar and zip rules of the addon archive, the dmg's counting copy out of a read-only
-mount with a detach on every path, and the AppImage's own extraction under a monitor. A stand-in ``hdiutil`` on
-``PATH`` and a stand-in AppImage take the place of the real tools, so these run on Linux. Every refusal leaves
-nothing outside the staging folder."""
+mount with a detach on every path, and the AppImage's own extraction under a monitor. Each call passes the
+archive's sha256 and an absolute deadline. A stand-in ``hdiutil`` on ``PATH`` and a stand-in AppImage take the
+place of the real tools, so these run on Linux. Every refusal leaves nothing outside the staging folder."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
+import stat
+import subprocess
 import sys
 import tarfile
 import time
 import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -42,6 +46,7 @@ with open(os.environ["HDIUTIL_LOG"], "a") as log:
     log.write(" ".join(arg if arg.startswith("-") or arg in ("attach", "detach") else Path(arg).name
                        for arg in args) + "\\n")
 if args[0] == "attach":
+    time.sleep(float(os.environ.get("HDIUTIL_ATTACH_SLEEP", "0")))
     mount = Path(args[args.index("-mountpoint") + 1])
     source = Path(Path(args[-1]).read_text().strip())
     shutil.copytree(source, mount, symlinks=True, dirs_exist_ok=True)
@@ -114,9 +119,23 @@ def _bytes_in(root: Path) -> int:
     return sum(path.lstat().st_size for path in root.rglob("*") if path.is_file() and not path.is_symlink())
 
 
-def _refused(call: Callable[[Path, Path], object], *args: Path) -> ExtractRefused:
+Extract = Callable[..., Any]
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _unpack(call: Extract, archive: Path, staging: Path, *, seconds: float = 60.0, sha256: str = "") -> Any:
+    """``call`` on ``archive`` with its own sha256, or ``sha256``, and a deadline ``seconds`` from now."""
+    return call(archive, staging, sha256=sha256 or _sha256(archive), deadline=time.monotonic() + seconds)
+
+
+def _refused(
+    call: Extract, archive: Path, staging: Path, *, seconds: float = 60.0, sha256: str = ""
+) -> ExtractRefused:
     with pytest.raises(ExtractRefused) as refused:
-        call(*args)
+        _unpack(call, archive, staging, seconds=seconds, sha256=sha256)
     assert refused.value.code == "freecad.extract_refused"
     return refused.value
 
@@ -135,27 +154,50 @@ def test_extract_escape_refused(tmp_path: Path, staging: Path) -> None:
     assert not (tmp_path / "escape.txt").exists()
 
 
+NOT_A_FILE = "is not a file, a folder or a link"
+ESCAPES = "escapes the staging folder"
+FILTER = "data filter refuses"
+
+
 @pytest.mark.parametrize(
-    "member",
+    ("member", "reason"),
     [
-        _member("pipe", tarfile.FIFOTYPE),
-        _member("tty", tarfile.CHRTYPE),
-        _member("disk", tarfile.BLKTYPE),
-        _member("up", tarfile.SYMTYPE, "../../outside"),
-        _member("abs", tarfile.SYMTYPE, "/etc/passwd"),
-        _member("hard", tarfile.LNKTYPE, "../outside"),
-        _member("a/../../outside"),
+        (_member("pipe", tarfile.FIFOTYPE), NOT_A_FILE),
+        (_member("tty", tarfile.CHRTYPE), NOT_A_FILE),
+        (_member("disk", tarfile.BLKTYPE), NOT_A_FILE),
+        (_member("up", tarfile.SYMTYPE, "../../outside"), FILTER),
+        (_member("abs", tarfile.SYMTYPE, "/etc/passwd"), FILTER),
+        (_member("hard", tarfile.LNKTYPE, "../outside"), FILTER),
+        (_member("a/../../outside"), ESCAPES),
+        (_member("/outside"), ESCAPES),
+        (_member("/Addon/init.py"), ESCAPES),
     ],
-    ids=["fifo", "char-device", "block-device", "link-up", "link-absolute", "hardlink-out", "dotdot-path"],
+    ids=[
+        "fifo",
+        "char-device",
+        "block-device",
+        "link-up",
+        "link-absolute",
+        "hardlink-out",
+        "dotdot-path",
+        "leading-slash",
+        "leading-slash-onto-a-member",
+    ],
 )
 @pytest.mark.usefixtures("unchanged_outside")
-def test_extract_filter_refused_for_a_tar(tmp_path: Path, staging: Path, member: tarfile.TarInfo) -> None:
-    tar = _tar(tmp_path / "in" / "addon.tar.gz", (_member("Addon/init.py"), b"x = 1\n"), (member, b""))
+def test_extract_filter_refused_for_a_tar(
+    tmp_path: Path, staging: Path, member: tarfile.TarInfo, reason: str
+) -> None:
+    """Benchhand's own rules refuse a name and a type before the member is written; the ``data`` filter stays as
+    the second check, and refuses a link out of staging. A leading slash is refused, not stripped."""
+    tar = _tar(tmp_path / "in" / "addon.tar.gz", (_member("Addon/init.py"), b"x = 1\n"), (member, b"y"))
 
     message = str(_refused(extract_tar, tar, staging))
 
-    assert "data filter refuses" in message
+    assert reason in message
     assert not (tmp_path / "outside").exists()
+    assert _files(staging) == ["Addon", "Addon/init.py"]
+    assert (staging / "Addon" / "init.py").read_bytes() == b"x = 1\n"
 
 
 @pytest.mark.parametrize(
@@ -169,6 +211,28 @@ def test_extract_filter_refused_for_a_zip(tmp_path: Path, staging: Path, name: s
     assert _files(staging) == []
 
 
+@pytest.mark.parametrize(
+    "mode",
+    [stat.S_IFLNK | 0o777, stat.S_IFIFO | 0o644, stat.S_IFCHR | 0o644, stat.S_IFBLK | 0o644],
+    ids=["link", "fifo", "char-device", "block-device"],
+)
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_zip_member_whose_unix_mode_is_a_link_or_special_file_is_refused(
+    tmp_path: Path, staging: Path, mode: int
+) -> None:
+    """A member is written as a regular file whatever its mode says, so one marked as a link or a special file is
+    refused before anything is written."""
+    flat = tmp_path / "in" / "addon.zip"
+    with zipfile.ZipFile(flat, "w") as bundle:
+        bundle.writestr(zipfile.ZipInfo("Addon/init.py"), b"x = 1\n")
+        special = zipfile.ZipInfo("Addon/special")
+        special.external_attr = mode << 16
+        bundle.writestr(special, b"../../outside")
+
+    assert "'Addon/special' is not a file or a folder" in str(_refused(extract_zip, flat, staging))
+    assert _files(staging) == []
+
+
 def test_a_tar_and_a_zip_within_the_rules_extract(tmp_path: Path, staging: Path) -> None:
     tar = _tar(
         tmp_path / "in" / "addon.tar.gz",
@@ -176,18 +240,22 @@ def test_a_tar_and_a_zip_within_the_rules_extract(tmp_path: Path, staging: Path)
         (_member("Addon/init.py"), b"x = 1\n"),
         (_member("Addon/link.py", tarfile.SYMTYPE, "init.py"), b""),
     )
-    extract_tar(tar, staging / "t")
+    _unpack(extract_tar, tar, staging / "t")
     assert _files(staging / "t") == ["Addon", "Addon/init.py", "Addon/link.py"]
     assert (staging / "t" / "Addon" / "link.py").read_bytes() == b"x = 1\n"
 
-    extract_zip(_zip(tmp_path / "in" / "addon.zip", ("Addon/", b""), ("Addon/init.py", b"x = 1\n")), staging)
+    _unpack(
+        extract_zip,
+        _zip(tmp_path / "in" / "addon.zip", ("Addon/", b""), ("Addon/init.py", b"x = 1\n")),
+        staging,
+    )
     assert (staging / "Addon" / "init.py").read_bytes() == b"x = 1\n"
 
 
 @pytest.mark.usefixtures("unchanged_outside")
 def test_extract_fixed_caps(tmp_path: Path, staging: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The fixed caps of ``benchhand_core.env.limits``, patched small: the tar and the zip stop before the member
-    that would pass a cap is written."""
+    """The fixed caps of ``benchhand_core.env.limits``, patched small: the tar stops before the member that would
+    pass a cap is written, and the zip writes nothing when it holds more entries than the cap."""
     assert (env_limits.EXTRACT_MAX_BYTES, env_limits.EXTRACT_MAX_ENTRIES) == (8_589_934_592, 200_000)
     files = [(f"f{number}", b"x" * 4096) for number in range(4)]
     tar = _tar(tmp_path / "in" / "big.tar.gz", *((_member(name), data) for name, data in files))
@@ -204,7 +272,50 @@ def test_extract_fixed_caps(tmp_path: Path, staging: Path, monkeypatch: pytest.M
     assert "more than 3 entries" in str(_refused(extract_tar, tar, staging / "tar-entries"))
     assert _files(staging / "tar-entries") == ["f0", "f1", "f2"]
     assert "more than 3 entries" in str(_refused(extract_zip, flat, staging / "zip-entries"))
-    assert _files(staging / "zip-entries") == ["f0", "f1", "f2"]
+    assert not (staging / "zip-entries").exists()
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_nested_member_counts_the_folders_it_makes(
+    tmp_path: Path, staging: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """One member ``a/b/c/d.txt`` makes four entries. Under a cap of three it is refused before anything is
+    written; under a cap of four it extracts."""
+    if kind == "tar":
+        archive, call = _tar(tmp_path / "in" / "nested.tar.gz", (_member("a/b/c/d.txt"), b"x")), extract_tar
+    else:
+        archive, call = _zip(tmp_path / "in" / "nested.zip", ("a/b/c/d.txt", b"x")), extract_zip
+
+    monkeypatch.setattr(env_limits, "EXTRACT_MAX_ENTRIES", 3)
+    assert "more than 3 entries" in str(_refused(call, archive, staging / "capped"))
+    assert not (staging / "capped").exists()
+
+    monkeypatch.setattr(env_limits, "EXTRACT_MAX_ENTRIES", 4)
+    _unpack(call, archive, staging / "fits")
+    assert _files(staging / "fits") == ["a", "a/b", "a/b/c", "a/b/c/d.txt"]
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip", "dmg", "appimage"])
+@pytest.mark.usefixtures("unchanged_outside")
+def test_an_archive_that_does_not_match_its_sha256_is_not_unpacked(
+    tmp_path: Path, staging: Path, hdiutil: Path, kind: str
+) -> None:
+    """Each function hashes the archive again, and refuses one whose bytes aren't the ones the caller checked
+    before it reads a member, mounts the image or runs the AppImage."""
+    archives: dict[str, tuple[Extract, Path]] = {
+        "tar": (extract_tar, _tar(tmp_path / "in" / "addon.tar.gz", (_member("Addon/init.py"), b"x"))),
+        "zip": (extract_zip, _zip(tmp_path / "in" / "addon.zip", ("Addon/init.py", b"x"))),
+        "dmg": (extract_dmg, _image(tmp_path, {"Contents/Info.plist": b"<plist/>"})),
+        "appimage": (extract_appimage, _appimage(tmp_path, "printf x > squashfs-root/AppRun")),
+    }
+    call, archive = archives[kind]
+
+    message = str(_refused(call, archive, staging, sha256="0" * 64))
+
+    assert message == f"{archive.name} doesn't match the sha256 it was checked against"
+    assert _files(staging) == []
+    assert not hdiutil.exists()
 
 
 def test_a_refusal_gives_the_extract_refused_finding() -> None:
@@ -263,7 +374,7 @@ def test_a_dmg_is_copied_out_of_its_mount_and_detached(tmp_path: Path, staging: 
     )
     (tmp_path / "in" / "tree" / "FreeCAD.app" / "Contents" / "MacOS" / "FreeCADCmd").chmod(0o755)
 
-    bundle = extract_dmg(image, staging)
+    bundle = _unpack(extract_dmg, image, staging)
 
     assert bundle == staging / "FreeCAD.app"
     assert _files(staging) == [
@@ -284,7 +395,8 @@ def test_dmg_copy_stops_at_caps(
     tmp_path: Path, staging: Path, hdiutil: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The stand-in mounts a tree past the patched byte cap, then one past the entry cap. The copy stops before
-    the block or the entry that would pass each, so the staging folder never holds more than the cap."""
+    the block or the entry that would pass each, the bundle's own folder counted, so the staging folder never
+    holds more than the cap."""
     image = _image(tmp_path, {f"f{number:02}": b"x" * 4096 for number in range(4)})
     monkeypatch.setattr(env_limits, "EXTRACT_MAX_BYTES", 10_000)
 
@@ -300,7 +412,8 @@ def test_dmg_copy_stops_at_caps(
     entries.mkdir()
 
     assert "more than 10 entries" in str(_refused(extract_dmg, image, entries))
-    assert len(_files(entries / "FreeCAD.app")) == 10
+    assert len(_files(entries)) == 10
+    assert len(_files(entries / "FreeCAD.app")) == 9
     assert hdiutil.read_text().splitlines() == [ATTACH, "detach .mount"] * 2
 
 
@@ -326,24 +439,30 @@ def test_a_dmg_link_through_another_link_out_of_the_bundle_is_refused(
     assert "links out of the extracted tree" in str(_refused(extract_dmg, image, staging))
 
 
-@pytest.mark.parametrize("path", ["good", "refused", "timed-out"])
+@pytest.mark.parametrize("path", ["good", "refused", "past-the-deadline"])
 def test_dmg_detach_on_every_path(
     tmp_path: Path, staging: Path, hdiutil: Path, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
+    """The attach is held to the caller's deadline: one slower than it is ended at the deadline, and the detach,
+    bounded by its own timeout, still runs after it."""
     image = _image(
         tmp_path, {"Contents/Info.plist": b"<plist/>", "Contents/MacOS/FreeCADCmd": b"#!/bin/sh\n"}
     )
     if path == "refused":
         monkeypatch.setattr(env_limits, "EXTRACT_MAX_ENTRIES", 2)
-    if path == "timed-out":
-        monkeypatch.setattr(unpack, "EXTRACT_TIMEOUT_S", 0.0)
+    if path == "past-the-deadline":
+        monkeypatch.setenv("HDIUTIL_ATTACH_SLEEP", "20")
 
+    started = time.monotonic()
     if path == "good":
-        extract_dmg(image, staging)
+        _unpack(extract_dmg, image, staging)
+    elif path == "refused":
+        assert "more than 2 entries" in str(_refused(extract_dmg, image, staging))
     else:
-        message = str(_refused(extract_dmg, image, staging))
-        assert ("more than 2 entries" if path == "refused" else "did not finish within 0 s") in message
+        message = str(_refused(extract_dmg, image, staging, seconds=1.0))
+        assert message == "hdiutil attach of FreeCAD_1.1.4-macOS-arm64.dmg timed out"
 
+    assert time.monotonic() - started < 15
     assert hdiutil.read_text().splitlines() == [ATTACH, "detach .mount"]
     assert list((staging / ".mount").iterdir() if (staging / ".mount").exists() else []) == []
 
@@ -356,7 +475,7 @@ def test_a_forced_detach_follows_a_detach_that_times_out(
     monkeypatch.setenv("HDIUTIL_DETACH_HANGS", "1")
 
     started = time.monotonic()
-    bundle = extract_dmg(image, staging)
+    bundle = _unpack(extract_dmg, image, staging)
 
     assert time.monotonic() - started < 30
     assert bundle == staging / "FreeCAD.app"
@@ -400,7 +519,7 @@ def test_an_appimage_extracts_itself_into_staging(tmp_path: Path, staging: Path)
         "ln -s usr/bin/freecadcmd squashfs-root/AppRun",
     )
 
-    tree = extract_appimage(image, staging)
+    tree = _unpack(extract_appimage, image, staging)
 
     assert tree == staging / "squashfs-root"
     assert _files(tree) == ["AppRun", "usr", "usr/bin", "usr/bin/freecadcmd"]
@@ -422,7 +541,6 @@ def test_appimage_extract_stops_at_caps(
     patched cap passes, and its whole group is gone."""
     cap, value, body, reason = CAP_CASES[case]
     monkeypatch.setattr(env_limits, cap, value)
-    monkeypatch.setattr(unpack, "EXTRACT_TIMEOUT_S", 60.0)
 
     message = str(_refused(extract_appimage, _appimage(tmp_path, body), staging))
 
@@ -431,13 +549,13 @@ def test_appimage_extract_stops_at_caps(
 
 
 @pytest.mark.usefixtures("unchanged_outside")
-def test_appimage_extract_deadline(tmp_path: Path, staging: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(unpack, "EXTRACT_TIMEOUT_S", 1.0)
-
+def test_appimage_extract_deadline(tmp_path: Path, staging: Path) -> None:
     started = time.monotonic()
-    message = str(_refused(extract_appimage, _appimage(tmp_path, "sleep 600 &\nsleep 600"), staging))
+    message = str(
+        _refused(extract_appimage, _appimage(tmp_path, "sleep 600 &\nsleep 600"), staging, seconds=1.0)
+    )
 
-    assert "did not finish within 1 s" in message
+    assert message == "the extraction did not finish before the download step's deadline"
     assert time.monotonic() - started < 15
     assert _group_gone(staging)
 
@@ -456,3 +574,61 @@ def test_an_appimage_that_fails_is_refused_with_its_status(tmp_path: Path, stagi
     message = str(_refused(extract_appimage, _appimage(tmp_path, "exit 3"), staging))
 
     assert message == "FreeCAD_1.1.4-Linux-x86_64.AppImage --appimage-extract failed with status 3"
+
+
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_special_file_in_an_extracted_appimage_tree_is_refused(tmp_path: Path, staging: Path) -> None:
+    image = _appimage(tmp_path, "mkdir squashfs-root/usr\nmkfifo squashfs-root/usr/pipe")
+
+    message = str(_refused(extract_appimage, image, staging))
+
+    assert message == "pipe in the extracted tree is not a file, a folder or a link"
+
+
+def test_an_appimage_file_hard_linked_out_of_its_tree_is_refused(tmp_path: Path, staging: Path) -> None:
+    """A file hard-linked to one outside the tree shares its bytes with it. A hard link inside the tree is kept."""
+    (tmp_path / "in" / "outside.txt").write_bytes(b"theirs")
+    inside = _appimage(tmp_path, "printf x > squashfs-root/a\nln squashfs-root/a squashfs-root/b")
+    (staging / "inside").mkdir()
+    tree = _unpack(extract_appimage, inside, staging / "inside")
+    assert (tree / "b").read_bytes() == b"x"
+
+    image = _appimage(tmp_path, "ln ../../in/outside.txt squashfs-root/hard")
+    (staging / "outside").mkdir()
+
+    message = str(_refused(extract_appimage, image, staging / "outside"))
+
+    assert message == "a file in squashfs-root is hard-linked to a file outside the extracted tree"
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads a folder of mode 000")
+def test_an_appimage_tree_the_monitor_cannot_read_is_refused(tmp_path: Path, staging: Path) -> None:
+    """A folder the scan can't open fails the extraction closed; it isn't skipped."""
+    image = _appimage(tmp_path, "mkdir squashfs-root/locked\nchmod 000 squashfs-root/locked")
+    try:
+        message = str(_refused(extract_appimage, image, staging))
+    finally:
+        (staging / "squashfs-root" / "locked").chmod(0o755)
+
+    assert message.startswith("the extracted tree can't be measured:")
+
+
+class _Unreaped(subprocess.Popen[bytes]):
+    """A process whose leader never reaps, as one stuck in the kernel after its kill would."""
+
+    def wait(self, timeout: float | None = None) -> int:
+        if timeout is None:
+            raise AssertionError("an unbounded wait for a killed process")
+        raise subprocess.TimeoutExpired(self.args, timeout)
+
+
+def test_reaping_a_killed_group_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wait for a killed leader is bounded by ``REAP_WAIT_S``, so cleanup goes on after a stuck child."""
+    monkeypatch.setattr(unpack, "REAP_WAIT_S", 0.2)
+    process = _Unreaped(["sleep", "600"], start_new_session=True)
+    try:
+        started = time.monotonic()
+        unpack._end_group(process)  # noqa: SLF001
+        assert time.monotonic() - started < 5
+    finally:
+        subprocess.Popen.wait(process)
