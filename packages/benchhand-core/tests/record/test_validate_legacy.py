@@ -97,10 +97,12 @@ def test_validate_legacy_record_prefers_design_when_both_exist(lamp_arm: Path) -
 
 def _frozen_hw_only(lamp_arm: Path, target: Path) -> Path:
     """A project holding the lamp-arm record under hw/ and no design/, as the prototype lays it out: the case's
-    sealed v1, check bundle and capture beside it, frozen at v1 with the anchor the assessment forms over its hw/
-    files, which a `from_legacy` read names there."""
+    sealed v1 and capture beside it, frozen at v1 with the anchor the assessment forms over its hw/ files, which a
+    `from_legacy` read names there. The case's check packet is removed: no seal carried it, so with it the
+    assessment forms no anchor (audit G2, bhn-nshgn)."""
     shutil.copytree(lamp_arm / "design", target / "hw")
     write_case(target, "hw", built_as=3)
+    shutil.rmtree(target / "hw/checks")
     read = read_record(target, from_legacy=True)
     assert read.errors == []
     built = read_legacy_built_version(target, read.record(), "v1", shipped_guidelines=None)
@@ -147,7 +149,6 @@ def test_validate_legacy_record_frozen_hw_only_record_digest_names_its_files_und
     ]
     assert sorted(inventory) == [
         "hw/captures/v1/bench/manifest.json",
-        "hw/checks/v1/cad/manifest.json",
         "hw/docs/readback.txt",
         "hw/manufacturing/evidence.yaml",
         "hw/manufacturing/sources/curves/creep.csv",

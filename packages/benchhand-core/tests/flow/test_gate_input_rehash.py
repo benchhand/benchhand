@@ -304,6 +304,47 @@ def test_a_hand_written_full_check_sealed_by_its_writer_is_refused_as_packet_inv
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
 
 
+def test_a_passing_full_check_under_the_prototype_hw_never_satisfies_a_staged_gate(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """A version the prototype sealed under hw/ lists no carried check, so its sealed, bound, passing full check is
+    refused and the gate stays provisional: no legacy concession (owner decision of 2026-12-16, bhn-nshgn)."""
+    sha = build_legacy(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    bundle = lamp_arm / "hw/checks/v1/full"
+    bundle.mkdir(parents=True)
+    (bundle / "result.json").write_text(json.dumps(_packet(_record(lamp_arm), "pass")), encoding="utf-8")
+    seal(bundle, version_manifest_sha256=sha)
+
+    built = read_built_version(lamp_arm, _record(lamp_arm), "v1", shipped_guidelines=None, legacy_record=True)
+
+    assert [(finding.code, finding.message) for finding in built.packet_findings] == [
+        (
+            "packet.invalid",
+            "hw/checks/v1/full: the version's manifest doesn't list it as carried, so no seal carried it",
+        )
+    ]
+    assert (built.packets, built.stale_bundles) == ((), ())
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+
+
+def test_an_approval_on_a_version_holding_a_check_its_seal_did_not_carry_is_refused_as_evidence_unavailable(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """A single-human gate credits only carried checks too: a sealed, bound cad check v1's manifest doesn't list
+    refuses the evidence digest the approval would bind, so nothing is recorded (audit G2, bhn-nshgn)."""
+    _at(lamp_arm, "intent")
+    sha = build(lamp_arm, carried=())
+    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+
+    result = _approve_intent(lamp_arm, intent_flow)
+
+    assert (result.decision_id, [finding.code for finding in result.findings]) == (
+        None,
+        ["approval.evidence_unavailable"],
+    )
+
+
 # --- an approval's evidence digest ----------------------------------------------------------------------------------
 
 

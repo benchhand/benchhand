@@ -499,7 +499,7 @@ def _collect(
         names, refused = [], None
         finding = _path_refusal(error, checks)
         found.refuse(finding, DigestRefusal.UNSEALED, finding.path)  # the refused path, so acceptance sees it
-    except OSError as error:
+    except (OSError, PathOutsideRootError) as error:  # a checks folder linked out of the project included
         names, refused = [], f"cannot be listed: {error}"
     if refused is not None:
         message = f"{checks}: {refused}; no packet is read from it"
@@ -512,7 +512,7 @@ def _collect(
         except LegacyPathRefusedError as error:
             finding = _path_refusal(error, bundle)
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
-        except OSError as error:
+        except (OSError, PathOutsideRootError) as error:
             finding = _packet_invalid(bundle, f"cannot be read: {error}")
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
     return found

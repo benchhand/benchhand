@@ -65,6 +65,27 @@ def test_a_check_bundle_sealed_under_benchhand_sealed_is_verified_and_credited(
     )
 
 
+def test_a_check_bundle_sealed_under_benchhand_sealed_that_its_version_does_not_carry_earns_no_credit(
+    lamp_arm: Path,
+) -> None:
+    """Audit G2 (bhn-nshgn): the bundle is sealed and bound to v1 by its writer, but v1's manifest lists no carried
+    check, so no seal carried it: its packet is refused, the row citing it credits nothing and no acceptance
+    digest forms."""
+    version_sha = build(lamp_arm, carried=())
+    citation = carried_check(lamp_arm, version_sha, {READBACK: "pass"})
+    write_ledger(lamp_arm, carried_entry(lamp_arm, version_sha, citation))
+
+    result = assessed(lamp_arm)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [refused] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert (refused["path"], refused["message"]) == (
+        ".benchhand/sealed/checks/v1/route/result.json",
+        ".benchhand/sealed/checks/v1/route: the version's manifest doesn't list it as carried, so no seal carried it",
+    )
+    assert result["acceptance"]["status"] == "refused"
+
+
 def test_the_acceptance_digest_keys_are_project_relative_paths(built: tuple[Path, str]) -> None:
     """FR-013: a new digest names each cited file by its project path: authored files below design/, sealed
     ones below .benchhand/sealed/, and none below hw/."""
