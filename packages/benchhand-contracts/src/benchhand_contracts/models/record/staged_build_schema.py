@@ -3,10 +3,10 @@
 
 from __future__ import annotations
 
-from benchhand_contracts.base import ContractModel
-from pydantic import AwareDatetime, ConfigDict, Field, StringConstraints
-from . import bundle_manifest_schema
 from typing import Annotated
+from pydantic import AwareDatetime, ConfigDict, Field, StringConstraints
+from benchhand_contracts.base import ContractModel
+from . import bundle_manifest_schema
 
 
 class StagedBuildManifest(ContractModel):
@@ -42,4 +42,8 @@ class StagedBuildManifest(ContractModel):
     parts: dict[str, bundle_manifest_schema.VersionPart]
     """
     The parts the build built, by PN; empty when there are none
+    """
+    output_bytes: Annotated[int | None, Field(ge=0)] = None
+    """
+    The sum of the sizes in bytes of the outputs, as the build wrote them, so a seal can report what staging keeps without walking it; absent in a build.json that records no size, which a reader takes as not known, never as 0
     """

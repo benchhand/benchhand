@@ -906,24 +906,23 @@ def test_residency_the_kill_and_the_scheduler_close_get_what_is_left_of_the_one_
 def test_residency_close_stops_the_deadline_thread_the_host_started_for_its_provider(
     starter_for: Callable[..., tuple[Starter, ManagedProvider]],
 ) -> None:
-    before = {thread.ident for thread in threading.enumerate()}
+    # The residency's own scheduler is the signal: sampling threading.enumerate() raced with thread start and
+    # with a finished thread's reused ident (bhn-llas1).
     _, managed = starter_for(resident=True)
+    _, other = starter_for(resident=True)
+    scheduler = managed._deadlines  # noqa: SLF001 - the host's scheduler for this provider
+    assert scheduler is not other._deadlines  # noqa: SLF001 - the host has one of its own, not one the process shares
     lease = managed.lease()
     assert serve(lease, 1).coverage == "pass"
     lease.release()
-    ours = [
-        thread
-        for thread in threading.enumerate()
-        if thread.name == "provider-deadlines" and thread.ident not in before
-    ]
-    assert len(ours) == 1  # the host has one of its own, not one the process shares
+    thread = scheduler._thread  # noqa: SLF001 - the thread the host started
+    assert thread.name == "provider-deadlines"
+    assert thread.is_alive()
+    assert scheduler.running
     managed.close()
-    assert not ours[0].is_alive()
-    assert [
-        thread.name
-        for thread in threading.enumerate()
-        if thread.ident not in before and thread.name.startswith("provider-deadline")
-    ] == []
+    assert not thread.is_alive()
+    assert not scheduler.running
+    assert other._deadlines.running  # noqa: SLF001 - closing one provider leaves the other's scheduler up
 
 
 # ---- FR-066: the report of the providers a call used
