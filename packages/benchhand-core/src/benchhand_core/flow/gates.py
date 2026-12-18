@@ -51,6 +51,7 @@ from benchhand_contracts.models.record.decision_schema import GateDecision, Stat
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
+from benchhand_core.flow.interval_credit import credits_intervals
 from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.model import Record
 
@@ -133,7 +134,8 @@ def _number(decision_id: str) -> int:
 def counted_gate_decisions(flow: LoadedFlow, record: Record) -> list[tuple[GateDecision, bool]]:
     """The record's gate decisions on a gate of `flow` that count, in id order, each with whether a counted decision
     supersedes it. A provisional decision on a single-human gate, which has no full step to promote it, doesn't
-    count, so it supersedes nothing."""
+    count, so it supersedes nothing. Nor does one whose `accepts_intervals` citation no longer resolves on its own
+    version (`credits_intervals`, FR-011): an acceptance rejected or superseded since takes the credit it gave."""
     kinds = {gate.id: Kind(gate.kind) for gate in flow.flow.gates}
     counted = sorted(
         (
@@ -142,6 +144,7 @@ def counted_gate_decisions(flow: LoadedFlow, record: Record) -> list[tuple[GateD
             if isinstance(decision.front, GateDecision)
             and decision.front.gate in kinds
             and not _no_full_step(kinds[decision.front.gate], decision.front)
+            and credits_intervals(record, decision.front)
         ),
         key=lambda front: _number(front.id),
     )

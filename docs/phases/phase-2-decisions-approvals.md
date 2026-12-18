@@ -94,7 +94,7 @@ None of F1 to F6 was fixed here (the brief says to report them). F2 is the one t
 | `bhn-glzn` | A staged gate's provisional and full steps through `flow.transition`. | `flow/transition.py:45, 466` |
 | `bhn-bq8` | A VOID and the release step through `flow.transition`. | `flow/transition.py:46, 461` |
 | `bhn-bnny` | The gate decision's transition is the one edge through its gate, until spec 016 names it. | `flow/transition.py:48, 294` |
-| `bhn-bdbzh` | The unconfirmed decisions and commitment states in the activation, `accepts_unproved_intervals`, the profile's settings. | `flow/activation.py:91, 148, 156, 238, 265, 335`, `flow/decision_request.py:227` |
+| `bhn-bdbzh` | The unconfirmed decisions and commitment states in the activation, the profile's settings. | `flow/activation.py:91, 148, 156, 238, 265, 335`, `flow/decision_request.py:227` |
 | `bhn-2pbd` | Sweep and drawing assessment, and the sealed-version reader behind the fast checks. | `flow/activation.py:94, 101, 228, 256` |
 | `bhn-fl87`, `bhn-6dy`, `bhn-jyf5` | Spec 002's CEL host, rule lists and the `flow.merge.no_value` code. | `flow/cel.py:71`, `flow/merge.py:72`, `flow/data/*.yaml` |
 | `bhn-bmzl`, `bhn-p7y1`, `bhn-8vwk` | Contract stubs: `provisional_checks` in the activation, the blockers and commitments of `flow/view`, and the trial fields. | `contracts/flow/activation.tsp:106, 261, 594`, `contracts/flow/view.tsp:42` |

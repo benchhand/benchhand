@@ -49,8 +49,7 @@ from benchhand_contracts.models.flow.activation_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import FlowPhase, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Outcome
-from benchhand_contracts.models.record.decision_schema import DesignDecision, Status
-from benchhand_contracts.models.record.decision_schema import IntervalAcceptance as IntervalScope
+from benchhand_contracts.models.record.decision_schema import Status
 from pydantic import ValidationError
 
 from benchhand_core.flow.cel import FlowCel
@@ -69,6 +68,7 @@ from benchhand_core.flow.gates import (
     judged_on,
     previous_human_gate,
 )
+from benchhand_core.flow.interval_credit import accepted_interval_version
 from benchhand_core.flow.item_states import ItemStates
 from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.phase import phase_of
@@ -319,13 +319,13 @@ def read_sealed_version(
 def interval_acceptances(record: Record) -> tuple[IntervalAcceptance, ...]:
     """Each decision of `record` that accepts the unproved between-sample intervals of a version's full sweep, with
     that version, in id order (spec 012, FR-011, FR-051): an accepted design decision with an
-    `accepts_unproved_intervals` scope. A proposed, rejected or superseded one accepts nothing."""
+    `accepts_unproved_intervals` scope (`accepted_interval_version`, the resolver the replay reads too). A proposed,
+    rejected or superseded one accepts nothing."""
     found = []
     for decision in sorted(record.decisions.values(), key=lambda d: d.id):
-        front = decision.front
-        scope = front.accepts_unproved_intervals if isinstance(front, DesignDecision) else None
-        if isinstance(scope, IntervalScope) and decision.approves:
-            found.append(IntervalAcceptance(id=decision.id, version=scope.version))
+        version = accepted_interval_version(decision)
+        if version is not None:
+            found.append(IntervalAcceptance(id=decision.id, version=version))
     return tuple(found)
 
 

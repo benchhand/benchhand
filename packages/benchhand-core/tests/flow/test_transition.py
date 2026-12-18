@@ -64,7 +64,7 @@ from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.decision_writer import FlowDecisionWriter, declared_edges
-from benchhand_core.flow.decisions import RecordStoreDecisionWriter
+from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
 from benchhand_core.flow.definition import FlowLoad, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.gates import DerivedGate, previous_human_gate
@@ -360,6 +360,37 @@ def test_a_decision_for_one_edge_through_a_gate_does_not_approve_another_edge_th
     assert not _approved_on(context, "layout_freeze", None)
     previous = gate_activation(context, "parts", edge=("parts", "detail")).prev_human_gate
     assert previous is not None and (previous.id, previous.approved) == ("layout_freeze", True)
+
+
+@pytest.mark.parametrize(
+    ("cited", "counts"),
+    [
+        pytest.param(lambda root: _accept_intervals(root, 9, "v1"), True, id="accepted-on-its-version"),
+        pytest.param(lambda root: _accept_intervals(root, 9, "v2"), False, id="another-version"),
+        pytest.param(lambda root: _accept_intervals(root, 9, "v1", "rejected"), False, id="rejected"),
+        pytest.param(lambda root: _decide(root, 9, "intent", "approved"), False, id="a-gate-decision"),
+        pytest.param(lambda root: None, False, id="no-decision"),
+    ],
+)
+def test_a_gate_decision_counts_only_while_its_interval_acceptance_resolves_on_its_version(
+    lamp_arm: Path, flow: LoadedFlow, cited: Callable[[Path], None], counts: bool
+) -> None:
+    # FR-011, FR-051: the replay reads the cited acceptance as the human step does, a design decision that accepts
+    # the intervals of the gate decision's own version; one that doesn't resolve takes the approval's credit away.
+    cited(lamp_arm)
+    _decide(
+        lamp_arm,
+        11,
+        "layout_freeze",
+        "approved",
+        transition={"from": "layout", "to": "parts"},
+        accepts_intervals="DR-009",
+    )
+    context = _derive(lamp_arm, flow, NoLateFacts())
+
+    assert _approved_on(context, "layout_freeze", ("layout", "parts")) is counts
+    previous = gate_activation(context, "parts", edge=("parts", "detail")).prev_human_gate
+    assert previous is not None and previous.approved is counts
 
 
 def test_approving_another_edge_through_a_gate_moves_its_approval_to_that_edge(
@@ -1779,6 +1810,27 @@ def test_the_human_step_passes_when_a_decision_on_its_version_accepts_the_unprov
     ]
     front = _decision(lamp_arm, "DR-015")
     assert (front.status.value, front.version, front.accepts_intervals) == ("approved", "v1", "DR-014")
+    assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].approved
+
+    # A normal update rejects the acceptance DR-015 cites: the approval keeps its file, but the replay no longer
+    # counts it, so the gate reads its provisional step again, the next gate's prerequisite reads it unapproved,
+    # and a repeat of the human step is the human step again, refused (FR-011, FR-051).
+    rejected = update_decision(
+        WriteBoundary(lamp_arm, RecordStoreDecisionWriter()), DecisionUpdate("DR-014", status="rejected")
+    )
+    assert rejected.findings == ()
+    assert _decision(lamp_arm, "DR-015").accepts_intervals == "DR-014"
+    context = _derive(lamp_arm, intent_flow, NoLateFacts(), "v1")
+    gate = {gate.id: gate for gate in context.gates}["layout_freeze"]
+    assert (gate.approved, gate.decision) == (False, "DR-013")
+    assert not _approved_on(context, "layout_freeze", ("layout", "parts"))
+    previous = gate_activation(context, "parts", edge=("parts", "detail")).prev_human_gate
+    assert previous is not None and (previous.id, previous.approved) == ("layout_freeze", False)
+    repeat = _approve(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+    _refused_with(repeat, stage="parts")
+    assert repeat.reason == UNPROVED
 
 
 @pytest.mark.parametrize(
