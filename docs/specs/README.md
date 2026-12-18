@@ -5,6 +5,7 @@ specs:
   - decisions-approvals
   - record-validation
   - selection-change-impact
+  - freecad-runtime
   - mcp-server
 not_yet_specced: []
 speckit:
