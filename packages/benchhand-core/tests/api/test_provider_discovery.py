@@ -2000,9 +2000,9 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The pipe takes nothing of the frame for 0.8 s, then room comes, before the 1.5 s cutoff. The frame is made
-    # again before each try, so the budget it carries is no more than what the call had left, less the time up to
-    # the last try that found the pipe full. Made at the first try, it would be about 0.8 s over that. The bound
-    # is read off the same clock, so a slow runner moves it with the budget.
+    # again before each try, so its budget is no more than what the call had left at its first try, less the time
+    # up to the last try that found the pipe full. Made at the first try, it would be about 0.8 s over that. The
+    # bound is read off the same clock, so a slow runner moves it with the budget.
     take = connection_module._write_nonblocking
     began: list[float] = []
     last_full: list[float] = []
@@ -2019,13 +2019,13 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
     host = seam_host(tmp_path, site, project=SHORT)
     try:
         with host.lease("synth") as lease:
-            call = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM)
-            returned = time.monotonic()  # the deadline was set inside the call, so no later than this
-            outcome = call.result(WAIT_SECONDS)
+            outcome = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM).result(
+                WAIT_SECONDS
+            )
     finally:
         host.close()
     assert outcome.coverage == "pass", outcome.failure
     assert len(began) > 1  # it tried again
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
     assert last_full
-    assert 0 < budget < returned + (6.0 - HEADROOM) - last_full[-1]
+    assert 0 < budget < began[0] + (6.0 - HEADROOM) - last_full[-1]
