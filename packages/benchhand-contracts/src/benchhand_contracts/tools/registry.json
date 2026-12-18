@@ -99,11 +99,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json#/$defs/DoctorReport",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "env.doctor.input.schema.json",
       "output_schema": "env.doctor.output.schema.json"
