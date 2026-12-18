@@ -31,7 +31,7 @@ from benchhand_core.record.evidence.obligations import (
     uncovered_route,
 )
 from benchhand_core.record.evidence.packets import GUIDELINE_CATALOG_MISSING
-from benchhand_core.record.evidence.paths import BUNDLE_KINDS, SEALED_ROOTS, entry_paths
+from benchhand_core.record.evidence.paths import BUNDLE_KINDS, SEALED_ROOT, SEALED_ROOTS, entry_paths
 from benchhand_core.record.evidence.paths import entry_problems as path_problems
 from benchhand_core.record.evidence.results import LEVELS, PHYSICAL
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
@@ -282,10 +282,40 @@ def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement |
     ident = entry.get("id")
     found = citation_mismatch(entry, ctx.built.files)
     if found is None:
-        return _stale_citation(entry, index, ctx)
+        return _stale_citation(entry, index, ctx) or _unverified_bundle(entry, index)
     finding = entry_finding("evidence.hash_mismatch", index, f"{ident} cites {found.message()}")
     shown = "does not match" if found.read is not None else "that does not read"
     return EntryJudgement("unknown", (f"{ident} cites a bundle manifest {shown}",), (finding,))
+
+
+# The folders below `.benchhand/sealed/` whose bundles the reader verifies before it credits them: each check bundle
+# checks/<V>/<S>/, through its packet, and each version folder versions/<V>/ (FR-012).
+_VERIFIED_KINDS = frozenset({"checks", "versions"})
+
+
+def _unverified_bundle(entry: JsonMap, index: int) -> EntryJudgement | None:
+    """The refusal of an entry that cites a path below `.benchhand/sealed/` in no folder the reader verifies
+    (`_VERIFIED_KINDS`), such as an analysis or render bundle, or None. Its manifest and members are never checked,
+    so it earns no credit, fail closed; the warning names the path (FR-012)."""
+    backing, context = entry_citations(entry)
+    bundle = mapping(entry.get("bundle")).get("path")
+    cited = [*backing, *context, *([bundle] if isinstance(bundle, str) else [])]
+    sealed = f"{SEALED_ROOT}/"
+    found = next(
+        (
+            p
+            for p in cited
+            if p.startswith(sealed) and p.removeprefix(sealed).split("/")[0] not in _VERIFIED_KINDS
+        ),
+        None,
+    )
+    if found is None:
+        return None
+    ident = entry.get("id")
+    message = f"{ident} cites {found}, a sealed bundle no check verifies, so it earns no credit"
+    data = {"code": "evidence.unverified_bundle", "severity": "warning", "path": EVIDENCE}
+    finding = Finding.model_validate({**data, "pointer": f"/entries/{index}", "message": message})
+    return EntryJudgement("unknown", (f"{ident} cites a sealed bundle no check verifies",), (finding,))
 
 
 def _foreign_check(ident: object, index: int, cited: Sequence[str], label: str) -> EntryJudgement | None:

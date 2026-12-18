@@ -91,8 +91,11 @@ from benchhand_core.record.evidence.paths import (
     SEALED_ROOT,
     SEALED_ROOTS,
     PathQuery,
+    ProbedEntry,
+    claim_version_root,
     disposition_queries,
     entry_queries,
+    version_components,
 )
 from benchhand_core.record.evidence.source import (
     TEXT_CAPPED,
@@ -803,24 +806,22 @@ def ledger_queries(record: RecordView) -> set[PathQuery]:
     return found
 
 
+def _probed(source: FileSource, path: str) -> ProbedEntry:
+    """What `source` holds at `path` by lstat (`EntryProbe`): a link is never followed. A path below hw/ without the
+    legacy record is nothing, so hw/ is not opened; one that can't be probed is no folder, so it claims its root."""
+    try:
+        return "link" if source.is_symlink(path) else source.kind(path)
+    except SealedNotReadError:
+        return None
+    except OSError:  # a refused or unreadable path: sealed_folder reports it where it reads it
+        return "file"
+
+
 def version_root(source: FileSource, version: str) -> str:
-    """The sealed root that holds built `version`, a version label: `.benchhand/sealed/`, else the prototype's hw/
-    when `source` reads it and the version lies there. A version folder or manifest that is a link claims its root
-    by lstat, never followed, so `sealed_folder` refuses it there (`refuse_linked_version`). A version in neither
-    root is left at `.benchhand/sealed/`, where it is reported as not built (hw/ is not opened without the legacy
-    record)."""
-    for root in SEALED_ROOTS:
-        folder = f"{root}/versions/{version}"
-        try:
-            if any(map(source.is_symlink, (folder, f"{folder}/{MANIFEST}"))):
-                return root
-            if source.kind(f"{folder}/{MANIFEST}") is not None:
-                return root
-        except SealedNotReadError:
-            continue
-        except OSError:  # a refused or unreadable path: sealed_folder reports it where it reads it
-            return root
-    return SEALED_ROOT
+    """The sealed root that holds built `version`, a version label, chosen by `claim_version_root`: `.benchhand/sealed/`,
+    else the prototype's hw/ when `source` reads it and the version lies there. A link or a file on the version's
+    path claims its root, so `sealed_folder` refuses it there (`refuse_linked_version`), never another root."""
+    return claim_version_root(lambda path: _probed(source, path), version).root
 
 
 @dataclass(frozen=True)
@@ -850,10 +851,13 @@ def confirm_version_folder(
 
 
 def refuse_linked_version(source: FileSource, folder: str) -> None:
-    """Refuse the version folder `folder` or its manifest.json as a link before either is probed or read (ADR-0026,
-    amendment of 2026-12-16): BuiltVersionChangedError with no manifest digest, since the manifest isn't read."""
+    """Refuse a link on the version folder `folder`'s path, from the project root down to the folder and its
+    manifest.json (`version_components`), before either is probed or read (ADR-0026, amendment of 2026-12-16): a
+    linked `.benchhand`, `sealed` or `versions` leads elsewhere as surely as a linked version folder.
+    BuiltVersionChangedError with no manifest digest, since the manifest isn't read."""
+    root, _, version = folder.rpartition("/versions/")
     try:
-        refuse_links(source, (folder, f"{folder}/{MANIFEST}"))
+        refuse_links(source, (*version_components(root, version), f"{folder}/{MANIFEST}"))
     except VersionFolderMismatchError as found:
         raise BuiltVersionChangedError(found.path, str(found), None) from None
 

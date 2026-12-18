@@ -425,6 +425,23 @@ def link_the_version_folder(folder: Path) -> Path:
 VERSION_LINKS = (link_manifest_to_a_copy, link_manifest_to_nothing, link_the_version_folder)
 
 
+@pytest.mark.parametrize("parent", [".benchhand", ".benchhand/sealed", ".benchhand/sealed/versions"])
+def test_a_linked_parent_of_the_new_version_folder_is_refused_and_never_falls_back_to_hw(
+    lamp_arm: Path, parent: str
+) -> None:
+    """Review r1 of #595, P0: `.benchhand`, `sealed` or `versions` moved elsewhere in the project, intact, and
+    linked back. Every listed hash still matches through the link, but the path is no folder the seal wrote: the
+    link claims `.benchhand/sealed/` and refuses the version as changed, though a valid v1 lies under hw/."""
+    build_legacy(lamp_arm)
+    build(lamp_arm)
+    linked = lamp_arm / parent
+    moved = lamp_arm / f"moved-{linked.name}"
+    shutil.move(linked, moved)
+    linked.symlink_to(moved, target_is_directory=True)
+
+    assert _refusal(lamp_arm) == ("version.file_changed", parent, f"{parent} {LINKED}", None)
+
+
 def opened_for_the_version(seen: list[str]) -> list[str]:
     """The paths of `seen` (`hw_opens`) that lie in or lead to v1's folder or its manifest, or name a manifest."""
     marks = ("versions/v1", "moved-v1", "manifest-copy", "no-manifest")

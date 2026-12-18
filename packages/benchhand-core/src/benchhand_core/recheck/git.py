@@ -212,6 +212,22 @@ class RecheckGit:
             return refused.refusal
         return next((file for file in files if file.path == path), None)
 
+    def entry_mode(self, tree: str, path: str) -> str | None | GitRefusal:
+        """The mode of the entry `path` itself in `tree`, never followed or listed below (``040000`` for a folder,
+        ``120000`` for a symlink), or None when `tree` has no such entry. Verify chooses a sealed version's root
+        by this (`paths.claim_version_root`), as the reader does by lstat."""
+        try:
+            result = self._run(["ls-tree", "-z", tree, "--", path], _MAX_ENTRY_BYTES, "")
+        except _Refused as refused:
+            return refused.refusal
+        if result.returncode != 0:
+            return _unresolved().refusal
+        for entry in self._entries(result):
+            fields, _, listed = entry.partition(b"\t")
+            if listed.decode("utf-8", "surrogateescape") == path:
+                return fields.split()[0].decode("ascii")
+        return None
+
     def _head(self) -> str | None:
         """HEAD as one commit id, None on an unborn branch. A ref that exists and doesn't resolve to a commit,
         and a detached HEAD that doesn't, are refused."""

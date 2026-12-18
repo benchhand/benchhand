@@ -25,6 +25,7 @@ from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
 
+from .conftest import sha256
 from .test_evidence import (
     READBACK,
     TODAY,
@@ -127,3 +128,74 @@ def test_a_result_written_by_the_staged_result_writer_is_scratch_until_a_seal_ca
     assert "evidence.scratch_path" in codes(result)
     verdict = PathJudge(root, GitView(not_worktree=True)).judge(PathQuery(cited, False))
     assert (verdict.rel, verdict.problem, verdict.managed) == (cited, SCRATCH, False)
+
+
+# Each written spelling below .benchhand/ outside sealed/, and the link in it that leads to the row's sealed check:
+# the citation is judged as written, so the link makes none of them the record (review r1 of #595, P1).
+SCRATCH_ALIASES = {
+    "alias": (".benchhand/logs/alias/result.json", ".benchhand/logs/alias", "../sealed/checks/v1/route"),
+    "dot slash": (
+        "./.benchhand/logs/alias/result.json",
+        ".benchhand/logs/alias",
+        "../sealed/checks/v1/route",
+    ),
+    "dotdot": (
+        "design/../.benchhand/logs/alias/result.json",
+        ".benchhand/logs/alias",
+        "../sealed/checks/v1/route",
+    ),
+    "later sealed": (
+        ".benchhand/logs/sealed/checks/v1/route/result.json",
+        ".benchhand/logs/sealed",
+        "../sealed",
+    ),
+}
+
+
+@pytest.mark.parametrize("spelling", sorted(SCRATCH_ALIASES))
+def test_a_scratch_spelling_linked_to_the_rows_sealed_check_is_scratch_and_earns_no_credit(
+    built: tuple[Path, str], spelling: str
+) -> None:
+    """A note of an otherwise credited check-backed row cites a path below .benchhand/logs/ that a link resolves to
+    the row's own sealed check: the written path is scratch, so the row is refused with evidence.scratch_path and
+    credits nothing. The check's packet still shows its own pass."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    cited, link, target = SCRATCH_ALIASES[spelling]
+    (root / link).parent.mkdir(parents=True, exist_ok=True)
+    (root / link).symlink_to(target, target_is_directory=True)
+    assert (root / cited).is_file()
+    write_ledger(root, {**carried_entry(root, version_sha, citation), "note": f"see {cited}"})
+
+    result = assessed(root)
+
+    reasons = statuses(result)[READBACK]["reasons"]
+    assert "EV-001 cad_valid pass" not in reasons
+    assert "EV-001 cites files the record cannot hold" in reasons
+    assert "evidence.scratch_path" in codes(result)
+
+
+def test_a_sealed_bundle_no_check_verifies_earns_no_credit(built: tuple[Path, str]) -> None:
+    """Review r1 of #595, P1: only a check bundle, through its packet, and a version folder are verified below
+    .benchhand/sealed/. An analysis bundle whose manifest.json is `{}`, cited by its hash as the row's only backing,
+    is never checked, so the row is unknown, with a warning that names it."""
+    root, version_sha = built
+    bundle = root / ".benchhand/sealed/analysis/v1/report"
+    bundle.mkdir(parents=True)
+    (bundle / "manifest.json").write_text("{}", encoding="utf-8")
+    entry = ledger_entry(
+        root,
+        version_sha,
+        bundle={
+            "path": bundle.relative_to(root).as_posix(),
+            "manifest_sha256": sha256(bundle / "manifest.json"),
+        },
+    )
+    del entry["artifacts"]
+    write_ledger(root, entry)
+
+    result = assessed(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.unverified_bundle"]
+    assert (finding["severity"], finding["pointer"]) == ("warning", "/entries/0")

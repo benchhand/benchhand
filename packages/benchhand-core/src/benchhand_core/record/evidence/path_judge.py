@@ -15,6 +15,7 @@ Only the reader calls this; the assessment reads the verdicts it returns
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import subprocess
 from collections.abc import Iterable
@@ -26,6 +27,7 @@ from benchhand_core.record.evidence.paths import (
     BUNDLE_KINDS,
     HOME,
     MACHINE,
+    SCRATCH,
     SEALED_ROOTS,
     PathQuery,
     Verdict,
@@ -146,6 +148,9 @@ class PathJudge:
         cited = query.cited
         if cited.startswith("~"):
             return Verdict(None, HOME)
+        written = written_scratch(self.root, cited)
+        if written is not None:
+            return written
         try:
             full = _cited_target(self.root, query, from_legacy=self.from_legacy)
         except (RuntimeError, OSError):  # Python 3.12 raises RuntimeError resolving a link loop
@@ -171,6 +176,15 @@ class PathJudge:
         if not tracked:
             return Verdict(rel, "is not tracked by git and not a record result")
         return Verdict(rel, None, is_managed)
+
+
+def written_scratch(root: Path, cited: str) -> Verdict | None:
+    """The scratch verdict of `cited` as written, normalized but never resolved: a path written below `.benchhand/`
+    outside `sealed/`, or in another scratch folder, is scratch wherever a link there leads, so a link can't make
+    it the record (FR-012). None when the written path lies in no scratch folder."""
+    lexical = PurePosixPath(posixpath.normpath(posixpath.join(root.as_posix(), cited)))
+    location = project_location(PurePosixPath(root.as_posix()), cited, lexical)
+    return Verdict(location.rel, SCRATCH) if location.problem == SCRATCH else None
 
 
 def cited_candidates(query: PathQuery) -> list[str]:

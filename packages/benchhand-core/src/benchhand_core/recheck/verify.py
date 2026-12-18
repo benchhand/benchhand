@@ -66,7 +66,7 @@ from benchhand_core.recheck.git import READ_LIMIT, GitRefusal, RecheckGit, Snaps
 from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.digest import MANIFEST
-from benchhand_core.record.evidence.paths import SEALED_ROOT, SEALED_ROOTS
+from benchhand_core.record.evidence.paths import SEALED_ROOT, EntryProbe, ProbedEntry, claim_version_root
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.store import byte_limit, decision_from_text, document_from_text
@@ -348,26 +348,51 @@ def _binding_findings(
     return findings if version_stale is None else [*findings, version_stale]
 
 
+_TREE_MODE = "040000"
+_LINK_MODE = "120000"
+
+
+def _tree_probe(git: RecheckGit, tree: str) -> EntryProbe:
+    """What `tree` holds at a path, by its entry mode, never followed (`EntryProbe`). A read Git refuses stops the
+    verify with its finding."""
+
+    def probe(path: str) -> ProbedEntry:
+        mode = git.entry_mode(tree, path)
+        if isinstance(mode, GitRefusal):
+            raise _Stop(mode.finding())
+        if mode is None:
+            return None
+        return "folder" if mode == _TREE_MODE else "link" if mode == _LINK_MODE else "file"
+
+    return probe
+
+
 def _sealed_manifest(
     git: RecheckGit, snapshot: Snapshot, version: str
-) -> tuple[str, TrackedFile | None | GitRefusal]:
-    """The path of sealed `version`'s manifest.json in the judged tree, and its blob there: under
-    `.benchhand/sealed/`, else under the prototype's hw/ (`SEALED_ROOTS`, the order the reader takes them in). A
+) -> tuple[str, TrackedFile | None | GitRefusal, str | None]:
+    """The path of sealed `version`'s manifest.json in the judged tree, its blob there, and the component of its
+    path that is a link or no folder. The root is chosen by the reader's rule (`claim_version_root`): a link or a
+    file on the `.benchhand/sealed/` path claims that root, so the stamp never falls back to the prototype's hw/; a
     version under neither is named under `.benchhand/sealed/`, with no blob."""
-    for root in SEALED_ROOTS:
-        path = f"{root}/versions/{version}/{MANIFEST}"
-        file = None if snapshot.tree is None else git.file_at(snapshot.tree, path)
-        if file is not None:
-            return path, file
-    return f"{SEALED_ROOT}/versions/{version}/{MANIFEST}", None
+    if snapshot.tree is None:
+        return f"{SEALED_ROOT}/versions/{version}/{MANIFEST}", None, None
+    claimed = claim_version_root(_tree_probe(git, snapshot.tree), version)
+    path = f"{claimed.root}/versions/{version}/{MANIFEST}"
+    if claimed.refused is not None:
+        return path, None, claimed.refused
+    return path, git.file_at(snapshot.tree, path), None
 
 
 def _version_stale(git: RecheckGit, snapshot: Snapshot, stamp: RecheckStamp) -> Finding | None:
     """The ``recheck.stamp_stale`` finding of a stamp whose version digest, ``manifest_sha256``, isn't the sha256
-    of its version's sealed manifest.json in the judged tree, or whose version that tree doesn't hold; None when it
-    is. The stamp's manifest lists design/ only, so this is the one check that binds the sealed version, which lies
-    under `.benchhand/sealed/` or the prototype's hw/ (`_sealed_manifest`)."""
-    path, file = _sealed_manifest(git, snapshot, stamp.version)
+    of its version's sealed manifest.json in the judged tree, or whose version that tree doesn't hold or holds
+    through a link or a file on its path; None when it is. The stamp's manifest lists design/ only, so this is the
+    one check that binds the sealed version, which lies under `.benchhand/sealed/` or the prototype's hw/
+    (`_sealed_manifest`)."""
+    path, file, refused = _sealed_manifest(git, snapshot, stamp.version)
+    if refused is not None:
+        message = f"the sealed {stamp.version} in the judged tree lies through {refused}, which is no folder"
+        return _finding(STAMP_STALE, message, path=refused, action=_RERUN)
     if isinstance(file, GitRefusal):
         raise _Stop(file.finding())
     if file is not None and file.mode not in _REGULAR_FILE_MODES:

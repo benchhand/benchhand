@@ -19,10 +19,10 @@ only read those verdicts.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
@@ -162,6 +162,45 @@ def project_location(root: PurePath, cited: str, full: PurePath) -> Location:
 
 _MACHINE_PARTS = PurePosixPath(MACHINE).parts
 _SEALED_PARTS = PurePosixPath(SEALED_ROOT).parts
+
+# What a probe finds at a path, by lstat and never followed: a folder, a file (anything else that isn't a link), a
+# link, or nothing.
+type ProbedEntry = Literal["folder", "file", "link"] | None
+type EntryProbe = Callable[[str], ProbedEntry]
+
+
+@dataclass(frozen=True)
+class ClaimedRoot:
+    """The sealed root a version is read from (`claim_version_root`), and the first component of its version path
+    that is a link or no folder, which refuses the version there; None when every component is a folder."""
+
+    root: str
+    refused: str | None = None
+
+
+def version_components(root: str, version: str) -> tuple[str, ...]:
+    """Each path from the project root down to `root`/versions/`version`: for `.benchhand/sealed`, `.benchhand`,
+    `.benchhand/sealed`, `.benchhand/sealed/versions` and `.benchhand/sealed/versions/<V>`."""
+    parts = (*PurePosixPath(root).parts, "versions", version)
+    return tuple("/".join(parts[: count + 1]) for count in range(len(parts)))
+
+
+def claim_version_root(probe: EntryProbe, version: str) -> ClaimedRoot:
+    """The sealed root built `version` is read from, the first of SEALED_ROOTS whose version path is there in any
+    form: each component is probed from the project root down (`version_components`), and the first that is a link
+    or no folder claims that root and refuses the version, never falling back to another root. A root is passed
+    over only when a component of its path is absent; with none there, the version is `.benchhand/sealed/`'s, where
+    it is not built. The reader and recheck's stamp and verify choose a root by this one rule."""
+    for root in SEALED_ROOTS:
+        for path in version_components(root, version):
+            found = probe(path)
+            if found is None:
+                break
+            if found != "folder":
+                return ClaimedRoot(root, path)
+        else:
+            return ClaimedRoot(root)
+    return ClaimedRoot(SEALED_ROOT)
 
 
 def _scratch_root(parts: tuple[str, ...]) -> bool:
