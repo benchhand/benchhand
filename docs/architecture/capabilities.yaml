@@ -404,7 +404,7 @@ capabilities:
       uses the same rules and is not behind the flag.'
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
-      - packages/benchhand/src/benchhand/cli/app.py:42
+      - packages/benchhand/src/benchhand/cli/app.py:44
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
       - packages/benchhand-core
@@ -1270,17 +1270,17 @@ capabilities:
   - id: cli-app
     title: The benchhand CLI
     purpose: A thin Typer launcher and admin tool. On main it has
-      `version` and `record migrate`; Phase 3 adds the launcher and
-      admin subcommands.
+      `version`, `record migrate` and `config list|get|set`; Phase 3
+      adds the launcher and the other admin subcommands.
     layer: cli
     container: containers.md:cli
     phase: 3
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:18
-    note: Only version and record migrate are on main; the plan's
-      subcommands arrive in Phases 3 to 6.
+      - packages/benchhand/src/benchhand/cli/app.py:19
+    note: Only version, record migrate and config are on main; the plan's
+      other subcommands arrive in Phases 3 to 6.
     owner:
       - packages/benchhand
     depends_on:
@@ -4895,24 +4895,24 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:29
+      - packages/benchhand/src/benchhand/cli/app.py:31
     phase: 1
     access: read
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:29
+      ref: packages/benchhand/src/benchhand/cli/app.py:31
   - name: record migrate
     capability: record-migrate
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:42
+      - packages/benchhand/src/benchhand/cli/app.py:44
     phase: 1
     access: write
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:41
+      ref: packages/benchhand/src/benchhand/cli/app.py:43
     note: Behind the record-migration feature flag, off by default; with
       it off the command refuses with feature.disabled.
   - name: mcp
@@ -5017,32 +5017,41 @@ cli:
       kind: plan
       ref: docs/design-plan.md:249
   - name: config list
+    descriptor: config.list
     capability: cli-app
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/config.py:83
     phase: 3
     access: admin
     role: admin
     source:
-      kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:728
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/config.py:82
   - name: config get
+    descriptor: config.get
     capability: cli-app
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/config.py:94
     phase: 3
     access: admin
     role: admin
     source:
-      kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:728
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/config.py:93
   - name: config set
+    descriptor: config.set
     capability: cli-app
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/config.py:106
     phase: 3
     access: admin
     role: admin
     source:
-      kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:728
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/config.py:105
   - name: policy get
     capability: gate-policy
     status: planned
