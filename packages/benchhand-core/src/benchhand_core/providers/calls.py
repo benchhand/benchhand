@@ -43,9 +43,11 @@ from benchhand_core.providers.deadlines import Deadlines
 from benchhand_core.providers.delivery import run_callback
 from benchhand_core.providers.diagnostics import (
     CONTAINER_FIX,
+    FREECAD_UNLISTED,
     HOOK_MISSING,
     INTERNAL_ERROR,
     PLATFORM_UNSUPPORTED,
+    PROVIDER_ENVIRONMENT_FAILED,
     PROVIDER_OUTPUT_INVALID,
     PROVIDER_SPAWN_FAILED,
     REQUEST_CANCELLED,
@@ -53,6 +55,7 @@ from benchhand_core.providers.diagnostics import (
     host_failure,
     provider_failure,
 )
+from benchhand_core.providers.environments.freecad import FreeCADInterpreter, is_listed
 from benchhand_core.providers.process import Cancellation, ProviderProcess
 
 if TYPE_CHECKING:
@@ -76,6 +79,7 @@ class HookOutcome:
     result: dict[str, Any] | None = None
     artifacts: tuple[VerifiedArtifact, ...] = ()
     failure: ProviderFailure | None = None
+    findings: tuple[ProviderFailure, ...] = ()
 
 
 def failed(failure: ProviderFailure) -> HookOutcome:
@@ -124,6 +128,56 @@ def outcome_of(result: dict[str, Any], request: HookRequest) -> HookOutcome:
     if isinstance(reason, str):
         reason = sinks.cap(reason, sinks.ERROR_MESSAGE_BYTES)
     return HookOutcome(coverage["status"], reason, public, artifacts)
+
+
+UNLISTED_REASON = (
+    "the FreeCAD in use isn't known to be supported or deprecated, so none of its verdicts counts"
+)
+PROBE_HOOK = ("cli", "run")  # the hook a provider's subcommands, the FreeCAD probe among them, run through
+
+
+def unlisted(kind: str, selection: FreeCADInterpreter | None) -> bool:
+    """Whether a provider process of environment `kind`, started under `selection`, gives UNKNOWN for every
+    verdict (FR-077). The manifest's kind says whether it is a FreeCAD one, never the selection: a `freecad`
+    process without a selection, or whose selection's status is missing or isn't one the host knows, is unlisted,
+    and the rule fails closed. A process of another kind has no verdict to downgrade, whatever it was given."""
+    return kind == "freecad" and (selection is None or not is_listed(selection.status))
+
+
+def under_selection(
+    outcome: HookOutcome, request: HookRequest, kind: str, selection: FreeCADInterpreter | None
+) -> HookOutcome:
+    """`outcome` as the host reports it for a provider of environment `kind` started under `selection`. For an
+    unlisted one a pass or a fail is UNKNOWN with the reason, in the outcome and in the result it hands over, and
+    a probe report's `verdict` in a `cli/run` output is `unknown`. An outcome that is UNKNOWN already keeps its own
+    reason. What the host changed carries the finding `provider.freecad_unlisted`, which isn't a failure: the call
+    succeeded (FR-065)."""
+    if outcome.failure is not None or not unlisted(kind, selection):
+        return outcome
+    result, verdict_changed = _probe_verdict_unknown(outcome.result, request)
+    coverage_changed = outcome.coverage != UNKNOWN
+    if not (coverage_changed or verdict_changed):
+        return outcome
+    if coverage_changed and result is not None:
+        result = {**result, "coverage": {"status": UNKNOWN, "reason": UNLISTED_REASON}}
+    finding = provider_failure(FREECAD_UNLISTED, UNLISTED_REASON)
+    downgraded = replace(outcome, result=result, findings=(*outcome.findings, finding))
+    if coverage_changed:
+        downgraded = replace(downgraded, coverage=UNKNOWN, reason=UNLISTED_REASON)
+    return downgraded
+
+
+def _probe_verdict_unknown(
+    result: dict[str, Any] | None, request: HookRequest
+) -> tuple[dict[str, Any] | None, bool]:
+    """`result` with the probe report's `verdict` set to `unknown` (spec 015 data model, probe report), and
+    whether it changed. Only a `cli/run` output that holds a verdict is a report."""
+    if result is None or (request.kind, request.hook_id) != PROBE_HOOK:
+        return result, False
+    output = result.get("output")
+    if not isinstance(output, dict) or "verdict" not in output or output["verdict"] == UNKNOWN:
+        return result, False
+    return {**result, "output": {**output, "verdict": UNKNOWN}}, True
 
 
 class PendingCall:
@@ -221,7 +275,13 @@ def send_hook(
     refusal = unfold.input_refusal(sent)
     if refusal is not None:
         raise refusal
-    return connection.call(sent, progress=progress, on_result=lambda result: outcome_of(result, sent))
+    return connection.call(
+        sent,
+        progress=progress,
+        on_result=lambda result: under_selection(
+            outcome_of(result, sent), sent, connection.environment_kind, connection.selection
+        ),
+    )
 
 
 def _send(connection: Connection, request: HookRequest, progress: ProgressCallback | None) -> PendingCall:
@@ -242,6 +302,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     deadlines: Deadlines | None = None,
     on_spawn: Callable[[Cancellation], None] | None = None,
     discovered: DiscoveredProvider | None = None,
+    selection: FreeCADInterpreter | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
@@ -251,9 +312,18 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     so a host that closes meanwhile can kill it. On a
     platform that can't run providers nothing is started and the failure is `infra.provider.platform_unsupported`.
     A provider found by discovery is passed as `discovered`: its launch check runs next, and a refusal is the
-    value returned with nothing built, hashed or spawned (FR-074)."""
+    value returned with nothing built, hashed or spawned (FR-074). A `freecad` provider is started with the
+    `selection` the locator made: its status is kept with the process, and every verdict of an unlisted one, or
+    one with no known status, is UNKNOWN (FR-077). One started without a selection is refused with
+    `infra.provider.environment_failed`, with nothing spawned. The manifest's environment kind, not the selection,
+    says whether a provider is a FreeCAD one."""
     if (refusal := platform_refusal()) is not None:
         return refusal
+    if manifest.environment.kind == "freecad" and selection is None:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the FreeCAD provider {manifest.name} has no FreeCAD selection to run under, so it isn't started",
+        )
     if discovered is not None:
         from benchhand_core.providers.discovery import check_launch  # noqa: PLC0415 - discovery imports this module
 
@@ -272,6 +342,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
             initialize_seconds=initialize_seconds,
             mcp_log=mcp_log,
             deadlines=deadlines,
+            selection=selection,
         )
         connection.start()
     except BaseException as error:
