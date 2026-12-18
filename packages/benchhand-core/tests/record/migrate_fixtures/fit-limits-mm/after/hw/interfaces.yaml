@@ -1,0 +1,25 @@
+interfaces:
+  - id: IF-001
+    from: LMP-0002
+    to: LMP-0005
+    type: motion
+    description: "pivot pin in its bushing"
+    limits:
+      press_fit: {fit: 5 H7/p6, hole: {PN: LMP-0002, feature: hub_bore}, shaft: {PN: LMP-0005, feature: press_band}}
+      running_fit:
+        fit: pin journal in the bushing bore
+        limits_mm: {hole: [5.05, 5.15], shaft: [4.97, 4.99], decision: DR-004}
+        hole: {PN: LMP-0008, feature: bore}
+        shaft: {PN: LMP-0005, feature: journal}
+  - id: IF-002
+    from: LMP-0003
+    to: LMP-0006
+    type: motion
+    description: "elbow pin"
+    limits:
+      locating_fit: {fit: locating, limits_mm: {hole: [5.0, 5.012], shaft: [4.978, 4.99], decision: DR-003}, pair: [LMP-0003, LMP-0006]}
+  - id: IF-003
+    from: LMP-0004
+    to: LMP-0007
+    type: other
+    description: "limits_mm stays in this text"

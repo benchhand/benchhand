@@ -1,0 +1,17 @@
+subassemblies:
+  - id: arm_sub
+    title: Arm subassembly
+    parts: [LMP-0002, LMP-0003]
+operations:
+  - id: arm-bench
+    kind: bench
+    part: LMP-0002
+    instructions: ["Put the lower link on the bench."]
+  - id: arm-bench-opened
+    kind: bench
+    part: LMP-0003
+    sub_build: arm_sub
+    instructions: ["Put the upper link on the bench."]
+  - id: pin-bench
+    kind: bench
+    part: LMP-0005
