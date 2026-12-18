@@ -66,6 +66,7 @@ import "./jobs/job.tsp";
 import "./jobs/tools.tsp";
 import "./policy/contribution.tsp";
 import "./provider/cli.tsp";
+import "./provider/freecad-job.tsp";
 import "./provider/manifest.tsp";
 import "./provider/protocol.tsp";
 import "./provider/settings.tsp";
