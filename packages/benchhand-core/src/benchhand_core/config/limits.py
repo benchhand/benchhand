@@ -122,6 +122,10 @@ class LimitEntry:
     def allows(self, value: int) -> bool:
         return self.minimum <= value <= self.ceiling
 
+    def range_text(self) -> str:
+        """The refusal of a value out of range, which names the limit and its range and never the value."""
+        return f"{self.name} is out of range: it must be {self.minimum} to {self.ceiling} {self.unit}"
+
 
 @dataclass(frozen=True)
 class LimitValue:
@@ -280,8 +284,7 @@ class _Walk:
         )
 
     def _range(self) -> str:
-        entry = self.entry
-        return f"{entry.name} is out of range: it must be {entry.minimum} to {entry.ceiling} {entry.unit}"
+        return self.entry.range_text()
 
 
 def _unknown(name: str) -> Finding:

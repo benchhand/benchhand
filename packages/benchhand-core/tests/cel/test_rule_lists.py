@@ -51,6 +51,8 @@ from benchhand_core.cel.rule_lists import (
     load_rule_lists,
 )
 from benchhand_core.codes import CODES
+from benchhand_core.flow import project_lists
+from benchhand_core.flow.project_lists import load_project_rule_lists
 from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
 from benchhand_core.record.finding import Finding
@@ -2135,3 +2137,69 @@ class TestReport:
 
 def _unexpected_read(*args: object, **kwargs: object) -> bytes:
     raise AssertionError("a file was read without the caller's opener")
+
+
+# --- spec 001's loader names a project's lists (bhn-mol-s83.3; FR-046) --------------------------------------------
+
+FLOW_NAMING_DISPATCH = b"rules:\n  dispatch: {file: dispatch.celpolicy, rules_version: 1}\n"
+
+
+class RecordingCompiler(CountingCompiler):
+    """``CountingCompiler`` that also keeps the source each compile was asked for."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sources: list[RuleListSource] = []
+
+    def __call__(
+        self, source: RuleListSource, text: bytes, reason: CompileReason, profile: ScopeProfile
+    ) -> RuleListCompile:
+        self.sources.append(source)
+        return super().__call__(source, text, reason, profile)
+
+
+class TestLoaderProjectLists:
+    def test_loader_project_lists_pass_the_design_rules_list_with_origin_project(
+        self, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The loader, given only the project folder and flow.yaml's bytes, builds the source and hands it to
+        ``load_rule_lists``; the test builds none."""
+        seen: list[tuple[Origin, RuleListKind, str, Path, str]] = []
+
+        def spy(host: CelHost, sources: list[RuleListSource], **kwargs: Any) -> RuleLoadReport:
+            seen.extend((s.origin, s.kind, s.file, s.list_root, s.list_place.name) for s in sources)
+            return load_rule_lists(host, sources, **kwargs)
+
+        monkeypatch.setattr(project_lists, "load_rule_lists", spy)
+        project.publish()
+
+        lists = load_project_rule_lists(host, project.root, FLOW_NAMING_DISPATCH, compiler=CountingCompiler())
+
+        assert seen == [
+            (
+                Origin.project,
+                RuleListKind.dispatch,
+                "dispatch.celpolicy",
+                project.root / "design" / "rules",
+                "design/rules/dispatch.celpolicy",
+            )
+        ]
+        assert [kind.value for kind in lists] == ["dispatch"]
+        assert (
+            lists[next(iter(lists))].source == (project.root / "design/rules/dispatch.celpolicy").read_bytes()
+        )
+
+    def test_loader_project_lists_compile_once_into_benchhand_rules(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        compiler = RecordingCompiler()
+        before = project.snapshot()
+
+        load_project_rule_lists(host, project.root, FLOW_NAMING_DISPATCH, compiler=compiler)
+        load_project_rule_lists(host, project.root, FLOW_NAMING_DISPATCH, compiler=compiler)
+
+        assert compiler.calls == [CompileReason.missing]
+        assert [(s.origin, s.file, s.list_root) for s in compiler.sources] == [
+            (Origin.project, LIST, project.root / "design" / "rules")
+        ]
+        assert sorted(set(project.snapshot()) - set(before)) == [".benchhand/rules/dispatch.celbundle.json"]
