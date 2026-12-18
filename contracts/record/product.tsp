@@ -13,7 +13,7 @@ namespace Records.Product;
 /** The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults. */
 @summary("benchhand product record (design/product.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/product.schema.json")
-@extension("x-version", "1.4.1")
+@extension("x-version", "1.4.0")
 model Product {
   record_version: Common.record_version;
 
