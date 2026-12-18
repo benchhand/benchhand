@@ -225,24 +225,24 @@ def test_a_sealed_bundle_no_check_verifies_earns_no_credit(built: tuple[Path, st
 
 
 def _version_artifact(root: Path, version_sha: str, path: str) -> dict[str, Any]:
-    """The qualified pass of `ledger_entry` resting on the one artifact `path`, a file of hw/versions/v1/, by its
-    sha256 as it stands."""
+    """The qualified pass of `ledger_entry` resting on the one artifact `path`, a file of
+    .benchhand/sealed/versions/v1/, by its sha256 as it stands."""
     entry = ledger_entry(root, version_sha)
     entry["artifacts"] = [{"path": path, "sha256": sha256(root / path)}]
     return entry
 
 
 def test_a_file_copied_into_a_sealed_version_folder_after_sealing_earns_no_credit(
-    legacy_built: tuple[Path, str],
+    built: tuple[Path, str],
 ) -> None:
-    """Review delta1 of #595, P1: readback.txt copied into hw/versions/v1/ after v1 was sealed and cited, with its
-    correct hash, as the only artifact of an otherwise qualified pass. The version's manifest doesn't list it, so
-    no seal holds it: the row is unknown with evidence.unsealed_version_file."""
-    root, version_sha = legacy_built
+    """Review delta1 of #595, P1: readback.txt copied into .benchhand/sealed/versions/v1/ after v1 was sealed and
+    cited, with its correct hash, as the only artifact of an otherwise qualified pass. The version's manifest doesn't
+    list it, so no seal holds it: the row is unknown with evidence.unsealed_version_file."""
+    root, version_sha = built
     ledger_entry(root, version_sha)
-    copied = root / "hw/versions/v1/readback.txt"
+    copied = root / ".benchhand/sealed/versions/v1/readback.txt"
     copied.write_bytes((root / "design/docs/readback.txt").read_bytes())
-    write_ledger(root, _version_artifact(root, version_sha, "hw/versions/v1/readback.txt"))
+    write_ledger(root, _version_artifact(root, version_sha, ".benchhand/sealed/versions/v1/readback.txt"))
 
     result = run(root)
 
@@ -251,11 +251,12 @@ def test_a_file_copied_into_a_sealed_version_folder_after_sealing_earns_no_credi
     assert (finding["severity"], finding["pointer"]) == ("error", "/entries/0")
 
 
-def test_a_file_the_sealed_version_lists_still_earns_credit(legacy_built: tuple[Path, str]) -> None:
+def test_a_file_the_sealed_version_lists_still_earns_credit(built: tuple[Path, str]) -> None:
     """The same row resting on a file v1's manifest lists, whose bytes match the listed hash, is credited."""
-    root, version_sha = legacy_built
-    listed = sorted(json.loads((root / "hw/versions/v1/manifest.json").read_text(encoding="utf-8"))["files"])
-    write_ledger(root, _version_artifact(root, version_sha, f"hw/versions/v1/{listed[0]}"))
+    root, version_sha = built
+    version = root / ".benchhand/sealed/versions/v1"
+    listed = sorted(json.loads((version / "manifest.json").read_text(encoding="utf-8"))["files"])
+    write_ledger(root, _version_artifact(root, version_sha, f".benchhand/sealed/versions/v1/{listed[0]}"))
 
     result = run(root)
 

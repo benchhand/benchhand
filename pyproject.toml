@@ -88,6 +88,7 @@ markers = [
   "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
+  "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; a pull request leaves it out (`just test-fuzz-matrix`)",
   "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
   "agent: an agent-driven eval task (spec 017); never in CI",
   "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (test_provider_environments.py)",
@@ -141,6 +142,8 @@ ignore_decorators = [
   "@pytest.fixture",  # called by pytest
   "@record.command",  # a typer command (packages/benchhand/src/benchhand/cli/app.py)
   "@record.callback", # a typer group callback (packages/benchhand/src/benchhand/cli/app.py)
+  "@config.command",  # a typer command (packages/benchhand/src/benchhand/cli/config.py)
+  "@config.callback", # a typer group callback (packages/benchhand/src/benchhand/cli/config.py)
   "@model_validator", # called by pydantic when it builds the model (benchhand_contracts/checked.py)
   "@field_validator", # called by pydantic when it validates the field (benchhand-contracts/tests/test_checked.py)
   "@case",            # a conformance case, registered in CASES and run by name (benchhand_provider/conformance)

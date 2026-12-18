@@ -91,7 +91,7 @@ from benchhand_core.record.evidence.guideline_files import (
 )
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
-from benchhand_core.record.evidence.ledger import entry_citations
+from benchhand_core.record.evidence.ledger import entry_citations, unsealed_check_file
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM, safe_name
 from benchhand_core.record.evidence.paths import (
     LEGACY_ROOT,
@@ -1023,24 +1023,61 @@ def _uncapped(path: str) -> bool:
     return PurePosixPath(path).name not in TEXT_CAPPED
 
 
-def _acceptance_files(
+# Why a file the reader would hash from disk is refused: it lies in the built version's checks folder, but no bound
+# check bundle's manifest holds it (`ledger.unsealed_check_file`)
+UNSEALED_CHECK_FILE = "is in a check bundle, but no verified check manifest holds it"
+
+
+def sealed_check_files(collected: _Collection) -> frozenset[str]:
+    """The manifest.json of each check bundle collection bound to the build, and each file that manifest lists
+    whose bytes matched (`_unsealed_member`): the files of the built version's checks folder a seal holds."""
+    read = {**collected.members, **collected.manifests}
+    return frozenset(
+        path
+        for bundle in collected.bound
+        for path, state in read.items()
+        if path.startswith(f"{bundle}/") and state.sha256 is not None
+    )
+
+
+def _unread_state(
+    source: FileSource, path: str, version: str, sealed: frozenset[str], *, from_legacy: bool
+) -> FileState:
+    """`_file_state` of a cited file no earlier read hashed, refused (UNSEALED_CHECK_FILE) when it lies in the
+    built `version`'s checks folder where it is read but no sealed check manifest holds it. A missing one stays
+    missing, so a refusal names it."""
+    state = _file_state(source, path)
+    at = documents.legacy(path) if from_legacy else path
+    if state.problem != MISSING and unsealed_check_file(at, version, sealed):
+        return FileState(problem=UNSEALED_CHECK_FILE)
+    return state
+
+
+def _acceptance_files(  # noqa: PLR0913 - the reading's own facts, each but the first three keyword-only
     source: FileSource,
     record: RecordView,
     collected: _Collection,
     *,
     strict: bool = False,
     sealed: SealedFolder,
+    from_legacy: bool = False,
 ) -> dict[str, FileState]:
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
     that exist and every file below the sources directory (`strict` as _sources). A bundle manifest packet
     collection read, or a file it hashed against one, is taken from that read, not opened again (FR-039), and so
     is a file of the version folder the seal check hashed (`sealed.hashes`), unless its name is read through the
-    text cap."""
+    text cap. Any other file of the built version's checks folder is refused (`_unread_state`): no seal holds it."""
     sources, unsafe, unlisted = _sources(source, strict=strict)
     wanted = cited_paths(record, collected.bound) | set(LEDGER_FILES) | set(sources)
     hashed = {path: FileState(sha256=sha) for path, sha in sealed.hashes.items() if _uncapped(path)}
     read = {**hashed, **collected.members, **collected.manifests}
-    files = {path: read[path] if path in read else _file_state(source, path) for path in sorted(wanted)}
+    held = sealed_check_files(collected)
+    files = {
+        path: read[path]
+        if path in read
+        else _unread_state(source, path, sealed.version, held, from_legacy=from_legacy)
+        for path in sorted(wanted)
+    }
     if unsafe:
         files[UNSAFE_SOURCE] = FileState(problem=UNSAFE_PROBLEM)
     files.update({folder: FileState(problem=UNLISTED) for folder in unlisted})
@@ -1077,7 +1114,7 @@ def _version_digest(
     if _checks_refused(source, root, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
-    files = _acceptance_files(source, record, collected, strict=True, sealed=checked)
+    files = _acceptance_files(source, record, collected, strict=True, sealed=checked, from_legacy=from_legacy)
     found, _ = acceptance_inventory(record, collected.bound, files, from_legacy=from_legacy)
     place = documents.legacy if from_legacy else str
     missing = tuple(sorted(place(path) for path, state in files.items() if state.problem == MISSING))
@@ -1086,9 +1123,16 @@ def _version_digest(
         refused = DigestRefusal.MALFORMED if DigestRefusal.MALFORMED in refusals else DigestRefusal.UNSEALED
         return VersionDigest(refusal=refused, missing=missing)
     if found is None:
-        refused = DigestRefusal.MISMATCHED if mismatched_citations(record, files) else DigestRefusal.UNFORMED
-        return VersionDigest(refusal=refused, missing=missing)
+        return VersionDigest(refusal=_unformed(record, files), missing=missing)
     return VersionDigest(digest=acceptance_digest(found))
+
+
+def _unformed(record: RecordView, files: Mapping[str, FileState]) -> DigestRefusal:
+    """Why no inventory formed, once every check bundle was collected: a cited check file no seal holds
+    (UNSEALED), a bundle manifest cited by another sha256 (MISMATCHED), or a file that does not read (UNFORMED)."""
+    if any(state.problem == UNSEALED_CHECK_FILE for state in files.values()):
+        return DigestRefusal.UNSEALED
+    return DigestRefusal.MISMATCHED if mismatched_citations(record, files) else DigestRefusal.UNFORMED
 
 
 @contextmanager
@@ -1153,7 +1197,7 @@ def _built_version(
     manifest, version, root = checked.manifest, checked.version, checked.root
     geometry, unread_models = _geometry(source)
     collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
-    files = _acceptance_files(source, view(record), collected, sealed=checked)
+    files = _acceptance_files(source, view(record), collected, sealed=checked, from_legacy=from_legacy)
     verdicts = source.verdicts(ledger_queries(view(record)))
     layers: list[Layer | ShippedGuidelines] = [
         Layer(Path(documents.GUIDELINES_DIR), documents.GUIDELINES_DIR, tree=source)
@@ -1187,6 +1231,7 @@ def _built_version(
         catalog_missing_subjects=affected,
         from_legacy=from_legacy,
         sealed_version_files=frozenset({*checked.hashes, f"{root}/versions/{version}/{MANIFEST}"}),
+        sealed_check_files=sealed_check_files(collected),
     )
 
 
