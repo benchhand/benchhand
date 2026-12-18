@@ -20,6 +20,7 @@ from benchhand_core.record.evidence import assess as assess_module
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.obligations import required_checks, subject_of
+from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.evidence.record_decided import EXISTING_FAMILIES, record_decided
 from benchhand_core.record.evidence.view import view
@@ -240,7 +241,10 @@ def test_an_id_with_a_record_decided_row_never_resolves_a_critical_finding(
     write_ledger(lamp_arm, *(rows[name] for name in ledger))
     disposition = {
         "finding": "fit_open",
-        "producer": {"bundle": "hw/checks/v1/interface", "manifest_sha256": sha256(bundle / "manifest.json")},
+        "producer": {
+            "bundle": ".benchhand/sealed/checks/v1/interface",
+            "manifest_sha256": sha256(bundle / "manifest.json"),
+        },
         "status": "resolved",
         "reason": "TST",
         "replacement_evidence": ["EV-901"],
@@ -264,7 +268,10 @@ def test_a_check_backed_pass_that_targets_no_obligation_never_resolves_a_critica
     evidence and the critical finding stays open. The same row citing an artifact instead resolves it."""
     sha = mounted(lamp_arm)
     bundle = write_packet(lamp_arm, "interface", packet(lamp_arm, {FIT: "fail"}, findings=[OPEN_FIT]), sha)
-    producer = {"bundle": "hw/checks/v1/interface", "manifest_sha256": sha256(bundle / "manifest.json")}
+    producer = {
+        "bundle": f"{SEALED_ROOT}/checks/v1/interface",
+        "manifest_sha256": sha256(bundle / "manifest.json"),
+    }
     row = ledger_entry(lamp_arm, sha, id="EV-901", requirement="REQ-001")
     del row["obligation"]
     if cites_check:
@@ -298,7 +305,10 @@ def test_a_repeated_id_with_a_failing_row_never_resolves_a_critical_finding(
     write_ledger(lamp_arm, *(ledger_entry(lamp_arm, sha, id="EV-901", result=result) for result in results))
     disposition = {
         "finding": "fit_open",
-        "producer": {"bundle": "hw/checks/v1/interface", "manifest_sha256": sha256(bundle / "manifest.json")},
+        "producer": {
+            "bundle": f"{SEALED_ROOT}/checks/v1/interface",
+            "manifest_sha256": sha256(bundle / "manifest.json"),
+        },
         "status": "resolved",
         "reason": "TST",
         "replacement_evidence": ["EV-901"],

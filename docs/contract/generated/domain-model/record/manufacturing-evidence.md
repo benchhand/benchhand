@@ -75,7 +75,7 @@ Types of other contracts, drawn as stubs: [`record/common`](common.md).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `path` | `project_path` | yes |  |
+| `path` | `sealed_bundle_path or project_path` | yes | the bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path |
 | `manifest_sha256` | `sha256` | yes |  |
 
 ### `entry.physical`

@@ -74,7 +74,8 @@ from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.store import decision_from_text, render_new_decision
 from pydantic import ValidationError
-from record.evidence.conftest import build, seal
+from record.evidence.conftest import build_legacy as build
+from record.evidence.conftest import seal
 from record.test_assembly_budget import nest_a_deep_chain
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
