@@ -21,6 +21,7 @@ direction: right
     "selection": "selection_comparison" { constraint: "req" }
     "proposed_recheck_from": "stage"
     "affected_parts": "pn[]" { constraint: "req" }
+    "service_class_downgrade": "service_class_downgrade"
     "truncated": "integer by key" { constraint: "req" }
     "findings": "finding[]" { constraint: "req" }
   }
@@ -59,6 +60,14 @@ direction: right
     "compared": "boolean" { constraint: "req" }
     "changed": "boolean"
   }
+  "record_change_impact__service_class_downgrade": {
+    class: owned
+    label: "service_class_downgrade  «type»"
+    shape: sql_table
+    "before": "service_class" { constraint: "req" }
+    "after": "service_class" { constraint: "req" }
+    "waived_obligations": "obligation_id[]" { constraint: "req" }
+  }
 }
 "stub__common_finding": {
   class: stub
@@ -71,4 +80,5 @@ direction: right
 "aggregate__record_change_impact"."record_change_impact"."recheck" -> "aggregate__record_change_impact"."record_change_impact__recheck_window": "recheck [1]" { class: composition }
 "aggregate__record_change_impact"."record_change_impact"."carry_forward" -> "aggregate__record_change_impact"."record_change_impact__carry_forward_candidate": "carry_forward [0..*]" { class: composition }
 "aggregate__record_change_impact"."record_change_impact"."selection" -> "aggregate__record_change_impact"."record_change_impact__selection_comparison": "selection [1]" { class: composition }
+"aggregate__record_change_impact"."record_change_impact"."service_class_downgrade" -> "aggregate__record_change_impact"."record_change_impact__service_class_downgrade": "service_class_downgrade [0..1]" { class: composition }
 "aggregate__record_change_impact"."record_change_impact"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }

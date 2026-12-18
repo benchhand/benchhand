@@ -16,7 +16,7 @@ namespace Records.ChangeImpact;
 /** Provisional: the payload of flow.impact, computed and never stored (spec 013, FR-020 to FR-028, FR-056, FR-057, FR-070). It compares an earlier record state with the current one over spec 007's domain fingerprints: the changed domains per subject, the subjects added and removed, the obligations and evidence made stale with their domains, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and the affected parts. Each list and map is sorted by its key and cut at a fixed bound; truncated names each cut list with the count left out, and a reader treats a non-empty truncated as an incomplete result. The in-process result is never cut */
 @summary("benchhand change impact (flow.impact payload), provisional")
 @id("https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model ChangeImpact {
   /** The earlier side: the sealed version flow.impact compared against (FR-064). The in-process comparison of two records returns its own result without since, and is never this payload */
@@ -58,6 +58,9 @@ model ChangeImpact {
 
   /** After freeze only: the changed parts and their dependents */
   affected_parts: Common.pn[];
+
+  /** Present only when the product's service class is lower than on the earlier side (spec 007, FR-048) */
+  service_class_downgrade?: service_class_downgrade;
 
   /** Each cut list of this payload, with the count of entries left out */
   @extension("propertyNames", truncated_list)
@@ -101,6 +104,7 @@ union truncated_list {
   "stale_evidence",
   "carry_forward",
   "affected_parts",
+  "service_class_downgrade",
   "findings",
 }
 
@@ -124,6 +128,13 @@ model unread_input {
 model recheck_window {
   status: recheck_status;
   stages: Common.stage[];
+}
+
+/** A product service class lower than on the earlier side, with each obligation that a ledger waiver covers now and that the earlier class would have refused. after is unknown when the current record names no known class. The list is sorted and cut at a fixed bound */
+model service_class_downgrade {
+  before: Common.service_class;
+  after: Common.service_class;
+  waived_obligations: Common.obligation_id[];
 }
 
 model carry_forward_candidate {

@@ -868,6 +868,11 @@
       takes them already read and opens no directory.'
   bound_sha256: dcf9e56230842e3a9dd8ff582f3fd45c61de9c17f3f3589a4769ee345f14e684
 
+- id: S007-FR-048
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_service_downgrade.py::test_validate_warns_of_a_class_lower_than_the_frozen_version_and_names_both
+  bound_sha256: fcc32d5d6d7bd21b9de2fb8f935cb7cb12653185d2d6e29f9ee5bd7edd04e55d
+
 - id: S007-SC-001
   kind: simple
   surface: internal

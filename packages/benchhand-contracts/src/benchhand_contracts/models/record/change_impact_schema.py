@@ -35,6 +35,7 @@ class TruncatedList(Enum):
     stale_evidence = "stale_evidence"
     carry_forward = "carry_forward"
     affected_parts = "affected_parts"
+    service_class_downgrade = "service_class_downgrade"
     findings = "findings"
 
 
@@ -93,6 +94,27 @@ class RecheckWindow(ContractModel):
     )
     status: RecheckStatus
     stages: list[common_schema.Stage]
+
+
+class ServiceClassDowngrade(ContractModel):
+    """
+    A product service class lower than on the earlier side, with each obligation that a ledger waiver covers now and that the earlier class would have refused. after is unknown when the current record names no known class. The list is sorted and cut at a fixed bound
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    before: common_schema.ServiceClass
+    after: common_schema.ServiceClass
+    waived_obligations: list[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[a-z][a-z0-9_]*(\.[a-z0-9][a-z0-9_]*)*@(product|[A-Z]{2,5}-[0-9]{4}(@[a-z][a-z0-9_-]*)?(\.[a-z][a-z0-9_]*)?(/[a-z][a-z0-9_]*)?(#[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?)?|IF-[0-9]{3}(#[a-z][a-z0-9_]*)?|REQ-[0-9]{3}|op:[a-z][a-z0-9_-]*)$"
+            ),
+        ]
+    ]
 
 
 class CarryForwardCandidate(ContractModel):
@@ -192,6 +214,10 @@ class ChangeImpact(ContractModel):
     affected_parts: list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]]
     """
     After freeze only: the changed parts and their dependents
+    """
+    service_class_downgrade: ServiceClassDowngrade | None = None
+    """
+    Present only when the product's service class is lower than on the earlier side (spec 007, FR-048)
     """
     truncated: dict[TruncatedList, TruncatedAdditionalProperty]
     """
