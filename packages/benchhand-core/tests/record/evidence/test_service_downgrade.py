@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_core.record.evidence.ledger import target_refusal
+from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.service_downgrade import ServiceClassDowngrade, service_class_downgrade
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.rules.service_downgrade import SERVICE_CLASS_DOWNGRADE
@@ -48,6 +50,10 @@ def _waiving(record: RecordView, root: Path) -> RecordView:
     """`record` with a ledger waiver of `ROUTE` that cites the `must` requirement REQ-001."""
     entry = {**waived_entry(root, "0" * 64, ROUTE), "requirement": COVERED}
     return replace(record, evidence=(entry,))
+
+
+def _route_obligation(record: RecordView) -> Any:
+    return next(item for item in required_checks(record).obligations if item.id == ROUTE)
 
 
 def _downgrade(lamp_arm: Path, before: str | None, after: str | None) -> ServiceClassDowngrade | None:
@@ -157,3 +163,32 @@ def test_a_downgrade_lists_a_waiver_whatever_its_expiry(lamp_arm: Path) -> None:
     record = replace(record, evidence=({**record.evidence[0], "waiver": expired},))
     found = service_class_downgrade(_with_class(record, "safety_critical"), _with_class(record, "production"))
     assert found is not None and found.waived_obligations == (ROUTE,)
+
+
+@pytest.mark.parametrize(
+    ("fields", "finding"),
+    [
+        ({"level": "physically_validated"}, "evidence.level"),
+        ({"subject": {"PN": "LMP-0001", "operation": "print"}}, "evidence.subject"),
+    ],
+    ids=["wrong-level", "wrong-subject"],
+)
+def test_a_downgrade_lists_only_a_waiver_that_assessment_credits_to_the_target(
+    lamp_arm: Path, fields: dict[str, Any], finding: str
+) -> None:
+    """A waiver at another evidence level or about another subject is refused by assessment (`credit`), so the
+    downgrade still shows but lists no obligation for it."""
+    record = _waiving(view(load_record(lamp_arm)), lamp_arm)
+    entry = {**record.evidence[0], **fields}
+    if (
+        "subject" in fields
+    ):  # the waiver covers the subject the entry names, so only the target check refuses it
+        entry["waiver"] = {**entry["waiver"], "subject": fields["subject"]}
+    misplaced = replace(record, evidence=(entry,))
+    found = service_class_downgrade(
+        _with_class(misplaced, "safety_critical"), _with_class(misplaced, "production")
+    )
+    assert found == ServiceClassDowngrade("safety_critical", "production", ())
+    refused = target_refusal(misplaced.evidence[0], _route_obligation(misplaced))
+    assert refused is not None
+    assert refused[0] == finding

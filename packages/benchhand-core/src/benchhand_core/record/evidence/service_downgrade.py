@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 
 from benchhand_core.record.evidence import scope
-from benchhand_core.record.evidence.ledger import entry_targets, waiver_scope
+from benchhand_core.record.evidence.ledger import entry_targets, target_refusal, waiver_scope
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.view import RecordView, mapping
 from benchhand_core.record.evidence.waivers import recorded_class, waiver_problem
@@ -39,7 +39,8 @@ class ServiceClassDowngrade:
 
 
 def _waived_obligations(earlier: RecordView, current: RecordView) -> tuple[str, ...]:
-    """Each obligation with a ledger waiver that stands on `current` and that the class of `earlier` would refuse."""
+    """Each obligation with a ledger waiver that assessment credits to it (`target_refusal`), that stands on
+    `current` and that the class of `earlier` would refuse."""
     under_earlier = replace(current, product={**current.product, "use_case": earlier.use_case})
     obligations = {obligation.id: obligation for obligation in required_checks(current).obligations}
     found: set[str] = set()
@@ -48,6 +49,8 @@ def _waived_obligations(earlier: RecordView, current: RecordView) -> tuple[str, 
         if not waiver:
             continue
         for target in entry_targets(entry, list(obligations.values())):
+            if target_refusal(entry, obligations[target]) is not None:
+                continue
             asked = waiver_scope(entry, obligations[target])
             standing = waiver_problem(waiver, asked, current, date.min) is None
             if standing and waiver_problem(waiver, asked, under_earlier, date.min) is not None:
