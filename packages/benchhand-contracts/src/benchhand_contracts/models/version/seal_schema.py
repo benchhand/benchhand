@@ -181,7 +181,7 @@ class VersionSealPayload(ContractModel):
     """
     staging_retained_bytes: Annotated[int | None, Field(ge=0)] = None
     """
-    The bytes that staging still holds after the cleanup, from sizes the seal already knows; absent when it knows none, since the seal never walks staging to count them (spec 003, FR-064)
+    The bytes of the build outputs that staging still holds after the cleanup, the sum of the output_bytes that each staged build left there records in its build.json; absent when a folder left in staging records no size or the cleanup stopped, since the seal never walks staging to count them (spec 003, FR-064). A reader takes an absent value as not known, never as 0
     """
     recovered: RecoveredSeal | None = None
     """

@@ -16,6 +16,10 @@ from pydantic import JsonValue
 UNVERIFIABLE = "jobs.unverifiable"
 """The code of `JobUnverifiable`, and of the operations' answer for a row that fails a read rule."""
 
+LAUNCH_FAILED = "jobs.launch_failed: the job's program could not be started"  # FR-050
+"""The `error` of a row whose launch failed. Its work may outlive the row when the launch's stop couldn't be
+confirmed, so the row records the supervisor it knew, and a seal waits until that one is gone (`job_ended`)."""
+
 JOURNAL_UNAVAILABLE = "jobs.journal_unavailable"
 """The code of `JournalUnavailableRefusal`, and of the operations' answer for a journal that can't be used."""
 
