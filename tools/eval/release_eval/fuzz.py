@@ -350,7 +350,10 @@ class FuzzCell:
     def finish(self, round_dir: Path) -> list[Path]:
         """Shrink each crash class's first input and write its reproducer and finding draft under the round's
         folder. The cap is checked before each shrink probe and rerun: once it has passed, the input is kept as
-        found, with no rerun result. Gives the files written; none when the cell found no failure."""
+        found, with no rerun result. Gives the files written; none when the cell found no failure. A round folder
+        whose corpus folder overlaps the committed corpus is refused, so a wrong ``BENCHHAND_EVAL_ROUND_DIR``
+        can't write reproducers into it."""
+        refuse_committed_corpus(round_dir)
         first: dict[str, tuple[Failure, str]] = {}
         for failure, detail in self.failures:
             first.setdefault(failure.crash_class.digest, (failure, detail))
@@ -381,6 +384,17 @@ class FuzzCell:
             return found is not None and found.crash_class == failure.crash_class
 
         return reproduces
+
+
+def refuse_committed_corpus(round_dir: Path, committed: Path = CORPUS) -> None:
+    """Raise ``ValueError`` when the round's corpus folder is, holds or lies inside the committed corpus."""
+    written = (round_dir / "corpus").resolve()
+    root = committed.resolve()
+    if written.is_relative_to(root) or root.is_relative_to(written):
+        raise ValueError(
+            f"the round folder {round_dir} would write reproducers into the committed corpus {root}; "
+            f"name a scratch folder outside tests/fuzz/corpus in {ROUND_DIR_VARIABLE}"
+        )
 
 
 def write_finding_draft(round_dir: Path, reproducer: Path, cell: str, detail: str) -> Path:

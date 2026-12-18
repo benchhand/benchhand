@@ -21,6 +21,7 @@ from release_eval.budget import BudgetCounter, Deadline, ExampleSource
 from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import (
     OPEN_REPRODUCERS_VARIABLE,
+    CORPUS,
     CaseSite,
     FuzzCell,
     FuzzRun,
@@ -61,6 +62,20 @@ def test_a_cell_with_a_recorded_failure_spends_the_rest_of_its_budget(tmp_path: 
     assert (cell.generated, cell.budget.counted, cell.budget.failed, len(cell.failures)) == (25, 25, 1, 1)
     assert cell.budget.spent
     assert [path.parent.name for path in written] == ["F1", "findings"]
+
+
+@pytest.mark.parametrize("round_dir", [CORPUS.parent, CORPUS, CORPUS / "F1", CORPUS.parent / "x" / ".."])
+def test_a_round_folder_that_overlaps_the_committed_corpus_is_refused_before_anything_is_written(
+    round_dir: Path,
+) -> None:
+    before = sorted(p.relative_to(CORPUS) for p in CORPUS.rglob("*"))
+    cell = cell_of(BudgetCounter(), CELL, 25, lambda _value, index: judged(index, failed=True))
+    cell.generate(st.integers())
+
+    with pytest.raises(ValueError, match="committed corpus"):
+        cell.finish(round_dir)
+
+    assert sorted(p.relative_to(CORPUS) for p in CORPUS.rglob("*")) == before
 
 
 def test_a_failing_cell_leaves_the_other_cells_running(tmp_path: Path) -> None:
