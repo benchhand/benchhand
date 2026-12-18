@@ -6,6 +6,7 @@ specs:
   - record-validation
   - selection-change-impact
   - freecad-runtime
+  - mcp-server
 not_yet_specced: []
 speckit:
   middleware-chain: 011-tool-contract-middleware
