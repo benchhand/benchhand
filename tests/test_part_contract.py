@@ -660,7 +660,7 @@ def test_a_parameter_spec_without_its_fields_or_with_an_interval_is_refused_at_i
     assert _rule_failures(part) == [failure]
 
 
-@pytest.mark.parametrize("name", ["GripDiameter", "grip-diameter", "2nd_grip", ""])
+@pytest.mark.parametrize("name", ["GripDiameter", "grip-diameter", "9grip", ""])
 def test_a_parameter_name_that_is_not_a_semantic_id_is_refused(name: str) -> None:
     assert _rule_failures(_with_parameters(**{name: GRIP})) == [
         (f"/parameters/{name}", "/$defs/semantic_id/pattern")
