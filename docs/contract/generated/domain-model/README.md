@@ -91,7 +91,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`common/check`](common/check.md) | 0 | 0 |
 | [`common/finding`](common/finding.md) | 2 | 1 |
 | [`common/quantity`](common/quantity.md) | 1 | 1 |
-| [`common/runtime`](common/runtime.md) | 1 | 1 |
+| [`common/runtime`](common/runtime.md) | 2 | 1 |
 | [`common/url`](common/url.md) | 0 | 0 |
 
 ### `config`

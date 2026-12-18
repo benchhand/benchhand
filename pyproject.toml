@@ -153,6 +153,8 @@ ignore_names = [
   "pytest_configure",    # a pytest hook (tests/fuzz/conftest.py)
   "model_config",        # read by pydantic
   "__getattr__",         # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
+  "__signature__",       # read by inspect.signature: the options of a generated read-only command (benchhand/cli/readonly.py)
+  "__annotations__",     # read by typing.get_type_hints: the same
   "exc_type",            # the arguments of __exit__
   "exc",
   "tb",
