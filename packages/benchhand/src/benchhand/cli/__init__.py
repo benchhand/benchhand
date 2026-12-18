@@ -6,6 +6,9 @@
 
 import sys
 from collections.abc import Sequence
+from pathlib import Path
+
+import typer
 
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import (
@@ -21,18 +24,32 @@ from benchhand.cli.edge import (
     require_valid_cli_limits,
 )
 from benchhand.cli.output import print_edge_failure, print_usage_failure
+from benchhand.cli.readonly import file_rows, registry_rows, with_read_only
+
+
+def _help_app(project: Path | None, host: Host) -> typer.Typer:
+    """The app that help is printed for: the read-only subcommands of a registry the edge could build, none when it
+    can't be built. The edge's own diagnostics aren't printed."""
+    try:
+        edge = build_edge(project, host)
+    except EdgeFailed:
+        return cli_app
+    return with_read_only(cli_app, registry_rows(edge.registry))
 
 
 def main(args: Sequence[str] | None = None) -> None:
     """Run the CLI on ``args``, the command line without the program name (default: ``sys.argv``). The edge is
     built once here, before any command runs, and every command gets it as the context object (FR-013). Help
-    runs no command, so it builds no edge and prints what Typer prints, with no edge diagnostics."""
+    runs no command, so it prints what Typer prints, with no edge diagnostics. The read-only subcommands (FR-049)
+    are added for each run: the command line is read with the ones the registry file names, and run, or shown in
+    help, with the ones the built registry holds, so a tool that isn't built gives no subcommand."""
     argv = list(sys.argv[1:] if args is None else args)
-    invocation = read_invocation(cli_app, argv)
-    if invocation.help:
-        cli_app(args=argv, prog_name="benchhand")
-        return
     host = Host.current()
+    named = with_read_only(cli_app, file_rows(host.registry_folder))
+    invocation = read_invocation(named, argv)
+    if invocation.help:
+        _help_app(invocation.project, host)(args=argv, prog_name="benchhand")
+        return
     home = host.resolved_home()
     try:
         cli_limits = parse_limit_options(invocation.limits)
@@ -51,7 +68,7 @@ def main(args: Sequence[str] | None = None) -> None:
         raise SystemExit(
             print_edge_failure(str(failed), failed.findings, as_json=invocation.json, home=home)
         ) from None
-    cli_app(args=argv, obj=edge, prog_name="benchhand")
+    with_read_only(cli_app, registry_rows(edge.registry))(args=argv, obj=edge, prog_name="benchhand")
 
 
 __all__ = ["cli_app", "main"]
