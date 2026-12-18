@@ -9,6 +9,8 @@ reads the same value or the same schemas as Python does: an instance that jsonsc
 Python (a ``dict`` subclass, an integer or float the bridge may change) and a registry that resolves references
 by its own ``retrieve`` function or holds resources that the Rust copy can't import.
 
+``x-dimension`` is a keyword here as in jsonschema-rs: a unit of the wrong dimension fails it (spec 005, FR-053).
+
 One change from the stock traversal: ``additionalProperties`` descends into the extra members in the order of the
 instance, where ``jsonschema`` loops over a ``set`` and so reports a different first error under each hash seed.
 """
@@ -24,6 +26,8 @@ import attrs
 import regress
 from jsonschema import Draft202012Validator, validators
 from jsonschema.exceptions import ValidationError
+
+from .quantity import dimension_mismatch
 
 # A fixed bound, not a setting.
 PATTERN_CACHE_SIZE = 256
@@ -45,6 +49,14 @@ def _pattern(
     # Python's re lets ``$`` match before a trailing newline, so "kernel\n" would match ^[a-z]+$.
     if validator.is_type(instance, "string") and _ecmascript_regex(pattern).find(instance) is None:
         yield ValidationError(f"{instance!r} does not match {pattern!r}")
+
+
+def _x_dimension(
+    _validator: Any, expected: Any, instance: Any, _schema: dict[str, Any]
+) -> Iterator[ValidationError]:
+    message = dimension_mismatch(instance, expected)
+    if message is not None:
+        yield ValidationError(message)
 
 
 def _pattern_properties(
@@ -79,6 +91,7 @@ LegacyValidator = validators.extend(
         "pattern": _pattern,
         "patternProperties": _pattern_properties,
         "additionalProperties": _additional_properties,
+        "x-dimension": _x_dimension,
     },
 )
 """JSON Schema 2020-12 with ECMAScript regular expressions, as the TypeScript validators use."""

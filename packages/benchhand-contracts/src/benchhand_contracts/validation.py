@@ -11,7 +11,8 @@ The Python and the generated TypeScript (Ajv) validators agree: ``format`` is an
 ``pattern`` is an ECMAScript regular expression in both, NaN and Infinity are never valid numbers, and a string or
 object key that holds a lone surrogate is never valid I-JSON. The Python engine is jsonschema-rs, whose regular
 expressions are Rust's, so a ``pattern`` stays in the portable dialect on which both engines agree
-(tests/test_contracts.py).
+(tests/test_contracts.py). They disagree on one keyword, on purpose: ``x-dimension`` (spec 005, FR-053) is a rule
+here, which gives the unit of a quantity its dimension, and an annotation in the generated validators (FR-086).
 
 A violation's ``pointer`` is the real location of the offending value. Its ``quote`` is the rejected value when
 that is a scalar, cut to ``QUOTE_MAX_CHARS``; an object or array is never quoted (spec 005, FR-082).
@@ -43,6 +44,7 @@ from referencing.jsonschema import DRAFT202012
 from ._legacy_engine import LegacyValidator
 from ._rs_errors import ErrorTree
 from .models.config.benchhand_schema import RecordSettings
+from .quantity import dimension_mismatch
 
 SCHEMA_SUFFIX = ".schema.json"
 I_JSON_RULE = "i-json"
@@ -371,11 +373,28 @@ class ContractValidator:
         ).is_valid(instance)
 
 
+class _XDimension:
+    """The ``x-dimension`` keyword for jsonschema-rs, which builds one for each schema that holds it (spec 005,
+    FR-053). The verdict is ``dimension_mismatch``'s, as it is in the engine before it."""
+
+    def __init__(self, parent_schema: dict[str, Any], value: Any, schema_path: list[str | int]) -> None:
+        self._expected = value
+
+    def validate(self, instance: Any) -> None:
+        message = dimension_mismatch(instance, self._expected)
+        if message is not None:
+            raise ValueError(message)
+
+
+_KEYWORDS: dict[str, type[jsonschema_rs.KeywordValidator]] = {"x-dimension": _XDimension}
+
+
 def _engine(
     schema: Any, engine_registry: jsonschema_rs.Registry, *, base_uri: str | None
 ) -> jsonschema_rs.Draft202012Validator:
     return jsonschema_rs.Draft202012Validator(
         schema,
+        keywords=_KEYWORDS,
         registry=engine_registry,
         base_uri=base_uri,
         validate_formats=False,
