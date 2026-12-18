@@ -258,7 +258,10 @@ def test_a_key_that_is_no_lowercase_name_is_refused_as_invalid() -> None:
 
 
 def test_a_subassembly_the_move_would_empty_is_refused_with_a_hand_fix() -> None:
-    text = steps(*BODY).replace("  - PN-0002\n  - PN-0003\n  - PN-0004\n", "")
+    text = steps(*BODY).replace(
+        "  - PN-0002\n  - PN-0003\n  - PN-0004\n",
+        "- id: frame\n  title: The frame\n  parts:\n  - PN-0002\n  - PN-0003\n  - PN-0004\n",
+    )
     rewritten = rewrite(PATH, text)
     [refusal] = rewritten.findings
     assert (refusal.code, refusal.pointer) == ("migrate.unsupported_layout", "/subassemblies/0")
@@ -315,3 +318,90 @@ def test_a_document_without_a_trailing_line_break_gets_the_child_after_its_last_
         "- id: body-unit\n  title: Unit built on the bench around PN-0001\n  parent: kit\n  parts:\n  - PN-0001\n  - PN-0003\noperations:\n"
         in converted
     )
+
+
+# --- what a conversion must keep (round 1 of the review) -----------------------------------------------------
+
+
+def _subassemblies(text: str) -> dict[str, dict[str, object]]:
+    return {sub["id"]: sub for sub in yaml.safe_load(text)["subassemblies"]}
+
+
+@pytest.mark.parametrize(
+    "inherits",
+    ["  placement:\n    translation_mm: [0, 0, 40]\n", "  role: tooling\n", "  context_group: mounting\n"],
+    ids=["placement", "role", "context-group"],
+)
+def test_a_member_from_a_sibling_subassembly_that_gives_it_more_is_refused_and_the_file_is_unchanged(
+    inherits: str,
+) -> None:
+    side = f"- id: side\n  title: The side\n  parent: kit\n{inherits}  parts:\n  - PN-0003\n  - PN-0006\n"
+    text = steps(*BODY).replace("  - PN-0003\n", "", 1).replace("occurrences:\n", side + "occurrences:\n", 1)
+    converted, findings = migrate(text)
+    assert converted == text
+    assert findings == [("migrate.sub_build_move", "/operations/1")]
+
+
+def test_a_member_from_a_sibling_that_gives_it_the_same_moves() -> None:
+    side = "- id: side\n  title: The side\n  parent: kit\n  parts:\n  - PN-0003\n  - PN-0006\n"
+    text = steps(*BODY).replace("  - PN-0003\n", "", 1).replace("occurrences:\n", side + "occurrences:\n", 1)
+    converted, findings = migrate(text)
+    assert findings == []
+    subs = _subassemblies(converted)
+    assert subs["side"]["parts"] == ["PN-0006"]
+    assert subs["body-unit"]["parts"] == ["PN-0001", "PN-0003"]
+
+
+def test_a_move_out_of_an_anchored_sequence_that_a_closure_aliases_is_refused_unchanged() -> None:
+    text = steps(*BODY, "- {id: body-close, kind: close, closes: *inside}").replace(
+        "  parts:\n  - PN-0001\n", "  parts: &inside\n  - PN-0001\n", 1
+    )
+    rewritten = rewrite(PATH, text)
+    assert rewritten.text == text
+    assert [(finding.code, finding.pointer) for finding in rewritten.findings] == [
+        ("migrate.unsupported_layout", "/subassemblies/0/parts")
+    ]
+
+
+def test_a_pn_and_an_at_reference_that_name_one_occurrence_are_one_member() -> None:
+    text = (
+        "subassemblies:\n- id: kit\n  title: The kit\n  parts:\n  - PN-0002\n  - PN-0003\n  - PN-0004\n"
+        "  occurrences:\n  - '@body'\noccurrences:\n- id: body\n  PN: PN-0001\noperations:\n"
+        "- {id: body-bench, kind: bench, part: PN-0001}\n"
+        "- {id: body-nut, kind: fasten, part: PN-0003, into: '@body'}\n"
+        "- {id: body-fit, kind: place, part: PN-0001, into: PN-0002}\n"
+    )
+    converted, findings = migrate(text)
+    assert findings == []
+    subs = _subassemblies(converted)
+    assert subs["kit"]["parts"] == ["PN-0002", "PN-0004"]
+    assert "occurrences" not in subs["kit"]
+    assert (subs["body-unit"]["parts"], subs["body-unit"]["occurrences"]) == (["PN-0003"], ["@body"])
+    operations = {step["id"]: step for step in yaml.safe_load(converted)["operations"]}
+    assert operations["body-nut"]["sub_build"] == "body-unit"
+    assert operations["body-fit"]["part"] == "body-unit"
+
+
+@pytest.mark.parametrize("ref", ["PN-0009", "PN-0005"], ids=["unplaced", "placed-in-no-subassembly"])
+def test_a_step_naming_no_occurrence_while_a_unit_is_open_is_refused(ref: str) -> None:
+    text = steps(BODY[0], f"- {{id: body-nut, kind: fasten, part: PN-0003, into: {ref}}}", BODY[2])
+    converted, findings = migrate(text)
+    assert converted == text
+    assert findings == [("migrate.sub_build_reference", "/operations/1")]
+
+
+def test_a_subassembly_id_that_yaml_reads_as_a_boolean_is_written_quoted() -> None:
+    head = (
+        "subassemblies:\n- id: kit\n  title: The kit\n  parts:\n  - PN-0002\n  - PN-0004\n"
+        "- id: 'on'\n  title: Body and nut\n  parts:\n  - PN-0003\n  - PN-0001\n"
+    )
+    block_fit = "- id: body-fit\n  kind: place\n  part: PN-0001\n  into: PN-0002\n"
+    converted, findings = migrate(head + "operations:\n" + f"{BODY[0]}\n{BODY[1]}\n" + block_fit)
+    assert findings == []
+    assert converted.split("operations:\n")[1] == (
+        "- {id: body-bench, kind: bench, sub_build: 'on', part: PN-0001}\n"
+        "- {id: body-nut, kind: fasten, sub_build: 'on', part: PN-0003, into: PN-0001}\n"
+        "- id: body-fit\n  kind: place\n  part: 'on'\n  into: PN-0002\n"
+    )
+    operations = yaml.safe_load(converted)["operations"]
+    assert [step.get("sub_build", step["part"]) for step in operations] == ["on", "on", "on"]

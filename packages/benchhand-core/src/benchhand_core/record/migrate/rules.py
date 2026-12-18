@@ -113,7 +113,9 @@ RULES: tuple[Rule, ...] = (
         "every step of its unit, a subassembly that holds exactly the unit's members is keyed, or a child "
         "subassembly is written (parent: the base's subassembly) and takes the members, and the step that "
         "installs the unit takes the key as its part. Refuses a unit installed into another open unit, a key "
-        "another subassembly or unit has, and a key that is a step's or an occurrence's id",
+        "another subassembly or unit has, a key that is a step's or an occurrence's id, a step reference that "
+        "names no one occurrence while a unit is open, and a move that would change a member's composed "
+        "placement, role or context group",
         source="the test project's local bench kind (IR-005; no prototype commit)",
         fixture=_fixture("assembly-bench-sub-build"),
         transform=sub_builds.bench_sub_build,

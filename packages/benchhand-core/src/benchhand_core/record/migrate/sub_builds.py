@@ -12,9 +12,15 @@ The membership walk goes through the steps in record order:
   no `into` and its `part` is a member;
 - a step whose `part` is an open unit's base and whose `into` is outside the unit installs the unit and closes it.
 
+A step's `part` and `into` are read as the occurrences they name (`sub_build_record`), so `PN-0001` and `@body`
+that name one occurrence are one member. A step that names no occurrence, or more than one, while a unit is open
+refuses the file: the walk can't tell whether it joins the unit.
+
 Each unit then gets a key, `sub_build`, that names a record subassembly: one that holds exactly the unit's members,
 else a child subassembly written for it (parent: the subassembly that holds the base), which takes the members from
-the subassemblies that list them. Every step of the unit gets `sub_build`, and the step that installs the unit takes
+the subassemblies that list them. A member moves only when the subassembly it leaves gives it what the child's
+parent gives it (placements, role and context group), so its composed placement, role and context stay as they
+were; else the file is refused. Every step of the unit gets `sub_build`, and the step that installs the unit takes
 the key as its `part`. The joints stay as they are: a joining install's joint has the base at its part end, which
 is what FR-024 asks. A bench step that already has a `sub_build` is a unit converted before, and the walk skips it,
 so the row changes nothing on its own output.
@@ -28,8 +34,10 @@ from dataclasses import dataclass, field
 from yaml.nodes import ScalarNode, SequenceNode
 
 from benchhand_core.record.finding import Finding, error, pointer
+from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.migrate.rule import Rewrite
-from benchhand_core.record.migrate.yaml_edit import ANY, Document, LayoutError, Target, value_of
+from benchhand_core.record.migrate.sub_build_record import UnitRecord
+from benchhand_core.record.migrate.yaml_edit import ANY, Document, LayoutError, Target, value_of, yaml_string
 
 KEY = re.compile(r"^[a-z][a-z0-9_-]*$")
 BENCH_SUFFIX = "-bench"
@@ -52,9 +60,10 @@ class _Step:
     target: Target
     id: str | None
     kind: str | None
-    part: str | None
+    part: str | None  # the canonical reference of the occurrence it names
     into: str | None
     keyed: bool  # it has a sub_build already
+    unresolved: bool = False  # its part or into names no occurrence, or more than one
 
     @property
     def at(self) -> str:
@@ -67,21 +76,22 @@ class _Unit:
 
     bench: _Step
     base: str
-    members: dict[str, None] = field(default_factory=dict)
+    members: dict[str, _Step] = field(default_factory=dict)  # each member, and the step it joined in
     steps: list[_Step] = field(default_factory=list)
     installer: _Step | None = None
 
 
-def _read_steps(document: Document) -> list[_Step]:
+def _read_step(document: Document, target: Target, record: UnitRecord) -> _Step:
+    raw = (_text(target, "part"), _text(target, "into"))
+    part, into = (None if ref is None else record.resolve(ref) for ref in raw)
+    unresolved = (raw[0] is not None and part is None) or (raw[1] is not None and into is None)
+    keyed = document.has(target, SUB_BUILD)
+    return _Step(target, _text(target, "id"), _text(target, "kind"), part, into, keyed, unresolved)
+
+
+def _read_steps(document: Document, record: UnitRecord) -> list[_Step]:
     return [
-        _Step(
-            target,
-            _text(target, "id"),
-            _text(target, "kind"),
-            _text(target, "part"),
-            _text(target, "into"),
-            document.has(target, SUB_BUILD),
-        )
+        _read_step(document, target, record)
         for target in document.mappings_at(("operations", ANY))
         if isinstance(target.steps[-1], int)
     ]
@@ -93,11 +103,12 @@ class _Walk:
     nested: list[tuple[_Step, _Unit, _Unit]] = field(
         default_factory=list
     )  # the step, its unit, the open unit
+    unresolved: list[_Step] = field(default_factory=list)  # a bench step, or one while a unit is open
 
 
 def _open(unit_steps: list[_Unit], step: _Step, walk: _Walk) -> None:
     assert step.part is not None  # the caller checked
-    unit = _Unit(step, step.part, {step.part: None}, [step])
+    unit = _Unit(step, step.part, {step.part: step}, [step])
     walk.units.append(unit)
     unit_steps.append(unit)
 
@@ -129,7 +140,7 @@ def _place(open_units: list[_Unit], step: _Step, walk: _Walk) -> None:
     elif home is not None:
         home.steps.append(step)
         if step.part is not None:
-            home.members.setdefault(step.part)
+            home.members.setdefault(step.part, step)
 
 
 def _walk(steps: list[_Step]) -> _Walk:
@@ -138,7 +149,9 @@ def _walk(steps: list[_Step]) -> _Walk:
     for step in steps:
         if step.keyed:
             continue
-        if step.kind == "bench" and step.id is not None and step.part is not None:
+        if step.unresolved and (open_units or step.kind == "bench"):
+            walk.unresolved.append(step)
+        elif step.kind == "bench" and step.id is not None and step.part is not None:
             _open(open_units, step, walk)
         else:
             _place(open_units, step, walk)
@@ -195,6 +208,7 @@ class _Planned:
     unit: _Unit
     key: str
     child: bool  # a subassembly is written for it
+    parent: str | None = None  # the child's parent: the subassembly that holds the base
 
 
 @dataclass
@@ -202,6 +216,7 @@ class _Names:
     steps: set[str]
     occurrences: set[str]
     subassemblies: dict[str, _Subassembly]
+    record: UnitRecord
     used: dict[str, _Unit] = field(default_factory=dict)
 
 
@@ -259,7 +274,55 @@ def _plan_unit(path: str, unit: _Unit, names: _Names) -> tuple[_Planned | None, 
     if key is None:
         return None, refusal
     names.used[key] = unit
-    return _Planned(unit, key, True), None
+    return _Planned(unit, key, True, names.record.subassembly_of(unit.base)), None
+
+
+def _unresolved(path: str, walk: _Walk) -> list[Finding]:
+    return [
+        _refusal(
+            path,
+            "migrate.sub_build_reference",
+            step,
+            "this step's part or into names no occurrence, or one placed more than once, so it can't be told "
+            "whether the step belongs to an open bench unit",
+            "Name the occurrence as @id or by a PN placed once, then migrate again.",
+        )
+        for step in walk.unresolved
+    ]
+
+
+def _moved_change(record: UnitRecord, member: str, parent: str | None) -> str | None:
+    """What moving `member` into a child of `parent` would change, or None when it keeps all it inherits."""
+    source = record.subassembly_of(member)
+    before = None if source is None else record.frame(source)
+    after = None if parent is None else record.frame(parent)
+    if before is None or after is None:
+        return "composed placement, which can't be worked out"
+    changed = [
+        what
+        for what, old, new in (
+            ("composed placement", before.placements, after.placements),
+            ("role", before.role, after.role),
+            ("context group", before.context_group, after.context_group),
+        )
+        if old != new
+    ]
+    return " and ".join(changed) or None
+
+
+def _moves(path: str, planned: list[_Planned], record: UnitRecord) -> list[Finding]:
+    """A refusal for each member a new child would take whose placement, role or context would change."""
+    findings: list[Finding] = []
+    for plan in (plan for plan in planned if plan.child):
+        for member, step in plan.unit.members.items():
+            change = _moved_change(record, member, plan.parent)
+            if change is not None:
+                message = (
+                    f"moving {member} into the new subassembly {plan.key} under {plan.parent} would change its "
+                    f"{change}"
+                )
+                findings.append(_refusal(path, "migrate.sub_build_move", step, message, BLOCK_FIX))
+    return findings
 
 
 def _nested(path: str, walk: _Walk) -> list[Finding]:
@@ -278,25 +341,24 @@ def _nested(path: str, walk: _Walk) -> list[Finding]:
 
 def _plan(path: str, walk: _Walk, names: _Names) -> tuple[list[_Planned], list[Finding]]:
     planned: list[_Planned] = []
-    findings = _nested(path, walk)
+    findings = _unresolved(path, walk) + _nested(path, walk)
     for unit in walk.units:
         plan, refusal = _plan_unit(path, unit, names)
         if plan is not None:
             planned.append(plan)
         if refusal is not None:
             findings.append(refusal)
-    return planned, findings
+    return planned, findings + _moves(path, planned, names.record)
 
 
 # --- editing ----------------------------------------------------------------------------------------------
 
 
-def _child_entry(plan: _Planned, subassemblies: list[_Subassembly]) -> dict[str, object]:
+def _child_entry(plan: _Planned) -> dict[str, object]:
     members = list(plan.unit.members)
-    parent = next((sub.id for sub in subassemblies if plan.unit.base in sub.members and sub.id), None)
     entry: dict[str, object] = {"id": plan.key, "title": f"Unit built on the bench around {plan.unit.base}"}
-    if parent is not None:
-        entry["parent"] = parent
+    if plan.parent is not None:
+        entry["parent"] = plan.parent
     parts = [member for member in members if not member.startswith("@")]
     occurrences = [member for member in members if member.startswith("@")]
     if parts:
@@ -339,27 +401,33 @@ def _write_children(
     for sub in subassemblies:
         if sub.members & moved:
             _leave(document, sub, moved)
-    entries = [_child_entry(plan, subassemblies) for plan in children]
+    entries = [_child_entry(plan) for plan in children]
     document.append_items(root, "subassemblies", entries, newline)
 
 
 def _key_steps(document: Document, planned: list[_Planned], newline: str) -> None:
     for plan in planned:
         for step in plan.unit.steps:
-            document.insert_after(step.target, "kind", SUB_BUILD, plan.key, newline)
+            document.insert_after(step.target, "kind", SUB_BUILD, yaml_string(plan.key), newline)
         if plan.unit.installer is not None:
-            document.replace_value(plan.unit.installer.target, "part", plan.key)
+            document.replace_text(plan.unit.installer.target, "part", plan.key)
 
 
 def bench_sub_build(path: str, text: str) -> Rewrite:
     """Key each bench unit to a record subassembly (see the module text); a refusal leaves the text as it was."""
     document = Document.parse(text)
-    walk = _walk(_read_steps(document))
-    if not walk.units and not walk.nested:
+    try:
+        record = UnitRecord.read(parse_yaml(text))
+    except FormatError as problem:
+        raise LayoutError((), f"the file doesn't read as a record: {problem}", BLOCK_FIX) from problem
+    read = _read_steps(document, record)
+    walk = _walk(read)
+    if not walk.units and not walk.nested and not walk.unresolved:
         return Rewrite(text)
-    steps = {step.id for step in _read_steps(document) if step.id is not None}
+    steps = {step.id for step in read if step.id is not None}
     subassemblies = _read_subassemblies(document)
-    names = _Names(steps, _occurrence_ids(document), {sub.id: sub for sub in subassemblies if sub.id})
+    by_id = {sub.id: sub for sub in subassemblies if sub.id}
+    names = _Names(steps, _occurrence_ids(document), by_id, record)
     planned, refusals = _plan(path, walk, names)
     if refusals:
         return Rewrite(text, tuple(refusals))
