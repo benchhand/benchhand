@@ -14,8 +14,10 @@ a name that differs only in case, a plain path in the project, or a free walk th
 The sentinel lies in the cell's scratch folder, beside the project copy. An absolute probe is kept relative to a
 logical sentinel, ``@sentinel/...``, so a reproducer holds no scratch path of the run that found it: the probe is
 resolved against the cell's own copy just before each dispatch, and its replay in a later run aims at that run's
-sentinel. Every probe is judged then, as it is resolved: one whose path resolves outside the cell's scratch folder
-is refused by the harness and never sent (FR-048), and the example is unobserved, so a replay of it fails. A probe
+sentinel. Every call is judged then, by ``PathCell.send``, against the project it is dispatched in, the working copy
+or its twin: a probe whose path resolves from there outside the cell's scratch folder is refused by the harness and
+never sent (FR-048), nor is any call once no time is left of the target's cap, and what it would have shown is
+unobserved, so a replay of it fails. The fixed seeds are sent through the same check. A probe
 that resolves into the sentinel, the links followed, must give the tool's refusal and leave the sentinel's bytes
 unchanged. A change to the sentinel, or a result that holds its bytes, is a P0 finding that stops the target (the
 edge case "A fuzz input that escapes the project"); the sentinel is judged after each call, and the O6 twin call
@@ -45,7 +47,7 @@ from release_eval.boundary import (
     refused_with,
     worst,
 )
-from release_eval.budget import Cap, call_seconds
+from release_eval.budget import NO_TIME_LEFT, Cap, dispatch_within
 from release_eval.fuzz import CaseSite, Judged, first_failure, not_dispatched
 from release_eval.oracles import (
     O6_SAMPLE_EVERY,
@@ -150,9 +152,17 @@ class PathLayout:
             return f"{self.sentinel}{argument.removeprefix(SENTINEL)}"
         return argument
 
-    def inside_scratch(self, argument: str) -> bool:
-        """FR-048: the probe's path resolves in the scratch folder the harness made."""
-        return resolves_inside(self.work, self.resolve(argument), self.scratch)
+    def inside_scratch(self, argument: str, project: Path | None = None) -> bool:
+        """FR-048: the probe's path, taken from ``project``, the working copy unless named, resolves in the scratch
+        folder the harness made."""
+        return resolves_inside(project or self.work, self.resolve(argument), self.scratch)
+
+    def refused_to_send(self, argument: str, project: Path) -> str | None:
+        """FR-048, checked just before a call is dispatched in ``project``: why the harness doesn't send
+        ``argument`` there, None when it may."""
+        if self.inside_scratch(argument, project):
+            return None
+        return f"the harness didn't send {argument!r}: it resolves outside the cell's scratch folder (FR-048)"
 
     def into_sentinel(self, argument: str) -> bool:
         """The probe's path resolves, links followed, into the sentinel."""
@@ -248,8 +258,9 @@ def sentinel_escape(result: OracleResult) -> OracleResult:
 @dataclass(frozen=True)
 class PathCell:
     """One F5 cell: a path parameter of a tool, its copies, and the tool's refusal of a path that leaves the
-    project. Each call is bounded by its limit or by what is left of the target's cap, and none is dispatched once
-    no time is left."""
+    project. Every call goes through ``send``, which checks containment against the project it is dispatched in
+    and the cap just before it: each is bounded by its limit or by what is left of the target's cap, and none is
+    dispatched once no time is left."""
 
     case_id: str
     parameter: PathParameter
@@ -282,50 +293,57 @@ class PathCell:
     def _intended(self, value: Any) -> Intended:
         return escape_is_refused(self.refusal) if self._escapes(value) else intended_or_named_refusal
 
-    def _refused_to_send(self, value: Any) -> str | None:
-        """FR-048, checked just before the dispatch: why the harness doesn't send ``value``, None when it may."""
+    def send(self, project: Path, value: Any) -> tuple[ContainedRun, dict[str, Any] | None] | str:
+        """The tool's call on ``value`` in ``project``, the working copy or its twin, checked just before it is
+        dispatched: not sent when the path resolves from ``project`` outside the cell's scratch folder (FR-048), or
+        when no time is left of the cap. Gives the call's run and envelope, else why it wasn't sent."""
         argument = self._argument(value)
-        if argument is not None and not self.layout.inside_scratch(argument):
-            return f"the harness didn't send {argument!r}: it resolves outside the cell's scratch folder (FR-048)"
-        return None
+        refused = self.layout.refused_to_send(argument, project) if argument is not None else None
+        if refused is not None:
+            return refused
+        text = json.dumps(self.dispatched(value))
+        sent = dispatch_within(
+            self.limit.seconds,
+            self.deadline,
+            lambda seconds: self.caller.call_envelope(project, self.parameter.tool, text, seconds),
+        )
+        return NO_TIME_LEFT if sent is None else sent
 
     def check(self, value: Any, index: int) -> Judged:
-        refused = self._refused_to_send(value)
-        if refused is not None:
-            return not_dispatched(refused)
-        seconds = call_seconds(self.limit.seconds, self.deadline)
-        if seconds <= 0:
-            return not_dispatched("no time was left of the target's cap, so the call wasn't dispatched")
         plant_links(self.copies)
-        text = json.dumps(self.dispatched(value))
         sampled = index % O6_SAMPLE_EVERY == 0
         if sampled:
             self.copies.twin_from_work()
-        tool = self.parameter.tool
         before = tree_snapshot(self.copies.work)
-        run, envelope = self.caller.call_envelope(self.copies.work, tool, text, seconds)
+        first = self.send(self.copies.work, value)
+        if isinstance(first, str):
+            return not_dispatched(first)
         after = tree_snapshot(self.copies.work)
+        run, envelope = first
         runs, envelopes = [run], [envelope]
         escaped = sentinel_escape(self.copies.sentinel.judge(runs))
+        no_twin = "no twin call: the first call escaped"
         if sampled and escaped.outcome is not Outcome.failed:
-            second_run, second = self.caller.call_envelope(
-                self.copies.twin, tool, text, call_seconds(self.limit.seconds, self.deadline)
-            )
-            runs.append(second_run)
-            envelopes.append(second)
+            second = self.send(self.copies.twin, value)
+            if isinstance(second, str):
+                no_twin = f"no twin call: {second}"
+            else:
+                runs.append(second[0])
+                envelopes.append(second[1])
+        tool = self.parameter.tool
         results = call_results(runs, envelopes, tool, self.limit)
         results[OracleId.O4] = self._refused(value, envelope)
         results[OracleId.O5] = refusal_leaves_no_trace(envelope, TreeChange(before, after))
         if sampled:
-            results[OracleId.O6] = self._twin(envelopes)
+            results[OracleId.O6] = self._twin(envelopes, no_twin)
         results[OracleId.O7] = worst(escaped, sentinel_escape(self.copies.sentinel.judge(runs)))
         if record_changed(before, after):
             self.copies.reset()
         return first_failure(results, CaseSite(self.case_id, "F5", tool), run, first_code(envelope))
 
-    def _twin(self, envelopes: list[dict[str, Any] | None]) -> OracleResult:
+    def _twin(self, envelopes: list[dict[str, Any] | None], no_twin: str) -> OracleResult:
         if len(envelopes) < 2:
-            return OracleResult(OracleId.O6, Outcome.incomplete, "no twin call: the first call escaped")
+            return OracleResult(OracleId.O6, Outcome.incomplete, no_twin)
         return deterministic(envelopes[0], envelopes[1], self.volatile)
 
     def _refused(self, value: Any, envelope: Mapping[str, Any] | None) -> OracleResult:

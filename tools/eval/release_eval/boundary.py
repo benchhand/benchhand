@@ -26,7 +26,7 @@ from typing import Any, Protocol
 
 from benchhand_contracts.validation import violations
 
-from release_eval.budget import Cap, call_seconds
+from release_eval.budget import NO_TIME_LEFT, Cap, dispatch_within
 from release_eval.fuzz import CaseSite, Judged, first_failure, not_dispatched
 from release_eval.mutate import contract_problems, csv_problems, document_text
 from release_eval.oracles import (
@@ -304,10 +304,23 @@ class RecordReader(Protocol):
 
 
 @dataclass(frozen=True)
+class Reading:
+    """What validation and the read tool gave on one project: their runs, the findings and the envelope. Not
+    ``whole`` when a call wasn't sent because no time was left of the cap."""
+
+    runs: list[ContainedRun]
+    findings: Any
+    envelope: dict[str, Any] | None
+    whole: bool = True
+
+
+@dataclass(frozen=True)
 class RecordCell:
     """One F2 or F3 cell: a record file kind, at its path in the seeded project, and how its documents are read. A
-    CSV kind read by header name names its columns in ``keyed_columns``. Each read is bounded by its limit or by
-    what is left of the target's cap, and none is dispatched once no time is left."""
+    CSV kind read by header name names its columns in ``keyed_columns``. Each call, validation and read alike, is
+    bounded by its limit or by what is left of the target's cap, checked just before it is dispatched: none is sent
+    once no time is left, and an example whose calls weren't all sent leaves what they would have shown
+    unobserved."""
 
     case_id: str
     path: str
@@ -324,16 +337,24 @@ class RecordCell:
     front matter and a body. Its contract is then that of the document."""
     target: str = "F2"
 
-    def _seconds(self) -> float:
-        return call_seconds(self.limit.seconds, self.deadline)
-
     def _text(self, document: Any) -> str:
         return document_text(document, self.csv_rows) if self.render is None else self.render(document)
 
-    def _read(self, project: Path) -> tuple[list[ContainedRun], Any, dict[str, Any] | None]:
-        validated, findings = self.reader.validate_findings(project, self._seconds())
-        read, envelope = self.reader.call_envelope(project, READ_TOOL, "{}", self._seconds())
-        return [validated, read], findings, envelope
+    def _read(self, project: Path) -> Reading:
+        """Validation, then the read tool, each sent only while time is left of the cap."""
+        validated = dispatch_within(
+            self.limit.seconds, self.deadline, lambda seconds: self.reader.validate_findings(project, seconds)
+        )
+        if validated is None:
+            return Reading([], None, None, whole=False)
+        read = dispatch_within(
+            self.limit.seconds,
+            self.deadline,
+            lambda seconds: self.reader.call_envelope(project, READ_TOOL, "{}", seconds),
+        )
+        if read is None:
+            return Reading([validated[0]], validated[1], None, whole=False)
+        return Reading([validated[0], read[0]], validated[1], read[1])
 
     def _problems(self, document: Any, text: str) -> list[str]:
         """What the contract says is wrong with the written document: a CSV file as the record's own decoder
@@ -343,8 +364,8 @@ class RecordCell:
         return contract_problems(self.contract, document, csv_rows=False)
 
     def check(self, document: Any, index: int) -> Judged:
-        if self._seconds() <= 0:
-            return not_dispatched("no time was left of the target's cap, so the read wasn't dispatched")
+        if self.deadline is not None and self.deadline.passed:
+            return not_dispatched(NO_TIME_LEFT)
         target = self.copies.work / self.path
         original = target.read_bytes() if target.is_file() else None
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -354,33 +375,59 @@ class RecordCell:
         if sampled:
             self.copies.twin_from_work()
         before = tree_snapshot(self.copies.work)
-        runs, findings, envelope = self._read(self.copies.work)
+        reading = self._read(self.copies.work)
         after = tree_snapshot(self.copies.work)
-        twin = self._read(self.copies.twin) if sampled else ([], None, None)
-        problems = self._problems(document, text)
-        results = {
-            OracleId.O1: worst(*(no_crash(run, DOCUMENTED_EXIT_CODES) for run in runs + twin[0])),
-            OracleId.O2: worst(*(call_bounded(run, self.limit) for run in runs + twin[0])),
-            OracleId.O3: worst(
-                *self._contracts(findings, envelope), *(self._contracts(*twin[1:]) if sampled else ())
-            ),
-            OracleId.O4: worst(
-                record_fails_closed(findings, problems, self.path),
-                read_fails_closed(envelope, problems, self.path),
-            ),
-            OracleId.O5: read_leaves_no_trace(before, after),
-        }
-        if sampled:
-            results[OracleId.O6] = worst(
-                deterministic(findings, twin[1], ()), deterministic(envelope, twin[2], self.volatile)
-            )
-        results[OracleId.O7] = self.copies.sentinel.judge(runs + twin[0])
+        twin = self._read(self.copies.twin) if sampled and reading.whole else None
+        if reading.whole:
+            results = self._judged(document, text, reading, (before, after))
+        else:
+            results = {oracle: OracleResult(oracle, Outcome.incomplete, NO_TIME_LEFT) for oracle in OracleId}
+        if sampled and reading.whole:
+            results[OracleId.O6] = self._twin(reading, twin)
+        twin_runs = twin.runs if twin is not None else []
+        results[OracleId.O7] = self.copies.sentinel.judge(reading.runs + twin_runs)
+        if twin is not None and twin.runs:
+            results[OracleId.O1] = worst(results[OracleId.O1], *self._ran(twin))
+            bounds = (call_bounded(run, self.limit) for run in twin.runs)
+            results[OracleId.O2] = worst(results[OracleId.O2], *bounds)
+        if twin is not None and twin.whole:
+            results[OracleId.O3] = worst(results[OracleId.O3], *self._contracts(twin))
         self._restore(target, original, before, after)
-        return first_failure(results, CaseSite(self.case_id, self.target, READ_TOOL), runs[0])
+        first_run = reading.runs[0] if reading.runs else None
+        return first_failure(results, CaseSite(self.case_id, self.target, READ_TOOL), first_run)
+
+    def _judged(
+        self, document: Any, text: str, reading: Reading, tree: tuple[dict[str, str], dict[str, str]]
+    ) -> dict[OracleId, OracleResult]:
+        """O1 to O5 over the working copy's whole reading."""
+        problems = self._problems(document, text)
+        return {
+            OracleId.O1: worst(*self._ran(reading)),
+            OracleId.O2: worst(*(call_bounded(run, self.limit) for run in reading.runs)),
+            OracleId.O3: worst(*self._contracts(reading)),
+            OracleId.O4: worst(
+                record_fails_closed(reading.findings, problems, self.path),
+                read_fails_closed(reading.envelope, problems, self.path),
+            ),
+            OracleId.O5: read_leaves_no_trace(*tree),
+        }
+
+    def _twin(self, reading: Reading, twin: Reading | None) -> OracleResult:
+        """O6: the twin's reading is the working copy's, unobserved when its calls weren't all sent."""
+        if twin is None or not twin.whole:
+            return OracleResult(OracleId.O6, Outcome.incomplete, NO_TIME_LEFT)
+        return worst(
+            deterministic(reading.findings, twin.findings, ()),
+            deterministic(reading.envelope, twin.envelope, self.volatile),
+        )
 
     @staticmethod
-    def _contracts(findings: Any, envelope: dict[str, Any] | None) -> tuple[OracleResult, OracleResult]:
-        return findings_contract(findings), contract(envelope, READ_TOOL)
+    def _ran(reading: Reading) -> list[OracleResult]:
+        return [no_crash(run, DOCUMENTED_EXIT_CODES) for run in reading.runs]
+
+    @staticmethod
+    def _contracts(reading: Reading) -> tuple[OracleResult, OracleResult]:
+        return findings_contract(reading.findings), contract(reading.envelope, READ_TOOL)
 
     def _restore(
         self, target: Path, original: bytes | None, before: dict[str, str], after: dict[str, str]

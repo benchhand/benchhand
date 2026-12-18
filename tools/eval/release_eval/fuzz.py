@@ -534,7 +534,8 @@ def load_reproducers(root: Path, target: str) -> list[Reproducer]:
 class FuzzRun:
     """One target's cells in a session, each made on first use by ``make``. ``replay`` runs before any cell
     generates. ``halt`` is the target's stop switch, which its cells share with the target's other runs of the
-    session, and ``cap`` the cap its cells' calls are bounded by, which the replay starts afresh when it begins."""
+    session, and ``cap`` the cap its cells' calls are bounded by, which the replay starts afresh with the target's
+    first reproducer and charges only while the target's reproducers replay."""
 
     target: str
     case_ids: frozenset[str]
@@ -557,24 +558,39 @@ class FuzzRun:
         """Replay every reproducer of the target under each of ``roots`` in turn, the committed corpus for every
         cell before the open findings' reproducers, outside the budget. A reproducer whose case id no cell of the
         run has raises before that root replays, so none is left unconsumed. The target's cap starts when its
-        first replay does. Once the target has stopped, its reproducers left are kept in ``stopped``, unreplayed,
-        and the stop ends at the target: other targets still replay."""
-        if self.cap is not None and not self._replay_started:
-            self.cap.restart()
-        self._replay_started = True
+        first reproducer replays, and is charged only while this target's reproducers replay: a root with none for
+        it starts no clock, and the time between two roots isn't charged. Once the target has stopped, its
+        reproducers left are kept in ``stopped``, unreplayed, and the stop ends at the target: other targets still
+        replay."""
         replayed = []
         for root in roots:
             reproducers = load_reproducers(root, self.target)
             unmatched = sorted({item.case_id for item in reproducers} - self.case_ids)
             if unmatched:
                 raise LookupError(f"{root}: reproducers for {unmatched}, which no cell of {self.target} runs")
-            for item in reproducers:
-                try:
-                    self.cell(item.case_id).run(item.input, ExampleSource.corpus_replay, twin=item.twin)
-                except TargetStopped:
-                    self.stopped.append(item)
-                    continue
-                replayed.append(item)
+            if reproducers:
+                with self._charged():
+                    replayed.extend(self._replay_each(reproducers))
+        return replayed
+
+    def _charged(self) -> contextlib.AbstractContextManager[None]:
+        """Charge the target's cap for what runs inside, starting it afresh the first time."""
+        if self.cap is None:
+            return contextlib.nullcontext()
+        if not self._replay_started:
+            self.cap.restart()
+        self._replay_started = True
+        return self.cap.charging()
+
+    def _replay_each(self, reproducers: Iterable[Reproducer]) -> list[Reproducer]:
+        replayed = []
+        for item in reproducers:
+            try:
+                self.cell(item.case_id).run(item.input, ExampleSource.corpus_replay, twin=item.twin)
+            except TargetStopped:
+                self.stopped.append(item)
+                continue
+            replayed.append(item)
         return replayed
 
 

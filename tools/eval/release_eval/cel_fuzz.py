@@ -50,7 +50,7 @@ from benchhand_core.cel.profile import DECLARATION_SUFFIX, read_scope_declaratio
 from hypothesis import strategies as st
 
 from release_eval.boundary import FINDING_ID, ProjectCopies, call_bounded, record_changed, worst
-from release_eval.budget import Cap, call_seconds
+from release_eval.budget import NO_TIME_LEFT, Cap, dispatch_within
 from release_eval.fuzz import CaseSite, Judged, first_failure, not_dispatched
 from release_eval.mutate import mutated_documents
 from release_eval.oracles import (
@@ -468,6 +468,13 @@ def gives_known_result(reply: Mapping[str, Any] | None, value: Mapping[str, Any]
     return OracleResult(OracleId.O4, Outcome.passed)
 
 
+def second_check(replies: Sequence[dict[str, Any] | None]) -> OracleResult:
+    """O6 over a sampled example: the second check's reply is the first's, unobserved when it wasn't sent."""
+    if len(replies) < 2:
+        return OracleResult(OracleId.O6, Outcome.incomplete, NO_TIME_LEFT)
+    return deterministic(replies[0], replies[1], ())
+
+
 class CelWorker(Protocol):
     """The debug-entry worker's CEL operations."""
 
@@ -500,7 +507,8 @@ def _unchanged(before: Mapping[str, str], after: Mapping[str, str]) -> OracleRes
 @dataclass(frozen=True)
 class ExpressionCell:
     """One F4 expression cell: a scope, the worker that checks its expressions and the cell's copies, which the
-    sentinel sits beside. Each check is bounded by its limit or by what is left of the target's cap."""
+    sentinel sits beside. Each check is bounded by its limit or by what is left of the target's cap, checked just
+    before it is dispatched: a second check with no time left isn't sent, and O6 is then unobserved."""
 
     case_id: str
     scope: Scope
@@ -509,27 +517,29 @@ class ExpressionCell:
     limit: CallLimit
     deadline: Cap | None = None
 
-    def _seconds(self) -> float:
-        return call_seconds(self.limit.seconds, self.deadline)
-
-    def _check(self, value: Mapping[str, Any]) -> tuple[ContainedRun, dict[str, Any] | None]:
+    def _check(self, value: Mapping[str, Any]) -> tuple[ContainedRun, dict[str, Any] | None] | None:
         activation = value.get("activation")
-        if isinstance(activation, Mapping):
-            return self.worker.cel_check(self.scope.name, value["expression"], self._seconds(), activation)
-        return self.worker.cel_check(self.scope.name, value["expression"], self._seconds())
+
+        def send(seconds: float) -> tuple[ContainedRun, dict[str, Any] | None]:
+            if isinstance(activation, Mapping):
+                return self.worker.cel_check(self.scope.name, value["expression"], seconds, activation)
+            return self.worker.cel_check(self.scope.name, value["expression"], seconds)
+
+        return dispatch_within(self.limit.seconds, self.deadline, send)
 
     def check(self, value: Any, index: int) -> Judged:
-        if self._seconds() <= 0:
-            return not_dispatched("no time was left of the target's cap, so the check wasn't dispatched")
         expression, expect = value["expression"], value["expect"]
         before = tree_snapshot(self.copies.work)
-        run, reply = self._check(value)
+        first = self._check(value)
+        if first is None:
+            return not_dispatched(NO_TIME_LEFT)
         after = tree_snapshot(self.copies.work)
+        run, reply = first
         runs, replies = [run], [reply]
-        if index % O6_SAMPLE_EVERY == 0:
-            second_run, second = self._check(value)
-            runs.append(second_run)
-            replies.append(second)
+        second = self._check(value) if index % O6_SAMPLE_EVERY == 0 else None
+        if second is not None:
+            runs.append(second[0])
+            replies.append(second[1])
         results = {
             OracleId.O1: worst(*(no_crash(each, DOCUMENTED_EXIT_CODES) for each in runs)),
             OracleId.O2: worst(*(call_bounded(each, self.limit) for each in runs)),
@@ -541,8 +551,8 @@ class ExpressionCell:
             OracleId.O5: _unchanged(before, after),
             OracleId.O7: self.copies.sentinel.judge(runs),
         }
-        if len(replies) == 2:
-            results[OracleId.O6] = deterministic(replies[0], replies[1], ())
+        if index % O6_SAMPLE_EVERY == 0:
+            results[OracleId.O6] = second_check(replies)
         return first_failure(results, CaseSite(self.case_id, "F4", "cel.check"), run)
 
 
@@ -722,12 +732,13 @@ class RuleListCell:
     """Each kind's activations with the result the shipped list gives there: a list the host accepts is evaluated
     on each, and must give it."""
 
-    def _seconds(self) -> float:
-        return call_seconds(self.limit.seconds, self.deadline)
-
-    def _judge(self, project: Path, base: RuleListBase) -> tuple[ContainedRun, dict[str, Any] | None]:
+    def _judge(self, project: Path, base: RuleListBase) -> tuple[ContainedRun, dict[str, Any] | None] | None:
         activations = [known.activation for known in self.known.get(base.kind, ())]
-        return self.worker.rule_list(project, base.kind, base.file, self._seconds(), activations)
+        return dispatch_within(
+            self.limit.seconds,
+            self.deadline,
+            lambda seconds: self.worker.rule_list(project, base.kind, base.file, seconds, activations),
+        )
 
     def _known_results(self, reply: Mapping[str, Any] | None, base: RuleListBase) -> OracleResult:
         return loaded_list_results(reply, self.known.get(base.kind, ()))
@@ -742,18 +753,19 @@ class RuleListCell:
             path.write_text(text, encoding="utf-8")
 
     def check(self, value: Any, index: int) -> Judged:
-        if self._seconds() <= 0:
-            return not_dispatched("no time was left of the target's cap, so the load wasn't dispatched")
         base = self.bases[value["kind"]]
         self._place(value, base)
         before = tree_snapshot(self.copies.work)
-        run, reply = self._judge(self.copies.work, base)
+        first = self._judge(self.copies.work, base)
+        if first is None:
+            return not_dispatched(NO_TIME_LEFT)
         after = tree_snapshot(self.copies.work)
+        run, reply = first
         runs, replies = [run], [reply]
-        if index % O6_SAMPLE_EVERY == 0:
-            second_run, second = self._judge(self.copies.work, base)
-            runs.append(second_run)
-            replies.append(second)
+        second = self._judge(self.copies.work, base) if index % O6_SAMPLE_EVERY == 0 else None
+        if second is not None:
+            runs.append(second[0])
+            replies.append(second[1])
         results = {
             OracleId.O1: worst(*(no_crash(each, DOCUMENTED_EXIT_CODES) for each in runs)),
             OracleId.O2: worst(*(call_bounded(each, self.limit) for each in runs)),
@@ -765,8 +777,8 @@ class RuleListCell:
             OracleId.O5: _unchanged(before, after),
             OracleId.O7: self.copies.sentinel.judge(runs),
         }
-        if len(replies) == 2:
-            results[OracleId.O6] = deterministic(replies[0], replies[1], ())
+        if index % O6_SAMPLE_EVERY == 0:
+            results[OracleId.O6] = second_check(replies)
         code = None
         if reply and isinstance(reply.get("findings"), list) and reply["findings"]:
             code = reply["findings"][0].get("code")

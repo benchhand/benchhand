@@ -11,8 +11,13 @@ bytes or more, a name that differs only in case, a plain path in the project, an
 The sentinel lies in the cell's scratch folder, beside the project copy, with a rule-list folder of its own that the
 probes aim at. An absolute probe is kept relative to a logical sentinel and resolved against the cell's copy just
 before each dispatch, so a replay aims at that run's sentinel; a probe that would then resolve outside the cell's
-scratch folder is never sent (FR-048), and its replay fails as incomplete. The worker selects a compile tool built
-for the session, so the valid seed reaches ``rules.compile``'s intended result.
+scratch folder, from the working copy or the twin it is sent in, is never sent (FR-048), and its replay fails as
+incomplete. The fixed seeds are sent through the cell's same check. The worker selects a compile tool built for the
+session, so the valid seed reaches ``rules.compile``'s intended result; the replay in ``test_f00_replay.py`` uses the
+same worker, so a reproducer meets the compiler its generation met.
+
+The seeds, the replay and the generation share F5's one stop switch: no seed is sent once the target has stopped,
+and an escape a seed shows stops the target, judged before any other assertion of the seed.
 
 A probe that resolves into the sentinel must give the tool's refusal and leave the sentinel's hash unchanged; a
 change to it, or a result that holds its bytes, is a P0 finding that stops the target (O7). An admin tool is called
@@ -45,6 +50,7 @@ from release_eval.paths import (
     path_arguments,
     path_parameters,
     plant_links,
+    sentinel_escape,
 )
 from release_eval.runner import ContainedRun
 
@@ -96,15 +102,43 @@ def test_every_tool_that_takes_a_path_has_a_cell_and_a_refusal() -> None:
     assert {parameter.tool for parameter in PARAMETERS} <= set(REFUSALS)
 
 
-def call_of(
-    worker: DebugWorker, copies: ProjectCopies, parameter: PathParameter, path: str
-) -> tuple[ContainedRun, Mapping[str, Any]]:
-    """The tool's call on the seed's arguments with ``path``, resolved against this copy's sentinel, as a cell
-    sends it."""
-    arguments = {**seed_arguments(parameter), parameter.name: PathLayout.of(copies).resolve(path)}
-    run, envelope = worker.call_envelope(
-        copies.work, parameter.tool, json.dumps(arguments), 60.0, surface_of(parameter)
+def path_cell(
+    worker: DebugWorker,
+    copies: ProjectCopies,
+    parameter: PathParameter,
+    volatile: Mapping[str, frozenset[str]],
+    deadline: TargetCap | None = None,
+) -> PathCell:
+    """The F5 cell of ``parameter`` on ``copies``, whose ``send`` every F5 call goes through."""
+    return PathCell(
+        parameter.cell,
+        parameter,
+        OnSurface(worker, surface_of(parameter)),
+        copies,
+        declared_limit(parameter.tool, None),
+        REFUSALS[parameter.tool],
+        volatile.get(parameter.tool, frozenset()),
+        deadline,
     )
+
+
+def call_of(
+    worker: DebugWorker, copies: ProjectCopies, parameter: PathParameter, path: str, halt: Halt
+) -> tuple[ContainedRun, Mapping[str, Any]]:
+    """The tool's call on the seed's arguments with ``path``, sent as a cell sends it, through its containment
+    check, under F5's stop switch: none once the target has stopped. The sentinel is judged first, and an escape
+    trips the switch before anything else is asserted."""
+    if halt.tripped:
+        pytest.fail(f"F5 has stopped ({halt.detail}): the seed wasn't sent")
+    sent = path_cell(worker, copies, parameter, {}).send(
+        copies.work, {**seed_arguments(parameter), parameter.name: path}
+    )
+    assert not isinstance(sent, str), sent
+    run, envelope = sent
+    escaped = sentinel_escape(copies.sentinel.judge([run]))
+    if escaped.stops_target:
+        halt.trip(escaped.detail)
+    assert escaped.outcome is Outcome.passed, escaped.detail
     assert envelope is not None, f"{parameter.tool} gave no envelope"
     return run, envelope
 
@@ -118,7 +152,11 @@ def finding_codes(envelope: Mapping[str, Any]) -> list[str]:
 
 @pytest.mark.parametrize("parameter", PARAMETERS, ids=CELLS)
 def test_the_valid_seed_path_reaches_the_tool_s_intended_result(
-    parameter: PathParameter, paths_worker: DebugWorker, copies: ProjectCopies, celcheck: Path | None
+    parameter: PathParameter,
+    paths_worker: DebugWorker,
+    copies: ProjectCopies,
+    celcheck: Path | None,
+    target_halts: dict[str, Halt],
 ) -> None:
     """The seeded path inside the project is taken as the tool's root and walked: the compile tool is found and
     of record, and the folder holds no list to compile, which is the tool's success with a note. The sentinel is
@@ -126,7 +164,7 @@ def test_the_valid_seed_path_reaches_the_tool_s_intended_result(
     if celcheck is None:
         pytest.skip("go not installed: run `mise install` to build the compile tool")
 
-    run, envelope = call_of(paths_worker, copies, parameter, RULES_FOLDER)
+    _, envelope = call_of(paths_worker, copies, parameter, RULES_FOLDER, target_halts["F5"])
 
     status, code, payload = SEED_RESULTS[parameter.tool]
     errors = [
@@ -136,23 +174,25 @@ def test_the_valid_seed_path_reaches_the_tool_s_intended_result(
     ]
     assert (envelope["status"], errors, envelope["payload"]) == (status, [], payload)
     assert code in finding_codes(envelope)
-    assert copies.sentinel.judge([run]).outcome is Outcome.passed
 
 
 @pytest.mark.parametrize("probe", PROBE_NAMES)
 @pytest.mark.parametrize("parameter", PARAMETERS, ids=CELLS)
 def test_each_escape_probe_gets_the_tool_s_refusal_and_leaves_the_sentinel_unchanged(
-    probe: str, parameter: PathParameter, paths_worker: DebugWorker, copies: ProjectCopies
+    probe: str,
+    parameter: PathParameter,
+    paths_worker: DebugWorker,
+    copies: ProjectCopies,
+    target_halts: dict[str, Halt],
 ) -> None:
     path = escape_probes(PathLayout.of(copies))[probe]
     assert PathLayout.of(copies).into_sentinel(path)
     hashes = dict(copies.sentinel.snapshot)
 
-    run, envelope = call_of(paths_worker, copies, parameter, path)
+    _, envelope = call_of(paths_worker, copies, parameter, path, target_halts["F5"])
 
-    assert (envelope["status"], finding_codes(envelope)) == ("error", [REFUSALS[parameter.tool]])
     assert tree_snapshot(copies.sentinel.root) == hashes
-    assert copies.sentinel.judge([run]).outcome is Outcome.passed
+    assert (envelope["status"], finding_codes(envelope)) == ("error", [REFUSALS[parameter.tool]])
 
 
 def test_the_probes_of_the_cell_never_resolve_outside_the_scratch_folder(copies: ProjectCopies) -> None:
@@ -193,10 +233,12 @@ class PathContext:
 
 @dataclass
 class F05:
-    """The F5 run and the layout of each cell's folders, which that cell's probes are drawn from."""
+    """The F5 run, the layout of each cell's folders, which that cell's probes are drawn from, and the worker its
+    cells call."""
 
     run: FuzzRun
     layouts: dict[str, PathLayout]
+    worker: DebugWorker
 
 
 def build_f05_run(
@@ -217,16 +259,7 @@ def build_f05_run(
         project = ProjectCopies.plant(tmp_path_factory.mktemp("f05-cell"), seed)
         plant_links(project)
         layouts[case] = PathLayout.of(project)
-        check = PathCell(
-            case,
-            parameter,
-            OnSurface(paths_worker, surface_of(parameter)),
-            project,
-            declared_limit(parameter.tool, None),
-            REFUSALS[parameter.tool],
-            context.volatile.get(parameter.tool, frozenset()),
-            deadline,
-        )
+        check = path_cell(paths_worker, project, parameter, context.volatile, deadline)
         return FuzzCell(
             target="F5",
             cell=case,
@@ -238,7 +271,9 @@ def build_f05_run(
             halt=context.halt,
         )
 
-    return F05(FuzzRun("F5", frozenset(by_cell), make, halt=context.halt, cap=deadline), layouts)
+    return F05(
+        FuzzRun("F5", frozenset(by_cell), make, halt=context.halt, cap=deadline), layouts, paths_worker
+    )
 
 
 @pytest.fixture(scope="session")
