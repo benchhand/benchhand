@@ -34,7 +34,6 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.server.project_open_schema import BindingSource
 from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
@@ -53,7 +52,6 @@ from benchhand_core.config.load import (
     LoadedConfig,
     load_config,
 )
-from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import (
     CallContext,
     CallState,
@@ -101,10 +99,6 @@ CONFIG_REPORTERS = frozenset({"doctor"})
 other command is refused when a file that exists gave no layer (``require_readable_settings``) or sets a limit to a
 value that can't be applied (``require_known_limits``), and prints any other finding on stderr and goes on. Each
 check tells a reporter by ``reports_config``, the one rule."""
-JSON_OPTION = "--json"
-EDGE_FAILED = "infra.edge_failed"
-"""The first finding of the ``error`` envelope of an edge failure before dispatch (FR-064): the failure itself, with
-the finding of the file or the registry that caused it after it."""
 LIMIT_OPTION = "--limit"
 LIMIT_USAGE = "--limit takes NAME=VALUE, a limit's name and a whole number, given once per limit"
 """Fixed text of the usage error of a malformed ``--limit`` (FR-064, FR-073); it never quotes the value given."""
@@ -134,17 +128,30 @@ LimitOption = Annotated[
 ]
 """The ``--limit NAME=VALUE`` option every command takes, more than once (spec 009, FR-072). ``main()`` reads it
 before the command runs, so the command itself ignores the value: it is in force through ``Edge.limits``."""
+JSON_OPTION = "--json"
+JsonOption = Annotated[
+    bool,
+    typer.Option(
+        JSON_OPTION, help="Print the result as one JSON envelope on stdout, and nothing else there."
+    ),
+]
+"""The ``--json`` option of a command that prints an envelope (spec 009, FR-007, FR-008). ``main()`` reads the
+parsed value of the command that runs before it builds the edge, as an edge failure before dispatch prints an
+envelope only for a command that has this option and was given it (FR-064); the command passes its value to
+``print_envelope``. A word spelled ``--json`` that is an option's value or an argument after ``--`` is not it."""
 
 
 class EdgeFailed(Exception):
     """The edge couldn't be built, such as when the tool registry refused to load; ``findings`` says why."""
 
-    def __init__(self, findings: Sequence[Finding], message: str, *, usage: bool = False) -> None:
+    def __init__(self, findings: Sequence[Finding], message: str) -> None:
         self.findings = [finding.model_copy(deep=True) for finding in findings]
-        self.usage = usage
-        """Whether the failure is a usage error (a bad ``--limit``), which prints nothing on stdout in either mode
-        (FR-064); any other edge failure prints one ``error`` envelope with ``--json``."""
         super().__init__(message)
+
+
+class UsageFailed(EdgeFailed):
+    """The command line is wrong, such as a malformed ``--limit``: a usage error by FR-064, whose stdout is empty
+    in both modes, unlike another edge failure, which prints an envelope with ``--json``."""
 
 
 @dataclass(frozen=True)
@@ -161,6 +168,11 @@ class Host:
     registry_folder: Traversable = REGISTRY_FOLDER
     environ: Mapping[str, str] = field(default_factory=dict)
     """The process environment, read only for ``BENCHHAND_STATE_DIR``, once, when the edge is built."""
+
+    def resolved_home(self) -> Path | None:
+        """The home folder with links resolved, as the loader labels a path under it and the text output shows it
+        as ``~`` (FR-065), or None when the host has none."""
+        return None if self.home is None else _resolved(self.home)
 
     @classmethod
     def current(cls) -> Host:
@@ -245,6 +257,8 @@ class Edge:
     user_config_root: Path
     package_root: Path
     provider_root: Path | None
+    home: Path | None
+    """The host's home folder, resolved, which every human-readable output shows as ``~`` (FR-065), or None."""
     state_dir: Path | None
     """The user state directory from ``BENCHHAND_STATE_DIR``, or None for the platform's user state folder (spec
     011, FR-045)."""
@@ -301,11 +315,11 @@ class Invocation:
     """The ``--project`` value of the command that runs, or None."""
     limits: tuple[str, ...]
     """Each ``--limit`` value of the command line, as given."""
-    json: bool
-    """Whether the command that runs was given ``--json``."""
     help: bool
     """Whether a command's ``--help`` was given, or a group that shows its help when given nothing was given
     nothing: no command runs, so the edge isn't built."""
+    json: bool = False
+    """Whether the command that runs has the ``--json`` option and was given it, as the parser read it."""
 
 
 def read_invocation(app: typer.Typer, argv: Sequence[str]) -> Invocation:
@@ -316,16 +330,27 @@ def read_invocation(app: typer.Typer, argv: Sequence[str]) -> Invocation:
     try:
         parsed = _parse(typer.main.get_command(app), list(argv))
     except typer.TyperException:
-        return Invocation(project=None, limits=(), json=False, help=False)
+        return Invocation(project=None, limits=(), help=False)
     project = _project_of(ctx for ctx, _ in reversed(parsed))
     last, words = parsed[-1]
     asks_help = any(_help_given(ctx) for ctx, _ in parsed) or (last.command.no_args_is_help and not words)
     return Invocation(
         project=project,
         limits=_limits_of(ctx for ctx, _ in parsed),
-        json=_json_given(parsed[-1][0]),
         help=asks_help,
+        json=_json_of(ctx for ctx, _ in reversed(parsed)),
     )
+
+
+def _json_of(contexts: Iterable[Context]) -> bool:
+    """Whether the first of ``contexts`` whose command has the ``--json`` option was given it. The parser decides,
+    so a word spelled ``--json`` that is another option's value or follows ``--`` is not the option, and a
+    command with no such option never asks for JSON."""
+    for ctx in contexts:
+        option = next((param for param in ctx.command.params if JSON_OPTION in param.opts), None)
+        if option is not None and option.name is not None:
+            return bool(ctx.params.get(option.name))
+    return False
 
 
 def _project_of(contexts: Iterable[Context]) -> Path | None:
@@ -336,12 +361,6 @@ def _project_of(contexts: Iterable[Context]) -> Path | None:
             value = ctx.params.get(option.name)
             return None if value is None else Path(value)
     return None
-
-
-def _json_given(ctx: Context) -> bool:
-    """Whether the command of ``ctx`` has ``--json`` and the command line gave it."""
-    option = next((param for param in ctx.command.params if JSON_OPTION in param.opts), None)
-    return option is not None and option.name is not None and bool(ctx.params.get(option.name))
 
 
 def _limits_of(contexts: Iterable[Context]) -> tuple[str, ...]:
@@ -361,16 +380,6 @@ def _limit_number(sign: str, digits: str) -> int:
     return -magnitude if sign == "-" else magnitude
 
 
-def failure_envelope(failed: EdgeFailed) -> Envelope:
-    """The ``error`` envelope ``--json`` prints for an edge failure before dispatch (FR-064): ``infra.edge_failed``
-    first, so the exit is 2 by the table of ``exit_codes``, then each finding the failure carries, such as the
-    loader's own, with its file and line."""
-    first = Finding.model_validate(
-        {"code": EDGE_FAILED, "severity": "error", "message": str(failed), "subject": APP_NAME}
-    )
-    return build(ResultParts(status=EnvelopeStatus.error, findings=[first, *failed.findings]))
-
-
 def parse_limit_number(text: str) -> int | None:
     """The whole number ``text`` writes, or None when it isn't one: an optional sign and digits, as ``--limit``
     takes it. A number of more than ``_LIMIT_DIGITS`` digits is read as the bound, so it is out of every range."""
@@ -379,14 +388,14 @@ def parse_limit_number(text: str) -> int | None:
 
 
 def parse_limit_options(given: Sequence[str]) -> dict[str, int]:
-    """The ``--limit NAME=VALUE`` values of ``given`` by name. Raises ``EdgeFailed``, a usage error by FR-064, for a
+    """The ``--limit NAME=VALUE`` values of ``given`` by name. Raises ``UsageFailed``, a usage error by FR-064, for a
     value with no name or no whole number, and for a name given twice. The text never quotes a value."""
     limits: dict[str, int] = {}
     for item in given:
         name, _, number = item.partition("=")
         parsed = parse_limit_number(number)
         if not name or parsed is None or name in limits:
-            raise EdgeFailed([], LIMIT_USAGE, usage=True)
+            raise UsageFailed([], LIMIT_USAGE)
         limits[name] = parsed
     return limits
 
@@ -437,7 +446,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
     paths = ConfigPaths(
         user_file=user_config_root / CONFIG_FILE,
         project_file=None if project is None else project / CONFIG_FILE,
-        home=None if host.home is None else _resolved(host.home),
+        home=host.resolved_home(),
     )
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
     limits = resolve_limits(loaded.layers, cli_limits)
@@ -462,6 +471,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         package_root=_resolved(host.package_dir),
         # STUB(bhn-cy83.1): no spec names the installed-provider root folder yet, so the provider root holds none.
         provider_root=None,
+        home=host.resolved_home(),
         state_dir=state_dir,
         registry=registry,
         chain=chain,
@@ -659,12 +669,12 @@ def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
 
 
 def require_valid_cli_limits(edge: Edge) -> None:
-    """Raise ``EdgeFailed``, a usage error by FR-064, with the resolver's own finding for each ``--limit`` that names
-    no limit (``settings.limit_unknown``) or is out of its range (``settings.limit_out_of_range``). It holds for
-    every command, ``doctor`` included, and runs before any call. The finding never quotes the value."""
+    """Raise ``UsageFailed``, a usage error by FR-064, with the resolver's own finding for each ``--limit`` that
+    names no limit (``settings.limit_unknown``) or is out of its range (``settings.limit_out_of_range``). It holds
+    for every command, ``doctor`` included, and runs before any call. The finding never quotes the value."""
     refused = [finding for finding in edge.limits.findings if finding.subject == CLI_DISPLAY]
     if refused:
-        raise EdgeFailed(refused, f"{LIMIT_OPTION} can't be used", usage=True)
+        raise UsageFailed(refused, f"{LIMIT_OPTION} can't be used")
 
 
 def _print_with_fix(finding: Finding) -> None:

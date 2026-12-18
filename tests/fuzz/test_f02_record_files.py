@@ -213,6 +213,7 @@ def f02_run(
     )
 
 
+@pytest.mark.fuzz_generation
 @pytest.mark.parametrize("kind", KINDS)
 def test_f02_record_cell(kind: str, f02_run: FuzzRun, seed_project: Path, round_dir: Path) -> None:
     cell = f02_run.cell(f"F2/{kind}")

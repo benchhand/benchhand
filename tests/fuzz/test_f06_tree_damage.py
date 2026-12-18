@@ -323,6 +323,7 @@ def test_f06_matrix_cell(case: str, f06_run: FuzzRun, f06_context: TreeContext, 
     assert_clean(cell, round_dir)
 
 
+@pytest.mark.fuzz_generation
 def test_f06_random_combinations(
     f06_run: FuzzRun, f06_context: TreeContext, seed_project: Path, round_dir: Path
 ) -> None:

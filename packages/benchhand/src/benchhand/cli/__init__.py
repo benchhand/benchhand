@@ -7,14 +7,12 @@
 import sys
 from collections.abc import Sequence
 
-import typer
-
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import (
     EdgeFailed,
     Host,
+    UsageFailed,
     build_edge,
-    failure_envelope,
     parse_limit_options,
     print_config_findings,
     read_invocation,
@@ -22,6 +20,7 @@ from benchhand.cli.edge import (
     require_readable_settings,
     require_valid_cli_limits,
 )
+from benchhand.cli.output import print_edge_failure, print_usage_failure
 
 
 def main(args: Sequence[str] | None = None) -> None:
@@ -33,24 +32,25 @@ def main(args: Sequence[str] | None = None) -> None:
     if invocation.help:
         cli_app(args=argv, prog_name="benchhand")
         return
+    host = Host.current()
+    home = host.resolved_home()
     try:
         cli_limits = parse_limit_options(invocation.limits)
-        edge = build_edge(invocation.project, Host.current(), cli_limits)
+        edge = build_edge(invocation.project, host, cli_limits)
         require_valid_cli_limits(edge)
         require_readable_settings(edge, argv)
         require_known_limits(edge, argv)
         print_config_findings(edge, argv)
+    except UsageFailed as failed:
+        # A usage error of the edge, such as a malformed --limit: the finding on stderr, nothing on stdout, exit 2
+        # (FR-064).
+        raise SystemExit(print_usage_failure(str(failed), failed.findings, home=home)) from None
     except EdgeFailed as failed:
-        # An edge failure before dispatch (FR-064): with --json one error envelope on stdout and the finding on
-        # stderr, exit 2. A usage error prints nothing on stdout in either mode.
-        if invocation.json and not failed.usage:
-            typer.echo(failure_envelope(failed).model_dump_json(by_alias=True, exclude_none=True))
-        typer.echo(f"error {failed}", err=True)
-        for finding in failed.findings:
-            typer.echo(f"  {finding.code}: {finding.message}", err=True)
-            if finding.action is not None:
-                typer.echo(f"  fix: {finding.action}", err=True)
-        raise SystemExit(2) from None
+        # An edge failure before dispatch: the finding on stderr, with --json, as the command that runs parsed it,
+        # one error envelope on stdout, and exit 2 (FR-064).
+        raise SystemExit(
+            print_edge_failure(str(failed), failed.findings, as_json=invocation.json, home=home)
+        ) from None
     cli_app(args=argv, obj=edge, prog_name="benchhand")
 
 
