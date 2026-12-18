@@ -139,7 +139,9 @@ def test_instructions_on_every_step_migrate_with_no_finding(tmp_path: Path) -> N
 def test_every_hand_edit_rule_leaves_the_text_as_it_was() -> None:
     """These rows convert nothing (migrate is deprecated, 003-Q4): a refused file keeps its bytes."""
     ids = {"fit-limits-mm", "assembly-bench-sub-build", "assembly-place-retained-by"}
-    for rule in (rule for rule in RULES if rule.id in ids):
+    rules = [rule for rule in RULES if rule.id in ids]
+    assert len(rules) == 3
+    for rule in rules:
         name = Path(rule.documents[0]).name
         text = (FIXTURES / rule.id / "before" / "hw" / name).read_text(encoding="utf-8")
         rewrite = rule.run(f"hw/{name}", text)
