@@ -246,7 +246,7 @@ def test_a_relay_killed_mid_call_leaves_the_call_s_start_in_the_log(tmp_path: Pa
     relay.stdin.write(json.dumps(_call(1, "hang")).encode() + b"\n")
     relay.stdin.flush()
     for _ in range(200):
-        if paths.log.read_text(encoding="utf-8"):
+        if '"call_start"' in paths.log.read_text(encoding="utf-8"):
             break
         time.sleep(0.05)
     os.killpg(relay.pid, signal.SIGKILL)

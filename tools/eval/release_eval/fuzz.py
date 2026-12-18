@@ -400,12 +400,13 @@ def refuse_committed_corpus(round_dir: Path, committed: Path = CORPUS) -> None:
 
 
 def named_round_dir(environ: Mapping[str, str], committed: Path = CORPUS) -> Path | None:
-    """The round folder ``BENCHHAND_EVAL_ROUND_DIR`` names, made once it is checked against the committed corpus,
-    so a wrong name creates nothing inside it; None when the variable names none."""
+    """The round folder ``BENCHHAND_EVAL_ROUND_DIR`` names, resolved, checked against the committed corpus and
+    then made at that resolved path, so a wrong name creates nothing inside it, not even a folder a ``..`` passes
+    through; None when the variable names none."""
     named = environ.get(ROUND_DIR_VARIABLE)
     if not named:
         return None
-    round_dir = Path(named)
+    round_dir = Path(named).resolve()
     refuse_committed_corpus(round_dir, committed)
     round_dir.mkdir(parents=True, exist_ok=True)
     return round_dir

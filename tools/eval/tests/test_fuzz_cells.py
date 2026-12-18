@@ -100,9 +100,20 @@ def test_a_named_round_folder_outside_the_committed_corpus_is_made(tmp_path: Pat
 
     made = named_round_dir({ROUND_DIR_VARIABLE: str(tmp_path / "round" / "rc10")}, committed)
 
-    assert made == tmp_path / "round" / "rc10"
+    assert made == (tmp_path / "round" / "rc10").resolve()
     assert (tmp_path / "round" / "rc10").is_dir()
     assert named_round_dir({}, committed) is None
+
+
+def test_a_round_folder_named_through_the_corpus_is_made_at_its_resolved_path_only(tmp_path: Path) -> None:
+    committed = tmp_path / "tests" / "fuzz" / "corpus"
+    committed.mkdir(parents=True)
+
+    made = named_round_dir({ROUND_DIR_VARIABLE: str(committed / "new" / ".." / ".." / "round")}, committed)
+
+    assert list(committed.rglob("*")) == []
+    assert made == (tmp_path / "tests" / "fuzz" / "round").resolve()
+    assert made is not None and made.is_dir()
 
 
 def test_a_failing_cell_leaves_the_other_cells_running(tmp_path: Path) -> None:

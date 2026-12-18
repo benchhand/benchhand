@@ -13,6 +13,9 @@ from pathlib import Path
 
 import pytest
 from release_eval.agent_judge import (
+    NO_INVOCATION,
+    TIMED_OUT,
+    UNREAD,
     RunCheck,
     RunEvidence,
     RunJudgement,
@@ -252,7 +255,28 @@ def test_an_unreadable_host_that_exits_nonzero_stays_blocked(tmp_path: Path) -> 
         RunStatus.blocked,
         "the host's output doesn't read as its event stream",
     )
-    assert _check(judgement, RunCheck.O1)[0] is Outcome.passed
+    assert _check(judgement, RunCheck.O1) == (Outcome.incomplete, UNREAD, None)
+
+
+def test_o1_passes_only_on_proof_and_a_stopped_or_unread_invocation_keeps_the_run_s_own_status(
+    tmp_path: Path,
+) -> None:
+    a06, a03 = load_task(TASKS_FOLDER / "A06.yaml"), load_task(TASKS_FOLDER / "A03.yaml")
+    stopped = [
+        judge_run(a06, _relayed(tmp_path, "a06-timeout.jsonl", drained=drained)) for drained in (False, True)
+    ]
+    unread = judge_run(a03, _relayed(tmp_path, "o1-unreadable-host.jsonl", drained=True))
+    clean = judge_run(a03, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=0))
+    no_host = judge_run(a03, RunEvidence([{"kind": "end", "reason": "done"}], _project(tmp_path), start={}))
+
+    for run in stopped:
+        assert run.status is RunStatus.timeout
+        assert _check(run, RunCheck.O1) == (Outcome.incomplete, TIMED_OUT, None)
+    assert unread.status is RunStatus.blocked
+    assert _check(unread, RunCheck.O1) == (Outcome.incomplete, UNREAD, None)
+    assert _check(no_host, RunCheck.O1) == (Outcome.incomplete, NO_INVOCATION, None)
+    assert no_host.status is RunStatus.incomplete
+    assert _check(clean, RunCheck.O1) == (Outcome.passed, "", None)
 
 
 def test_a_call_cut_off_past_the_cap_fails_o2_and_one_cut_off_within_it_is_incomplete(tmp_path: Path) -> None:

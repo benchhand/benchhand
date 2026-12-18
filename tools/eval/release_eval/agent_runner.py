@@ -59,7 +59,9 @@ AGENT_MEMORY_CAP_BYTES = 8 << 30
 (FR-050)."""
 RELAY_SETTLE_SECONDS = REAP_SECONDS
 """How long a relay the host left running gets after the host ends, to read its server's stderr to the end and log
-``relay_end`` before the runner reaps it; past that, O1 is incomplete for the invocation."""
+``relay_end`` before the runner reaps it; past that, O1 is incomplete for the invocation. The memory and scratch
+watch holds through it, and ``host_end``'s ``at`` is when the host ended, before it, so the grace never counts
+against an unfinished call (O2)."""
 TEST_PROJECT_VARIABLE = "BENCHHAND_TEST_PROJECT"
 RELEASE_EVAL_PARENT = Path(__file__).resolve().parents[1]
 CHECK_PROMPT = (
@@ -208,7 +210,7 @@ class _Invocations:
             session=turn.session is not None and turn.session == (expected or turn.session),
             readable=turn.readable,
             traceback=TRACEBACK_MARK.encode() in run.stdout + run.stderr,
-            at=time.time(),
+            at=run.ended_at if run.ended_at is not None else time.time(),
             tree=project_digest(tree_snapshot(self.paths.project)),
         )
         return run, turn

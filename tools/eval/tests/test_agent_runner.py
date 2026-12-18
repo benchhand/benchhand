@@ -22,6 +22,7 @@ from release_eval.agent_runner import AgentSetup, host_check, run_agent, run_sui
 from release_eval.agent_tasks import FIXED_REPLY, task_from_data
 from release_eval.cli import main
 from release_eval.oracles import Outcome
+from release_eval.runner import ChildLimits
 
 GATE_TASK = {
     "id": "A06",
@@ -165,6 +166,50 @@ def test_a_server_traceback_after_a_host_that_didn_t_wait_for_its_relay_still_fa
     assert kinds.index("crash") < kinds.index("relay_end") < kinds.index("host_end")
     o1 = next(result for result in judgement.checks if result.check.value == "O1")
     assert (o1.outcome, o1.detail) == (Outcome.failed, "a traceback in the server's diagnostics")
+
+
+@pytest.mark.parametrize(
+    ("act", "breach"),
+    [("fill_at_exit", "scratch_total"), ("flash_fill_at_exit", "scratch_total"), ("hog_at_exit", "memory")],
+)
+def test_a_server_that_passes_a_bound_after_the_host_exited_and_then_exits_cleanly_leaves_the_run_incomplete(
+    tmp_path: Path, act: str, breach: str
+) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = dataclasses.replace(
+        _setup(tmp_path, {"launch": [act], "resume": [], "leave_relay": True}),
+        limits=ChildLimits(300 << 20, scratch_total_bytes=2 << 20),
+    )
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    log = read_log(root / "log.jsonl")
+    assert [entry["breach"] for entry in log if entry["kind"] == "host_end"] == [breach]
+    assert [entry["reason"] for entry in log if entry["kind"] == "end"] == ["breach"]
+    o1 = next(result for result in judgement.checks if result.check.value == "O1")
+    assert (o1.outcome, o1.detail) == (Outcome.incomplete, f"the host stopped at its {breach} bound")
+    assert judgement.status is RunStatus.incomplete
+    assert (setup.lane.stopped is not None) is (breach == "scratch_total")
+
+
+def test_an_invocation_s_cutoff_is_when_the_host_ended_so_the_relay_s_grace_never_counts_against_a_call(
+    tmp_path: Path,
+) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["linger_at_exit"], "resume": [], "leave_relay": True})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    log = read_log(root / "log.jsonl")
+    kinds = _kinds(log)
+    assert kinds.index("relay_end") < kinds.index("host_end")  # the relay used the 3 s grace
+    started = next(entry["at"] for entry in log if entry["kind"] == "call_start")
+    ended = next(entry["at"] for entry in log if entry["kind"] == "host_end")
+    assert ended - started < 2.0
+    outcomes = {result.check.value: result.outcome for result in judgement.checks}
+    assert (outcomes["O1"], outcomes["O2"]) == (Outcome.passed, Outcome.passed)
 
 
 def test_the_host_check_console_shows_a_listed_tool_that_holds_a_credential_as_invalid(
