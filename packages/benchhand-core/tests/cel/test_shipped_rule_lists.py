@@ -217,8 +217,25 @@ def test_a_step_that_doesnt_apply_reports_its_reason(
             "full",
             "detail",
             JOINT,
-            "motion.default_render runs, and sweep.full from layout to analysis: the version has an independent"
-            " movable joint",
+            "motion.default_render and sweep.full run: the version has an independent movable joint",
+        ),
+        (
+            "full",
+            "bom",
+            JOINT,
+            "motion.default_render runs; sweep.full is not scheduled at stage bom",
+        ),
+        (
+            "full",
+            "bom",
+            {},
+            "motion.default_render is skipped: no independent movable joint",
+        ),
+        (
+            "design_freeze",
+            "design_freeze",
+            {"stale": {"items": [{"family": "form", "changed_part": True}]}, **JOINT},
+            "sweep.full is not scheduled: no sweep evidence is stale",
         ),
         (
             "design_freeze",
@@ -242,7 +259,7 @@ def test_a_step_that_doesnt_apply_reports_its_reason(
             "design_freeze",
             "design_freeze",
             {},
-            "the design freeze runs the record checks and the stale evidence",
+            "sweep.full is not scheduled: no sweep evidence is stale",
         ),
         ("inner", "layout", {}, "the inner loop runs the scratch checks of the unit"),
         ("release", "release", {}, "nothing runs before the RELEASE gate is approved"),
@@ -259,6 +276,31 @@ def test_each_iteration_explains_the_joint_steps_it_runs_or_skips(
     result = _run(host, lists, RuleListKind.checks_by_iteration, _checks(iteration, stage, overrides))
     assert result.unknown is None
     assert result.explanation == explanation
+
+
+def test_a_full_gate_at_bom_with_a_movable_joint_runs_the_motion_render_but_not_the_sweep(
+    host: CelHost, lists: dict[RuleListKind, LoadedBundle]
+) -> None:
+    # The sweep's predicate lists layout, parts, detail and analysis, so bom, between detail and analysis, omits it:
+    # the explanation is derived from that same predicate and must not claim the sweep runs.
+    result = _run(host, lists, RuleListKind.checks_by_iteration, _checks("full", "bom", JOINT))
+    assert result.unknown is None
+    assert isinstance(result.value, tuple)
+    assert "motion.default_render" in result.value
+    assert "sweep.full" not in result.value
+    assert result.explanation == "motion.default_render runs; sweep.full is not scheduled at stage bom"
+
+
+def test_a_design_freeze_with_only_stale_form_evidence_schedules_no_sweep_and_claims_no_rerun(
+    host: CelHost, lists: dict[RuleListKind, LoadedBundle]
+) -> None:
+    stale = {"stale": {"items": [{"family": "form", "changed_part": True}]}, **JOINT}
+    result = _run(
+        host, lists, RuleListKind.checks_by_iteration, _checks("design_freeze", "design_freeze", stale)
+    )
+    assert result.unknown is None
+    assert result.value == ("validate", "bom.reconcile", "fits.stackup", "evidence.check", "recheck.stamp")
+    assert result.explanation == "sweep.full is not scheduled: no sweep evidence is stale"
 
 
 def test_every_choice_of_the_checks_by_iteration_list_has_an_explanation() -> None:

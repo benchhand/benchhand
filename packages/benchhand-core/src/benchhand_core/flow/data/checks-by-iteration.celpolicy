@@ -96,11 +96,13 @@ rule:
         + (stage in ["intent", "parts"] ? ["sourcing.selection"] : [])
         + ["evidence.check", "recheck.stamp"]
       explanation: >-
-        version.has_independent_joint
-        ? "motion.default_render runs, and sweep.full from layout to analysis: the version has an independent movable joint"
-        : stage in ["layout", "parts", "detail", "analysis"]
-        ? "motion.default_render and sweep.full are skipped: no independent movable joint"
-        : "motion.default_render is skipped: no independent movable joint"
+        stage in ["layout", "parts", "detail", "analysis"]
+        ? (version.has_independent_joint
+        ? "motion.default_render and sweep.full run: the version has an independent movable joint"
+        : "motion.default_render and sweep.full are skipped: no independent movable joint")
+        : (version.has_independent_joint
+        ? "motion.default_render runs; sweep.full is not scheduled at stage " + stage
+        : "motion.default_render is skipped: no independent movable joint")
     # "Design freeze". build_guide.py may preview; it is not a check.
     - condition: iteration == "design_freeze"
       output: >-
@@ -112,7 +114,7 @@ rule:
         + (stale.items.exists(s, s.family == "fea") ? ["fea.stale_cases"] : [])
       explanation: >-
         !stale.items.exists(s, s.family == "sweep")
-        ? "the design freeze runs the record checks and the stale evidence"
+        ? "sweep.full is not scheduled: no sweep evidence is stale"
         : version.has_independent_joint
         ? "sweep.full runs for the stale sweep evidence: the version has an independent movable joint"
         : "sweep.full is skipped: no independent movable joint"

@@ -384,7 +384,11 @@ def test_the_prototype_fidelity_list_gives_the_value_of_each_output(
 
 def test_the_prototype_rule_lists_are_the_shipped_lists() -> None:
     # The shipped lists are the prototype's, comments aside, so the value cases of the shipped lists
-    # (cel/test_shipped_rule_lists.py) hold for the dispatch, checks and rigor lists the fixture names.
+    # (cel/test_shipped_rule_lists.py) hold for the dispatch, checks and rigor lists the fixture names. An
+    # explanation gives a reason, not a value, and the shipped choices may add one, so the tables compare without it.
     for kind, file in RULE_FILES.items():
         prototype = yaml.safe_load((PROTOTYPE_FLOW / file).read_text(encoding="utf-8"))
-        assert prototype == yaml.safe_load((SHIPPED_LISTS / file).read_text(encoding="utf-8")), kind
+        shipped = yaml.safe_load((SHIPPED_LISTS / file).read_text(encoding="utf-8"))
+        for choice in prototype["rule"]["match"] + shipped["rule"]["match"]:
+            choice.pop("explanation", None)
+        assert prototype == shipped, kind
