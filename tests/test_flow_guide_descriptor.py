@@ -28,9 +28,12 @@ TOOLS = files("benchhand_contracts") / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
 DESCRIPTION = (
-    "Returns the current stage and its goal, the steps for a role, the tools relevant now, the open gates with"
-    " what each needs, and the next action. A role must be an agent profile that the flow names, and a unit an"
-    " item of the record. Without an open project, returns the steps to open or start one."
+    "Returns the guidance of a stage, which is the project's current one unless a stage is asked for. For the"
+    " current stage it gives the stage and its goal, the steps for a role, the tools relevant now, the open gates"
+    " with what each needs, and the next action. For another stage, or with no project open, it gives reference"
+    " guidance, marked reference: the stage's goal, the steps for a role and the tools its guide lists, with no"
+    " open gates and no next action. A role must be an agent profile that the flow names, and a unit an item of"
+    " the record. Without an open project and with no stage, returns the steps to open or start one."
 )
 
 
@@ -65,10 +68,10 @@ def test_flow_guide_is_read_only_not_destructive_idempotent_and_closed_world() -
 def test_flow_guide_takes_the_guide_request_and_returns_the_guide_payload() -> None:
     entry = _entry()
 
-    assert entry["input"] == {"id": f"{CONTRACTS}flow/guide.schema.json", "version": "0.2.0"}
+    assert entry["input"] == {"id": f"{CONTRACTS}flow/guide.schema.json", "version": "0.3.1"}
     assert entry["payload"] == {
         "id": f"{CONTRACTS}flow/guide.schema.json#/$defs/GuidePayload",
-        "version": "0.2.0",
+        "version": "0.3.1",
     }
     assert (entry["input_schema"], entry["output_schema"]) == (
         "flow.guide.input.schema.json",
@@ -95,7 +98,7 @@ def test_the_flow_guide_descriptor_passes_spec_011s_descriptor_check() -> None:
         entry["payload"]["id"],
     )
 
-    assert list(input_schema["properties"]) == ["role", "unit"]
+    assert list(input_schema["properties"]) == ["role", "unit", "stage"]
     assert check_descriptors([declared], defined_flags(FLAGS_FILE)) == []
 
 

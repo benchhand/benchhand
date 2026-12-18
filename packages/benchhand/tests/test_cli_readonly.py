@@ -15,7 +15,7 @@ import io
 import json
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -481,13 +481,30 @@ NOT_JSON = "chain.validation.argument_not_json"
 TOO_LARGE = "chain.validation.arguments_too_large"
 
 
+DIGIT_LIMIT = 4300
+"""A finite integer digit limit, the interpreter's default, which the digit test sets so it doesn't depend on the
+interpreter's own."""
+
+
+@pytest.fixture
+def digit_limit() -> Iterator[None]:
+    """Set ``DIGIT_LIMIT`` as the interpreter's integer digit limit for one test, and restore the old one."""
+    old = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(DIGIT_LIMIT)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(old)
+
+
+@pytest.mark.usefixtures("digit_limit")
 def test_an_integer_past_pythons_digit_limit_in_an_object_option_gets_the_chains_finding(
     synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The digits pass the chain's byte bound but not the integer limit of Python's decoder, which the CLI must not
     run first: the chain's own parse names the refusal."""
     calls = synthetic([INSPECT], {"box": {"type": "object"}})
-    digits = "9" * (sys.get_int_max_str_digits() + 10)
+    digits = "9" * (DIGIT_LIMIT + 10)
     code, out, _ = _run(["inspect", "--box", f'{{"n": {digits}}}', "--json"], capsys)
     assert code == 1
     assert _findings(out) == [
@@ -522,6 +539,55 @@ def test_an_invalid_utf8_byte_in_an_option_gets_the_chains_utf8_finding(
     assert code == 1
     assert _findings(out) == [(NOT_JSON, "The arguments are not valid UTF-8.")]
     assert calls.seen == []
+
+
+def test_a_string_option_that_is_not_utf8_gets_the_utf8_finding_under_a_tight_byte_limit(
+    synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The document is 10 bytes as typed and 12 once the quote is escaped: the escape must not push it past the
+    bound ahead of the UTF-8 check."""
+    calls = synthetic([INSPECT])
+    argv = os.fsdecode(b'a"\x80')
+    code, out, _ = _run(
+        ["inspect", "--pn", argv, "--limit", "chain.max_arguments_bytes=10", "--json"], capsys
+    )
+    assert code == 1
+    assert _findings(out) == [(NOT_JSON, "The arguments are not valid UTF-8.")]
+    assert calls.seen == []
+
+
+def test_the_text_of_a_string_option_that_is_not_utf8_is_not_quoted() -> None:
+    options = [Option("pn", Kind(quoted=True, metavar="TEXT"), None)]
+    given = {"pn": [os.fsdecode(b'a"\x80')]}
+    assert argument_texts(options, given) == {"pn": b'a"\x80'}
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    ['{"a": 1}, "pn": "x"', '1}, "pn": {"a": 1', '{"a": 1', '"a": 2', '"open', "[1, 2]]"],
+    ids=["member", "closes", "unclosed", "colon", "string", "bracket"],
+)
+def test_a_raw_fragment_that_is_not_one_json_value_is_a_usage_error(
+    fragment: str, synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spliced into the arguments object, each of these would close it or add a member of its own."""
+    calls = synthetic([INSPECT], {"box": {"type": "object"}})
+    code, out, err = _run(["inspect", "--box", fragment, "--json"], capsys)
+    assert code == 2
+    assert out == ""
+    assert "--box" in err
+    assert "isn't one JSON value" in err
+    assert calls.seen == []
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    ['{"a": [1, {"b": "}, :"}]}', '"a\\"}, "b": 1"', "[]", "three", ""],
+    ids=["nested", "escaped quote in a string", "array", "not json", "empty"],
+)
+def test_a_raw_fragment_of_one_value_shape_goes_to_the_chain_as_written(fragment: str) -> None:
+    options = [Option("box", Kind(quoted=False, metavar="JSON"), None)]
+    assert argument_texts(options, {"box": [fragment]}) == {"box": fragment.encode()}
 
 
 @pytest.fixture
