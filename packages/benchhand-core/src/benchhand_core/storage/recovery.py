@@ -10,7 +10,11 @@ its build. A live seal holds that lock from its policy check to its cleanup, so 
 seal's, and no state database is read. Nothing judges carry-forward again: what a seal chose to carry is its intent,
 `staging/<job-id>/seal.json` (`Records.SealIntent`).
 
-First every intent is judged, and nothing is written until all are judged, so a refusal here changes nothing:
+First every input is judged, and nothing is written until all are judged, so a refusal here changes nothing. A
+file read tells three outcomes apart: confirmed absence (`FileNotFoundError`), a confirmed mismatch (bytes read that
+don't hash as recorded, or no regular file), and an indeterminate read (any other `OSError`, such as `EACCES` or
+`EIO`). Only the first two count as missing or changed; an indeterminate read refuses the seal with
+`version.seal_incomplete`, naming the path and the errno, and removes nothing.
 
 - an intent that can't be read as a seal intent refuses the seal with `version.seal_incomplete`, naming the intent;
 - an intent is committed when `sealed/versions/<V>/manifest.json` stands. The sha256 of that manifest must be the
@@ -19,31 +23,40 @@ First every intent is judged, and nothing is written until all are judged, so a 
   when every file of its staged result in `results.taken/` hashes to its staged manifest and that manifest has the
   listed sha256; any other is `version.carry_lost` (a warning: the check isn't assessed). A listed check whose
   target `sealed/<kind>/<V>/<S>/` already stands is accepted when the target holds the bytes the seal would have
-  written, and refuses the seal with `version.check_conflict`, naming the path, when it holds others.
+  written, and refuses the seal with `version.check_conflict`, naming the path, when it holds others;
+- an intent that isn't committed is judged by its build: complete, or confirmed gone;
+- a `results.taken/` that no intent stands beside is a dead seal's take, unless a claim file names its build and
+  that version stands and verifies: then the seal was killed in its cleanup, after the intent's removal.
 
 Then, in this order:
 
-1. each assembly folder a dead seal left, `staging/.bundle-<hex>/` whose `manifest.json` names a sealed path (only
-   the seal assembles a bundle with a path, under the lock), is removed. An assembly without a manifest may be a
-   live check writer's, which assembles outside the lock, so it stays;
+1. what a seal killed in the middle of a step left is removed: each `staging/.seal-assembly-<hex>/` folder (only
+   the seal makes one, under the lock) and each temporary file of an intent, `<job-id>/.seal.json.<hex>.tmp`. A
+   check writer's `.bundle-<hex>/` assembly is made outside the lock and may be live, so it stays;
 2. an intent that isn't committed is removed and its results handed back when its build is still complete; when
    its build is gone, what is left of the folder is removed, and the seal answers `version.seal_incomplete`, with a
    new build as the next action, once the rest of the recovery is done;
-3. a `results.taken/` that no intent stands beside, a dead seal's take, is handed back;
-4. each committed intent, in label order, gets its missing claim, exactly its carried checks, the managed files and
+3. a dead seal's take is handed back;
+4. a cleanup killed after the intent's removal is finished, removing what step 13 would have, with
+   `version.recovered`;
+5. each committed intent, in label order, gets its missing claim, exactly its carried checks, the managed files and
    the cleanup of step 13, which removes the intent before its build. Each completion reports `version.recovered`
    with the steps it performed. A failure there answers `version.seal_incomplete`, naming the version and the steps
    left;
-5. a version folder with neither a claim nor an intent gets its claim once its files hash to its manifest, with
+6. a version folder with neither a claim nor an intent gets its claim once its files hash to its manifest, with
    `version.recovered`; one whose files don't stays unclaimed, and verification reports it.
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import json
 import os
+import re
 import shutil
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,27 +65,27 @@ from typing import Any
 from benchhand_contracts import Finding, SealIntent
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleManifest
+from benchhand_contracts.models.record.label_claim_schema import LabelClaim
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_contracts.models.record.seal_intent_schema import CarriedCheck
 from benchhand_contracts.models.version.seal_schema import CarriedEntry, RecoveryStep
 
 from benchhand_core.storage import carry
 from benchhand_core.storage.atomic import sync_folder
-from benchhand_core.storage.bundles import (
-    ASSEMBLY_PREFIX,
-    MANIFEST,
-    MANIFEST_CAP,
-    parse_manifest,
-    read_manifest,
-)
+from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP, SEAL_ASSEMBLY_PREFIX, parse_manifest
 from benchhand_core.storage.carry import Carried
 from benchhand_core.storage.cleanup import CLEANUP_FAILED, clean_staging, remove_staged_build
 from benchhand_core.storage.ignores import IgnoresRefused, restore_managed_files
-from benchhand_core.storage.inside import read_regular
-from benchhand_core.storage.labels import LabelClaimUnavailableError, unclaimed_versions, write_label_claim
+from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError, read_regular
+from benchhand_core.storage.labels import (
+    LabelClaimUnavailableError,
+    claim_files_by_build_digest,
+    unclaimed_versions,
+    write_label_claim,
+)
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
-from benchhand_core.storage.staging import CompletedBuild, completed_builds, hand_back
+from benchhand_core.storage.staging import CompletedBuild, hand_back, read_completed_build
 from benchhand_core.storage.verify import verify_bundle
 
 RECOVERED = "version.recovered"
@@ -83,6 +96,11 @@ SEAL_INCOMPLETE = "version.seal_incomplete"
 INTENT_CAP = 4 << 20  # bytes; a larger intent is no intent
 _TAKEN = "results.taken"
 _RESULTS = "results"
+_ABSENT = (FileNotFoundError, NotADirectoryError)  # confirmed absence
+_NO_MATCH = (NotRegularFileError, FileOverCapError)  # bytes confirmed not to be a file the seal wrote
+_INTENT_TEMPORARY = re.compile(
+    r"\.seal\.json\.[0-9a-f]{16}\.tmp"
+)  # atomic.write_new's temporary of an intent
 _STEPS = (
     RecoveryStep.claim,
     RecoveryStep.carried_checks,
@@ -190,24 +208,95 @@ def _unreadable_intent(layout: ProjectLayout, job_id: str) -> RecoveryRefusedErr
     )
 
 
+def _errno_name(error: OSError) -> str:
+    return errno.errorcode.get(error.errno or 0, type(error).__name__)
+
+
+def _unreadable(layout: ProjectLayout, error: OSError, where: Path) -> RecoveryRefusedError:
+    """A read that failed for another reason than the file's absence: the file may stand whole, so the seal is
+    refused, naming the path and the errno, and nothing is removed."""
+    shown = _relative(layout, where)
+    if error.filename:
+        with contextlib.suppress(ValueError):
+            shown = _relative(layout, Path(os.fsdecode(error.filename)))
+    return RecoveryRefusedError(
+        _finding(
+            SEAL_INCOMPLETE,
+            shown,
+            f"{shown} couldn't be read ({_errno_name(error)}), so the interrupted seal can't be judged; nothing was "
+            "changed.",
+            f"Make {shown} readable, then seal again.",
+            path=shown,
+        )
+    )
+
+
+def _read(layout: ProjectLayout, path: Path, cap: int) -> bytes | None:
+    """The bytes of the regular file `path`; None when it is confirmed absent, or is no regular file within `cap`,
+    so it holds no bytes to match. Any other failed read is `_unreadable`."""
+    try:
+        return read_regular(path, cap)
+    except _ABSENT + _NO_MATCH:
+        return None
+    except OSError as error:
+        raise _unreadable(layout, error, path) from None
+
+
+def _exists(layout: ProjectLayout, path: Path) -> bool:
+    """Whether anything stands at `path`, a link included. A look that fails otherwise is `_unreadable`."""
+    try:
+        os.lstat(path)
+    except _ABSENT:
+        return False
+    except OSError as error:
+        raise _unreadable(layout, error, path) from None
+    return True
+
+
+def _names(layout: ProjectLayout, folder: Path) -> list[str]:
+    """The names in `folder`, sorted; none when it is confirmed absent. A listing that fails otherwise is
+    `_unreadable`."""
+    try:
+        return sorted(os.listdir(folder))
+    except _ABSENT:
+        return []
+    except OSError as error:
+        raise _unreadable(layout, error, folder) from None
+
+
+def _verify(layout: ProjectLayout, bundle: str, choice: SealedBinaries | None = None) -> tuple[Finding, ...]:
+    """`verify_bundle`, with a file or folder it couldn't read `_unreadable`, never taken as changed or missing."""
+    try:
+        return verify_bundle(layout, bundle, choice)
+    except OSError as error:
+        raise _unreadable(layout, error, layout.root / bundle) from None
+
+
+def _completed_build(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
+    """The completed build `job_id`; None when its `build.json` is confirmed absent or no valid one."""
+    try:
+        return read_completed_build(layout, job_id)
+    except OSError as error:
+        raise _unreadable(layout, error, layout.staged_build_manifest(job_id)) from None
+
+
 def _read_intent(layout: ProjectLayout, job_id: str) -> _Intent | None:
     path = layout.seal_intent(job_id)
-    if not os.path.lexists(path):
+    if not _exists(layout, path):
         return None
+    raw = _read(layout, path, INTENT_CAP)
     try:
-        return _Intent(job_id, SealIntent.model_validate_json(read_regular(path, INTENT_CAP)))
-    except (OSError, ValueError):  # a ValidationError or a ContractRefusal is a ValueError
+        if raw is not None:
+            return _Intent(job_id, SealIntent.model_validate_json(raw))
+    except ValueError:  # a ValidationError or a ContractRefusal is a ValueError
         raise _unreadable_intent(layout, job_id) from None
+    raise _unreadable_intent(layout, job_id)
 
 
 def _job_ids(layout: ProjectLayout) -> list[str]:
     """The names of the job folders in staging, sorted."""
-    try:
-        names = sorted(os.listdir(layout.staging))
-    except FileNotFoundError:
-        return []
     found: list[str] = []
-    for name in names:
+    for name in _names(layout, layout.staging):
         try:
             layout.staged_build(name)
         except ValueError:
@@ -216,40 +305,41 @@ def _job_ids(layout: ProjectLayout) -> list[str]:
     return found
 
 
-def _intents(layout: ProjectLayout) -> list[_Intent]:
+def _intents(layout: ProjectLayout, job_ids: Sequence[str]) -> list[_Intent]:
     """Every intent in staging, in label order."""
-    found = [item for job_id in _job_ids(layout) if (item := _read_intent(layout, job_id)) is not None]
+    found = [item for job_id in job_ids if (item := _read_intent(layout, job_id)) is not None]
     return sorted(found, key=lambda item: (int(item.intent.version[1:]), item.job_id))
 
 
 def _committed(layout: ProjectLayout, label: str) -> bool:
-    return (layout.sealed_version(label) / MANIFEST).is_file()
+    """Whether `<label>/manifest.json` stands as a regular file: the version is published."""
+    path = layout.sealed_version(label) / MANIFEST
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except _ABSENT:
+        return False
+    except OSError as error:
+        raise _unreadable(layout, error, path) from None
 
 
 def _staged(
     layout: ProjectLayout, folder: Path, listed_sha256: str
 ) -> tuple[dict[str, Any], BundleManifest] | None:
     """The staged manifest of the result at `folder`, as a document and parsed, when its raw bytes have the listed
-    sha256 and every file of the result hashes to it; None otherwise."""
-    try:
-        raw = read_regular(folder / MANIFEST, MANIFEST_CAP)
-        if hashlib.sha256(raw).hexdigest() != listed_sha256:
-            return None
-        if verify_bundle(layout, _relative(layout, folder)):
-            return None
-        manifest = parse_manifest(raw)
-        return (json.loads(raw), manifest) if manifest is not None else None
-    except (OSError, ValueError):
+    sha256 and every file of the result hashes to it; None when one is confirmed absent or different."""
+    raw = _read(layout, folder / MANIFEST, MANIFEST_CAP)
+    if raw is None or hashlib.sha256(raw).hexdigest() != listed_sha256:
         return None
+    if _verify(layout, _relative(layout, folder)):
+        return None
+    manifest = parse_manifest(raw)
+    return (json.loads(raw), manifest) if manifest is not None else None
 
 
 def _same_bytes(layout: ProjectLayout, entry: CarriedEntry, expected: bytes) -> bool:
     """Whether the bundle at `entry.sealed_path` holds `expected` as its manifest, and its files match it."""
-    try:
-        raw = read_regular(layout.root / entry.sealed_path / MANIFEST, MANIFEST_CAP)
-    except (OSError, ValueError):
-        return False
-    return raw == expected and not verify_bundle(layout, entry.sealed_path)
+    raw = _read(layout, layout.root / entry.sealed_path / MANIFEST, MANIFEST_CAP)
+    return raw == expected and not _verify(layout, entry.sealed_path)
 
 
 def _conflict(path: str, message: str, action: str) -> RecoveryRefusedError:
@@ -266,7 +356,7 @@ def _plan_listed(layout: ProjectLayout, item: _Intent, check: CarriedCheck) -> _
     )
     folder = layout.taken_results(item.job_id) / check.kind.value / check.subject
     staged = _staged(layout, folder, check.staged_manifest_sha256)
-    if os.path.lexists(layout.root / entry.sealed_path):
+    if _exists(layout, layout.root / entry.sealed_path):
         expected = None if staged is None else carry.sealed_manifest_bytes(staged[0], entry, label, digest)
         if expected is None or not _same_bytes(layout, entry, expected):
             raise _conflict(
@@ -285,12 +375,8 @@ def _plan(layout: ProjectLayout, item: _Intent, choice: SealedBinaries | None) -
     """Judge a committed intent without writing: its version digest, its version's files and each listed check."""
     label = item.intent.version
     version = _relative(layout, layout.sealed_version(label))
-    try:
-        published = hashlib.sha256(
-            read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
-        ).hexdigest()
-    except (OSError, ValueError):
-        published = None
+    raw = _read(layout, layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
+    published = None if raw is None else hashlib.sha256(raw).hexdigest()
     if published != item.intent.manifest_sha256:
         raise _conflict(
             version,
@@ -298,23 +384,83 @@ def _plan(layout: ProjectLayout, item: _Intent, choice: SealedBinaries | None) -
             f"{version}/{MANIFEST} has {published or 'no readable bytes'}, so nothing was changed.",
             f"Find out which seal published {version}, then remove the intent of staged build {item.job_id} by hand.",
         )
-    if findings := verify_bundle(layout, version, choice):
+    if findings := _verify(layout, version, choice):
         raise RecoveryRefusedError(*findings)
     return _Plan(item, tuple(_plan_listed(layout, item, check) for check in item.intent.carried))
 
 
-def _remove_dead_assemblies(layout: ProjectLayout) -> None:
-    """Remove each assembly folder whose manifest names a sealed path: a dead seal's version or carried check."""
-    try:
-        names = sorted(os.listdir(layout.staging))
-    except FileNotFoundError:
-        return
-    for name in names:
-        folder = layout.staging / name
-        if name.startswith(ASSEMBLY_PREFIX) and folder.is_dir() and not folder.is_symlink():
-            manifest = read_manifest(folder)
-            if manifest is not None and manifest.path is not None:
-                shutil.rmtree(folder)
+@dataclass(frozen=True)
+class _Abandoned:
+    """An intent whose version isn't published, with its build; None when the build is confirmed gone."""
+
+    item: _Intent
+    build: CompletedBuild | None
+
+
+@dataclass(frozen=True)
+class _Resumed:
+    """A sealed build whose seal was killed in its cleanup, after the intent's removal: the claim that names it and
+    the claim file."""
+
+    build: CompletedBuild
+    claim: LabelClaim
+    claim_file: Path
+
+
+def _stands(layout: ProjectLayout, claim: LabelClaim, choice: SealedBinaries | None) -> bool:
+    """Whether the version `claim` names stands with the claimed digest and its files hash to its manifest."""
+    version = layout.sealed_version(claim.version)
+    raw = _read(layout, version / MANIFEST, MANIFEST_CAP)
+    if raw is None or hashlib.sha256(raw).hexdigest() != claim.manifest_sha256:
+        return False
+    return not _verify(layout, _relative(layout, version), choice)
+
+
+def _plan_orphans(
+    layout: ProjectLayout, job_ids: Sequence[str], choice: SealedBinaries | None
+) -> tuple[list[CompletedBuild], list[_Resumed]]:
+    """Each completed build with `results.taken/` and no intent. One that a claim file names, whose version stands
+    and verifies, is a seal killed in its cleanup after it removed the intent, so its cleanup is resumed; any other
+    is a dead seal's take, to hand back."""
+    claims = claim_files_by_build_digest(layout)
+    hand_backs: list[CompletedBuild] = []
+    resumed: list[_Resumed] = []
+    for job_id in job_ids:
+        if _exists(layout, layout.seal_intent(job_id)) or not _exists(layout, layout.taken_results(job_id)):
+            continue
+        build = _completed_build(layout, job_id)
+        if build is None:
+            continue
+        found = claims.get(build.digest)
+        if found is not None and _stands(layout, found[0], choice):
+            resumed.append(_Resumed(build, *found))
+        else:
+            hand_backs.append(build)
+    return hand_backs, resumed
+
+
+def _debris(layout: ProjectLayout, job_ids: Sequence[str]) -> list[Path]:
+    """What a seal killed in the middle of a step leaves: each `.seal-assembly-<hex>/` folder, the seal's own
+    assembly, which only a seal under the project lock makes, and each temporary file of a seal intent,
+    `<job-id>/.seal.json.<hex>.tmp`. A check writer's `.bundle-<hex>/` assembly is made outside the lock, so it may
+    be live, and isn't listed."""
+    found = [
+        layout.staging / name
+        for name in _names(layout, layout.staging)
+        if name.startswith(SEAL_ASSEMBLY_PREFIX)
+    ]
+    for job_id in job_ids:
+        folder = layout.staged_build(job_id)
+        found += [folder / name for name in _names(layout, folder) if _INTENT_TEMPORARY.fullmatch(name)]
+    return found
+
+
+def _remove_debris(debris: Sequence[Path]) -> None:
+    for path in debris:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
 
 
 def _hand_back_taken(build: CompletedBuild, lock: ProjectLock) -> None:
@@ -324,10 +470,10 @@ def _hand_back_taken(build: CompletedBuild, lock: ProjectLock) -> None:
         sync_folder(build.folder)
 
 
-def _abandon(layout: ProjectLayout, lock: ProjectLock, item: _Intent) -> Finding | None:
+def _abandon(layout: ProjectLayout, lock: ProjectLock, abandoned: _Abandoned) -> Finding | None:
     """An intent whose version isn't published: removed with the hand-back while its build is complete; with its
-    build gone, what is left of its folder is removed, and the finding that says so."""
-    build = next((build for build in completed_builds(layout) if build.job_id == item.job_id), None)
+    build confirmed gone, what is left of its folder is removed, and the finding that says so."""
+    item, build = abandoned.item, abandoned.build
     if build is None:
         remove_staged_build(layout, item.job_id)
         return _build_gone(layout, item)
@@ -335,13 +481,6 @@ def _abandon(layout: ProjectLayout, lock: ProjectLock, item: _Intent) -> Finding
     sync_folder(build.folder)
     _hand_back_taken(build, lock)
     return None
-
-
-def _hand_back_orphans(layout: ProjectLayout, lock: ProjectLock) -> None:
-    """Hand back each `results.taken/` that no intent stands beside: a dead seal's take."""
-    for build in completed_builds(layout):
-        if not os.path.lexists(layout.seal_intent(build.job_id)):
-            _hand_back_taken(build, lock)
 
 
 def _recovered(label: str, completed: Sequence[RecoveryStep]) -> Finding:
@@ -439,14 +578,11 @@ def _claim_unclaimed(
     recovered: list[RecoveredVersion] = []
     for label in sorted(unclaimed_versions(layout) - intended, key=lambda label: int(label[1:])):
         version = _relative(layout, layout.sealed_version(label))
-        if verify_bundle(layout, version, choice):
+        if _verify(layout, version, choice):
             continue
-        try:
-            raw = read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
-        except (OSError, ValueError):
-            continue
-        manifest = parse_manifest(raw)
-        if manifest is None or manifest.version != label or manifest.build_digest is None:
+        raw = _read(layout, layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
+        manifest = None if raw is None else parse_manifest(raw)
+        if raw is None or manifest is None or manifest.version != label or manifest.build_digest is None:
             continue
         try:
             write_label_claim(layout, label)
@@ -468,26 +604,53 @@ def _claim_unclaimed(
     return recovered
 
 
+def _resume(layout: ProjectLayout, resumed: _Resumed) -> RecoveredVersion:
+    """Finish the cleanup of step 13 that a seal killed after its intent's removal left: what that step would have
+    removed, the sealed build last."""
+    claim = resumed.claim
+    cleanup = clean_staging(layout, resumed.build.job_id, resumed.claim_file, [])
+    failed = any(finding.code == CLEANUP_FAILED for finding in cleanup.findings)
+    completed = () if failed else (RecoveryStep.staging_cleanup,)
+    return RecoveredVersion(
+        version=claim.version,
+        path=_relative(layout, layout.sealed_version(claim.version)),
+        manifest_sha256=claim.manifest_sha256,
+        build_digest=claim.build_digest,
+        completed=completed,
+        carried=(),
+        managed_files=(),
+        staging_removed=cleanup.removed,
+        findings=(_recovered(claim.version, completed), *cleanup.findings),
+    )
+
+
 def recover(
     layout: ProjectLayout, lock: ProjectLock, choice: SealedBinaries | None
 ) -> tuple[RecoveredVersion, ...]:
     """Step 1: complete or undo every interrupted seal under the held project `lock`, the storage choice `choice`
     applying to the managed files and to verification. The versions it completed, in label order. A refusal is
-    `RecoveryRefusedError`: before any write, for an intent that conflicts or can't be read; after the rest of the
-    recovery, for an intent whose staged build is gone."""
+    `RecoveryRefusedError`: before any write, for an intent that conflicts or can't be read, or any input that
+    can't be read; after the rest of the recovery, for an intent whose staged build is gone."""
     lock.check(layout.root)
-    intents = _intents(layout)
+    job_ids = _job_ids(layout)
+    intents = _intents(layout, job_ids)
     plans = [_plan(layout, item, choice) for item in intents if _committed(layout, item.intent.version)]
-    _remove_dead_assemblies(layout)
     planned = {plan.item.job_id for plan in plans}
-    gone = [
-        finding
+    abandoned = [
+        _Abandoned(item, _completed_build(layout, item.job_id))
         for item in intents
-        if item.job_id not in planned and (finding := _abandon(layout, lock, item)) is not None
+        if item.job_id not in planned
     ]
-    _hand_back_orphans(layout, lock)
-    recovered = [_complete(layout, plan, choice) for plan in plans]
+    hand_backs, resumed = _plan_orphans(layout, job_ids, choice)
+    debris = _debris(layout, job_ids)
+    # Every input is judged: from here on recovery writes.
+    _remove_debris(debris)
+    gone = [finding for item in abandoned if (finding := _abandon(layout, lock, item)) is not None]
+    for build in hand_backs:
+        _hand_back_taken(build, lock)
+    recovered = [_resume(layout, item) for item in resumed]
+    recovered += [_complete(layout, plan, choice) for plan in plans]
     recovered += _claim_unclaimed(layout, choice, {item.intent.version for item in intents})
     if gone:
         raise RecoveryRefusedError(*gone)
-    return tuple(recovered)
+    return tuple(sorted(recovered, key=lambda version: int(version.version[1:])))

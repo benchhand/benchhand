@@ -7,6 +7,9 @@
 With ``kill_at`` in the JSON (and ``root``), the process seals once and kills itself with ``SIGKILL`` at that
 boundary of research R6's publish table, so the next seal meets what a crash there leaves:
 
+- ``during_assembly``: step 7 wrote the version's text files in its assembly folder, before its binaries and its
+  ``manifest.json``;
+- ``during_intent``: step 8 synced the intent's temporary file and hasn't linked it into place;
 - ``before_intent``: step 7 is done, the assembly stands, step 8 hasn't written the intent;
 - ``after_intent``: the intent stands, the version isn't published (step 9 not begun);
 - ``after_publish``: the version is published, its claim not written (step 10 not begun);
@@ -43,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_core.storage import bundles, carry, cleanup, lock, seal
+from benchhand_core.storage import atomic, bundles, carry, cleanup, lock, seal
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.seal import SealOutcome, SealRefused
 
@@ -109,6 +112,15 @@ def _killed_after_intent_removed(
     return sync
 
 
+def _killed_at_intent_link(real: Callable[[Any, Any], None]) -> Callable[[Any, Any], None]:
+    def link(source: Any, target: Any) -> None:
+        if Path(target).name == "seal.json":
+            _kill()
+        real(source, target)
+
+    return link
+
+
 def _failing_versions_sync(layout: ProjectLayout, real: Callable[[Path], None]) -> Callable[[Path], None]:
     def sync(folder: Path) -> None:
         if Path(folder) == layout.sealed(BundleKind.versions):
@@ -121,7 +133,13 @@ def _failing_versions_sync(layout: ProjectLayout, real: Callable[[Path], None]) 
 def _arm(layout: ProjectLayout, kill_at: str) -> None:
     """Patch the seal's step at `kill_at` so that the process kills itself there."""
     point, _, count = kill_at.partition(":")
-    if point == "before_intent":
+    if point == "during_assembly":
+        bundles._link_binaries = _killed_before(bundles._link_binaries)
+    elif point == "during_intent":
+        atomic.os.link = _killed_at_intent_link(
+            atomic.os.link
+        )  # the process ends here, so os.link is its own
+    elif point == "before_intent":
         seal._write_intent = _killed_before(seal._write_intent)
     elif point == "after_intent":
         seal.publish_bundle = _killed_before(seal.publish_bundle)

@@ -224,13 +224,15 @@ _ALL = (
     RecoveryStep.staging_cleanup,
 )
 BOUNDARIES = {
+    "during_7": Boundary("during_assembly", False, 0, False, None),
+    "during_8": Boundary("during_intent", False, 0, False, None),
     "before_8": Boundary("before_intent", False, 0, False, None),
     "after_8": Boundary("after_intent", False, 0, False, None),
     "after_9": Boundary("after_publish", True, 0, False, _ALL),
     "during_11": Boundary("during_carried", True, 1, True, _ALL[1:]),
     "after_11": Boundary("after_carried", True, 3, True, _ALL[2:]),
     "after_12": Boundary("after_managed", True, 3, True, _ALL[3:]),
-    "during_13": Boundary("during_cleanup", True, 3, True, None),
+    "during_13": Boundary("during_cleanup", True, 3, True, _ALL[3:]),
 }
 
 
@@ -744,3 +746,80 @@ def _wait(marker: Path, child: subprocess.Popen[bytes]) -> None:
         )
         assert time.monotonic() < deadline, f"no {marker.name} within {KILL_WAIT_SECONDS} s"
         time.sleep(0.005)
+
+
+def test_a_seal_killed_in_its_cleanup_is_finished_by_a_retry_with_no_new_build(tmp_path: Path) -> None:
+    """FR-060: a kill in step 13, after the intent's removal, leaves a sealed build with its taken results; the retry
+    finishes that cleanup instead of handing the results back and answering `version.no_staged_build`."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "during_cleanup")
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert (outcome.version, outcome.recovered, outcome.staging_removed) == (
+        "v1",
+        RecoveredSeal(version="v1", completed=[RecoveryStep.staging_cleanup]),
+        ("job-1",),
+    )
+    assert _codes(f for f in outcome.findings if f.code == "version.recovered") == ["version.recovered"]
+    assert os.listdir(layout.staging) == []
+    _assert_v1_complete(layout)
+
+
+@contextlib.contextmanager
+def _unreadable(path: Path) -> Iterator[None]:
+    """`path` with no permission to read it, its bytes untouched; given back on leaving."""
+    mode = path.stat().st_mode
+    path.chmod(0)
+    try:
+        yield
+    finally:
+        path.chmod(mode)
+
+
+_NOT_AS_ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its permissions")
+
+
+@_NOT_AS_ROOT
+def test_an_unreadable_staged_result_file_refuses_the_retry_and_removes_nothing(tmp_path: Path) -> None:
+    """FR-060, review of #598: a read that fails with EACCES is no confirmed absence, so the check isn't lost and
+    its only staged copy isn't removed."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_publish")
+    staged = layout.taken_results("job-1") / "checks/LMP-0002/result.json"
+    before = _store(layout)
+
+    with _unreadable(staged):
+        refused = _refused(seal.seal(layout))
+
+    path = ".benchhand/staging/job-1/results.taken/checks/LMP-0002/result.json"
+    assert [(f.code, f.subject, f.path, f.message) for f in refused.findings] == [
+        (
+            "version.seal_incomplete",
+            path,
+            path,
+            f"{path} couldn't be read (EACCES), so the interrupted seal can't be judged; nothing was changed.",
+        )
+    ]
+    assert _store(layout) == before
+
+
+@_NOT_AS_ROOT
+def test_an_unreadable_build_json_refuses_the_retry_and_removes_nothing(tmp_path: Path) -> None:
+    """FR-060, review of #598: an unpublished seal's build whose build.json can't be read isn't gone."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_intent")
+    before = _store(layout)
+
+    with _unreadable(layout.staged_build_manifest("job-1")):
+        refused = _refused(seal.seal(layout))
+
+    path = ".benchhand/staging/job-1/build.json"
+    assert [(f.code, f.subject, f.message) for f in refused.findings] == [
+        (
+            "version.seal_incomplete",
+            path,
+            f"{path} couldn't be read (EACCES), so the interrupted seal can't be judged; nothing was changed.",
+        )
+    ]
+    assert _store(layout) == before

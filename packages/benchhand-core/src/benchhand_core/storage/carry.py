@@ -50,6 +50,7 @@ from benchhand_contracts.models.version.seal_schema import CarriedEntry, NotCarr
 from benchhand_core.storage.bundles import (
     MANIFEST,
     MANIFEST_CAP,
+    SEAL_ASSEMBLY_PREFIX,
     assemble_bundle,
     check_manifest_size,
     manifest_bytes,
@@ -313,6 +314,7 @@ def _publish(
         files=files,
         binaries=binaries,
         fields=_sealed_fields(document, label, version_sha256),
+        prefix=SEAL_ASSEMBLY_PREFIX,  # published by the seal, under the project lock
     )
     try:
         publish_bundle(layout, staged)

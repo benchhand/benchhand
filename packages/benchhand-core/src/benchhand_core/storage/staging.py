@@ -54,7 +54,13 @@ from benchhand_contracts.models.record.staged_build_schema import (
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
 from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_atomic
 from benchhand_core.storage.hashing import snapshot
-from benchhand_core.storage.inside import NotRegularFileError, inside, read_regular, sha256_regular
+from benchhand_core.storage.inside import (
+    FileOverCapError,
+    NotRegularFileError,
+    inside,
+    read_regular,
+    sha256_regular,
+)
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.record_changes import check_record_unchanged
@@ -404,15 +410,30 @@ def judge_manifest(document: object, size: int, job_id: str) -> StagedBuildManif
     return manifest
 
 
-def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
-    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`."""
+def read_completed_build(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
+    """The completed build in the folder `job_id`; None when its `build.json` is confirmed absent, isn't a regular
+    file within the cap, or isn't a valid `build.json` of its own job. Any other failed read (`EACCES`, `EIO`)
+    raises its `OSError`: the file may well be there, so a caller that removes a build it finds incomplete, such as
+    the seal's recovery, refuses instead."""
     try:
         raw = read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)
+    except (FileNotFoundError, NotADirectoryError, NotRegularFileError, FileOverCapError):
+        return None
+    try:
         data = json.loads(raw)
         manifest = judge_manifest(data, len(raw), job_id)
-    except (OSError, ValueError):  # a ValidationError is a ValueError
+    except ValueError:  # a ValidationError is a ValueError
         return None
     return CompletedBuild(job_id, layout.staged_build(job_id), manifest, canonical_sha256(data))
+
+
+def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
+    """`read_completed_build`, with a failed read as no completed build: a build that can't be read is never
+    listed, so nothing that lists builds removes or seals it."""
+    try:
+        return read_completed_build(layout, job_id)
+    except OSError:
+        return None
 
 
 def build_digest(layout: ProjectLayout, job_id: str) -> str:

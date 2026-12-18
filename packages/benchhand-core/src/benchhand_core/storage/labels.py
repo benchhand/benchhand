@@ -310,6 +310,17 @@ def claimed_manifest_digests(layout: ProjectLayout) -> dict[str, frozenset[str]]
     return {label: frozenset(seal.claim.manifest_sha256 for seal in held) for label, held in claims.items()}
 
 
+def claim_files_by_build_digest(layout: ProjectLayout) -> dict[str, tuple[LabelClaim, Path]]:
+    """Each build digest that a valid claim file names, with that claim and its file, the lowest label first when
+    two name one digest. A claim computed from a folder is no claim file and isn't listed. Nothing is written."""
+    claims = _claim_seals(layout, _names(layout.sealed(BundleKind.versions)), None)
+    found: dict[str, tuple[LabelClaim, Path]] = {}
+    for _, held in sorted(claims.items(), key=_by_number):
+        for seal in held:
+            found.setdefault(seal.claim.build_digest, (seal.claim, layout.root / seal.path))
+    return found
+
+
 def claimed_build_digests(layout: ProjectLayout) -> frozenset[str]:
     """The build digests that a seal of some label names: each valid claim file's, and each version folder's own when no
     claim file names it (FR-060). A staged build with one of these digests is sealed already. Nothing is written."""

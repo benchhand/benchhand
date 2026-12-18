@@ -84,6 +84,7 @@ from benchhand_core.storage.atomic import sync_folder, write_new
 from benchhand_core.storage.bundles import (
     MANIFEST,
     MANIFEST_CAP,
+    SEAL_ASSEMBLY_PREFIX,
     BundleRefusedError,
     StagedBundle,
     assemble_bundle,
@@ -487,6 +488,7 @@ def _assemble(
         binaries=binaries,
         fields=_version_fields(build, label, judgement.carried),
         cancelled=cancelled,
+        prefix=SEAL_ASSEMBLY_PREFIX,
     )
     check_record_unchanged(build.manifest.inputs, snapshot(layout.root))  # step 7
     _write_intent(layout, build, label, judgement.carried, attempt)  # step 8
