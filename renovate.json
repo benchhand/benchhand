@@ -88,12 +88,6 @@
   ],
   "packageRules": [
     {
-      "description": "pyright's PyPI JSON-API lookup returns no-result on the hosted app, though PyPI serves valid metadata (renovatebot discussion #48967). Use the simple index, whose PEP 691 JSON carries upload times, so minimumReleaseAge still applies.",
-      "matchDatasources": ["pypi"],
-      "matchPackageNames": ["pyright"],
-      "registryUrls": ["https://pypi.org/simple/"]
-    },
-    {
       "description": "Group minor and patch updates per ecosystem to keep the PR count down.",
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
       "groupName": "{{manager}} non-major",
@@ -131,6 +125,12 @@
       "matchCurrentVersion": "/^0\\./",
       "matchUpdateTypes": ["minor"],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "pyright's PyPI JSON-API lookup returns no-result on the hosted app, though PyPI serves valid metadata (renovatebot discussion #48967). Use the simple index, whose PEP 691 JSON carries upload times, so minimumReleaseAge still applies.",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["pyright"],
+      "registryUrls": ["https://pypi.org/simple/"]
     }
   ]
 }
