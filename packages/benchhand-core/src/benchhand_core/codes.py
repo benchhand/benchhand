@@ -490,6 +490,7 @@ _OWN: Mapping[str, str] = {
     "infra.provider.unauthorized": "no runnable provider serves the hook, and a project's file names provider locations that stay unstarted",
     "provider.cli_name_taken": "two cli entries of one provider manifest share a name, so neither is mounted",
     "provider.external_missing": "the provider needs something outside it that is missing, and says how to fix it",
+    "provider.freecad_unlisted": "the FreeCAD a provider runs under isn't known to be supported or deprecated, so its verdicts are UNKNOWN",
     "provider.hook_missing": "no provider declares the hook a call names, so its outcome is UNKNOWN",
     "provider.input_unsupported": "the provider can't process this input, so its outcome is UNKNOWN",
     "provider.internal_error": "the provider, or the host reading its message, failed unexpectedly",
