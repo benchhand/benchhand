@@ -148,10 +148,12 @@ from benchhand_core.flow.item_states import Selector, item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.next_actions import (
+    ItemAction,
     Preflight,
     asks_user,
     decision_line,
     held_question,
+    item_next_actions,
     next_actions,
     stage_findings,
     stage_line,
@@ -185,6 +187,8 @@ __all__ = [
     "FlowResult",
     "TransitionState",
     "check_transition",
+    "derived_gates_for",
+    "item_next_actions_for",
     "next_actions_for",
     "stage_findings",
     "transition",
@@ -1612,18 +1616,39 @@ def _bare_preflight(state: TransitionState) -> Preflight:
     return preflight
 
 
-def next_actions_for(state: TransitionState, version: str | None = None) -> tuple[EnvelopeNextAction, ...]:
-    """The next actions of the project `state` names for a result on `version` (FR-038 to FR-040): its gate state,
-    read as a call on `version` reads it, and each step judged by `check_transition`. Nothing when the record
-    doesn't read, as a call would fail there too."""
+def _loaded_context(state: TransitionState, version: str | None) -> GateContext | None:
+    """The gate state of the project `state` names, read as a call on `version` reads it; None when the record
+    doesn't read."""
     call = _fresh(state, None, version, None)
     try:
         failed = _load(call)
     except (FlowFileError, RecordTooLargeError):
-        return ()
-    if failed is not None:
-        return ()
-    return next_actions(_context_of(call), version, _bare_preflight(state))
+        return None
+    return _context_of(call) if failed is None else None
+
+
+def derived_gates_for(state: TransitionState, version: str | None = None) -> tuple[DerivedGate, ...]:
+    """Every gate of the project `state` names, in flow order, as a call on `version` reads it: pending VOIDs
+    applied (FR-017), each with the record items it concerns (`DerivedGate.items`). Nothing when the record doesn't
+    read."""
+    context = _loaded_context(state, version)
+    return () if context is None else context.gates
+
+
+def next_actions_for(state: TransitionState, version: str | None = None) -> tuple[EnvelopeNextAction, ...]:
+    """The next actions of the project `state` names for a result on `version` (FR-038 to FR-040): its gate state,
+    read as a call on `version` reads it, and each step judged by `check_transition`. Nothing when the record
+    doesn't read, as a call would fail there too."""
+    context = _loaded_context(state, version)
+    return () if context is None else next_actions(context, version, _bare_preflight(state))
+
+
+def item_next_actions_for(state: TransitionState, version: str | None = None) -> tuple[ItemAction, ...]:
+    """`next_actions_for`'s calls, in its order, each with the record item it concerns, or None when it concerns
+    the project as a whole (`next_actions.item_next_actions`; spec 008, FR-016, SC-006). Nothing when the record
+    doesn't read."""
+    context = _loaded_context(state, version)
+    return () if context is None else item_next_actions(context, version, _bare_preflight(state))
 
 
 def transition(

@@ -39,6 +39,13 @@ once:
 
 Each call is listed once.
 
+`item_next_actions` gives the same calls, in the same order, each with the record item it concerns: the items of
+the gate that proposed it (`DerivedGate.items`, by the gate's stage; spec 008, FR-016, SC-006), so a step through
+the parts gate concerns each part. A call proposed by a gate that concerns the project as a whole, by a plain edge
+or by no gate, concerns no item and comes once with none. A prerequisite a refusal names in place of a step
+concerns the items of the step's gate. A call comes once for each item it concerns; a value in its arguments
+that equals an item doesn't count.
+
 `vetted_actions` holds a refusal's own next actions to the same rule: the transition builds them from the call it
 refused, and each step among them is judged by the preflight for its exact arguments before the refusal gives it,
 with the stand-in approval when it `needs_user`, and its own `listing_sha256` when it carries one. A step the
@@ -84,6 +91,7 @@ from benchhand_core.flow.decision_request import CHECKS_TOOL, GUIDE_TOOL, TRANSI
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.findings import STAGE_UNAPPROVED
 from benchhand_core.flow.gates import STAGES, DerivedGate, effective_gate_decisions, judged_on
+from benchhand_core.flow.items import RecordItem
 from benchhand_core.flow.locate import YamlLocator, compose
 from benchhand_core.flow.migration import migrated_gate_approvals
 from benchhand_core.record import documents
@@ -92,12 +100,14 @@ from benchhand_core.record.formats import FRONT_MATTER, FormatError
 from benchhand_core.record.model import Record
 
 __all__ = [
+    "ItemAction",
     "Judged",
     "Preflight",
     "asks_user",
     "decision_line",
     "describe",
     "held_question",
+    "item_next_actions",
     "next_actions",
     "stage_findings",
     "stage_line",
@@ -311,11 +321,30 @@ class Preflight(Protocol):
 
 @dataclass(frozen=True)
 class _Step:
-    """A step to offer: the edge, the version it names, and why."""
+    """A step to offer: the edge, the version it names, why, and the gate that proposes it, None for a plain
+    edge."""
 
     edge: FlowEdge
     version: str | None
     why: str
+    gate: DerivedGate | None = None
+
+
+@dataclass(frozen=True)
+class _Offer:
+    """A call to offer that is no step, such as a check to run or a question for the user, and the gate that
+    proposes it."""
+
+    action: EnvelopeNextAction
+    gate: DerivedGate
+
+
+@dataclass(frozen=True)
+class ItemAction:
+    """One next action and the record item it concerns: None when it concerns the project as a whole."""
+
+    action: EnvelopeNextAction
+    item: RecordItem | None
 
 
 # A stand-in for the user's approval, so the preflight can judge whether a step that waits for the user passes
@@ -353,7 +382,7 @@ def _held_action(context: GateContext, gate: DerivedGate) -> EnvelopeNextAction:
     )
 
 
-def _reopened(context: GateContext, version: str | None) -> list[_Step | EnvelopeNextAction]:
+def _reopened(context: GateContext, version: str | None) -> list[_Step | _Offer]:
     """The earliest gate that reads `void`: its question when its pending VOID holds it, which needs no edge, so the
     edge-less release gate asks too (`_check_unrecorded`); else its first step, the first edge through it, else the
     first edge out of its stage (FR-017; critique C6)."""
@@ -362,14 +391,14 @@ def _reopened(context: GateContext, version: str | None) -> list[_Step | Envelop
         return []
     gate = void[0]
     if _held(context, gate):
-        return [_held_action(context, gate)]
+        return [_Offer(_held_action(context, gate), gate)]
     edges = context.flow.flow.edges
     edge = next((e for e in edges if e.gate == gate.id), None) or next(
         (e for e in edges if e.from_ == gate.stage), None
     )
     if edge is None:
         return []
-    return [_Step(edge, step_version(gate, version), "Take the reopened gate's first step")]
+    return [_Step(edge, step_version(gate, version), "Take the reopened gate's first step", gate)]
 
 
 def _recorded(context: GateContext, stage: Stage) -> list[tuple[DerivedGate, FlowEdge]]:
@@ -399,25 +428,32 @@ def _full_check(gate: DerivedGate) -> EnvelopeNextAction:
     )
 
 
-def _proposed(context: GateContext, version: str | None) -> list[_Step | EnvelopeNextAction]:
+def _proposed(context: GateContext, version: str | None) -> list[_Step | _Offer]:
     """What the gate state proposes, most useful first, before the preflight judges any step (the module docstring
     gives the order)."""
     stage = _stage(context)
     proposed = _reopened(context, version)
     behind = unapproved_edges(context.flow, context.gates, stage, traced_edges(context.record))
     if behind:
-        return [*proposed, _Step(behind[0], version, "Take the missing step")]
+        return [*proposed, _Step(behind[0], version, "Take the missing step", _gate(context, behind[0].gate))]
     recorded = _recorded(context, stage)
     proposed += [
-        _Step(edge, gate.version, "Take the human step the passing full check opened")
+        _Step(edge, gate.version, "Take the human step the passing full check opened", gate)
         for gate, edge in recorded
         if gate.state == "full_passed"
     ]
     proposed += [
-        _full_check(gate) for gate, _ in recorded if gate.state == "provisional" and not _held(context, gate)
+        _Offer(_full_check(gate), gate)
+        for gate, _ in recorded
+        if gate.state == "provisional" and not _held(context, gate)
     ]
     proposed += [
-        _Step(edge, step_version(_gate(context, edge.gate), version), "Take the next step")
+        _Step(
+            edge,
+            step_version(_gate(context, edge.gate), version),
+            "Take the next step",
+            _gate(context, edge.gate),
+        )
         for edge in context.flow.flow.edges
         if edge.from_ == stage
     ]
@@ -508,17 +544,42 @@ def vetted_actions(
     return _once([kept for action in actions for kept in _vet(preflight, action)])
 
 
+def _call(action: EnvelopeNextAction) -> str:
+    """What makes `action` one call: its tool and arguments, and a question's reason too."""
+    fields = {"tool", "arguments", "reason"} if action.tool == GUIDE_TOOL else {"tool", "arguments"}
+    return action.model_dump_json(include=fields)
+
+
 def _once(actions: Sequence[EnvelopeNextAction]) -> tuple[EnvelopeNextAction, ...]:
-    """`actions` in order, each call once: a call is its tool and arguments, and a question is its reason too."""
+    """`actions` in order, each call once (`_call`)."""
     seen: set[str] = set()
     kept = []
     for action in actions:
-        fields = {"tool", "arguments", "reason"} if action.tool == GUIDE_TOOL else {"tool", "arguments"}
-        key = action.model_dump_json(include=fields)
+        key = _call(action)
         if key not in seen:
             seen.add(key)
             kept.append(action)
     return tuple(kept)
+
+
+def _concerned(gate: DerivedGate | None) -> tuple[RecordItem | None, ...]:
+    """The items a call `gate` proposes concerns: the gate's, or None alone for a call of the project as a whole."""
+    return gate.items if gate is not None and gate.items else (None,)
+
+
+def _attributed(
+    context: GateContext, version: str | None, preflight: Preflight
+) -> list[tuple[EnvelopeNextAction, tuple[RecordItem | None, ...]]]:
+    """Every call the gate state gives, in order and before any is dropped as a repeat, each with the items of the
+    gate that proposed it (`_concerned`)."""
+    found: list[tuple[EnvelopeNextAction, tuple[RecordItem | None, ...]]] = []
+    for proposed in _proposed(context, version):
+        if isinstance(proposed, _Step):
+            actions = _judge(preflight, proposed, asks_user(context, proposed.edge))
+        else:
+            actions = [proposed.action]
+        found += [(action, _concerned(proposed.gate)) for action in actions]
+    return found
 
 
 def next_actions(
@@ -527,11 +588,16 @@ def next_actions(
     """The calls that make sense next in the gate state of `context`, most useful first (FR-038 to FR-040), for a
     result on `version`. The gate state proposes the steps, and the transition's own preflight decides each one,
     so no step is named that `transition` refuses. The module docstring gives the order."""
-    actions: list[EnvelopeNextAction] = []
-    for proposed in _proposed(context, version):
-        actions += (
-            _judge(preflight, proposed, asks_user(context, proposed.edge))
-            if isinstance(proposed, _Step)
-            else [proposed]
-        )
-    return _once(actions)
+    return _once([action for action, _ in _attributed(context, version, preflight)])
+
+
+def item_next_actions(
+    context: GateContext, version: str | None, preflight: Preflight
+) -> tuple[ItemAction, ...]:
+    """The calls of `next_actions`, in its order, each once for every record item it concerns, or once with None
+    when it concerns the project as a whole (spec 008, FR-016). A call that two gates propose concerns the items of
+    both. So an item's first next action is the first entry that names it."""
+    by_call: dict[str, tuple[EnvelopeNextAction, dict[RecordItem | None, None]]] = {}
+    for action, items in _attributed(context, version, preflight):
+        by_call.setdefault(_call(action), (action, {}))[1].update(dict.fromkeys(items))
+    return tuple(ItemAction(action, item) for action, items in by_call.values() for item in items)
