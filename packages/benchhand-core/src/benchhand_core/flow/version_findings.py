@@ -9,6 +9,11 @@ record's findings document holds for it (the latest one that names the same find
 manifest sha256; none reads open), and runs them through `routing.route_findings`: each gets the activity the
 profile's route table names.
 
+A disposition's status counts only when what backs it stands, as the evidence assessor judges it. A `resolved` one
+with replacement evidence stands on that evidence. Any other needs its decision to approve (`cites_approval`), and an
+`accepted_waiver` one its waiver's decision too. A recheck record, or any decision that approves nothing, leaves the
+finding open, so it clears no requirement that reads the findings (spec 013, FR-043).
+
 A version with a stale check bundle has no findings given: its packets are not read, so its findings are not known.
 It is left out of the attempts too, and `VersionFacts.findings` stays absent, so a requirement that reads it through
 `has()` fails closed. A version whose bundles all read and gave no finding has an empty list.
@@ -36,7 +41,7 @@ from benchhand_contracts.models.record.manufacturing_findings_schema import (
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.routing import route_findings
 from benchhand_core.record.evidence.built import Packet
-from benchhand_core.record.model import Record
+from benchhand_core.record.model import Decision, Record, cites_approval
 
 __all__ = ["version_findings"]
 
@@ -59,9 +64,27 @@ def _disposition(found: Sequence[Disposition], finding: Mapping[str, Any], produ
     return named[-1] if named else None
 
 
-def _fact(found: Sequence[Disposition], packet: Packet, finding: Mapping[str, Any]) -> FindingFacts:
+def _stands(disposition: Disposition, decisions: Mapping[str, Decision]) -> bool:
+    """Whether what backs the disposition's status stands: replacement evidence for a `resolved` one that cites
+    it, else each decision it cites approves (`cites_approval`), the waiver's too for an `accepted_waiver` one."""
+    if disposition.status is Status.resolved and disposition.replacement_evidence:
+        return True
+    cited = [disposition.decision]
+    if disposition.status is Status.accepted_waiver:
+        cited.append(getattr(disposition.waiver, "decision", None))
+    return all(cites_approval(ref, decisions) for ref in cited)
+
+
+def _fact(
+    found: Sequence[Disposition],
+    decisions: Mapping[str, Decision],
+    packet: Packet,
+    finding: Mapping[str, Any],
+) -> FindingFacts:
     producer = ProducerBundle(bundle=packet.bundle, manifest_sha256=packet.manifest_sha256)
     disposition = _disposition(found, finding, producer)
+    if disposition is not None and not _stands(disposition, decisions):
+        disposition = None
     fields = {
         key: finding[key] for key in ("id", "code", "obligation", "severity", "outcome") if key in finding
     }
@@ -72,11 +95,15 @@ def _fact(found: Sequence[Disposition], packet: Packet, finding: Mapping[str, An
     return FindingFacts.model_validate(fields)
 
 
-def _read(found: Sequence[Disposition], packets: Sequence[Packet]) -> VersionFindings:
+def _read(
+    found: Sequence[Disposition], decisions: Mapping[str, Decision], packets: Sequence[Packet]
+) -> VersionFindings:
     """Each finding the packets of one version give, in packet order."""
     return VersionFindings(
         items=[
-            _fact(found, packet, finding) for packet in packets for finding in packet.data.get("findings", [])
+            _fact(found, decisions, packet, finding)
+            for packet in packets
+            for finding in packet.data.get("findings", [])
         ]
     )
 
@@ -87,4 +114,8 @@ def version_findings(
     """The routed findings of each version in `packets`, by label: the packets of each version whose check
     bundles all read. No finding has `attempts` (see the module's STUB)."""
     found = _dispositions(record)
-    return {label: route_findings(flow, _read(found, given), {}).findings for label, given in packets.items()}
+    decisions = record.decisions
+    return {
+        label: route_findings(flow, _read(found, decisions, given), {}).findings
+        for label, given in packets.items()
+    }

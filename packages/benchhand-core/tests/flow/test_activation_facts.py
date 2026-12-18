@@ -18,8 +18,10 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts import schema_at, violations
+from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, GateDecision
 from benchhand_contracts.models.record.product_schema import BasisItem
+from benchhand_core.cel import CelHost
 from benchhand_core.flow import transition as transition_module
 from benchhand_core.flow.activation import (
     GateContext,
@@ -49,7 +51,9 @@ from record.evidence.test_evidence import APPROVED, ROUTE, packet
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_freeze_check import MIGRATED
-from .test_obligations import ROUTE_FAIL, _failed_route, _waive, _write_bundle
+from .test_obligations import FINDINGS, ROUTE_FAIL, _failed_route, _waive, _write_bundle
+from .test_prototype_expressions import OPEN_MAJOR_FREE, SCOPES
+from .test_recheck_gate_credit import _recheck
 from .test_transition import ACTIVATION, _policy, _record, _state
 from .test_transition import flow as flow  # noqa: F401 - the fixture
 
@@ -466,6 +470,52 @@ def test_a_finding_reads_the_status_and_decision_of_its_effective_disposition(
     (found,) = _findings(lamp_arm, hybrid_flow, "v1")
 
     assert (found["status"], found["decision"]) == ("accepted_waiver", APPROVED)
+
+
+def _resolve(root: Path, bundle: Path, **fields: Any) -> None:
+    """A `resolved` disposition of v1's route finding: `fields` carry its decision or replacement evidence."""
+    _waive(root, bundle, **({"status": "resolved", "waiver": None, "decision": None} | fields))
+    path = root / FINDINGS
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["dispositions"] = [{k: v for k, v in d.items() if v is not None} for d in data["dispositions"]]
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _open_major_free(activation: dict[str, Any]) -> bool:
+    """Whether the prototype's "no open major finding" gate requirement (FR-070) holds on `activation`."""
+    host = CelHost(SCOPES)
+    checked = host.check(ScopeSlot.gate_requirement, OPEN_MAJOR_FREE)
+    assert checked.program is not None, [issue.message for issue in checked.issues]
+    evaluation = host.eval(host.program(checked.program.scope, checked.program), activation)
+    assert evaluation.unknown is None and isinstance(evaluation.value, bool), evaluation
+    return evaluation.value
+
+
+@pytest.mark.parametrize(
+    ("backing", "status", "holds"),
+    [
+        pytest.param("recheck", "open", False, id="recheck-record"),
+        pytest.param("DR-099", "open", False, id="no-such-decision"),
+        pytest.param(APPROVED, "resolved", True, id="approving-decision"),
+        pytest.param("evidence", "resolved", True, id="replacement-evidence"),
+    ],
+)
+def test_a_resolution_clears_the_open_major_requirement_only_on_an_approval_or_replacement_evidence(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, backing: str, status: str, holds: bool
+) -> None:
+    """r2 P1: a `resolved` disposition whose only backing is a recheck record, or any decision that approves
+    nothing, leaves its finding open in the routed activation, so the gate requirement still fails (FR-043)."""
+    bundle = _failed_route(lamp_arm, build(lamp_arm))
+    if backing == "evidence":
+        _resolve(lamp_arm, bundle, replacement_evidence=["EV-001"])
+    else:
+        _resolve(lamp_arm, bundle, decision=_recheck(lamp_arm) if backing == "recheck" else backing)
+
+    activation = _activation(lamp_arm, hybrid_flow, "v1")
+
+    (found,) = activation["version"]["findings"]["items"]
+    assert (found["severity"], found["status"]) == ("major", status)
+    assert _open_major_free(activation) is holds
 
 
 def test_a_finding_has_no_attempt_count_while_its_input_digests_are_unknown(
