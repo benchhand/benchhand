@@ -176,3 +176,37 @@ def test_an_unvalidated_auto_approval_backs_nothing_either(issue_decisions):
     decision = issue_decisions[0]
     auto = decision.model_copy(update={"approval": decision.approval.model_copy(update={"channel": "auto"})})
     assert gate_state([auto], "v1", BASIS).status == "DRAFT"
+
+
+def _stated_factor(sheet) -> float:
+    numerator, denominator = _painted_value(sheet, "scale").split(":")
+    return int(numerator) / int(denominator)
+
+
+def test_the_title_block_scale_is_the_scale_every_view_is_drawn_at(draft_sheet):
+    """bhn-tmd (benchhand-vblb): the printed scale and the drawn scale come from one source on a rendered sheet."""
+    assert _painted_value(draft_sheet, "scale") == "2:1"
+    assert {view_id: view.scale for view_id, view in draft_sheet.views.items()} == {
+        view_id: 2.0 for view_id in draft_sheet.views
+    }
+    assert _stated_factor(draft_sheet) == 2.0
+
+
+def test_the_scale_holds_on_a_sheet_the_size_pick_moved_past_a_size_that_is_too_small(draft_sheet):
+    """The record lists A4 then A3; the views don't fit A4 at 2:1, so the pick lands on A3 and the scale stays 2:1."""
+    assert draft_sheet.size == "A3"
+    assert _stated_factor(draft_sheet) == next(iter(draft_sheet.views.values())).scale
+
+
+def test_a_sheet_whose_printed_scale_differs_from_the_drawn_scale_is_refused(draft_sheet):
+    tampered = _with_painted(draft_sheet, "scale", "1:1")
+    assert [(f.code, f.message) for f in check_title(tampered)] == [
+        ("title.scale", f"scale 1:1 but view {view_id} is drawn at 2") for view_id in draft_sheet.views
+    ]
+
+
+def test_an_unreadable_printed_scale_is_refused(draft_sheet):
+    tampered = _with_painted(draft_sheet, "scale", "auto")
+    assert [(f.code, f.message) for f in check_title(tampered)] == [
+        ("title.scale", "scale 'auto' is not of the form n:d")
+    ]
