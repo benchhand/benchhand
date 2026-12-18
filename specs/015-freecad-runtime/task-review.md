@@ -7,7 +7,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **Verdict: Block implementation handoff until the runner order, external producer handoffs and release gate are executable.**
 
-Reviewed T001–T021 in `tasks.graph.json` and matched all 21 to the open rows in `live-tasks.json`. The snapshot also includes the two pre-existing follow-ups, `bhn-ro6f` and `bhn-0r86`. The numbered tasks share the implement parent and spec ID. The FRs are broadly mapped by block: list and lookup T001–T005; install T006–T007; environment T008–T010; provider, runner and provenance T011–T017; probe T018; qualification T019–T020; real-record gate T021. FR-012 is removed. The issues are in executable acceptance and ordering, not a missing top-level workstream. No commands or tests were run.
+Reviewed T001 to T021 in `tasks.graph.json` and matched all 21 to the open rows in `live-tasks.json`. The snapshot also includes the two pre-existing follow-ups, `bhn-ro6f` and `bhn-0r86`. The numbered tasks share the implement parent and spec ID. The FRs are broadly mapped by block. List and lookup are T001 to T005, install T006 to T007, and environment T008 to T010. Provider, runner and provenance are T011 to T017, the probe T018, qualification T019 to T020 and the real-record gate T021. FR-012 is removed. The issues lie in executable acceptance and ordering. No top-level workstream is missing. No commands or tests were run.
 
 ## Findings
 
@@ -29,15 +29,15 @@ The snapshot relates T005 and T015 to `bhn-dfpt`, T010 to `bhn-5lyd`, and T018 t
 
 ### T3 (high): The runtime-report swap still lacks a complete producer map
 
-**Where:** T016 `bhn-xiymw` and T017 `bhn-5jsi2`; `live-tasks.json:1303–1365`; FR-033, FR-050 and FR-053.
+**Where:** T016 `bhn-xiymw` and T017 `bhn-5jsi2`; `live-tasks.json:1303-1365`; FR-033, FR-050 and FR-053.
 
-The graph links T017 to the schema-only `bhn-jo67`. The live snapshot adds a cross-spec `blocks` edge to `bhn-mol-psm3.12`, but the same row still says the code producers were not found and does not identify which side that bead delivers. The snapshot does not establish that both the typed spec 010 host handoff and the spec 011 stamp code are assigned. T016's wire stub is not the missing producer.
+The graph links T017 to the schema-only `bhn-jo67`. The live snapshot adds a cross-spec `blocks` edge to `bhn-mol-psm3.12`, but the same row still says the code producers were not found and does not identify which side that bead delivers. The snapshot leaves open whether the typed spec 010 host handoff and the spec 011 stamp code are both assigned. T016's wire stub is not the missing producer.
 
 **Fix:** Reconcile the graph, live row and notes. Identify the precise spec 010 and 011 code producers and record them as related handoffs with explicit readiness checks. Keep T016's report local until the protocol field exists; T017 should prove the typed route through the host and middleware, including a changed addon commit with all other inputs held fixed.
 
 ### T4 (high): The gate can become ready before the three external swaps
 
-**Where:** T004 → `bhn-mfw8`, T005 → `bhn-k9ib`, T007 → `bhn-unr7`; T021 `bhn-ocwrq`; `tasks.graph.json`, final edges; `live-tasks.json:708–825`.
+**Where:** T004 → `bhn-mfw8`, T005 → `bhn-k9ib`, T007 → `bhn-unr7`; T021 `bhn-ocwrq`; `tasks.graph.json`, final edges; `live-tasks.json:708-825`.
 
 The graph correctly pairs the swaps with the lookup, locator and download producers using `related`, and T021 waits on local T017. The three external swaps are also only related to T021, however, so closing the numbered producer tasks does not establish SC-006. The snapshot cannot verify the external consumers' own dependency rows.
 
@@ -45,7 +45,7 @@ The graph correctly pairs the swaps with the lookup, locator and download produc
 
 ### T5 (high): The phase gate does not require the installed candidate, or name a runnable hook
 
-**Where:** T021 `bhn-ocwrq`; `plan.md`, F8; `docs/design-plan.md:532–537`; FR-032 and FR-038.
+**Where:** T021 `bhn-ocwrq`; `plan.md`, F8; `docs/design-plan.md:532-537`; FR-032 and FR-038.
 
 The task requires “the built code” on a record copy, but does not require the candidate's published wheels or the candidate acceptance suite. It calls for a FreeCAD hook despite the plan deferring the CAD hook bodies. Its success also depends on approval without distinguishing the candidate's preparation from the owner's installed-candidate sign-off.
 
@@ -53,7 +53,7 @@ The task requires “the built code” on a record copy, but does not require th
 
 ### T6 (high): Download acceptance misses the shipped extractors
 
-**Where:** T006 `bhn-r1387`, T007 `bhn-1w7c9`; FR-016–FR-018 and SC-004.
+**Where:** T006 `bhn-r1387`, T007 `bhn-1w7c9`; FR-016 to FR-018 and SC-004.
 
 The extraction acceptance runs tar/zip cap cases and a stand-in DMG failed-copy/detach case. It does not prove either shipped format stops during an over-budget expansion, and names no AppImage extraction case. The final installer bead inherits those same tests.
 
@@ -61,7 +61,7 @@ The extraction acceptance runs tar/zip cap cases and a stand-in DMG failed-copy/
 
 ### T7 (medium): Several promised outcomes can regress while the named checks pass
 
-**Where:** T004 `bhn-uop3u`, T005 `bhn-t82rk`, T009 `bhn-vfo4v`, T018 `bhn-9xyj1`; FR-003, FR-007, FR-035, FR-037–FR-038 and FR-052.
+**Where:** T004 `bhn-uop3u`, T005 `bhn-t82rk`, T009 `bhn-vfo4v`, T018 `bhn-9xyj1`; FR-003, FR-007, FR-035, FR-037 to FR-038 and FR-052.
 
 The lookup/locator criteria do not assert the deprecated warning or a timed-out version read. Probe acceptance does not compare releases, distinguish a module failure from infrastructure timeout, or assert fail-closed behaviour for missing status at the CLI boundary. T009 requires a redaction result contrary to the applicable sink contract.
 
