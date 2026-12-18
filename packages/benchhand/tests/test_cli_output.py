@@ -569,7 +569,10 @@ def test_output_table_refusal(capsys: pytest.CaptureFixture[str]) -> None:
 
     code, out, err = _print(capsys, envelope, as_json=False)
     assert (code, err) == (1, "")
-    assert out == "error flow.out_of_order tool: flow.out_of_order happened\n  fix: finish the gate first\n"
+    assert out == (
+        "error flow.out_of_order tool: flow.out_of_order happened\n  fix: finish the gate first\n"
+        "refused: a fixture refusal\n"
+    )
 
 
 def test_output_table_tool_result(capsys: pytest.CaptureFixture[str]) -> None:

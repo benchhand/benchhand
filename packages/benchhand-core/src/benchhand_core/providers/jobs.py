@@ -26,8 +26,9 @@ confirmation was dropped or a service that closed first, takes no lease, so noth
   its other requests with `provider-exited`. On a request that has its answer it sends nothing, and the job keeps
   that answer: the service records `cancelled` only for work that hadn't settled when it accepted the cancel.
 
-The output file holds `{"coverage", "reason", "result"}` for a request that was answered, whatever its coverage, and
-`{"failure": {"diagnostic", "code", "message"}}` for one that failed. The exit status is 0 for the first and 1 for
+The output file holds `{"coverage", "reason", "result"}` for a request that was answered, whatever its coverage, with
+`findings` when the host added its own (`provider.freecad_unlisted`), and `{"failure": {"diagnostic", "code",
+"message"}}` for one that failed. The exit status is 0 for the first, findings or none, and 1 for
 the second (spec 004 FR-058). A request that a cancel ended is `cancelled` through the service, which knows it
 cancelled the job.
 """
@@ -48,6 +49,7 @@ from benchhand_core.jobs.service import WorkSpec
 from benchhand_core.jobs.work import WaitTimedOut, WorkLaunch
 from benchhand_core.providers import deadlines
 from benchhand_core.providers.calls import HookOutcome
+from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.residency import LeasedCall, ManagedProvider, ProviderLease
 from benchhand_core.storage.atomic import write_atomic
 
@@ -61,9 +63,19 @@ STOP_MARGIN_SECONDS = 5.0  # beyond the cancel grace, for the group kill and the
 
 def _written(outcome: HookOutcome) -> dict[str, Any]:
     if outcome.failure is None:
-        return {"coverage": outcome.coverage, "reason": outcome.reason, "result": outcome.result}
-    failure = outcome.failure
-    return {"failure": {"diagnostic": failure.diagnostic, "code": failure.code, "message": failure.message}}
+        written: dict[str, Any] = {
+            "coverage": outcome.coverage,
+            "reason": outcome.reason,
+            "result": outcome.result,
+        }
+        if outcome.findings:
+            written["findings"] = [_finding(each) for each in outcome.findings]
+        return written
+    return {"failure": _finding(outcome.failure)}
+
+
+def _finding(failure: ProviderFailure) -> dict[str, str]:
+    return {"diagnostic": failure.diagnostic, "code": failure.code, "message": failure.message}
 
 
 class ProviderRequestWork:

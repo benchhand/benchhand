@@ -193,6 +193,10 @@ class EdgeInputs:
     config_files: tuple[ConfigRead, ...]
     project_root: Path | None
     yaml_max_bytes: int | None
+    limits: ResolvedLimits
+    """Each registered limit's value in force, ``--limit`` values included (``config.list`` and ``config.get``)."""
+    home: Path | None
+    """The home folder the user's file is shown below as ``~`` (FR-065)."""
     _config: BenchhandConfig
 
     def config(self) -> BenchhandConfig:
@@ -270,12 +274,17 @@ class Edge:
         """Run ``tool_name`` on the JSON bytes ``raw_arguments`` through the chain (spec 011, FR-022)."""
         return self.chain.call(tool_name, raw_arguments, self.context())
 
+    def check_project_given(self, given: Path | None) -> None:
+        """A usage error when ``given`` isn't the ``--project`` value ``main()`` read, so a command never runs on a
+        project the edge didn't resolve."""
+        if given != self.project_given:
+            raise typer.BadParameter(f"{PROJECT_OPTION}: give it once, as {PROJECT_OPTION} DIR")
+
     def require_project(self, given: Path | None) -> Path:
         """The project root for a command that works on a project, whose ``--project`` value is ``given``. Outside
         a project, print the refusal with its fix and exit 1 (FR-011). A value that isn't the one ``main()`` read
         is a usage error, so a command never runs on a project the edge didn't resolve."""
-        if given != self.project_given:
-            raise typer.BadParameter(f"{PROJECT_OPTION}: give it once, as {PROJECT_OPTION} DIR")
+        self.check_project_given(given)
         if self.project_root is None:
             where = "the folder given" if given is not None else "the working directory"
             typer.echo(
@@ -359,16 +368,23 @@ def _limit_number(sign: str, digits: str) -> int:
     return -magnitude if sign == "-" else magnitude
 
 
+def parse_limit_number(text: str) -> int | None:
+    """The whole number ``text`` writes, or None when it isn't one: an optional sign and digits, as ``--limit``
+    takes it. A number of more than ``_LIMIT_DIGITS`` digits is read as the bound, so it is out of every range."""
+    match = _LIMIT_VALUE.fullmatch(text)
+    return None if match is None else _limit_number(match.group(1), match.group(2))
+
+
 def parse_limit_options(given: Sequence[str]) -> dict[str, int]:
     """The ``--limit NAME=VALUE`` values of ``given`` by name. Raises ``UsageFailed``, a usage error by FR-064, for a
     value with no name or no whole number, and for a name given twice. The text never quotes a value."""
     limits: dict[str, int] = {}
     for item in given:
         name, _, number = item.partition("=")
-        match = _LIMIT_VALUE.fullmatch(number)
-        if not name or match is None or name in limits:
+        parsed = parse_limit_number(number)
+        if not name or parsed is None or name in limits:
             raise UsageFailed([], LIMIT_USAGE)
-        limits[name] = _limit_number(match.group(1), match.group(2))
+        limits[name] = parsed
     return limits
 
 
@@ -427,6 +443,8 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         config_files=loaded.reads,
         project_root=project,
         yaml_max_bytes=limits.values["record.yaml_max_bytes"].value,
+        limits=limits,
+        home=paths.home,
         _config=loaded.config,
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits))
@@ -615,8 +633,9 @@ def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` when the user's or the project's file sets a registered limit to a value that can't be
     applied, by the one rule every reader of a limit refuses by (``config.limit_refusals``; spec 009, FR-073, owner
     ruling REFUSE of 2026-12-05): a value of the wrong type, one the contract check pruned, or one
-    out of its range. Every command reads every limit today, so any such value refuses it, journal bounds included; when ``config get`` / ``config set`` land (bhn-4fhw), they pass only the
-    limits they read to ``limit_refusals`` (FR-075). The findings are the loader's or the resolver's own,
+    out of its range. Every command reads every limit today, so any such value refuses it, journal bounds included,
+    and so do ``config get`` and ``config set`` (they could pass only the limits they read to
+    ``limit_refusals``, FR-075). The findings are the loader's or the resolver's own,
     each naming the file and the key and never the value, so no run takes the layer below for a limit a file set.
     The config reporter, ``doctor``, is exempt: it reports each finding itself and goes on. A file that exists and
     gave the loader no layer is refused earlier, by ``require_readable_settings``."""
