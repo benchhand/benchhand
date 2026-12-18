@@ -168,14 +168,16 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
 
 @dataclass(frozen=True)
 class SealedVersion:
-    """What the gates read of one sealed version: its facts, its full check when it has one, and the kinds of its
-    check bundles whose sealed content can't be confirmed (`StaleBundle`). A stale bundle never reads as absent: a
-    stale full check forms or keeps a pending VOID, any stale bundle voids an approval on the version and keeps a
-    provisional gate from `full_passed` there (ADR-0026, amendment of 2026-12-16)."""
+    """What the gates read of one sealed version: its facts, its full check when it has one, the kinds of its
+    check bundles whose sealed content can't be confirmed (`StaleBundle`), and the project paths of its fast checks'
+    result files, which the provisional step's decision cites as its evidence (spec 012, FR-022). A stale bundle
+    never reads as absent: a stale full check forms or keeps a pending VOID, any stale bundle voids an approval on
+    the version and keeps a provisional gate from `full_passed` there (ADR-0026, amendment of 2026-12-16)."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
     stale: frozenset[BundleKind] = frozenset()
+    evidence: tuple[str, ...] = ()
 
     @property
     def checks(self) -> VersionChecks:
@@ -252,7 +254,12 @@ def sealed_version(
         expected_checks=[],
         results=[],
     )
-    return SealedVersion(facts, _full_check(label, packets), stale)
+    evidence = tuple(
+        f"{packet.bundle}/result.json"
+        for packet in packets
+        if packet.bundle.rsplit("/", 1)[-1] != FULL_CHECK_BUNDLE
+    )
+    return SealedVersion(facts, _full_check(label, packets), stale, evidence)
 
 
 def refused_sealed_version(label: str, refused: BuiltVersionError) -> SealedVersion | None:

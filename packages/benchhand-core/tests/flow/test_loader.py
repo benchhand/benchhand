@@ -1445,6 +1445,7 @@ _STAGED_REQUIRES = (
     "      full:\n"
     '        - full_check.status == "pass"\n'
     "      human:\n"
+    "        - full_check.sweep.unproved_intervals.size() == 0\n"
 )
 
 
@@ -1482,6 +1483,68 @@ def test_a_commitment_gate_of_another_kind_is_refused(hybrid_folder: Path, old: 
     line, _ = _where(text, staged)
     _located(issue, "flow.yaml", f"/gates/{index}/kind", (line + 2, 11))
     assert "provisional" not in issue.message.split("than")[0]
+
+
+_LAYOUT_FREEZE_SWEEP = (
+    "        - >-\n"
+    "          full_check.sweep.unproved_intervals.size() == 0\n"
+    "          || decisions.items.exists(d, d.id in answer.cites\n"
+    "          && d.accepts_unproved_intervals && d.version == version.label)\n"
+    "  - id: parts\n"
+)
+
+
+def test_a_staged_gate_whose_human_step_reads_no_sweep_is_refused(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", _LAYOUT_FREEZE_SWEEP, "  - id: parts\n")
+
+    issue = _only(_load(flow_folder), loader.SWEEP_RULE_MISSING)
+
+    assert (issue.file, issue.pointer) == ("flow.yaml", "/gates/4/requires/human")
+    assert issue.message == (
+        "a staged gate's human step reads full_check.sweep.unproved_intervals, and this one doesn't"
+    )
+
+
+def test_a_staged_gate_on_the_design_freeze_edge_of_a_flow_without_commitments_is_refused(
+    flow_folder: Path,
+) -> None:
+    single = "  - id: design_freeze\n    stage: design_freeze\n    kind: single-human\n    requires:\n      human:\n"
+    staged = (
+        "  - id: design_freeze\n    stage: design_freeze\n    kind: provisional+full+human\n    requires:\n"
+        '      provisional:\n        - version.fast_checks.all(c, c.status == "pass")\n'
+        '      full:\n        - full_check.status == "pass"\n'
+        "      human:\n        - full_check.sweep.unproved_intervals.size() == 0\n"
+    )
+    _seed(flow_folder, "flow.yaml", single, staged)
+
+    issue = _only(_load(flow_folder), loader.FREEZE_EDGE_STAGED)
+
+    assert (issue.file, issue.pointer) == ("flow.yaml", "/edges/11/gate")
+    assert issue.message == (
+        "the design freeze edge goes through a staged gate, and only a single human gate may guard it"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            "  - {from: design_freeze, to: release, gate: design_freeze}\n",
+            "  - {from: design_freeze, to: release, gate: [design_freeze]}\n",
+        ),
+        ("  - id: layout_freeze\n", "  - id: [layout_freeze]\n"),
+    ],
+    ids=["list-valued freeze gate", "list-valued staged gate id"],
+)
+def test_a_list_where_the_freeze_edge_check_reads_a_gate_id_is_the_contracts_issue(
+    flow_folder: Path, old: str, new: str
+) -> None:
+    _seed(flow_folder, "flow.yaml", old, new)
+
+    codes = _codes(_load(flow_folder))
+
+    assert loader.CONTRACT in codes
+    assert loader.FREEZE_EDGE_STAGED not in codes
 
 
 def test_an_edge_through_the_issue_gate_is_refused_in_either_direction(hybrid_folder: Path) -> None:
