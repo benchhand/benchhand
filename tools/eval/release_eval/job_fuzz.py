@@ -218,7 +218,9 @@ def still_running(kept: KeptProcess) -> bool:
 
 
 def signal_kept(kept: KeptProcess) -> None:
-    """SIGKILL to ``kept`` alone, and only while its identity is the kept one (FR-049)."""
+    """SIGKILL to ``kept`` alone, and only while its identity is the kept one (FR-049). A pid that is reused
+    between the identity check and the signal would be hit: accepted as a P3 race, since the kept process has to
+    end and its pid be handed out again within that gap."""
     if still_running(kept):
         try:
             os.kill(kept.pid, signal.SIGKILL)

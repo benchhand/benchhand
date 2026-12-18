@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
+    from benchhand_core.config.limits import ResolvedLimits
     from benchhand_core.config.load import ConfigRead
     from benchhand_core.middleware.step import CallState
 
@@ -60,6 +61,17 @@ class RunInputs(Protocol):
     @property
     def jobs(self) -> JobServicePort:
         """The process's job service, each operation run on the job thread that owns it (spec 014, research R4)."""
+        ...
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        """Each registered limit's value in force for this run and the source that set it, ``--limit`` values
+        included (spec 009, FR-072)."""
+        ...
+
+    @property
+    def home(self) -> Path | None:
+        """The home folder, which a report shows the user's configuration file below as ``~`` (FR-065)."""
         ...
 
     def config(self) -> BenchhandConfig:

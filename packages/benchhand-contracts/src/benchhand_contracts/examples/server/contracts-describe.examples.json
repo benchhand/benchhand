@@ -70,8 +70,8 @@
       "valid": [
         {
           "schema_id": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
-          "version": "1.6.0",
-          "digest": "9c64bb64956fd24c2cc097138f41afe09d6b4a76ce5c44c92df754e34b73b42b",
+          "version": "2.0.0",
+          "digest": "46b1d18383c89b75231420719c0290940581826f46a79387bb5a94dad2fea290",
           "values": [
             "ground",
             "intent",
@@ -95,8 +95,8 @@
           "mutation": "remove-property",
           "pointer": "/schema_id",
           "instance": {
-            "version": "1.6.0",
-            "digest": "9c64bb64956fd24c2cc097138f41afe09d6b4a76ce5c44c92df754e34b73b42b",
+            "version": "2.0.0",
+            "digest": "46b1d18383c89b75231420719c0290940581826f46a79387bb5a94dad2fea290",
             "values": [
               "ground",
               "intent",
@@ -120,8 +120,8 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "schema_id": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
-            "version": "1.6.0",
-            "digest": "9c64bb64956fd24c2cc097138f41afe09d6b4a76ce5c44c92df754e34b73b42b",
+            "version": "2.0.0",
+            "digest": "46b1d18383c89b75231420719c0290940581826f46a79387bb5a94dad2fea290",
             "values": [
               "ground",
               "intent",
@@ -146,8 +146,8 @@
           "pointer": "/schema_id",
           "instance": {
             "schema_id": 12345,
-            "version": "1.6.0",
-            "digest": "9c64bb64956fd24c2cc097138f41afe09d6b4a76ce5c44c92df754e34b73b42b",
+            "version": "2.0.0",
+            "digest": "46b1d18383c89b75231420719c0290940581826f46a79387bb5a94dad2fea290",
             "values": [
               "ground",
               "intent",
