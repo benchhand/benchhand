@@ -203,3 +203,19 @@ def read_document(text: str, csv_rows: bool) -> Any:
     if csv_rows:
         return list(csv.DictReader(io.StringIO(text)))
     return yaml.safe_load(text)
+
+
+DECISION_BODY = "# A decision\n\nThe body that the fuzzed front matter stands over.\n"
+"""The Markdown body of a fuzzed decision record: F3 changes the front matter, which the decision contract shapes."""
+
+
+def front_matter_text(document: Any, body: str = DECISION_BODY) -> str:
+    """A decision record's file text: ``document`` as the YAML front matter between ``---`` lines, then ``body``."""
+    front = yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
+    return f"---\n{front}---\n{body}"
+
+
+def read_front_matter(text: str) -> Any:
+    """The front matter of a decision record's text, as a JSON document: a date is its ISO text, so the mutated
+    document and its reproducer are plain JSON."""
+    return json.loads(json.dumps(yaml.safe_load(text.split("---\n", 2)[1]), default=str))

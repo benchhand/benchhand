@@ -21,6 +21,7 @@ import importlib.util
 import os
 import secrets
 import shutil
+from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -30,11 +31,12 @@ from benchhand.flags import FLAGS_FILE
 from hypothesis import settings
 from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, load_profile, register_profiles
-from release_eval.fuzz import MEMORY_CAP_BYTES, DebugWorker, named_round_dir, schema_examples
+from release_eval.fuzz import MEMORY_CAP_BYTES, DebugWorker, Halt, named_round_dir, schema_examples
 from release_eval.guard import installed_run_failure
 from release_eval.job_fuzz import HostPlace, flags_with_jobs_start
 from release_eval.oracles import volatile_fields
-from release_eval.runner import ChildLimits, Lane, Placement
+from release_eval.paths import RULES_FOLDER
+from release_eval.runner import ChildLimits, Lane, Placement, build_celcheck, child_environment
 from release_eval.tree_states import git
 
 register_profiles(settings)
@@ -67,6 +69,13 @@ def serial_run(request: pytest.FixtureRequest) -> None:
 def fuzz_budget() -> BudgetCounter:
     """The budget counter of this run: one independent cell per tool, path parameter or matrix cell."""
     return BudgetCounter()
+
+
+@pytest.fixture(scope="session")
+def target_halts() -> dict[str, Halt]:
+    """Each target's one stop switch for the whole session, its replay and its generation alike: a sentinel change
+    in either stops the target, and only that target."""
+    return defaultdict(Halt)
 
 
 @pytest.fixture(scope="session")
@@ -126,6 +135,16 @@ def seed_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="session")
+def paths_seed(tmp_path_factory: pytest.TempPathFactory, seed_project: Path) -> Path:
+    """F5's seed: the seeded project with the folder of a project's own rule lists, which ``rules.compile`` takes
+    as a root."""
+    root = tmp_path_factory.mktemp("f05-seed") / "lamp-arm"
+    shutil.copytree(seed_project, root, symlinks=True)
+    (root / RULES_FOLDER).mkdir(parents=True, exist_ok=True)
+    return root
+
+
+@pytest.fixture(scope="session")
 def scratch_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The scratch root every child of this session runs in."""
     return tmp_path_factory.mktemp("scratch").resolve()
@@ -144,6 +163,38 @@ def debug_worker(lane: Lane, scratch_root: Path) -> Iterator[DebugWorker]:
     worker = DebugWorker(
         lane, Placement(scratch_root, scratch_root), ChildLimits(MEMORY_CAP_BYTES), user_config
     )
+    yield worker
+    worker.close()
+
+
+CELCHECK_VARIABLE = "BENCHHAND_CELCHECK"
+
+
+@pytest.fixture(scope="session")
+def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    """The compile tool, built once from tools/celcheck/ into a folder of the session, which ``rules.compile``
+    needs to reach its intended result. None locally without ``go``; in CI a missing ``go`` fails, so F5's valid
+    seed can't drop out unseen."""
+    if shutil.which("go") is None:
+        if os.environ.get("CI"):
+            pytest.fail("go not installed: F5's valid seed needs the compile tool, and CI installs go")
+        return None
+    out = tmp_path_factory.mktemp("celcheck") / "benchhand-celcheck"
+    build_celcheck(CHECKOUT / "tools" / "celcheck", out)
+    return out
+
+
+@pytest.fixture(scope="session")
+def paths_worker(lane: Lane, scratch_root: Path, celcheck: Path | None) -> Iterator[DebugWorker]:
+    """F5's debug-entry worker: the session's worker's bounds and user configuration, with the compile tool selected
+    when one was built, so a path-taking tool's valid path reaches its intended result."""
+    user_config = scratch_root / "paths-user-config"
+    user_config.mkdir(exist_ok=True)
+    environment = child_environment()
+    if celcheck is not None:
+        environment[CELCHECK_VARIABLE] = str(celcheck)
+    placement = Placement(scratch_root, scratch_root, environment)
+    worker = DebugWorker(lane, placement, ChildLimits(MEMORY_CAP_BYTES), user_config)
     yield worker
     worker.close()
 

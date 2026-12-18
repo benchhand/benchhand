@@ -41,6 +41,7 @@ SCRATCH_TOTAL_BYTES = 20 << 30
 SAMPLE_SECONDS = 0.05
 SCRATCH_SAMPLE_SECONDS = 1.0
 REAP_SECONDS = 5.0
+BUILD_SECONDS = 600.0
 _PS_SECONDS = 5.0
 _CHUNK_BYTES = 65536
 _LINES_PER_SAMPLE = 1024
@@ -70,6 +71,19 @@ class LaneStoppedError(RuntimeError):
 def child_environment(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
     """The environment of every benchhand child: ``environ`` without ``PYTHONPATH`` and ``VIRTUAL_ENV``."""
     return {key: value for key, value in environ.items() if key not in CLEARED_VARIABLES}
+
+
+def build_celcheck(source: Path, out: Path, environ: Mapping[str, str] = os.environ) -> None:
+    """Build the compile tool from ``source`` into ``out`` with the local Go toolchain and no cgo, bounded by
+    ``BUILD_SECONDS``; a failed or stalled build raises."""
+    subprocess.run(  # noqa: S603
+        ["go", "build", "-trimpath", "-o", str(out), "."],  # noqa: S607
+        cwd=source,
+        env={**environ, "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"},
+        check=True,
+        capture_output=True,
+        timeout=BUILD_SECONDS,
+    )
 
 
 def resolve_in_scratch(scratch_root: Path, path: Path) -> Path:

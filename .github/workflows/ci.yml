@@ -207,7 +207,8 @@ jobs:
 
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). A pull
   # request runs the fixed cases only: the seeds, the matrices and the harness checks, not the generated or random
-  # examples that spend a target's budget (`just test-fuzz-matrix`). Every other run runs them all.
+  # examples that spend a target's budget (`just test-fuzz-matrix`). Every other run runs them all. Go builds the
+  # compile tool, which F5's valid seed (a fixed case, so on every path) needs to reach `rules.compile`'s intended result.
   fuzz:
     # Hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every merge-queue run
     # (gh-runner-pool, 2026-12-18). Route it back once the pool and hosted environments agree.
@@ -218,6 +219,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
       - run: uv sync --all-packages --locked
       - name: The fuzz targets, serially; their fixed cases only on a pull request
         env:
