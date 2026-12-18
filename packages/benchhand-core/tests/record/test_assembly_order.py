@@ -63,7 +63,7 @@ from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
 from .conftest import REFERENCE_ROOT
-from .evidence.conftest import build, seal
+from .evidence.conftest import build, seal_check
 
 COMMON = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json"
 ASSEMBLY_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json"
@@ -449,7 +449,7 @@ class TestNeverInstalledPacket:
             "operations": items,
         }
         write_yaml(root, "assembly.yaml", assembly)
-        version_sha = build(root)
+        version_sha = build(root, carried=("assembly-access",))
         record = load_record(root)
         placed, _ = inventory(record.assembly, record.parts)
         report = ops.check_order(ops.normalize(as_json(record.assembly)), placed)
@@ -460,7 +460,7 @@ class TestNeverInstalledPacket:
         (bundle / "result.json").write_text(
             json.dumps(check_packet(expected, report), indent=1), encoding="utf-8"
         )
-        seal(bundle, version_manifest_sha256=version_sha)
+        seal_check(bundle, version_manifest_sha256=version_sha)
         built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
         result = assess(record, built, TODAY).model_dump(mode="json", by_alias=True, exclude_none=True)
         return expected, result

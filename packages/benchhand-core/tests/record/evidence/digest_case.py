@@ -98,11 +98,19 @@ def _version_fields(sealed: str) -> dict[str, Any]:
     }
 
 
-def _seal_packet(sealed: Path, record_version: int, version_sha: str) -> None:
+def _packet_fields(sealed: str) -> dict[str, Any]:
+    """The fields of the cad packet's manifest beyond its files and binding, sealed below `sealed`: none for the
+    prototype's, else the path, kind and version the host's seal records for a check it carried."""
+    if sealed == "hw":
+        return {}
+    return {"kind": "checks", "path": f"{SEALED}/checks/v1/cad", "version": "v1"}
+
+
+def _seal_packet(sealed: Path, below: str, record_version: int, version_sha: str) -> None:
     _write(
         sealed / "checks/v1/cad/result.json", json.dumps(_packet(record_version), indent=1, sort_keys=True)
     )
-    _seal(sealed / "checks/v1/cad", version_manifest_sha256=version_sha)
+    _seal(sealed / "checks/v1/cad", version_manifest_sha256=version_sha, **_packet_fields(below))
 
 
 def build_version(root: Path, folder: str, record_version: int, *, legacy: bool = False) -> None:
@@ -116,7 +124,7 @@ def build_version(root: Path, folder: str, record_version: int, *, legacy: bool 
     models = sorted((record / "parts").glob("*/model.py"))
     parts = {path.parent.name: {"source_sha256": _sha(path)} for path in models}
     version_sha = _seal(sealed / "versions/v1", version="v1", parts=parts, **_version_fields(below))
-    _seal_packet(sealed, record_version, version_sha)
+    _seal_packet(sealed, below, record_version, version_sha)
 
 
 def write_case(
@@ -145,7 +153,7 @@ def write_case(
     if built_as is None:
         _write(sealed / "versions/v1/note.txt", "v1\n")
         version_sha = _seal(sealed / "versions/v1", version="v1", **_version_fields(below))
-        _seal_packet(sealed, 3, version_sha)
+        _seal_packet(sealed, below, 3, version_sha)
     else:
         build_version(root, folder, built_as, legacy=legacy)
         version_sha = BUILT_LEDGER_SHA

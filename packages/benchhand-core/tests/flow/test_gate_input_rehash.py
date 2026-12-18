@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -28,7 +29,7 @@ from benchhand_core.flow.transition import stage_findings, unapproved_edges
 from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.formats import MAX_TEXT_BYTES
-from record.evidence.conftest import build, build_legacy, seal
+from record.evidence.conftest import build, build_legacy, host_seal, seal, seal_check
 
 from .test_approval_scope import _approve_intent
 from .test_transition import _at, _bundle, _decide, _derive, _gates, _packet, _record
@@ -83,12 +84,14 @@ def test_a_full_check_sealed_for_an_earlier_build_of_the_version_is_stale_and_a_
 ) -> None:
     """A bundle under .benchhand/sealed/checks/<V> with a manifest of another build can't be confirmed for this one:
     it is stale, never absent (review delta1 of bhn-8zr4a)."""
-    earlier = build(lamp_arm)
+    earlier = build(lamp_arm, carried=("full",))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), earlier)
     requirements = lamp_arm / "design/requirements.yaml"
     requirements.write_text(requirements.read_text(encoding="utf-8") + "# rebuilt\n", encoding="utf-8")
-    assert build(lamp_arm) != earlier  # v1 built again: the old check result is reused, not re-run
+    assert (
+        build(lamp_arm, carried=("full",)) != earlier
+    )  # v1 built again: the old check result is reused, not re-run
 
     assert _packet_codes(lamp_arm) == ["packet.invalid"]
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "void"
@@ -97,7 +100,7 @@ def test_a_full_check_sealed_for_an_earlier_build_of_the_version_is_stale_and_a_
 def test_a_full_check_whose_manifest_was_resealed_by_hand_for_another_build_is_stale_and_a_pending_void(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
-    build(lamp_arm)
+    build(lamp_arm, carried=("full",))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), "0" * 64)
 
@@ -108,7 +111,7 @@ def test_a_full_check_whose_manifest_was_resealed_by_hand_for_another_build_is_s
 def test_a_failing_full_check_edited_to_pass_after_it_ran_is_refused_as_packet_invalid(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "void"
@@ -132,10 +135,11 @@ def test_a_failing_full_check_edited_to_pass_at_an_approved_gate_keeps_its_void_
 ) -> None:
     """The refused packet never reads as absent: the edit neither restores the approval nor clears the
     stage-order blocker the pending VOID raised (review r1 of bhn-8zr4a, P1)."""
-    sha = build(lamp_arm)
+    build(lamp_arm)
     _at(lamp_arm, "parts")
     _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
     assert _layout_freeze_blocker(lamp_arm, flow) == ("approved", "DR-011", [])
+    sha = build(lamp_arm, carried=("full",))  # v1 sealed again, carrying the full check that failed
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
     blocked = ("void", None, [("flow.stage.unapproved", "layout_freeze")])
     assert _layout_freeze_blocker(lamp_arm, flow) == blocked
@@ -178,6 +182,14 @@ def _make_the_manifest_a_pipe(bundle: Path) -> None:
     os.mkfifo(manifest)
 
 
+def _delete_the_manifest(bundle: Path) -> None:
+    (bundle / "manifest.json").unlink()
+
+
+def _delete_the_bundle(bundle: Path) -> None:
+    shutil.rmtree(bundle)
+
+
 @pytest.mark.parametrize(
     ("damage", "code"),
     [
@@ -187,6 +199,8 @@ def _make_the_manifest_a_pipe(bundle: Path) -> None:
         (_bind_the_manifest_to_another_build, "packet.invalid"),
         (_make_the_manifest_a_folder, "packet.invalid"),
         (_make_the_manifest_a_pipe, "packet.invalid"),
+        (_delete_the_manifest, "packet.invalid"),
+        (_delete_the_bundle, "packet.invalid"),
     ],
     ids=[
         "result-deleted",
@@ -195,6 +209,8 @@ def _make_the_manifest_a_pipe(bundle: Path) -> None:
         "manifest-of-another-build",
         "manifest-a-folder",
         "manifest-a-pipe",
+        "manifest-deleted",
+        "bundle-deleted",
     ],
 )
 def test_a_failing_full_check_whose_sealed_content_cant_be_confirmed_keeps_its_void_and_the_stage_blocker(
@@ -202,8 +218,10 @@ def test_a_failing_full_check_whose_sealed_content_cant_be_confirmed_keeps_its_v
 ) -> None:
     """A sealed full check bundle whose content can't be confirmed is stale, never absent, whatever the damage: it
     neither restores the approval nor clears the stage-order blocker (review delta1 of bhn-8zr4a, P1). A manifest.json
-    that is no regular file, a folder or a pipe, is present too (review delta2, P1)."""
-    sha = build(lamp_arm)
+    that is no regular file, a folder or a pipe, is present too (review delta2, P1). A carried bundle, or its
+    manifest, deleted is stale too: the version's `carried` list names it, so it is never read as absent (bhn-nshgn,
+    review r1 P1)."""
+    sha = build(lamp_arm, carried=("full",))
     _at(lamp_arm, "parts")
     _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
@@ -222,7 +240,7 @@ def test_a_stale_fast_check_keeps_a_provisional_gate_from_full_passed(
 ) -> None:
     """A stale fast check is refused, and the replay reads it: a passing full check alone no longer promotes the
     gate on that version (review delta1 of bhn-8zr4a, P1)."""
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("cad", "full"))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
@@ -239,7 +257,7 @@ def test_a_stale_partial_check_keeps_a_provisional_gate_from_full_passed(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
     """A bundle whose name is no check id is a partial check; stale, it reads as the fast one does."""
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("LMP-0001", "full"))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     _bundle(lamp_arm, "v1", "LMP-0001", _packet(_record(lamp_arm), "pass"), sha)
@@ -255,7 +273,7 @@ def test_an_approval_on_a_version_with_a_stale_fast_check_is_a_pending_void(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
     """Any stale bundle voids an approval on its version, a staged gate's included (review delta1 of bhn-8zr4a)."""
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("cad",))
     _at(lamp_arm, "parts")
     _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
     _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
@@ -275,7 +293,7 @@ def test_a_release_approval_on_a_version_with_a_stale_bundle_is_a_pending_void(
 ) -> None:
     """A single-human approval, with no staged gate on its version and no evidence digest to check, is disqualified
     in the replay once a bundle of its version is stale (review delta1 of bhn-8zr4a, P1)."""
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("cad",))
     _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
     _decide(lamp_arm, 11, "release", "approved")
     release = _gates(lamp_arm, flow, None, "v1")["release"]
@@ -298,7 +316,7 @@ def test_a_hand_written_full_check_sealed_by_its_writer_is_refused_as_packet_inv
     bundle = lamp_arm / FULL
     bundle.mkdir(parents=True)
     (bundle / "result.json").write_text(json.dumps(_packet(_record(lamp_arm), "pass")), encoding="utf-8")
-    seal(bundle, version_manifest_sha256=sha)
+    seal_check(bundle, version_manifest_sha256=sha)
 
     assert _packet_codes(lamp_arm) == ["packet.invalid"]
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
@@ -345,13 +363,65 @@ def test_an_approval_on_a_version_holding_a_check_its_seal_did_not_carry_is_refu
     )
 
 
+def test_a_failing_full_check_replaced_by_a_passing_check_copied_over_it_keeps_its_void_and_the_stage_blocker(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """Two checks the host's seal carried into v1: a failing full check and a passing cad check. The cad bundle
+    copied over the full one re-hashes byte for byte and binds v1, but its manifest records the cad path: it isn't
+    the full check v1's `carried` list names, so it is stale, and the approval stays void with its stage-order
+    blocker (bhn-nshgn, review r1 P1)."""
+    _at(lamp_arm, "parts")
+    _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    record = _record(lamp_arm)
+    fail, passing = (json.dumps(_packet(record, result)).encode() for result in ("fail", "pass"))
+    host_seal(lamp_arm, {"full": fail, "cad": passing})
+    blocked = ("void", None, [("flow.stage.unapproved", "layout_freeze")])
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+
+    shutil.rmtree(lamp_arm / FULL)
+    shutil.copytree(lamp_arm / CAD, lamp_arm / FULL)
+
+    built = read_built_version(lamp_arm, _record(lamp_arm), "v1", shipped_guidelines=None, legacy_record=True)
+    assert [(finding.code, finding.message) for finding in built.packet_findings] == [
+        (
+            "packet.invalid",
+            f"{FULL}: stale: its manifest.json records another path than the carried check it stands for",
+        )
+    ]
+    assert [packet.bundle for packet in built.packets] == [CAD]
+    assert _stale_bundles(lamp_arm) == [(FULL, BundleKind.full)]
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+
+
+@pytest.mark.parametrize(
+    "damage", [_delete_the_manifest, _delete_the_bundle], ids=["manifest-deleted", "bundle-deleted"]
+)
+def test_an_approval_on_a_version_whose_carried_check_is_gone_is_refused_as_evidence_unavailable(
+    lamp_arm: Path, intent_flow: LoadedFlow, damage: Callable[[Path], None]
+) -> None:
+    """A carried check whose bundle or manifest is gone refuses the evidence digest a new approval would bind, so
+    nothing is recorded: the version's `carried` list names it, so it can't drop out of the digest (bhn-nshgn,
+    review r1 P1)."""
+    _at(lamp_arm, "intent")
+    sha = build(lamp_arm, carried=("cad",))
+    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    damage(lamp_arm / CAD)
+
+    result = _approve_intent(lamp_arm, intent_flow)
+
+    assert (result.decision_id, [finding.code for finding in result.findings]) == (
+        None,
+        ["approval.evidence_unavailable"],
+    )
+
+
 # --- an approval's evidence digest ----------------------------------------------------------------------------------
 
 
 def _approved_with_a_check(root: Path, flow: LoadedFlow) -> None:
     """The intent gate's approval on v1 built, with a passing cad check sealed to v1 before the approval."""
     _at(root, "intent")
-    sha = build(root)
+    sha = build(root, carried=("cad",))
     _bundle(root, "v1", "cad", _packet(_record(root), "pass"), sha)
     assert _approve_intent(root, flow).decision_id == "DR-011"
     assert current_evidence_binding(root, _record(root), legacy_record=True).state is BindingState.matched
@@ -410,7 +480,7 @@ def test_an_approval_on_a_version_whose_snapshot_was_edited_is_a_pending_void(
 ) -> None:
     """A version whose folder doesn't match its manifest never reads as not built: each of its check bundles is
     stale, so an approval on it is voided and the stage-order blocker stands (audit G3, bhn-2djw3)."""
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("cad",))
     _at(lamp_arm, "parts")
     _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
     _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
@@ -429,7 +499,7 @@ def test_a_passing_full_check_on_a_version_whose_snapshot_was_edited_is_a_pendin
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
     """The full check is bound to a version whose content no longer matches it: stale, never full_passed."""
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"

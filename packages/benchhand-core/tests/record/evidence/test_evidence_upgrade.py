@@ -16,6 +16,7 @@ carries a record_version 2 packet.
 from __future__ import annotations
 
 import builtins
+import hashlib
 import json
 import re
 import shutil
@@ -40,7 +41,7 @@ from benchhand_core.storage.legacy import legacy_tree
 from record_support import convert
 
 from ..conftest import LAMP_ARM_HW
-from .conftest import seal, sha256
+from .conftest import seal, seal_check, sha256
 from .digest_case import SEALED, build_version, write_case
 
 TODAY = date(2026, 6, 1)
@@ -49,6 +50,25 @@ PACKET = "hw/checks/v1/cad"
 VERSION = "hw/versions/v1"
 SEALED_PACKET = f"{SEALED}/checks/v1/cad"
 SEALED_VERSION = f"{SEALED}/versions/v1"
+
+# The acceptance inventory of `migrated_v2` rebuilt with its record_version 2 packet carried (`rebuilt` at 2),
+# listed by hand without the production helpers: by the inventory's definition (digest.py, evidence.py:1283-1317)
+# read off the fixture, the ledger files that exist, the ledger entry's artifact, bundle manifest and source and
+# criterion-source artifacts, the version's carried packet manifest, every file under design/manufacturing/sources/
+# and each part's specification artifact. Authored files are under design/, the bench capture under hw/ and the
+# carried packet under .benchhand/sealed/ (bhn-nshgn, review r1 P2). The prototype's hw/ packet manifest is no
+# entry: no seal carried it.
+V2_CARRIED_INVENTORY = [
+    ".benchhand/sealed/checks/v1/cad/manifest.json",
+    "design/docs/readback.txt",
+    "design/manufacturing/evidence.yaml",
+    "design/manufacturing/sources/curves/creep.csv",
+    "design/manufacturing/sources/datasheet.txt",
+    "design/parts/LMP-0001/sources/coupon.txt",
+    "design/parts/LMP-0010/sources/lampholder-insert-requirement.md",
+    "design/verification.csv",
+    "hw/captures/v1/bench/manifest.json",
+]
 
 
 def hashes(directory: Path) -> dict[str, str]:
@@ -151,7 +171,7 @@ def test_a_v2_packet_that_cannot_be_upgraded_is_a_finding_and_counts_as_nothing(
     data = json.loads(result_json.read_text(encoding="utf-8"))
     data["producer"] = 7  # a v2 form that breaks the v3 contract, which upgrading cannot repair
     result_json.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-    seal(root / SEALED_PACKET, version_manifest_sha256=_version_sha(root))
+    seal_check(root / SEALED_PACKET, version_manifest_sha256=_version_sha(root))
     _, built = read(root)
     assert built.packets == ()
     [finding] = built.packet_findings
@@ -178,7 +198,7 @@ def test_a_v3_packet_that_breaks_its_contract_stays_packet_invalid(migrated_v2: 
     data = json.loads(result_json.read_text(encoding="utf-8"))
     data["producer"] = 7
     result_json.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-    seal(twin / SEALED_PACKET, version_manifest_sha256=_version_sha(twin))
+    seal_check(twin / SEALED_PACKET, version_manifest_sha256=_version_sha(twin))
     _, built = read(twin)
     assert [finding.code for finding in built.packet_findings] == ["packet.invalid"]
 
@@ -263,6 +283,31 @@ def test_a_v2_built_version_with_a_packet_under_hw_forms_no_evidence_digest(migr
     )
 
 
+def test_a_carried_v2_packets_evidence_digest_is_the_one_of_its_bytes(
+    migrated_v2: Path, tmp_path: Path
+) -> None:
+    """The inventory and digest of a version carrying a record_version 2 packet, against an oracle the production
+    code doesn't form: the hand-listed inventory, each file hashed with hashlib, and the digest computed here as the
+    sha256 of the canonical JSON {"schema": "cad-acceptance-inventory/1", "files": sorted [path, sha256] pairs}
+    (evidence.py:1320). A dropped or added entry, or a digest of upgraded forms instead of the bytes on disk,
+    fails."""
+    root = rebuilt(migrated_v2, tmp_path, 2)
+    assert (
+        json.loads((root / SEALED_PACKET / "result.json").read_text(encoding="utf-8"))["record_version"] == 2
+    )
+    files = {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in V2_CARRIED_INVENTORY}
+    framed = {
+        "schema": "cad-acceptance-inventory/1",
+        "files": sorted([path, sha] for path, sha in files.items()),
+    }
+    canonical = json.dumps(framed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+    acceptance = dumped(root)["acceptance"]
+
+    assert acceptance["inventory"] == files
+    assert acceptance["evidence_sha256"] == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 @pytest.mark.parametrize("form", [2, 3])
 def test_a_consistent_packet_earns_its_obligation_status_in_both_forms(
     form: int, migrated_v2: Path, tmp_path: Path
@@ -276,7 +321,7 @@ def test_a_consistent_packet_earns_its_obligation_status_in_both_forms(
     assert data["record_version"] == form
     data["outcomes"][0]["outcome"] = "pass"
     result_json.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-    seal(root / SEALED_PACKET, version_manifest_sha256=_version_sha(root))
+    seal_check(root / SEALED_PACKET, version_manifest_sha256=_version_sha(root))
     result = dumped(root)
     assert "packet.invalid" not in codes(result)
     assert "packet.unupgradable" not in codes(result)

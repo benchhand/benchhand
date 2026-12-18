@@ -74,7 +74,7 @@ from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.store import decision_from_text, render_new_decision
 from pydantic import ValidationError
-from record.evidence.conftest import build, host_seal, seal
+from record.evidence.conftest import build, host_seal, seal_check
 from record.test_assembly_budget import nest_a_deep_chain
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
@@ -155,7 +155,7 @@ def _bundle(root: Path, version: str, name: str, data: dict[str, Any], version_s
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
     if version_sha is not None:
-        seal(bundle, version_manifest_sha256=version_sha)
+        seal_check(bundle, version_manifest_sha256=version_sha)
 
 
 def _record(root: Path) -> Record:
@@ -246,7 +246,7 @@ def test_an_unknown_full_check_is_not_full_passed_while_the_full_step_holds(
     (flow_folder / "flow.yaml").write_text(presence, encoding="utf-8")
     load = load_flow(flow_source(flow_folder), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(flow_folder))
     assert load.flow is not None, load.issues
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "unknown"), sha)
     sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1", legacy_record=True)
@@ -258,7 +258,7 @@ def test_an_unknown_full_check_is_not_full_passed_while_the_full_step_holds(
 
 
 def test_a_passing_full_check_of_another_version_is_not_full_passed(lamp_arm: Path, flow: LoadedFlow) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     record = _record(lamp_arm)
@@ -375,7 +375,7 @@ def test_approving_another_edge_through_a_gate_moves_its_approval_to_that_edge(
 def test_a_provisional_decision_on_a_single_human_gate_is_ignored(
     lamp_arm: Path, shipped_flow: LoadedFlow, approved_first: bool, supersedes: list[str] | None, state: str
 ) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     if approved_first:
         _decide(lamp_arm, 11, "intent", "approved", version=None)
     _decide(lamp_arm, 12, "intent", "provisional", supersedes=supersedes)
@@ -397,7 +397,7 @@ def test_a_void_decision_is_void(lamp_arm: Path, flow: LoadedFlow) -> None:
 def test_a_failing_full_check_is_a_pending_void_before_any_void_is_written(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
 
@@ -418,7 +418,7 @@ def test_a_major_light_review_finding_is_a_pending_void(lamp_arm: Path, flow: Lo
 
 
 def test_a_full_check_on_another_version_does_not_count(lamp_arm: Path, flow: LoadedFlow) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     build(lamp_arm, "v2")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     _decide(lamp_arm, 11, "layout_freeze", "provisional", version="v2")
@@ -491,7 +491,7 @@ def test_a_void_reopens_the_stages_its_void_scope_selects(
 def test_an_ignored_provisional_decision_on_another_gate_leaves_the_activation_its_provisional(
     lamp_arm: Path, shipped_flow: LoadedFlow
 ) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _decide(lamp_arm, 12, "intent", "provisional", supersedes=["DR-011"])
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
@@ -526,12 +526,13 @@ def test_a_void_superseded_by_a_decision_on_another_gate_still_voids_its_own_gat
 def test_a_failure_that_arrives_after_approval_is_a_pending_void(
     lamp_arm: Path, flow: LoadedFlow, arrival: str
 ) -> None:
-    sha = build(lamp_arm)
+    build(lamp_arm)
     _decide(lamp_arm, 11, "layout_freeze", "approved")
     _decide(lamp_arm, 12, "parts", "approved")
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "approved"
     reader: FactReader = NoLateFacts()
-    if arrival == "failing full check":
+    if arrival == "failing full check":  # v1 sealed again, carrying the full check that failed
+        sha = build(lamp_arm, carried=("full",))
         _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
     else:
         reader = _MajorReview()
@@ -544,7 +545,7 @@ def test_a_failure_that_arrives_after_approval_is_a_pending_void(
 
 
 def test_deleting_state_and_caches_changes_no_derived_state(lamp_arm: Path, flow: LoadedFlow) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     _decide(lamp_arm, 11, "intent", "approved", version=None)
     _decide(lamp_arm, 12, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
@@ -580,7 +581,7 @@ def _request(quote: str | None = None, **fields: Any) -> TransitionRequest:
 
 
 def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path, flow: LoadedFlow) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("cad", "full"))
     record = _record(lamp_arm)
     _bundle(lamp_arm, "v1", "cad", _packet(record, "pass"), sha)
     _bundle(lamp_arm, "v1", "full", _packet(record, "pass"), sha)
@@ -823,7 +824,7 @@ def _holds(flow: LoadedFlow, gate: str, step: str, data: dict[str, object], frag
 
 def _passing_full_check(root: Path, gate: str) -> SealedVersion:
     """Built v1 with a sealed, passing full packet, and a provisional decision of `gate` on it."""
-    sha = build(root)
+    sha = build(root, carried=("full",))
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
     _decide(root, 11, gate, "provisional")
     sealed = read_sealed_version(root, _record(root), "v1", legacy_record=True)
@@ -886,7 +887,7 @@ def test_an_approval_cites_the_provisional_the_activation_resolves(
 def test_an_approval_with_no_resolved_provisional_cites_nothing_and_fails_closed(
     lamp_arm: Path, shipped_flow: LoadedFlow
 ) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("full",))
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1", legacy_record=True)
     assert sealed is not None
@@ -936,7 +937,7 @@ def test_no_shipped_step_relies_on_the_presence_of_a_sweep_interval_or_drawing(p
 def test_a_sealed_bundle_whose_name_is_no_check_id_leaves_the_fast_checks_incomplete(
     lamp_arm: Path, shipped_flow: LoadedFlow
 ) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("LMP-0001", "cad"))
     record = _record(lamp_arm)
     _bundle(lamp_arm, "v1", "cad", _packet(record, "pass"), sha)
     _bundle(lamp_arm, "v1", "LMP-0001", _packet(record, "fail"), sha)
@@ -1290,12 +1291,13 @@ PROVISIONAL_FILE = "design/decisions/DR-013-layout-freeze-provisional-on-v1.md"
 FULL_PENDING = "the human step of gate layout_freeze opens only after the full check passes on v1"
 
 
-def _staged_record(root: Path, fast: str = "pass") -> str:
+def _staged_record(root: Path, fast: str = "pass", *, carried: tuple[str, ...] = ("assembly",)) -> str:
     """The lamp-arm record at `layout` with the gates behind it approved, v1 built, and one sealed fast check,
-    `assembly`, with result `fast`; returns v1's manifest sha256."""
+    `assembly`, with result `fast`; returns v1's manifest sha256. v1 lists the checks `carried` as carried: each
+    other one the caller seals."""
     _decide(root, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
     _decide(root, 12, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"})
-    sha = build(root)
+    sha = build(root, carried=carried)
     _bundle(root, "v1", "assembly", _packet(_record(root), fast), sha)
     return sha
 
@@ -1501,7 +1503,7 @@ def test_a_provisional_step_on_a_version_whose_snapshot_was_edited_is_refused_as
         stage="concept",
         transition={"from": "concept", "to": "layout"},
     )
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("assembly",))
     _bundle(lamp_arm, "v1", "assembly", _packet(_record(lamp_arm), "pass"), sha)
     snapshot = lamp_arm / ".benchhand/sealed/versions/v1/record/requirements.yaml"
     data = snapshot.read_bytes()
@@ -1554,7 +1556,7 @@ def test_a_provisional_step_on_a_version_whose_full_check_failed_is_refused(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # v1's provisional decision is recorded and the stage is back at layout; v1's full check then failed.
-    sha = _staged_record(lamp_arm)
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
     _decide(lamp_arm, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
     _derived_checks(monkeypatch, ["assembly"])
@@ -1575,7 +1577,7 @@ def test_a_full_check_on_another_version_does_not_open_the_human_step(
 ) -> None:
     _staged_record(lamp_arm)
     _provisional_on_v1(lamp_arm)
-    v2 = build(lamp_arm, "v2")
+    v2 = build(lamp_arm, "v2", carried=("full",))
     _bundle(lamp_arm, "v2", "full", _packet(_record(lamp_arm), "pass"), v2)
     before = _project(lamp_arm)
     state = _state(lamp_arm, intent_flow)
@@ -1627,7 +1629,7 @@ def test_the_human_step_is_refused_while_unproved_intervals_remain_and_its_first
 ) -> None:
     # No producer assesses the sweep yet, so one unproved interval stands in for it (STUB(bhn-2pbd)), and no
     # decision accepts it (STUB(bhn-bdbzh)).
-    sha = _staged_record(lamp_arm)
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
     _provisional_on_v1(lamp_arm)
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].state == "full_passed"
@@ -1649,7 +1651,7 @@ def test_a_sweep_requirement_that_never_fails_still_leaves_the_human_step_refuse
 ) -> None:
     # The loader accepts the requirement, since it reads the field (FR-016); the transition refuses on the facts.
     flow = _edited_flow(flow_folder, (INTENT_HUMAN, OPEN_INTENT), (SHIPPED_SWEEP, LAX_SWEEP))
-    sha = _staged_record(lamp_arm)
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
     _provisional_on_v1(lamp_arm)
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     before = _project(lamp_arm)
@@ -1687,7 +1689,7 @@ def test_a_version_that_failed_a_check_for_good_takes_no_human_step_once_its_rer
 def test_the_human_step_on_the_recorded_edge_writes_its_decision_and_leaves_the_stage(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sha = _staged_record(lamp_arm)
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
     _provisional_on_v1(lamp_arm)
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
@@ -1724,7 +1726,7 @@ def _agent_owned_parts(root: Path) -> None:
     _decide(root, 14, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
     _decide(root, 15, "parts", "provisional", transition={"from": "parts", "to": "detail"})
     _at(root, "detail")
-    sha = build(root)
+    sha = build(root, carried=("full",))
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
 
 
@@ -1870,7 +1872,7 @@ def test_an_earlier_human_step_still_resolves_after_a_later_advance_and_writes_o
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # v1 has advanced layout to parts (layout_freeze, DR-013) and parts to detail (parts, DR-014).
-    sha = _staged_record(lamp_arm)
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
     _decide(lamp_arm, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
     _decide(lamp_arm, 14, "parts", "provisional", transition={"from": "parts", "to": "detail"})
     _at(lamp_arm, "detail")
@@ -1900,7 +1902,7 @@ def test_an_earlier_human_step_still_resolves_after_a_later_advance_and_writes_o
 def test_a_failed_full_packet_voids_the_recorded_gate_before_its_human_step(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
-    sha = _staged_record(lamp_arm)
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
     _provisional_on_v1(lamp_arm)
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
     assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].state == "void"

@@ -54,6 +54,19 @@ def seal(directory: Path, **fields: Any) -> str:
     return sha256(manifest)
 
 
+def seal_check(bundle: Path, **fields: Any) -> str:
+    """`seal` the check bundle folder `bundle` as the host's seal writes one it carried: below .benchhand/sealed/,
+    its manifest also records the bundle's own project-relative path, its kind and its version (storage.carry
+    `publish_carried`), which a carried check's manifest must name to be credited (audit G2, bhn-nshgn). Below the
+    prototype's hw/ it records none of them, as the prototype's publisher wrote none."""
+    marker = f"/{SEALED_ROOT}/checks/"
+    posix = bundle.as_posix()
+    if marker not in posix:
+        return seal(bundle, **fields)
+    path = f"{SEALED_ROOT}/checks/{posix.split(marker, 1)[1]}"
+    return seal(bundle, **{"path": path, "kind": "checks", "version": path.split("/")[3], **fields})
+
+
 def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = None) -> Path:
     """Copy the record documents of the authored folder `source` to `sealed`/versions/<V>/record/, as a build
     does: the project's guideline sets as they are, and each shipped set in `shipped` the project does not
@@ -81,30 +94,6 @@ def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = No
     return record
 
 
-# The check bundles a version `build` seals under .benchhand/sealed/ lists as carried, as the host's seal lists each
-# check it carried into the version (record/bundle-manifest `carried`): every subject these tests then seal under
-# checks/<V>/. Only a bundle the list names is credited (audit G2, bhn-nshgn).
-CARRIED = (
-    "Route",
-    "access",
-    "assembly",
-    "assembly-access",
-    "cad",
-    "full",
-    "interface",
-    "LMP-0001",
-    "liar",
-    "process",
-    "purchase",
-    "readback",
-    "rerun",
-    "route",
-    "route2",
-    "tst",
-    "valid",
-)
-
-
 # The build digest a version `build` seals under .benchhand/sealed/ names: no staged build stands behind it.
 BUILD_DIGEST = "b" * 64
 
@@ -115,11 +104,13 @@ def build(
     shipped: Path | None = None,
     *,
     sealed_root: str = SEALED_ROOT,
-    carried: tuple[str, ...] = CARRIED,
+    carried: tuple[str, ...] = (),
 ) -> str:
     """Snapshot and seal `version` of the project at `root`; returns the version manifest's sha256. The
     snapshot is of design/, sealed at .benchhand/sealed/versions/<V>/ (FR-012), whose manifest lists the check
-    subjects `carried` as carried, or below `sealed_root`, as the prototype sealed it, with no such list."""
+    subjects `carried` as carried, or below `sealed_root`, as the prototype sealed it, with no such list. The
+    caller seals each carried check under checks/<V>/ (`seal_check`): the list is the authority, so one it names
+    that is gone is stale, and only one it names is credited (audit G2, bhn-nshgn)."""
     design, sealed = root / "design", root / sealed_root
     snapshot(design, sealed, version, shipped)
     models = sorted((design / "parts").glob("*/model.py"))
@@ -199,7 +190,7 @@ def write_packet() -> WritePacket:
         bundle = root / sealed_root_of(root) / "checks" / version / name
         bundle.mkdir(parents=True, exist_ok=True)
         (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
-        seal(bundle, version_manifest_sha256=version_sha)
+        seal_check(bundle, version_manifest_sha256=version_sha)
         return bundle
 
     return write

@@ -79,12 +79,13 @@ def critical(document: dict[str, Any]) -> None:
             }
 
 
-def mounted(root: Path, end: str = MOUNT) -> str:
-    """The lamp arm with existing equipment joined to its base plate by a critical interface, v1 built and a
-    producer's pass of the interface's fit sealed; returns the version manifest's sha256."""
+def mounted(root: Path, end: str = MOUNT, *, carried: tuple[str, ...] = ()) -> str:
+    """The lamp arm with existing equipment joined to its base plate by a critical interface, and v1 built,
+    listing the checks `carried` as carried, each of which the caller seals; returns the version manifest's
+    sha256."""
     with_mount(root, (PRODUCT, end), occurrence=end != MOUNT)
     edit(root, "interfaces.yaml", critical)
-    return build(root)
+    return build(root, carried=carried)
 
 
 def sealed_fit(root: Path, version_sha: str, write_packet: WritePacket) -> None:
@@ -231,7 +232,7 @@ def test_an_id_with_a_record_decided_row_never_resolves_a_critical_finding(
     or an obligation the record doesn't expect, and, in another row, passes cad.readback. A resolved disposition citing EV-901 as replacement evidence leaves the critical finding open
     in either row order, and the readback row keeps its own credit. With the readback row alone, the same
     disposition resolves the finding."""
-    sha = mounted(lamp_arm)
+    sha = mounted(lamp_arm, carried=("interface",))
     bundle = write_packet(lamp_arm, "interface", packet(lamp_arm, {FIT: "fail"}, findings=[OPEN_FIT]), sha)
     rows = {
         "decided": decided_row(lamp_arm, sha),
@@ -266,7 +267,7 @@ def test_a_check_backed_pass_that_targets_no_obligation_never_resolves_a_critica
     """Audit bhn-wg954 G6 (review r1 of #562, P1): EV-901 names only a requirement, matches no obligation and
     passes by citing the check bundle. No obligation ties that pass to the packet, so it is no replacement
     evidence and the critical finding stays open. The same row citing an artifact instead resolves it."""
-    sha = mounted(lamp_arm)
+    sha = mounted(lamp_arm, carried=("interface",))
     bundle = write_packet(lamp_arm, "interface", packet(lamp_arm, {FIT: "fail"}, findings=[OPEN_FIT]), sha)
     producer = {
         "bundle": f"{SEALED_ROOT}/checks/v1/interface",
@@ -300,7 +301,7 @@ def test_a_repeated_id_with_a_failing_row_never_resolves_a_critical_finding(
 ) -> None:
     """The contract allows a repeated evidence id. One id on a passing row and a failing row is no passing
     replacement evidence in either row order: a resolved disposition citing it leaves the finding open."""
-    sha = mounted(lamp_arm)
+    sha = mounted(lamp_arm, carried=("interface",))
     bundle = write_packet(lamp_arm, "interface", packet(lamp_arm, {FIT: "fail"}, findings=[OPEN_FIT]), sha)
     write_ledger(lamp_arm, *(ledger_entry(lamp_arm, sha, id="EV-901", result=result) for result in results))
     disposition = {
@@ -477,7 +478,7 @@ def test_a_changed_range_stales_geometry_and_interface_evidence_but_not_the_rows
     the interface it mounts through is stale, and the five rows, purchase among them, never are."""
     mounted(lamp_arm)
     # the part's own geometry-domain evidence: a ledger pass of its cad_valid policy row (review r1, P1)
-    version_sha = write_policy(lamp_arm, {"PN": MOUNT})
+    version_sha = write_policy(lamp_arm, {"PN": MOUNT}, carried=("interface",))
     sealed_fit(lamp_arm, version_sha, write_packet)
     subject = {"PN": MOUNT}
     configuration = {"version": "v1", "manifest_sha256": version_sha}
@@ -520,7 +521,7 @@ def test_a_changed_cited_source_changes_only_the_source_digest(
     """Ported from #333's ExistingEquipmentStaleness.test_a_changed_range_source_artifact_is_a_source_change
     (test_impact.py, 2ef059f8), narrowed by FR-006: the cited source joins `source` and not `geometry`, so the
     geometry digest and the rows hold, and a pass of the interface is stale for its source alone."""
-    version_sha = mounted(lamp_arm)
+    version_sha = mounted(lamp_arm, carried=("interface",))
     sealed_fit(lamp_arm, version_sha, write_packet)
     before = fingerprints(lamp_arm)
     change_source(lamp_arm)
@@ -563,7 +564,7 @@ def test_a_cited_dimensions_file_edited_alone_makes_the_interface_evidence_stale
     with_mount(lamp_arm, (PRODUCT, MOUNT))
     edit(lamp_arm, "interfaces.yaml", critical)
     cited = cite_a_dimensions_file(lamp_arm)
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("interface",))
     sealed_fit(lamp_arm, version_sha, write_packet)
     assert assessed(lamp_arm)[FIT]["result"] == "pass"
     if change == "removed":

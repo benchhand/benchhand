@@ -12,7 +12,9 @@ bundle's packet counts, it re-hashes the result.json bytes it parsed, and stream
 lists but a binary the clone lacks, against that manifest, and refuses a mismatch as packet.invalid (ADR-0026,
 amendment of 2026-12-16). A check bundle is credited only when the version manifest's `carried` list names it, the
 list the host's seal wrote when it carried the check (audit G2, bhn-nshgn): a bundle sealed by hand, or one under
-the prototype's hw/, whose manifests list no carried check, is refused as packet.invalid.
+the prototype's hw/, whose manifests list no carried check, is refused as packet.invalid. The list is the authority:
+every bundle it names is read whether or not the folder lists it, and one that is gone, holds no manifest.json, or
+whose manifest names another path, kind or version than the list's, is stale, never absent.
 `sealed_folder` re-hashes the version folder against its manifest (`version_folder.verified_snapshot`), and the
 record snapshot is parsed from the bytes it hashed. A folder that doesn't match refuses the version as changed
 (`BuiltVersionChangedError`), which no consumer reads as not built (audit G3).
@@ -229,9 +231,8 @@ def _refusal_recorded(
 def _staged(tree: FileReader, bundle: str) -> str | None:
     """Why the check bundle folder `bundle` is no sealed bundle, as the host's own write path leaves one: it holds no
     manifest.json, a check whose result is staged or still being written (lead 007-Q1). None when it holds one, which
-    seals it. A manifest deleted from a sealed bundle reads the same, as does a deleted bundle folder: an accepted gap.
-    `version.verify` reports a bundle the version manifest's `carried` list names that is gone, but packet
-    collection doesn't stale one yet (left open by G2, bhn-nshgn). A refused path raises its LegacyPathRefusedError."""
+    seals it. A manifest deleted from a bundle the version's `carried` list names reads the same here; the caller
+    makes that bundle stale (`_collect_bundle`). A refused path raises its LegacyPathRefusedError."""
     if tree.kind(f"{bundle}/{MANIFEST}") is not None:
         return None
     return (
@@ -239,12 +240,18 @@ def _staged(tree: FileReader, bundle: str) -> str | None:
     )
 
 
-def _bound(
-    tree: FileReader, bundle: str, version: str, version_sha: str, read: dict[str, FileState]
+def _bound(  # noqa: PLR0913 - the bundle, its binding and the read record, each its own argument
+    tree: FileReader,
+    bundle: str,
+    version: str,
+    version_sha: str,
+    read: dict[str, FileState],
+    carried: bool,
 ) -> tuple[_Manifest | None, str | None]:
     """A sealed check bundle's manifest, or why the bundle's sealed content can't be confirmed: its manifest does
-    not read, or it is bound to another build (evidence.py:1185-1204). The manifest read is recorded in `read`, its
-    sha256 or that it does not read, for the inventory and the ledger citations to use (FR-039)."""
+    not read, it is bound to another build (evidence.py:1185-1204) or, for a bundle the version lists as `carried`,
+    it isn't the bundle the list names (`_misplaced`). The manifest read is recorded in `read`, its sha256 or that
+    it does not read, for the inventory and the ledger citations to use (FR-039)."""
     manifest, problem = _refusal_recorded(tree, bundle, read)
     if manifest is not None:
         read[f"{bundle}/{MANIFEST}"] = FileState(sha256=manifest.sha256)
@@ -254,7 +261,26 @@ def _bound(
         read[f"{bundle}/{MANIFEST}"] = FileState(problem=UNREAD_MANIFEST)
     if manifest is not None and manifest.data.get("version_manifest_sha256") != version_sha:
         return None, f"stale: it is bound to another build of {version}"
+    if (
+        manifest is not None
+        and carried
+        and (misplaced := _misplaced(manifest.data, bundle, version)) is not None
+    ):
+        return None, misplaced
     return manifest, problem
+
+
+def _misplaced(data: Mapping[str, Any], bundle: str, version: str) -> str | None:
+    """Why the manifest `data` of the carried check bundle `bundle` isn't the bundle the version's `carried` list
+    names: the seal writes each carried bundle's own project-relative path, its kind and its version into its
+    manifest, so a bundle copied or moved to the folder of another carried check, every byte of which still
+    re-hashes, records another path (audit G2, bhn-nshgn; `storage.verify` refuses a moved bundle the same way).
+    None when all three are the list's."""
+    expected = {"path": bundle, "kind": "checks", "version": version}
+    wrong = [key for key, value in expected.items() if data.get(key) != value]
+    if not wrong:
+        return None
+    return f"stale: its {MANIFEST} records another {' and '.join(wrong)} than the carried check it stands for"
 
 
 def _result_bytes(tree: FileReader, bundle: str) -> tuple[bytes | None, str | None]:
@@ -386,6 +412,21 @@ class _Collection:
         self.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
         self.refuse(_packet_invalid(bundle, problem), kind, unread)
 
+    def stale_if_carried(self, bundle: str) -> None:
+        """Make `bundle` stale, once, when the version lists it as carried: one that can't be inspected is never
+        read as absent."""
+        if self.is_carried(bundle) and all(stale.path != bundle for stale in self.stale):
+            self.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
+
+    def refuse_unsealed(self, bundle: str, problem: str) -> None:
+        """Refuse `bundle`, which holds no sealed bundle: stale when the version lists it as carried, as the seal
+        sealed every bundle it carried (audit G2, bhn-nshgn), else a staged or hand-written check."""
+        result = f"{bundle}/result.json"
+        if self.is_carried(bundle):
+            self.refuse_stale(bundle, f"stale: {CARRIED_GONE}, but {problem}", DigestRefusal.UNSEALED, result)
+        else:
+            self.refuse(_packet_invalid(bundle, problem), DigestRefusal.UNSEALED, result)
+
 
 def carried_checks(root: str, manifest: Mapping[str, Any]) -> frozenset[str]:
     """The subjects of the check bundles the version manifest `manifest`, read from the sealed root `root`, lists
@@ -399,6 +440,8 @@ def carried_checks(root: str, manifest: Mapping[str, Any]) -> frozenset[str]:
 
 # Why a sealed check bundle under checks/<V>/ earns no credit: no seal carried it into the version.
 NOT_CARRIED = "the version's manifest doesn't list it as carried, so no seal carried it"
+# The start of why a check bundle the version lists as carried is stale, followed by what is missing.
+CARRIED_GONE = "the version's manifest lists it as carried"
 
 
 def _bundle_kind(bundle: str) -> BundleKind:
@@ -417,11 +460,11 @@ def _collect_bundle(
     source: FileSource, bundle: str, version: str, version_sha: str, found: _Collection
 ) -> None:
     """Collect the bundle folder `bundle`. Below a folder holding a manifest.json, a path refused or a file that does
-    not read makes the bundle stale before its refusal propagates."""
-    if source.kind(bundle) != "folder":
-        found.refuse(
-            _packet_invalid(bundle, "it has no result.json"), DigestRefusal.UNSEALED, f"{bundle}/result.json"
-        )
+    not read makes the bundle stale before its refusal propagates. A bundle the version lists as carried that is
+    gone, no folder or holds no manifest.json is stale too (`_Collection.refuse_unsealed`)."""
+    kind = source.kind(bundle)
+    if kind != "folder":
+        found.refuse_unsealed(bundle, "it is gone" if kind is None else "it has no result.json")
         return
     try:
         staged = _staged(source, bundle)
@@ -429,7 +472,7 @@ def _collect_bundle(
         found.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
         raise
     if staged is not None:
-        found.refuse(_packet_invalid(bundle, staged), DigestRefusal.UNSEALED, f"{bundle}/result.json")
+        found.refuse_unsealed(bundle, staged)
         return
     try:
         _collect_sealed(source, bundle, version, version_sha, found)
@@ -446,7 +489,9 @@ def _collect_sealed(
     result.json parses. A bundle whose content is confirmed but that the version doesn't list as `carried` is
     refused, never credited (audit G2)."""
     result = f"{bundle}/result.json"
-    manifest, problem = _bound(source, bundle, version, version_sha, found.manifests)
+    manifest, problem = _bound(
+        source, bundle, version, version_sha, found.manifests, found.is_carried(bundle)
+    )
     if manifest is None:
         found.refuse_stale(bundle, str(problem), DigestRefusal.UNSEALED, result)
         return
@@ -490,21 +535,15 @@ def _collect(
     bundle whose files no longer match its manifest, a bundle `carried` doesn't name or a path the walk refuses
     (storage.path_refused); MALFORMED for a result.json that does not read or parse, is no packet, or breaks its
     contract. Each refused bundle that holds a manifest.json is stale (`_Collection.stale`), but one whose sealed
-    packet is no packet or breaks its contract, or that no seal carried: the seal confirms what it holds."""
+    packet is no packet or breaks its contract, or that no seal carried: the seal confirms what it holds. Every
+    bundle `carried` names is visited, listed or not, so one that is gone is stale; when the checks folder is
+    refused, each of them is stale unread."""
     checks = f"{root}/checks/{version}"
     found = _Collection(carried)
-    try:
-        names, refused = _bundle_folders(source, checks)
-    except LegacyPathRefusedError as error:
-        names, refused = [], None
-        finding = _path_refusal(error, checks)
-        found.refuse(finding, DigestRefusal.UNSEALED, finding.path)  # the refused path, so acceptance sees it
-    except (OSError, PathOutsideRootError) as error:  # a checks folder linked out of the project included
-        names, refused = [], f"cannot be listed: {error}"
-    if refused is not None:
-        message = f"{checks}: {refused}; no packet is read from it"
-        packet = {"code": "packet.invalid", "severity": "error", "path": checks, "message": message}
-        found.refuse(Finding.model_validate(packet), DigestRefusal.UNSEALED, checks)
+    names, listed = _listed_bundles(source, checks, found)
+    if not listed:
+        found.stale += [StaleBundle(f"{checks}/{name}", _bundle_kind(name)) for name in sorted(carried)]
+    names += [name for name in sorted(carried) if listed and name not in names]
     for name in names:
         bundle = f"{checks}/{name}"
         try:
@@ -512,10 +551,31 @@ def _collect(
         except LegacyPathRefusedError as error:
             finding = _path_refusal(error, bundle)
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
+            found.stale_if_carried(bundle)
         except (OSError, PathOutsideRootError) as error:
             finding = _packet_invalid(bundle, f"cannot be read: {error}")
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
+            found.stale_if_carried(bundle)
     return found
+
+
+def _listed_bundles(source: FileSource, checks: str, found: _Collection) -> tuple[list[str], bool]:
+    """The entry names below the checks folder `checks`, and whether it was listed: an absent folder lists none. A
+    folder that is refused is refused in `found` and lists none."""
+    try:
+        names, refused = _bundle_folders(source, checks)
+    except LegacyPathRefusedError as error:
+        finding = _path_refusal(error, checks)
+        found.refuse(finding, DigestRefusal.UNSEALED, finding.path)  # the refused path, so acceptance sees it
+        return [], False
+    except (OSError, PathOutsideRootError) as error:  # a checks folder linked out of the project included
+        names, refused = [], f"cannot be listed: {error}"
+    if refused is None:
+        return list(names), True
+    message = f"{checks}: {refused}; no packet is read from it"
+    packet = {"code": "packet.invalid", "severity": "error", "path": checks, "message": message}
+    found.refuse(Finding.model_validate(packet), DigestRefusal.UNSEALED, checks)
+    return [], False
 
 
 def collect_packets(

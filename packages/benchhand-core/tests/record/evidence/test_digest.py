@@ -105,7 +105,8 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(
     file under design/ (`placed`), and its ledger cites its artifact there. v1 and its packet are sealed under
     .benchhand/sealed/ with the packet listed as carried, since the reader credits only a carried check (audit
     G2, bhn-nshgn): the version manifest holds the host's fields, so the packet's manifest and the ledger bind
-    another version digest, and are the prototype's bytes once that digest is the prototype's. So its
+    another version digest, and the packet's manifest records its own path, kind and version as a carried check's
+    must; they are the prototype's bytes once those fields are dropped and the digest is the prototype's. So its
     evidence_sha256 is the digest of the placed inventory with that ledger and packet manifest. Any other
     difference fails.
 
@@ -132,7 +133,8 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(
     acceptance = dumped["acceptance"]
     assert any(f["code"] == "packet.invalid" for f in dumped["findings"])
     # the case's ledger cites its artifact under design/ where the prototype's cites it under hw/, and both it and
-    # the packet's manifest bind v1 by a digest of its manifest with the host's fields: those are the only bytes in
+    # the packet's manifest bind v1 by a digest of its manifest with the host's fields, and the packet's manifest
+    # records the path, kind and version the host's seal writes for a carried check: those are the only bytes in
     # which the two ledgers and the two packet manifests differ, so the placed inventory takes these digests
     version = root / SEALED / "versions/v1/manifest.json"
     host_fields = ("build_digest", "carried", "kind", "path")
@@ -148,7 +150,11 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(
         == golden["inventory"][f"hw/{LEDGER.removeprefix('design/')}"]
     )
     packet = f"{SEALED}/checks/v1/cad/manifest.json"
-    bound = {**json.loads((root / packet).read_bytes()), "version_manifest_sha256": prototype_sha}
+    packet_fields = ("kind", "path", "version")  # the host's seal records them for a carried check
+    sealed_packet = {
+        k: v for k, v in json.loads((root / packet).read_bytes()).items() if k not in packet_fields
+    }
+    bound = {**sealed_packet, "version_manifest_sha256": prototype_sha}
     prototype_packet = json.dumps(bound, indent=1, sort_keys=True).encode()
     assert (
         hashlib.sha256(prototype_packet).hexdigest() == golden["inventory"]["hw/checks/v1/cad/manifest.json"]

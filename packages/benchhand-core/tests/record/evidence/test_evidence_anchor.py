@@ -33,7 +33,7 @@ from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENC
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
-from .conftest import seal, sha256, write_yaml
+from .conftest import seal_check, sha256, write_yaml
 from .digest_case import SEALED, write_case
 
 ANCHOR_CODES = (EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED)
@@ -208,7 +208,7 @@ def test_a_check_bundle_that_collection_refuses_is_an_anchor_finding(
     for name, text in files.items():
         (bundle / name).write_text(text, encoding="utf-8")
     version_sha = sha256(root / SEALED / "versions" / "v1" / "manifest.json")
-    seal(bundle, version_manifest_sha256=version_sha if bound else "f" * 64)
+    seal_check(bundle, version_manifest_sha256=version_sha if bound else "f" * 64)
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
     assert shown in finding.message and "late" not in finding.message
@@ -289,10 +289,14 @@ def test_a_sources_folder_that_does_not_read_is_an_anchor_finding(lamp_arm: Path
 
 
 def test_a_checks_parent_that_is_no_directory_is_an_anchor_finding(lamp_arm: Path) -> None:
-    """A freeze with no packets: <sealed root>/checks as a file would read as holding none."""
+    """A freeze with no packets: <sealed root>/checks as a file would read as holding none. v1 is sealed again with
+    no carried check, as a seal that carried none lists none; a carried check that is gone is stale instead."""
     sealed = lamp_arm / SEALED
     write_case(lamp_arm, built_as=3)
     shutil.rmtree(sealed / "checks")
+    version = sealed / "versions/v1/manifest.json"
+    manifest = json.loads(version.read_text(encoding="utf-8"))
+    version.write_text(json.dumps({**manifest, "carried": []}, indent=1, sort_keys=True), encoding="utf-8")
     _freeze(lamp_arm, _assessed_anchor(lamp_arm))
     assert _anchor_findings(lamp_arm) == []
     (sealed / "checks").write_text("not a folder\n", encoding="utf-8")
