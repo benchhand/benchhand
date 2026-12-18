@@ -298,8 +298,8 @@ export interface ManufacturingEvidence {
 }
 export interface FileHash {
   /**
-   * project-relative, under design/
+   * project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/
    */
-  path: string;
+  path: string | string;
   sha256: string;
 }

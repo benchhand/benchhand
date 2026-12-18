@@ -1271,6 +1271,26 @@ def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packe
     assert statuses(result)[READBACK]["result"] == "fail"
 
 
+def test_a_ledger_pass_citing_a_sealed_folder_artifact_credits_nothing_while_sealed_history_lies_under_hw(
+    built: tuple[Path, str],
+) -> None:
+    """record/common 2.0.0 lets an artifact name a file under .benchhand/sealed/ (bead bhn-10k6m), but this reader
+    finds sealed history under hw/ until bead bhn-9rr9 moves it: it can't confirm the cited file, so the row is
+    stale and credits no pass, never a pass unchecked against its packet."""
+    root, version_sha = built
+    path = ".benchhand/sealed/checks/v1/route/result.json"
+    (root / path).parent.mkdir(parents=True)
+    (root / path).write_text(json.dumps(packet(root, {READBACK: "pass"}), indent=1), encoding="utf-8")
+    write_ledger(
+        root, ledger_entry(root, version_sha, artifacts=[{"path": path, "sha256": sha256(root / path)}])
+    )
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "stale"
+    assert statuses(result)[READBACK]["reasons"] == [f"stale: EV-001 cites {path}, which changed"]
+
+
 def test_a_ledger_pass_citing_a_file_of_no_check_bundle_below_the_checks_folder_credits_nothing(
     built: tuple[Path, str],
 ) -> None:
