@@ -69,11 +69,11 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import escaped
 from benchhand_core.storage.strict_read import (
     Absent,
-    Indeterminate,
     lstat_strict,
     read_strict,
     sha256_strict,
     strictly,
+    walk_strict,
 )
 
 FILE_CHANGED = "version.file_changed"
@@ -107,6 +107,24 @@ def _is_pointer_to(path: Path, sha256: str, *, strict: bool = False) -> bool:
         return is_lfs_pointer_to(read_regular(path, LFS_POINTER_CAP), sha256)
     except (FileOverCapError, NotRegularFileError):
         return False
+
+
+def _strict_naming(layout: ProjectLayout, sha256: str) -> list[str]:
+    """`bundles.bundles_naming` by `strict_read`: the project paths of the sealed bundles whose manifest lists
+    `sha256`, sorted. A folder with no manifest, or one that isn't a bundle manifest, names none and hides none."""
+    named: list[str] = []
+    for folder, names, files in walk_strict(layout.sealed_root):
+        if MANIFEST not in files:
+            continue
+        try:
+            manifest = parse_manifest(read_strict(folder / MANIFEST, MANIFEST_CAP))
+        except Absent:
+            continue
+        if manifest is not None:
+            names.clear()
+            if sha256 in manifest.files.values():
+                named.append(folder.relative_to(layout.root).as_posix())
+    return sorted(named)
 
 
 def _is_link(path: Path, *, strict: bool) -> bool:
@@ -310,22 +328,22 @@ class _Verification:
     def _changed(self, key: str, sha256: str, *, binary: bool, why: str) -> None:
         message = f"{escaped(key)} {why}."
         if binary:
-            naming = ", ".join(escaped(name) for name in bundles_naming(self._layout)(sha256)) or "no bundle"
+            named = (
+                _strict_naming(self._layout, sha256) if self._strict else bundles_naming(self._layout)(sha256)
+            )
+            naming = ", ".join(escaped(name) for name in named) or "no bundle"
             message += f" Its object {sha256} is named by {naming}."
         self._add(
             FILE_CHANGED, Severity.error, key, message, "Restore the bundle from a copy or a Git checkout."
         )
 
-    def _walk(self) -> Iterator[tuple[str, list[str], list[str]]]:
-        """The bundle folder's walk; a folder that can't be listed raises, sorted by `strictly` when strict."""
-        if not self._strict:
+    def _walk(self) -> Iterator[tuple[str | Path, list[str], list[str]]]:
+        """The bundle folder's walk; a folder that can't be listed raises. Strict, it is `strict_read.walk_strict`,
+        each listing and each entry's type a look of its own."""
+        if self._strict:
+            yield from walk_strict(self._folder)
+        else:
             yield from os.walk(self._folder, onerror=_raise)
-            return
-
-        def failed(error: OSError) -> None:  # a folder seen in the walk that can't be listed: never absent
-            raise Indeterminate(Path(os.fsdecode(error.filename or self._folder)), error)
-
-        yield from os.walk(self._folder, onerror=failed)
 
     def _unlisted(self, listed: set[str]) -> None:
         for folder, names, files in self._walk():

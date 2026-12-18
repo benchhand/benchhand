@@ -127,12 +127,13 @@ def _doomed(layout: ProjectLayout, sealed: str) -> tuple[list[str], list[str]]:
     return [build.job_id for build in others if build.job_id not in kept] + [sealed], kept
 
 
-def remove_staged_build(layout: ProjectLayout, job_id: str) -> None:
+def remove_staged_build(layout: ProjectLayout, job_id: str, *, intent: bool | None = None) -> None:
     """Remove the intent of the staged build `job_id`, then its folder, results and outputs, by way of
-    `.removing-<job-id>/`. A folder already gone is no failure."""
-    intent = layout.seal_intent(job_id)
-    if os.path.lexists(intent):
-        intent.unlink()
+    `.removing-<job-id>/`. A folder already gone is no failure. `intent` is whether the seal's recovery planned an
+    intent there; None looks for one now."""
+    path = layout.seal_intent(job_id)
+    if os.path.lexists(path) if intent is None else intent:
+        path.unlink(missing_ok=True)
         sync_folder(layout.staged_build(job_id))
     removing = layout.removing_build(job_id)
     shutil.rmtree(removing, ignore_errors=True)
@@ -151,6 +152,7 @@ class PlannedCleanup:
 
     doomed: tuple[str, ...]
     kept: tuple[str, ...]
+    intents: frozenset[str] = frozenset()  # the doomed job ids whose intent the plan found, to unlink first
 
 
 def clean_staging(
@@ -175,7 +177,7 @@ def clean_staging(
         if kept:
             findings.append(_kept_for_recovery(kept))
         for job_id in doomed:
-            remove_staged_build(layout, job_id)
+            remove_staged_build(layout, job_id, intent=None if planned is None else job_id in planned.intents)
             removed.append(job_id)
     except OSError as error:
         left = [job_id for job_id in doomed if job_id not in removed]

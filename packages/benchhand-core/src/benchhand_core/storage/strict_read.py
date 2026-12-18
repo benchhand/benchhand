@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import errno
 import os
-from collections.abc import Callable
+import stat
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from benchhand_core.storage.inside import read_regular, sha256_regular
@@ -87,3 +88,25 @@ def names_strict(folder: Path) -> list[str]:
         return list_strict(folder)
     except Absent:
         return []
+
+
+def walk_strict(top: Path) -> Iterator[tuple[Path, list[str], list[str]]]:
+    """`os.walk` top-down, with no link followed, built on `strictly`: each folder's listing and each entry's type
+    (`lstat_strict`) is a look of its own, so a failed one raises `Indeterminate` instead of being taken for a file.
+    The folders are an entry that is a folder; anything else, a link to a folder included, is a file. An entry or a
+    folder confirmed gone since its listing is passed over. Removing a name from the yielded folders prunes it."""
+    try:
+        names = list_strict(top)
+    except Absent:
+        return
+    folders: list[str] = []
+    files: list[str] = []
+    for name in names:
+        try:
+            mode = lstat_strict(top / name).st_mode
+        except Absent:
+            continue
+        (folders if stat.S_ISDIR(mode) else files).append(name)
+    yield top, folders, files
+    for name in folders:
+        yield from walk_strict(top / name)

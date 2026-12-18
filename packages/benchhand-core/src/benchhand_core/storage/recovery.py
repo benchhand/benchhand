@@ -526,6 +526,7 @@ class _CleanupPlanner:
     claimed: set[str]
     interrupted: set[str]
     removed: set[str]
+    intents: set[str]  # the job ids whose intent stands when their cleanup runs: the committed ones
 
     def plan(self, sealed: str) -> PlannedCleanup:
         self.interrupted.discard(sealed)
@@ -539,7 +540,7 @@ class _CleanupPlanner:
         kept = tuple(job_id for job_id in others if job_id in self.interrupted)
         doomed = (*(job_id for job_id in others if job_id not in kept), sealed)
         self.removed |= set(doomed)
-        return PlannedCleanup(doomed, kept)
+        return PlannedCleanup(doomed, kept, frozenset(self.intents & set(doomed)))
 
 
 def _cleanup_planner(
@@ -551,7 +552,9 @@ def _cleanup_planner(
 ) -> _CleanupPlanner:
     """The planner of recovery's cleanups. A build is interrupted while a later step still needs it: a completion or
     resumed cleanup not yet run (`pending`), or a build whose `results.taken/` the hand-back leaves, as `results/`
-    stands too. A build whose intent is abandoned with its build gone is removed first."""
+    stands too. A build whose intent is abandoned with its build gone is removed first. Only a `committed` build's
+    intent still stands when a cleanup runs, a pending one with an intent; an abandoned one is removed before."""
+    committed = {job.job_id for job in jobs if job.job_id in pending and job.intent is not None}
     handed = {item.item.job_id for item in abandoned if item.build is not None}
     handed |= {job.job_id for job in jobs if job.intent is None and job.taken and job.job_id not in pending}
     stuck = {job.job_id for job in jobs if job.job_id in handed and job.taken and job.results}
@@ -560,7 +563,7 @@ def _cleanup_planner(
         key=lambda build: (build.manifest.completed_at, build.job_id),
     )
     gone = {item.item.job_id for item in abandoned if item.build is None}
-    return _CleanupPlanner(ordered, _claimed_digests(layout, claims), pending | stuck, gone)
+    return _CleanupPlanner(ordered, _claimed_digests(layout, claims), pending | stuck, gone, committed)
 
 
 def _plan(layout: ProjectLayout, choice: SealedBinaries | None) -> _Plan:
@@ -618,7 +621,7 @@ def _abandon(layout: ProjectLayout, lock: ProjectLock, abandoned: _Abandoned) ->
     build confirmed gone, what is left of its folder is removed, and the finding that says so."""
     item, build = abandoned.item, abandoned.build
     if build is None:
-        remove_staged_build(layout, item.job_id)
+        remove_staged_build(layout, item.job_id, intent=True)  # the plan read this intent
         return _build_gone(layout, item)
     layout.seal_intent(item.job_id).unlink()
     sync_folder(build.folder)

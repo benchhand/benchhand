@@ -110,8 +110,12 @@ def _build(layout: ProjectLayout, job_id: str, minute: int) -> str:
     )
 
 
-def _checks(layout: ProjectLayout, digest: str, job_id: str) -> None:
-    """One check result per subject of `SUBJECTS`, by benchhand's staged-result writer."""
+NESTED = "evidence/log.txt"  # a file in a subfolder of LMP-0002's result, with `nested`
+
+
+def _checks(layout: ProjectLayout, digest: str, job_id: str, *, nested: bool = False) -> None:
+    """One check result per subject of `SUBJECTS`, by benchhand's staged-result writer; with `nested`, LMP-0002's
+    also holds `NESTED`."""
     product_sha = hashlib.sha256((layout.design / "product.yaml").read_bytes()).hexdigest()
     for subject in SUBJECTS:
         written = write_staged_result(
@@ -121,16 +125,18 @@ def _checks(layout: ProjectLayout, digest: str, job_id: str) -> None:
             build_digest=digest,
             kind=BundleKind.checks,
             subject=subject,
-            files={"result.json": PACKET},
+            files={"result.json": PACKET} | ({NESTED: b"log\n"} if nested and subject == "LMP-0002" else {}),
             inputs={"design/product.yaml": product_sha},
         )
         assert written.carried
 
 
-def _staged_project(folder: Path, storage: dict[str, Any] | None = None) -> ProjectLayout:
+def _staged_project(
+    folder: Path, storage: dict[str, Any] | None = None, *, nested: bool = False
+) -> ProjectLayout:
     """A project with the staged build `job-1` and its three checks."""
     layout = _project(folder, storage)
-    _checks(layout, _build(layout, "job-1", minute=1), "job-1")
+    _checks(layout, _build(layout, "job-1", minute=1), "job-1", nested=nested)
     return layout
 
 
@@ -920,12 +926,15 @@ def test_recovery_leaves_a_folder_and_a_temporary_name_that_no_seal_made(tmp_pat
     assert (named / "kept").is_dir()
 
 
-def _failing_once(real: Any, layout: ProjectLayout, key: tuple[str, str], fired: list[str]) -> Any:
-    """`strict_read.strictly` with the first look of `key` (its kind and project path) failing with EIO, noted in
-    `fired`."""
+def _failing_at(real: Any, layout: ProjectLayout, key: tuple[str, str, int], fired: list[str]) -> Any:
+    """`strict_read.strictly` with the `key[2]`-th look (from 0) of `key[1]`'s kind `key[0]`, its project path,
+    failing with EIO, noted in `fired`."""
+    seen: dict[tuple[str, str], int] = {}
 
     def failing(kind: str, path: Path, look: Any) -> Any:
-        if not fired and (kind, _project_path(layout, path)) == key:
+        call = (kind, _project_path(layout, path))
+        seen[call] = seen.get(call, -1) + 1
+        if (*call, seen[call]) == key:
             fired.append(key[1])
 
             def eio() -> Any:
@@ -937,17 +946,21 @@ def _failing_once(real: Any, layout: ProjectLayout, key: tuple[str, str], fired:
     return failing
 
 
-@pytest.mark.parametrize("kill_at", ["after_intent", "after_publish", "during_cleanup"])
+@pytest.mark.parametrize(
+    ("kill_at", "nested"),
+    [("after_intent", False), ("after_publish", False), ("after_publish", True), ("during_cleanup", False)],
+)
 def test_an_eio_on_any_read_of_the_recovery_plan_refuses_the_retry_and_changes_no_byte(
-    tmp_path: Path, kill_at: str
+    tmp_path: Path, kill_at: str, nested: bool
 ) -> None:
-    """FR-060, lead ruling of fix round 2 on #598: recovery plans with strict reads and only then acts. Each
-    distinct read the plan makes, made to fail with EIO in turn, refuses the retry with `version.seal_incomplete`
-    naming that path, and the sealed and staging trees are byte for byte what they were."""
+    """FR-060, lead rulings of fix rounds 2 and 3 on #598: recovery plans with strict reads and only then acts. Each
+    look the plan makes, every occurrence of each, made to fail with EIO in turn, refuses the retry with
+    `version.seal_incomplete` naming that path, and the sealed and staging trees are byte for byte what they were.
+    With `nested`, a staged check holds a subfolder, so its entry lookup in the strict walk is among the looks."""
     from benchhand_core.storage import recovery, strict_read, verify  # noqa: PLC0415 - helpers of this design
 
     template = tmp_path / "template"
-    layout = _staged_project(template)
+    layout = _staged_project(template, nested=nested)
     _killed(layout, kill_at)
     real = strict_read.strictly
 
@@ -957,32 +970,73 @@ def test_an_eio_on_any_read_of_the_recovery_plan_refuses_the_retry_and_changes_n
             stack.enter_context(mock.patch.object(module, "strictly", strictly))
         return stack
 
-    reads: list[tuple[str, str]] = []
+    reads: list[tuple[str, str, int]] = []
     recorded = ProjectLayout(shutil.copytree(template, tmp_path / "recorded", symlinks=True))
+    seen: dict[tuple[str, str], int] = {}
 
     def recording(kind: str, path: Path, look: Any) -> Any:
-        if (key := (kind, _project_path(recorded, path))) not in reads:
-            reads.append(key)
+        call = (kind, _project_path(recorded, path))
+        seen[call] = seen.get(call, -1) + 1
+        reads.append((*call, seen[call]))
         return real(kind, path, look)
 
     with patched(recording):
-        seal.seal(recorded)
-    assert reads
+        _sealed(seal.seal(recorded))
+    if nested:
+        assert ("stat", ".benchhand/staging/job-1/results.taken/checks/LMP-0002/evidence", 0) in reads
 
-    for index, (kind, target) in enumerate(reads):
+    for index, key in enumerate(reads):
         copy = ProjectLayout(shutil.copytree(template, tmp_path / f"run-{index}", symlinks=True))
         before = _store(copy)
         fired: list[str] = []
-        failing = _failing_once(real, copy, (kind, target), fired)
-        with patched(failing):
+        with patched(_failing_at(real, copy, key, fired)):
             outcome = seal.seal(copy)
 
-        assert fired, (kind, target)
-        assert isinstance(outcome, SealRefused), (kind, target, outcome)
-        assert [(f.code, f.subject) for f in outcome.findings] == [("version.seal_incomplete", target)], (
-            kind,
-            target,
-        )
+        assert fired, key
+        assert isinstance(outcome, SealRefused), (key, outcome)
+        assert [(f.code, f.subject) for f in outcome.findings] == [("version.seal_incomplete", key[1])], key
         assert "(EIO)" in outcome.findings[0].message
-        assert _store(copy) == before, (kind, target)
+        assert _store(copy) == before, key
         shutil.rmtree(copy.root)
+
+
+def test_an_eio_classifying_a_staged_check_subfolder_refuses_the_retry_and_removes_nothing(
+    tmp_path: Path,
+) -> None:
+    """FR-060, delta2 review of #598: an EIO telling what a staged check's subfolder is, below `strictly`, is never
+    taken for an unlisted file; the check isn't lost and its only staged copy isn't removed."""
+    layout = _staged_project(tmp_path / "project", nested=True)
+    _killed(layout, "after_publish")
+    subfolder = layout.taken_results("job-1") / "checks/LMP-0002/evidence"
+    before = _store(layout)
+    real_scandir, real_lstat = os.scandir, os.lstat
+
+    class FailingEntry:
+        def __init__(self, entry: os.DirEntry[str]) -> None:
+            self._entry = entry
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._entry, name)
+
+        def is_dir(self, **kwargs: Any) -> bool:
+            if Path(self._entry.path) == subfolder:
+                raise OSError(errno.EIO, "injected", self._entry.path)
+            return self._entry.is_dir(**kwargs)
+
+    @contextlib.contextmanager
+    def scandir(path: Any = ".") -> Iterator[Iterator[Any]]:
+        with real_scandir(path) as entries:
+            yield (FailingEntry(entry) for entry in entries)
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if Path(path) == subfolder and _called_from("walk_strict", "storage/strict_read.py"):
+            raise OSError(errno.EIO, "injected", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    with mock.patch.object(os, "scandir", scandir), mock.patch.object(os, "lstat", lstat):
+        refused = _refused(seal.seal(layout))
+
+    path = _project_path(layout, subfolder)
+    assert [(f.code, f.subject) for f in refused.findings] == [("version.seal_incomplete", path)]
+    assert "(EIO)" in refused.findings[0].message
+    assert _store(layout) == before
