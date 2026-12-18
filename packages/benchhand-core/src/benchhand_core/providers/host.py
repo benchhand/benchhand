@@ -12,8 +12,9 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
 - ``preflight(name)`` is the preflight accessor (FR-030): the environment key of a runnable provider and the
   distributions it resolves, from its manifest and lock, before the environment is built or the provider starts.
-- ``lease(name).call(method, params, dispatch=...)`` is the dispatch seam (FR-019): as the request is sent, once it
-  holds a slot, ``dispatch`` gets the seconds left on its deadline and gives the params to send, or refuses.
+- ``lease(name).call(method, params, reply_headroom=..., budget_cap=...)`` is the dispatch seam (FR-019): as the
+  request's first byte goes out, the host writes the seconds left on its deadline, less the headroom and at most the
+  cap, into it as ``input.budget_s``, or, with no more than the headroom left, sends nothing and fails it.
 - ``close()`` marks every provider closing, then waits for each to shut down, resident or not, and closes the
   warmer. Inside a callback of the caller's it runs on a thread of its own and returns at once.
 

@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,7 @@ from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.providers import PinnedDistribution, ProviderHost
 from benchhand_core.providers.calls import start_provider
-from benchhand_core.providers.diagnostics import ProviderFailure, provider_failure
+from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import Discovery, Source, check_launch, discover
 from benchhand_core.providers.environments.builder import (
     BuildRequest,
@@ -1743,13 +1744,13 @@ def test_preflight_of_a_provider_with_no_lock_refuses_and_resolves_nothing(
 
 
 def seam_host(
-    tmp_path: Path, site: Path, *, project: str | None = None, manifest_timeout: int = 600
+    tmp_path: Path, site: Path, *, project: str | None = None, manifest_timeout: int = 600, slots: int = 1
 ) -> ProviderHost:
-    """A host of the synthetic ``synth`` provider, which declares ``kernel/build`` and has one slot. A request whose
-    ``input.hold`` names a file is answered once that file is in the ``release`` folder."""
-    one_slot = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": 1}}
+    """A host of the synthetic ``synth`` provider, which declares ``kernel/build`` and has ``slots`` slots. A request
+    whose ``input.hold`` names a file is answered once that file is in the ``release`` folder."""
+    limits = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": slots}}
     (tmp_path / "release").mkdir()
-    config = {"log": str(tmp_path / "received.log"), "release": str(tmp_path / "release"), "reply": one_slot}
+    config = {"log": str(tmp_path / "received.log"), "release": str(tmp_path / "release"), "reply": limits}
     command = (sys.executable, str(SYNTHETIC), json.dumps(config))
     path = write_manifest(tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command)
     path.write_text(path.read_text() + f'\n[timeouts]\n"kernel/build" = {manifest_timeout}\n')
@@ -1766,17 +1767,24 @@ def received_builds(tmp_path: Path) -> list[dict[str, Any]]:
 
 LOWERED = '[providers.timeouts]\n"kernel/build" = 8\n'
 HELD_SECONDS = 2.0
+SHORT = '[providers.timeouts]\n"kernel/build" = 6\n'
+HEADROOM = 4.5  # under the 6 s deadline, the cutoff comes 1.5 s after the call
 
 
-def queue_behind_a_held_request(tmp_path: Path, lease: Any, dispatch: Any) -> Any:
-    """Take the one slot with a held request, queue a second one with ``dispatch``, hold the slot ``HELD_SECONDS``
+def params_of(name: str, **given: str) -> dict[str, Any]:
+    return {"projectRoot": "/project", "outDir": f"/project/out/{name}", "input": dict(given)}
+
+
+def sent_out_dirs(tmp_path: Path) -> list[str]:
+    return [params["outDir"] for params in received_builds(tmp_path)]
+
+
+def queue_behind_a_held_request(tmp_path: Path, lease: Any, **budget: float) -> Any:
+    """Take the one slot with a held request, queue a second one with ``budget``, hold the slot ``HELD_SECONDS``
     and free it. The queued call."""
-    base = {"projectRoot": "/project", "outDir": "/project/out/held", "input": {"hold": "held"}}
-    held = lease.call("kernel/build", base)
+    held = lease.call("kernel/build", params_of("held", hold="held"))
     assert wait_until(lambda: len(received_builds(tmp_path)) == 1, WAIT_SECONDS)
-    queued = lease.call(
-        "kernel/build", {**base, "outDir": "/project/out/queued", "input": {}}, dispatch=dispatch
-    )
+    queued = lease.call("kernel/build", params_of("queued", part="p1"), **budget)
     assert not queued.done()  # it waits for the one slot
     time.sleep(HELD_SECONDS)
     (tmp_path / "release" / "held").touch()
@@ -1784,73 +1792,120 @@ def queue_behind_a_held_request(tmp_path: Path, lease: Any, dispatch: Any) -> An
     return queued
 
 
-def test_dispatch_gives_the_time_left_on_a_lowered_deadline_after_the_slot_wait(
+def test_the_send_budget_is_the_time_left_on_a_lowered_deadline_after_the_slot_wait_less_the_headroom(
     tmp_path: Path, site: Path
 ) -> None:
-    seen: list[float] = []
-
-    def dispatch(seconds: float, params: dict[str, Any]) -> dict[str, Any]:
-        seen.append(seconds)
-        return {**params, "input": {"budget_s": seconds - 1.0}}
-
     host = seam_host(tmp_path, site, project=LOWERED)
     try:
         with host.lease("synth") as lease:
-            outcome = queue_behind_a_held_request(tmp_path, lease, dispatch).result(WAIT_SECONDS)
+            queued = queue_behind_a_held_request(tmp_path, lease, reply_headroom=1.0, budget_cap=30.0)
+            outcome = queued.result(WAIT_SECONDS)
     finally:
         host.close()
     assert outcome.coverage == "pass", outcome.failure
-    (left,) = seen
-    assert 0 < left <= 8.0 - HELD_SECONDS  # the project's 8 s, not the manifest's 600 s, less the slot wait
-    sent = received_builds(tmp_path)[1]
+    held, sent = received_builds(tmp_path)
+    assert held["input"] == {"hold": "held"}  # a request with no headroom carries no budget
     assert sent["outDir"] == "/project/out/queued"
-    assert sent["input"] == {"budget_s": left - 1.0}
+    assert sent["input"]["part"] == "p1"
+    # The project's 8 s, not the manifest's 600 s or the 30 s cap, less the slot wait and the headroom.
+    assert 0 < sent["input"]["budget_s"] <= 8.0 - HELD_SECONDS - 1.0
 
 
-def test_dispatch_that_refuses_ends_the_call_with_its_failure_and_sends_no_frame(
-    tmp_path: Path, site: Path
-) -> None:
-    seen: list[float] = []
-
-    def dispatch(seconds: float, _params: dict[str, Any]) -> dict[str, Any]:
-        seen.append(seconds)
-        raise provider_failure("provider-timeout", "no budget is left above the reply headroom")
-
-    host = seam_host(tmp_path, site, project=LOWERED)
-    try:
-        with host.lease("synth") as lease:
-            outcome = queue_behind_a_held_request(tmp_path, lease, dispatch).result(WAIT_SECONDS)
-            params = {"projectRoot": "/project", "outDir": "/project/out/next", "input": {}}
-            after = lease.call("kernel/build", params).result(WAIT_SECONDS)
-            assert after.coverage == "pass", after.failure  # the refused request gave its slot back
-    finally:
-        host.close()
-    assert len(seen) == 1 and seen[0] <= 8.0 - HELD_SECONDS
-    assert outcome.coverage == "unknown"
-    assert outcome.failure is not None
-    assert outcome.failure.message == "no budget is left above the reply headroom"
-    assert [params["outDir"] for params in received_builds(tmp_path)] == [
-        "/project/out/held",
-        "/project/out/next",
-    ]
-
-
-def test_dispatch_of_a_request_admitted_at_once_gives_the_manifests_deadline(
-    tmp_path: Path, site: Path
-) -> None:
-    seen: list[float] = []
-
-    def dispatch(seconds: float, params: dict[str, Any]) -> dict[str, Any]:
-        seen.append(seconds)
-        return params
-
+def test_the_send_budget_is_at_most_its_cap(tmp_path: Path, site: Path) -> None:
     host = seam_host(tmp_path, site, manifest_timeout=600)
     try:
         with host.lease("synth") as lease:
-            params = {"projectRoot": "/project", "outDir": "/project/out/one", "input": {}}
-            outcome = lease.call("kernel/build", params, dispatch=dispatch).result(WAIT_SECONDS)
+            call = lease.call("kernel/build", params_of("one"), reply_headroom=5.0, budget_cap=30.0)
+            outcome = call.result(WAIT_SECONDS)
     finally:
         host.close()
     assert outcome.coverage == "pass", outcome.failure
-    (left,) = seen
-    assert 590.0 < left <= 600.0
+    assert received_builds(tmp_path)[0]["input"] == {"budget_s": 30.0}
+
+
+class HeldWrite:
+    """The frame of the first request whose params hold ``marker`` keeps the write lock, just before its first
+    byte, until ``go`` or for ``hold`` seconds."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, marker: bytes, hold: float = WAIT_SECONDS) -> None:
+        self.writing, self.go = threading.Event(), threading.Event()
+        write_all = connection_module._write_all
+
+        def held(stream: Any, data: bytes, start: Any = None) -> None:
+            if marker in bytes(data) and not self.writing.is_set():
+                self.writing.set()
+                self.go.wait(hold)
+            write_all(stream, data, start)
+
+        monkeypatch.setattr(connection_module, "_write_all", held)
+
+
+def test_a_request_held_at_the_write_lock_past_its_headroom_cutoff_is_not_sent_and_the_next_one_advances(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two slots. The blocker's frame holds the write lock; its reply waits for its release file. The budgeted
+    # request takes the second slot and waits for the write lock past its cutoff. It fails unsent, before its
+    # deadline and while the lock is still held, and the request queued behind it takes its slot.
+    held = HeldWrite(monkeypatch, b'"/project/out/blocker"')
+    at_lock = threading.Event()
+    take = connection_module.Connection._take_write_lock
+
+    def taking(self: Any, waiter: Any) -> None:
+        if waiter is not None and "budgeted" in str(waiter.out_dir):
+            at_lock.set()
+        take(self, waiter)
+
+    monkeypatch.setattr(connection_module.Connection, "_take_write_lock", taking)
+    host = seam_host(tmp_path, site, project=SHORT, slots=2)
+    calls = ThreadPoolExecutor(2)
+    try:
+        with host.lease("synth") as lease:
+            blocker = calls.submit(lease.call, "kernel/build", params_of("blocker", hold="blocker"))
+            assert held.writing.wait(WAIT_SECONDS)
+            started = time.monotonic()
+            budgeted = calls.submit(
+                lease.call, "kernel/build", params_of("budgeted"), reply_headroom=HEADROOM
+            )
+            assert at_lock.wait(WAIT_SECONDS)  # it holds the second slot
+            after = lease.call("kernel/build", params_of("after"))  # it waits for a slot
+            outcome = budgeted.result(WAIT_SECONDS).result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
+            assert not blocker.done()  # the write lock is still held
+            held.go.set()
+            assert after.result(WAIT_SECONDS).coverage == "pass"  # in the slot the budgeted request gave on
+            (tmp_path / "release" / "blocker").touch()
+            assert blocker.result(WAIT_SECONDS).result(WAIT_SECONDS).coverage == "pass"
+    finally:
+        held.go.set()
+        calls.shutdown()
+        host.close()
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
+    assert "reply headroom of 4.5 s: nothing was sent" in outcome.failure.message
+    assert elapsed < 6.0 - 1.0  # at its cutoff, not its deadline
+    assert sent_out_dirs(tmp_path) == ["/project/out/blocker", "/project/out/after"]
+
+
+def test_a_request_whose_first_byte_would_go_out_after_its_headroom_cutoff_is_not_sent(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The budgeted request's own frame, its budget written under the write lock, waits 2.5 s before its first
+    # byte: past its 1.5 s cutoff, before its 6 s deadline. Nothing of it is sent.
+    held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=2.5)
+    host = seam_host(tmp_path, site, project=SHORT)
+    try:
+        with host.lease("synth") as lease:
+            started = time.monotonic()
+            call = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM)
+            outcome = call.result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
+            after = lease.call("kernel/build", params_of("after")).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert held.writing.is_set()
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
+    assert "nothing was sent" in outcome.failure.message
+    assert elapsed < 6.0 - 1.0
+    assert after.coverage == "pass", after.failure  # the slot went on
+    assert sent_out_dirs(tmp_path) == ["/project/out/after"]
