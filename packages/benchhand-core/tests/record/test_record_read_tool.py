@@ -129,8 +129,9 @@ def test_the_stamp_names_the_file_read_with_the_digest_of_its_bytes(root: Path) 
 def test_record_read_changes_no_file_of_the_project(root: Path) -> None:
     before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
-    call(root, {"path": "design/product.yaml"})
+    result = call(root, {"path": "design/product.yaml"})
 
+    assert result.status == EnvelopeStatus.ok, "the read must run for the tree to prove anything"
     logs = root / ".benchhand/logs"
     after = {
         path: path.read_bytes() for path in root.rglob("*") if path.is_file() and logs not in path.parents
