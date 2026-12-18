@@ -82,9 +82,6 @@ SCHEMAS = {
 STRATEGIES = {name: argument_strategies(schema, fallback_strategy) for name, schema in SCHEMAS.items()}
 NOT_BUILT = "tool.not_built"
 STUB_BEADS = {
-    "config.get": "bhn-4fhw",
-    "config.list": "bhn-4fhw",
-    "config.set": "bhn-4fhw",
     "env.doctor": "bhn-95yf",
     "env.setup": "bhn-wqqi",
     "evidence.assess": "bhn-f9nh",
