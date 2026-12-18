@@ -448,8 +448,12 @@
   expected:
     requirement: The server MUST answer `initialize` before provider
       warm-up finishes. Warm-up MUST NOT delay any call that needs
-      no provider.
-  bound_sha256: 3a51080c6fbcf7b7ed5d477331493114affe1ace5586bce65d3dce15e7b3215e
+      no provider. Warm-up is spec 010's background warmer (010
+      FR-036), started for the runnable provider selection of the
+      bound configuration once a project binds (FR-054). With no
+      bound project, or no runnable provider selected, nothing warms.
+      The server adds no scheduler of its own.
+  bound_sha256: c55fcd7eb8e693ec6830c307d79d16bc5edffe4e75b8eb651eb1634794ded096
 
 - id: S014-FR-004
   kind: simple
@@ -489,12 +493,23 @@
       cancel MUST NOT start shutdown (FR-020). At the first end
       signal the server MUST fix one exit deadline: the grace plus
       spec 004''s stop allowance, the longest one job stop takes.
-      It MUST start no queued job operation after that signal, MUST
-      remove the `--http` token file, and MUST exit by that deadline
-      even when a call, a job operation or a cleanup step is still
-      running. A call still running when the server exits gets no
-      audit entry, and the Phase 3 checklist MUST name that gap.'
-  bound_sha256: 131dc4ed9cbe497cbadcac0b4923fbde999dc9997aaa655b25ff1f2df60ecdf5
+      At that signal it MUST stop HTTP intake, remove the `--http`
+      token file and start no queued job operation. It MUST exit
+      by that deadline even when a call, a job operation or a cleanup
+      step is still running, and no log flush MAY hold the exit.
+      A second end signal MUST move the exit deadline to now. The
+      acceptance MUST test each of two guarantees with its own deadline:
+      - **Normal stop**: when cleanup finishes before the exit deadline,
+      no process of the session remains when the server exits. -
+      **Forced stop**: when the server exits at the deadline, or
+      on a second signal, with a child still running, spec 004''s
+      job supervisor and spec 010''s provider supervisor end each
+      remaining process group within their own TERM-to-KILL grace
+      after the exit (004 FR-031; 010 FR-024). The server adds no
+      supervisor of its own. A call still running when the server
+      exits gets no audit entry, and the Phase 3 checklist MUST
+      name that gap.'
+  bound_sha256: 103a99b687b80b0c462ee6cfd5619783db332da50ce2366cd2730f60e85a05b4
 
 - id: S014-FR-007
   kind: simple
@@ -503,8 +518,12 @@
     requirement: 'The server MUST be built on the MCP Python SDK
       v2. It MUST negotiate each protocol revision that SDK supports:
       2026-07-28, and the earlier ones that the hosts tested at
-      release use (2025-06-18 and 2025-11-25 in run 1).'
-  bound_sha256: 400241f1a61b0daa5cc62c1edd4e247bcd3ba426503356f3770f8ca134a3d648
+      release use (2025-06-18 and 2025-11-25 in run 1). A client
+      that asks for a revision the server doesn''t support MUST
+      get the latest revision the server supports in its `initialize`
+      result, as the MCP lifecycle defines. Whether to go on is
+      then the client''s choice.'
+  bound_sha256: d757e87cd03272dea98eb6466b053cdfecb9175ff6b060d7088f234d73c43565
 
 - id: S014-FR-008
   kind: simple
@@ -517,8 +536,11 @@
       connection, or one MCP session id over HTTP, never a network
       connection. It MUST make them available to the interaction
       layer (list item 26), and MUST hold the overrides for clients
-      known to advertise wrongly in one place.'
-  bound_sha256: 3f706f4729117cbc5b6d46e3bdda028c5c83a10e6a6fce5e1cca3e7e1aadb2d1
+      known to advertise wrongly in one place. A legacy profile
+      MUST be removed when the SDK ends or expires its logical MCP
+      session, never on a TCP disconnect. No client''s profile MAY
+      reach another client''s calls.'
+  bound_sha256: c34b20178eae53ff8ff5f2ebbcedf1a48e3b6b1c7d2f9b6998a7598137591959
 
 - id: S014-FR-009
   kind: simple
@@ -526,8 +548,10 @@
   expected:
     requirement: The server MUST NOT send form or URL elicitation,
       sampling requests, or a request in the middle of a call. It
-      advertises tools, resources and prompts.
-  bound_sha256: 9fa3a235bff481ca0b4e8bd2c9a9358c3e2d2569ee9225f34da1593cb8d84518
+      advertises tools, resources and prompts, and not `logging`,
+      so spec 010's host keeps every provider `$/log` in its own
+      log (010 FR-012).
+  bound_sha256: 76e99cc50af2837ad756786c67d73486e45b54aad091bdd94ce5e0dad346e610
 
 - id: S014-FR-010
   kind: simple
@@ -546,8 +570,10 @@
       of the flag-on registry: every descriptor whose access isn''t
       `admin`. Each listing MUST take its name, title and description
       from the descriptor, and its input and output schemas from
-      the bundled schemas of its registry entry, unchanged.'
-  bound_sha256: c48e65c8b780d20a4791e4bf1617b8d1ea9286b2c89619f4b6febb648eecb7e6
+      the bundled schemas of its registry entry, structurally equal
+      to the parsed bundled schema. FR-062 says which tools the
+      view may hold.'
+  bound_sha256: 05a0dd5e1b6f53e543e332294afe7270ae14ed286a1de6bcc318825e90094891
 
 - id: S014-FR-012
   kind: simple
@@ -626,10 +652,16 @@
   kind: simple
   surface: mcp
   expected:
-    requirement: The server MUST offer one in-process call entry
-      over the same chain, with surface `debug`, for spec 009's
-      `debug call`. It MUST need no MCP client.
-  bound_sha256: 83753d62840e5319297a7101c4f302f665faec880545e92a469ee4424e36ae94
+    requirement: 'The server and spec 009''s `debug call` MUST build
+      their registry and chain through the one existing seam: `build_chain`
+      with its `RunInputs`, called by spec 009''s edge builder.
+      Spec 009 owns the in-process `debug` entry (009 FR-046), which
+      needs no MCP client, and its parity test compares that entry
+      with this server''s `mcp` entry (bead `bhn-ne1a`). This spec
+      adds no second debug entry. No server module MAY import a
+      body factory, or hold a second configuration or error-mapping
+      path.'
+  bound_sha256: d2459ddd755dd39b92c07cf736bcd92a29e189333662f2e08f0c5f5ad00ce49e
 
 - id: S014-FR-020
   kind: simple
@@ -663,21 +695,24 @@
   kind: simple
   surface: mcp
   expected:
-    requirement: Every tool result MUST also carry one text block
+    requirement: 'Every tool result MUST also carry one text block
       that holds the same envelope as compact JSON, because the
       baseline host has plain tool calls and text results only.
-      Spec 008's result bound applies to the envelope, so the message
-      on the wire is at most about twice that bound.
-  bound_sha256: 4a691935c6b95b0f5cc9c332fae250d3eb5794dc1940d1f853013e5d5985312a
+      Spec 008''s result bound applies to the envelope value. It
+      isn''t a bound on the message on the wire: the structured
+      copy, the text copy with its JSON string escaping and the
+      protocol framing come on top of it.'
+  bound_sha256: 729e7b819d06f3baa89dc39445d6c0290e995f8cb71d2e2a6b39a2b60736e547
 
 - id: S014-FR-024
   kind: simple
   surface: mcp
   expected:
-    requirement: The server MUST NOT change, cut or re-serialise
-      the envelope's content. Spec 008's cut and spec 011's fallback
-      decide its size.
-  bound_sha256: cae6ed4c2dff6e3925c9243c675d2dd22b1b2127b6a5c4dcf6d23a25a5db70eb
+    requirement: The server MUST NOT change or cut the envelope
+      value the chain returns. It serialises that one value twice,
+      as structured content and as the text block, and changes nothing
+      in it. Spec 008's cut and spec 011's fallback decide its size.
+  bound_sha256: 30de3aa1bc3c8f424921b046e9ed9a4a7ef511b7e15ab89046c40d458b1923f7
 
 - id: S014-FR-025
   kind: simple
@@ -701,22 +736,28 @@
       A `--project` folder that holds no record MUST be a start
       error. The working directory MUST NOT bind until the client''s
       roots are known or shown to be unavailable, and it MUST wait
-      no later than one discovery deadline fixed when the client
-      initialises, set by the registered limit `server.roots_discovery_timeout_s`,
-      default 2 s. The server MUST ask for the roots outside any
-      tool call, so a client on an earlier revision that sends them
-      only on request is still heard.'
-  bound_sha256: ed0169e89fefb71be949638be94f7ba7d856e37da36d3ea0aaa43091a0994b90
+      no later than one discovery deadline, set by the registered
+      limit `server.roots_discovery_timeout_s`, default 2 s. The
+      deadline starts at the client''s `initialized` notification
+      on a revision before 2026-07-28, and at the first request
+      on 2026-07-28, whose requests carry their roots in their own
+      metadata. The server MUST ask for the roots outside any tool
+      call, so a client on an earlier revision that sends them only
+      on request is still heard. The first binding MUST be one atomic
+      step: when two sources or two clients race, one binding wins
+      and stays for the session (FR-028). Each candidate MUST pass
+      the containment check of FR-055.'
+  bound_sha256: 44b4565e404a2c21e31fe1ad36410dfc01233425ed876da9931fb431981f93f1
 
 - id: S014-FR-027
   kind: cited
   test: packages/benchhand-core/tests/guide/test_guide_content.py::test_the_no_project_guide_gives_the_bind_and_create_steps
-  bound_sha256: a0f65d7b27723ad49c1829fcce878ed5478f0420427360fd5e07245905f4d7bd
+  bound_sha256: 0077e8bab10eaa9c7e067e84677c8231c5432904be4b9e32996c7d01f532c16e
 
 - id: S014-FR-028
   kind: cited
   test: packages/benchhand-core/tests/guide/test_guide_content.py::test_the_no_project_guide_gives_the_bind_and_create_steps
-  bound_sha256: 118da6bc623e655febfab47e43fd9801464b6c66e70a15633f070bf99a0ea8cd
+  bound_sha256: 657b862538267466b6a7052b36335828d323142494ee28b34af77eaffbfcf9fd
 
 - id: S014-FR-029
   kind: simple
@@ -724,9 +765,11 @@
   expected:
     requirement: The server MUST read Codex's `codex/sandbox-state`
       capability when present, and report a read-only project in
-      `project.open`. It MUST NOT refuse a write tool for it, because
-      gates and steering aren't security controls.
-  bound_sha256: c0424d7561289c218edd22ed2a2d9bcddb3f698da4905a10d8a49d3bad7c34da
+      `project.open` from the profile of the client that made the
+      call (FR-008). One client's sandbox state MUST NOT be reported
+      to another. The server MUST NOT refuse a write tool for it,
+      because gates and steering aren't security controls.
+  bound_sha256: 1d7675e283b0daca18d5e1c790ac0a86fda6e804b65a5a07cebc999020c4a293
 
 - id: S014-FR-030
   kind: simple
@@ -757,8 +800,16 @@
       MUST call `flow.guide` with that stage as its optional `stage`
       argument, which spec 008 adds to its guide request. Until
       that argument exists, only the project's current stage MAY
-      be served.
-  bound_sha256: 062c01ceefee3c19da03c60e23582c8a3dd3161c369df3fe3c1210ba47579ff9
+      be served, and with no bound project no guide resource is
+      listed. Once it exists, the server lists one `guide://stage/<stage>`
+      for each stage of the shipped flow. For a stage other than
+      the current one, spec 008 defines the answer as reference
+      guidance, marked as not the current stage, with no live gate
+      or transition advice for that stage. The server passes that
+      answer on unchanged and holds no guide logic. The server MUST
+      send the resource list-changed notification after a project
+      binds.
+  bound_sha256: 1d8bb028da33f88a91d8dce3a297df3fb345d2d5ad282caddeb63ae71683b16c
 
 - id: S014-FR-033
   kind: simple
@@ -813,37 +864,55 @@
       plus 64 KiB, so that arguments between the two get the chain''s
       audited `chain.validation.arguments_too_large` refusal. A
       lower value MUST be refused at start with `settings.limit_out_of_range`.
-      The bound in force MUST be the only request bound on each
-      transport: no library default MAY refuse a smaller request
-      first.'
-  bound_sha256: 6f15ee37684dcaf4d8e66ffc29cd03c1da7c9e5ebbbfb83514110c99f18025f1
+      A refused request MUST get the JSON-RPC error `-32600` with
+      `data.code` `server.request_too_large` when its `id` is readable
+      in its first 64 KiB. Over HTTP the response has status 413
+      and the same body. The bound in force MUST be the only request
+      bound on each transport: no library default MAY refuse a smaller
+      request first.'
+  bound_sha256: dc300457080774422efc48082bf1f3ae9b1a60512a72244b82f58deb81333711
 
 - id: S014-FR-039
   kind: simple
   surface: mcp
   expected:
-    requirement: The server MUST run at most `server.max_in_flight_calls`
+    requirement: 'The server MUST run at most `server.max_in_flight_calls`
       calls at once, default 8, ceiling 64. Further calls MUST wait
       in arrival order, at most `server.max_waiting_calls`, default
-      64, ceiling 1024. A call beyond that MUST get a protocol error
-      with the code `server.busy`, logged on stderr. This edge refusal
-      is the one call outcome without an audit entry, and the phase
-      doc MUST name it.
-  bound_sha256: 15657b7c7d4097db8f4f10d64aa1332971f619e9f2d454d42ff889ade1fc754d
+      64, ceiling 1024. A call beyond that MUST get the JSON-RPC
+      error `-32000` with the message and `data.code` `server.busy`,
+      logged on stderr, over HTTP in the response body. Resource
+      reads and prompt gets are calls of their baseline tools and
+      count against both budgets (FR-031). Four call outcomes get
+      no audit entry, and the phase doc MUST name each: the `server.busy`
+      refusal, a request over the request bound (FR-038), a waiting
+      call that its client cancels before it is admitted, and a
+      call still running when the server exits (FR-006).'
+  bound_sha256: 233e5f7bbd09cc0832f44b21d2f281674af8accba52ec78ce3dc983eaa719ce9
 
 - id: S014-FR-040
   kind: simple
   surface: mcp
   expected:
-    requirement: Every `server.*` limit MUST be registered in spec
-      009's limit registry. Every layer follows plain precedence
-      within the entry's ceiling (spec 009 FR-074). The project's
-      values MUST apply whenever its project binds, at start or
-      later through a root, the working directory or `project.open`.
-      They MUST be cross-checked like the start values (FR-038)
-      and applied with the binding in one step. A project value
-      that fails a check MUST be ignored for that limit with `settings.limit_out_of_range`.
-  bound_sha256: 9e090c069391812d332468537b13420979091c0ceb33b85f81fa9120bd0b7998
+    requirement: 'Every `server.*` limit MUST be registered in spec
+      009''s limit registry. Every layer follows spec 009''s plain
+      precedence within the entry''s ceiling, with `--limit` above
+      the project''s file for the life of the process (009 FR-072,
+      FR-074). A project''s values MUST apply whenever its project
+      binds, at start or later through a root, the working directory
+      or `project.open`, as part of the binding snapshot of FR-056.
+      Two limits never rise above their startup values, because
+      the HTTP body cap and the worker pool are fixed at start:
+      `server.max_request_bytes` and `server.max_in_flight_calls`.
+      The FR-038 cross-check MUST compare the request bound with
+      the argument bound of the chain that the binding installs.
+      A project value that fails that cross-check MUST be ignored
+      for that limit only, with `settings.limit_out_of_range`, and
+      the binding goes ahead. A project file that fails spec 009''s
+      loader check (009 FR-073) is a different case: the binding
+      is refused with the loader''s findings, and the session stays
+      unbound.'
+  bound_sha256: 9822481e7912019b29a2a8d9c93d06770985471e2d14bb5b566b878083be204e
 
 - id: S014-FR-041
   kind: simple
@@ -863,11 +932,14 @@
       token, made at start from a secure random source. The server
       MUST refuse these requests before any MCP handling: - a request
       without the token, or with a wrong one; - a request whose
-      `Host` isn''t the loopback address and port; - a request whose
-      `Origin` isn''t loopback. The token MUST be written only to
-      a file private to the user, mode 0600. It MUST NOT appear
-      on stdout, on stderr or in the audit.'
-  bound_sha256: 7860d2a1edf24934519f6e5b7a76b4de81183195a9c3b9edc4c093e1eae6936d
+      `Host` isn''t `127.0.0.1:<port>` or `localhost:<port>`; -
+      a request with an `Origin` header other than `http://127.0.0.1:<port>`
+      or `http://localhost:<port>`. A request with no `Origin` header,
+      as native clients send, passes this check. The token MUST
+      be written only to a file private to the user, mode 0600,
+      and never put in a URL. FR-063 keeps it out of every other
+      sink.'
+  bound_sha256: a584f147dd56012cfc3c12d0c6db1c571aaa149dc1af3a3a0e4b0c3917e96040
 
 - id: S014-FR-043
   kind: simple
@@ -877,19 +949,29 @@
       telemetry slot: it carries only the fields of 011 FR-066''s
       allowlist. Nothing MAY leave the machine unless the user''s
       own file enables an exporter; a project''s file MUST NOT enable
-      one. Until then, the slot passes every call through.'
-  bound_sha256: d34d5dfcc66b04dd63eb715b6e23ef34c845bffcccbcba6d8d49e35da8ac0e65
+      one. Phase 3 ships no exporter, so the slot passes every call
+      through unchanged.'
+  bound_sha256: 7e995eecf4e9bc7df07dfb9efe89de588f741709cf4ba24e37b20b5f98e5b70b
 
 - id: S014-FR-044
   kind: simple
   surface: mcp
   expected:
     requirement: 'The server''s acceptance MUST call every tool
-      of the `mcp` view through a scripted stdio client: once with
-      valid arguments, and once with an invalid variant generated
-      from its input contract. For each call it MUST find an envelope
-      that validates, its audit entry and its stamp.'
-  bound_sha256: 356b04c47990332d5db597b325ef1f5e62489cb83af30f3d968cb6f0b1eee709
+      of the `mcp` view through a scripted stdio client. It MUST
+      first check that view against the expected Phase 3 tool inventory,
+      which the phase doc lists: a missing tool and an unexpected
+      one each fail the run. Each tool gets: - one valid call from
+      a named fixture state, with its expected status and payload,
+      never `tool.not_built`. A call that changes the record runs
+      on its own fresh fixture copy; - one invalid variant generated
+      from its input contract, which MUST give the chain''s validation
+      finding and leave no effect of the body. In these healthy
+      fixtures each call MUST have an envelope that validates, its
+      audit entry and its stamp. The named failure outcomes are
+      tested apart: a provenance warning in place of a stamp (008
+      FR-045) and an audit append that fails (011 FR-068).'
+  bound_sha256: d67e0ca7714770baf8650755756a0a33d519674cb0f341f8942be0661e3e1691
 
 - id: S014-FR-045
   kind: simple
@@ -977,15 +1059,168 @@
       a project's record.
   bound_sha256: 2e7ba0c399e8afe06d857b82741255ae81ba83e5b68644b24dc7472348393f3f
 
+- id: S014-FR-054
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The provider host the server uses MUST come from
+      the binding snapshot (FR-056), built by spec 009's loader
+      and spec 010's host. Provider authority comes only from installed
+      plugins and the user's `providers.manifests`, and the project
+      narrows it with `providers.select` (010 FR-074; ADR-0026,
+      decision 6.1). Only that runnable selection warms (FR-003).
+      A provider that only a project's manifest names, or one that
+      isn't selected, MUST cause no install, build, warm-up or spawn.
+      The server adds no provider trust store, hash pin or sandbox.
+  bound_sha256: dfbae702dd034569611fcae415058fc36e9ecbc1dfc6bc2929c57340bb4059c5
+
+- id: S014-FR-055
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: '`--project`, a `file:` client root and `project.open`
+      MUST only select a canonical folder. None of them sets a named
+      root: only the edge or the provider host supplies those (FR-018).
+      A candidate holds a record only when spec 003''s product file,
+      with its links resolved, is a regular file inside the resolved
+      folder. A candidate that is malformed, or whose product file
+      is a special file or resolves outside the folder, MUST be
+      refused without reading that file. `contracts.describe` and
+      its resources MUST look a schema up by its exact `$id` or
+      URI in the packaged schema inventory: no `$id` is fetched,
+      and no pointer becomes a file path.'
+  bound_sha256: 2377b16277a100a370146d4f977a166f9cd48b5ef5764b83557deb1a53e29a2e
+
+- id: S014-FR-056
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A binding, at start or later, MUST publish one
+      snapshot through spec 009''s edge builder: the loaded configuration,
+      the resolved limits with the process''s `--limit` values on
+      top, the registry and chain that `build_chain` binds to that
+      project (FR-019), the provider host of FR-054, and the request
+      budget. The snapshot and the binding MUST be swapped in one
+      step. A call MUST read the snapshot once, when it is admitted,
+      and keep it to the end, so no call mixes two configurations.'
+  bound_sha256: d234d8e44eaf3696ca138de8ed3a280ffd116cb182fb9f7099e7c5094ffabe5b
+
+- id: S014-FR-057
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The original argument bytes of a call MUST travel
+      with the request they came from, owned by the server, and
+      be freed when that request ends: answered, refused, cancelled
+      or disconnected. A table keyed by request id, if one is used,
+      MUST refuse with a protocol error a second request whose `id`
+      is still in flight in the same logical session. The reader
+      MUST hand the SDK the placeholder before the SDK parses or
+      validates the arguments, and MUST NOT parse the arguments
+      a second time. A line that isn''t JSON gets the JSON-RPC error
+      `-32700`, and a `tools/call` whose `name` isn''t a string
+      gets `-32602`. Every `arguments` value that the outer scan
+      can delimit reaches the chain''s parser (011 FR-036, FR-067).'
+  bound_sha256: 887cc259119108051e56113f98bedeedf83ba69f3aaddb869e6d6a11114235fc
+
+- id: S014-FR-058
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The request memory the server holds MUST be bounded.
+      It holds at most `server.max_in_flight_calls` plus `server.max_waiting_calls`
+      requests, each within the request bound. An HTTP body being
+      read counts as a waiting call, so a body beyond the waiting
+      budget gets `server.busy` before it is read. An over-bound
+      stdio line MUST be discarded without being kept, and reading
+      resumes at its next newline. End of input during the discard
+      starts shutdown as usual.
+  bound_sha256: eb263e9483833ecff4ef9411d195e74237da6abb751f42ef1df4bc371fd4fccc
+
+- id: S014-FR-059
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The chain the server builds MUST carry spec 001's
+      stage check in its policy slot, through spec 011's swap (bead
+      `bhn-ibwg`). Until that swap lands, the default refusal of
+      `seal`, `freeze` and `release` calls stays, and the server
+      adds no stage rule. The acceptance MUST show over MCP that
+      `version.seal` is refused out of stage without running its
+      body, and reaches its operation at a permitted stage.
+  bound_sha256: 53f5add6e9abf6ea0133027a957dd6a7e7bbf64bdf331ad5d4a4f7e2f4b35441
+
+- id: S014-FR-060
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A resource read or a prompt get MUST return its
+      baseline call''s envelope as one JSON text content, in the
+      compact form of the tool result''s text block, whatever its
+      status, so a refusal keeps its reason and next action. An
+      unlisted resource URI MUST get the JSON-RPC error `-32002`,
+      and an unlisted prompt name `-32602`, with no chain call.
+      Parity with the baseline tool (SC-009) compares the two envelopes
+      with their call-specific fields left out: `provenance`, and
+      the retrieve handle in `truncated`.'
+  bound_sha256: 1f43a0f60907b9f7fd843f5960529760e74a08c17a69de65174fa7156f5c1c17
+
+- id: S014-FR-061
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The acceptance MUST include the chat-only slice
+      of SC-010. A scripted client on a mock chat-only profile (FR-046)
+      goes from `flow.guide` through one `record.write_decision`
+      to one `flow.transition` with `channel: chat`, through MCP
+      tools only. Spec 012 owns the `channel` argument.'
+  bound_sha256: 1235e54080bd347717eeac6ce333139565acc4d2880294676a924700eb9adc44
+
+- id: S014-FR-062
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: At the Phase 3 gate, the `mcp` view MUST hold no
+      tool of a later phase and no tool whose body isn't built.
+      A body not yet built MUST be bound as the registry's hidden
+      placeholder (`PlaceholderBody`), never as a listed body that
+      answers `tool.not_built`. Each tool's owning spec does that
+      for its own tools, and this spec adds no second allowlist.
+  bound_sha256: 6e1177c3eefebf42c27f579ad417c532fd29fe4a3bafcc252e982aba428d55e3
+
+- id: S014-FR-063
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The `--http` bearer token MUST stay in the transport.
+      It MUST NOT reach a call context, an envelope, a finding,
+      a provider's environment, the audit, telemetry or a log. Transport
+      refusals MUST use fixed codes and server-owned fields, never
+      a request header or body. The HTTP server's access log MUST
+      be off. A test MUST check that the generated token is absent
+      from each of those sinks after a successful call, a refused
+      request and a handler fault.
+  bound_sha256: 9d950acab95bccacd80865cc99db85a3063ee36de7876f9c1707a31031e6cc30
+
+- id: S014-FR-064
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Before the Phase 3 review, the dev probe MUST show
+      that a dotted tool name reaches the model in each host tested
+      at release, and the phase doc MUST link that result.
+  bound_sha256: 7167615e9707cc0850a97b5fd04395cafa318c3ea9726748bed4fe7d2decaf87
+
 - id: S014-SC-001
   kind: simple
   surface: mcp
   expected:
-    requirement: In the conformance run, 100% of the calls to the
-      tools of the `mcp` view return an envelope that validates
-      against the tool's output schema, with an audit entry and
-      a stamp. 0 calls give a protocol error.
-  bound_sha256: 56f2d1a61dcb6f4e9ff584fb6a125fd8eead4f9de4aaf9f500bc33fd2fe8b3dc
+    requirement: In the conformance run, the `mcp` view equals the
+      expected Phase 3 inventory, and 100% of the calls to its tools
+      give their expected outcome of FR-044, with an envelope that
+      validates against the tool's output schema, an audit entry
+      and a stamp. 0 calls give a protocol error or `tool.not_built`.
+  bound_sha256: 56de95af3141bf5195c210929f5556677604e6854eb3f13c8a99d47f992c275f
 
 - id: S014-SC-002
   kind: simple
@@ -993,8 +1228,9 @@
   expected:
     requirement: 'The tool list equals the registry''s `mcp` view
       in 100% of runs: 0 `admin` tools listed, 0 tools missing,
-      and every listed schema byte-equal to its bundled schema.'
-  bound_sha256: cdad96daaf06ce25e9e855162a57e463397bf63dff9b0fb9eb2cfe45e2c572b8
+      and every listed schema structurally equal to its parsed bundled
+      schema.'
+  bound_sha256: 268d70db1bd5e79f6842fb68b1e62997bc7478fdadfb77a4754d54b299d9ef70
 
 - id: S014-SC-003
   kind: simple
@@ -1010,19 +1246,23 @@
   expected:
     requirement: With warm caches on the CI runner, the server answers
       `initialize` within 3 s of process start in 95% of 20 runs
-      (estimate, to be measured), and always before warm-up finishes.
-  bound_sha256: 513393d57900cbb533323c644b04bb7d897552ad9fa1ce837647776f478e4ae3
+      (estimate, to be measured). With a synthetic warm-up held
+      open, `initialize` and a call that needs no provider both
+      finish before it is released.
+  bound_sha256: 1e812b1fc50750f193ada01df314d88ed807aa7c342057cdebfb6997cd49cb98
 
 - id: S014-SC-005
   kind: simple
   surface: mcp
   expected:
-    requirement: After end of input, SIGTERM or SIGINT with a running
-      job and provider, no process of the session remains 15 s later
-      with the default limits and no blocked call, across 20 runs
-      of each. With a blocked call or job operation, none remains
-      after the configured exit deadline of FR-006.
-  bound_sha256: e99b0fb9061f56ea83d17ebbb995b2bfe32ffea7889f76c44f0939e11c92bafc
+    requirement: After end of input, SIGTERM, SIGINT or SIGHUP with
+      a running job and provider, no process of the session remains
+      15 s later with the default limits and no blocked call, across
+      20 runs of each. With a blocked call or job operation, the
+      server exits by the exit deadline of FR-006, and no process
+      of the session remains once the supervisors' TERM-to-KILL
+      grace after that exit has passed.
+  bound_sha256: 08d31e4e899b8c68703b94f5e1f621174e8e54b9c2574e5f9995f9eb61e57582
 
 - id: S014-SC-006
   kind: simple
@@ -1055,8 +1295,11 @@
   surface: mcp
   expected:
     requirement: Each resource and prompt's content equals its baseline
-      tool's result for the same project in 100% of the cases tested.
-  bound_sha256: 4707c4e9ef4cad3f62e06d3128b79ea519010238a5bef03dd7961c1098226a60
+      tool's result for the same project under the comparison of
+      FR-060 in 100% of the cases tested, a success, a refusal and
+      a cut result among them, and each read has its own audit entry
+      and stamp.
+  bound_sha256: a92e40b76495b0a0b20e773158924369b45dff5c992b1cc54efff8cf1c31c777
 
 - id: S014-SC-010
   kind: simple
@@ -1065,4 +1308,4 @@
     requirement: 'A scripted client on the chat-only profile goes
       from `flow.guide` through one record write to one `flow.transition`
       with `channel: chat`, through MCP tools only.'
-  bound_sha256: 5d435753120d2e3fb2be7377538ffaa0a707f6bc3067a4c9d335b6d0d2471d23
+  bound_sha256: 7180302f83db256314580564eac995750837142574b534a70fec4a4432f899d3
