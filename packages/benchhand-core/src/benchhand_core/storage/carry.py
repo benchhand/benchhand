@@ -321,6 +321,26 @@ def _publish(
         raise
 
 
+def sealed_manifest_bytes(
+    document: Mapping[str, Any], entry: CarriedEntry, label: str, version_sha256: str
+) -> bytes:
+    """The `manifest.json` bytes that `publish_carried` writes at `entry.sealed_path` for the verified staged
+    manifest `document`, so that a recovery can tell a bundle that stands there with the same bytes."""
+    return manifest_bytes(
+        entry.sealed_path,
+        entry.kind,
+        document["files"],
+        list(document.get("binaries") or ()),
+        _sealed_fields(document, label, version_sha256),
+    )
+
+
+def listed_carried(entry: CarriedEntry, folder: Path, manifest: BundleManifest) -> Carried:
+    """A check a seal intent lists, as carried from its staged `folder`, whose verified manifest is `manifest`."""
+    binaries = tuple(manifest.binaries or ())
+    return Carried(entry, folder, tuple(key for key in manifest.files if key not in binaries), binaries)
+
+
 def publish_carried(
     layout: ProjectLayout, label: str, version_sha256: str, carried: Sequence[Carried]
 ) -> None:

@@ -9,7 +9,7 @@ After the version is published and its carried checks are sealed, `clean_staging
 and every completed staged build at or before it in the order `(completed_at, job_id)`, with their results, and
 every completed staged build that a label claim names. A later build and every build without `build.json`, a
 running job's folder, stay. So does another build that holds an intent `seal.json` or a `results.taken/`: it is
-an interrupted seal's, kept for recovery (bead bhn-mol-9jv.3), and named in the info finding `storage.build_kept`.
+an interrupted seal's, kept for recovery (`storage.recovery`), and named in the info finding `storage.build_kept`.
 The sealed build goes last: its intent `seal.json` is removed first, once the claim and
 each carried bundle, with their folders, are on the disk, and then its folder. A folder is renamed to
 `.removing-<job-id>/` before its files go, so a removal that stops half way never leaves a build that reads as
@@ -111,56 +111,56 @@ def _interrupted(layout: ProjectLayout, build: CompletedBuild) -> bool:
     )
 
 
-def _doomed(layout: ProjectLayout, sealed: CompletedBuild) -> tuple[list[CompletedBuild], list[str]]:
-    """The builds to remove, the sealed one last: those at or before it in the order, and those a claim names; and
-    the job ids of those kept because an interrupted seal left its intent or taken results in them."""
+def _doomed(layout: ProjectLayout, sealed: str) -> tuple[list[str], list[str]]:
+    """The job ids of the builds to remove, the sealed one `sealed` last: those at or before it in the order, and
+    those a claim names; and the job ids of those kept because an interrupted seal left its intent or taken results in
+    them. A sealed build without `build.json` has no place in the order, so only the builds a claim names go first."""
     ordered = staged_builds_in_order(layout)
     claimed = claimed_build_digests(layout)
-    position = next((index for index, build in enumerate(ordered) if build.job_id == sealed.job_id), -1)
+    position = next((index for index, build in enumerate(ordered) if build.job_id == sealed), -1)
     others = [
         build
         for index, build in enumerate(ordered)
-        if build.job_id != sealed.job_id and (index <= position or build.digest in claimed)
+        if build.job_id != sealed and (index <= position or build.digest in claimed)
     ]
     kept = [build.job_id for build in others if _interrupted(layout, build)]
-    return [build for build in others if build.job_id not in kept] + [sealed], kept
+    return [build.job_id for build in others if build.job_id not in kept] + [sealed], kept
 
 
-def _remove(layout: ProjectLayout, build: CompletedBuild) -> None:
-    """Remove the intent of `build`, then its folder, results and outputs, by way of `.removing-<job-id>/`."""
-    intent = layout.seal_intent(build.job_id)
+def remove_staged_build(layout: ProjectLayout, job_id: str) -> None:
+    """Remove the intent of the staged build `job_id`, then its folder, results and outputs, by way of
+    `.removing-<job-id>/`. A folder already gone is no failure."""
+    intent = layout.seal_intent(job_id)
     if os.path.lexists(intent):
         intent.unlink()
-        sync_folder(build.folder)
-    removing = layout.removing_build(build.job_id)
+        sync_folder(layout.staged_build(job_id))
+    removing = layout.removing_build(job_id)
     shutil.rmtree(removing, ignore_errors=True)
     try:
-        os.rename(build.folder, removing)
+        os.rename(layout.staged_build(job_id), removing)
     except FileNotFoundError:
         return
     sync_folder(layout.staging)
     shutil.rmtree(removing)
 
 
-def clean_staging(
-    layout: ProjectLayout, sealed: CompletedBuild, claim: Path, bundles: Sequence[Path]
-) -> Cleanup:
-    """Remove the staged builds that the seal of `sealed` leaves behind, `sealed` last. `claim` is the label claim
-    file and `bundles` the carried bundle folders, synced before any intent goes. A failure is the warning
-    `storage.cleanup_failed`; the builds removed before it stay removed."""
+def clean_staging(layout: ProjectLayout, sealed: str, claim: Path, bundles: Sequence[Path]) -> Cleanup:
+    """Remove the staged builds that the seal of the staged build `sealed` (a job id) leaves behind, `sealed` last.
+    `claim` is the label claim file and `bundles` the carried bundle folders, synced before any intent goes. A
+    failure is the warning `storage.cleanup_failed`; the builds removed before it stay removed."""
     removed: list[str] = []
     findings: list[Finding] = []
-    doomed: list[CompletedBuild] = []
+    doomed: list[str] = []
     try:
         _make_durable(claim, bundles)
         doomed, kept = _doomed(layout, sealed)
         if kept:
             findings.append(_kept_for_recovery(kept))
-        for build in doomed:
-            _remove(layout, build)
-            removed.append(build.job_id)
+        for job_id in doomed:
+            remove_staged_build(layout, job_id)
+            removed.append(job_id)
     except OSError as error:
-        left = [build.job_id for build in doomed if build.job_id not in removed]
+        left = [job_id for job_id in doomed if job_id not in removed]
         findings.append(_cleanup_failed(left, error))
     return Cleanup(tuple(removed), None, tuple(findings))
 

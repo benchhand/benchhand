@@ -462,14 +462,22 @@ def latest_staged_build(layout: ProjectLayout) -> CompletedBuild | None:
     return ordered[-1] if ordered else None
 
 
-def take_results(build: CompletedBuild) -> None:
+def _project_root(build: CompletedBuild) -> Path:
+    """The project folder of `build`, whose folder is `<root>/.benchhand/staging/<job-id>/`."""
+    return build.folder.parents[2]
+
+
+def take_results(build: CompletedBuild, lock: ProjectLock) -> None:
     """Rename `results/` to `results.taken/`: the cutoff for late check writers, whose rename into `results/`
-    fails from here on."""
+    fails from here on. `lock` is the seal's held project lock, checked to be this project's (FR-060, FR-061)."""
+    lock.check(_project_root(build))
     os.rename(build.folder / "results", build.folder / "results.taken")
     sync_folder(build.folder)
 
 
-def hand_back(build: CompletedBuild) -> None:
-    """Rename `results.taken/` back to `results/`, for a refused seal."""
+def hand_back(build: CompletedBuild, lock: ProjectLock) -> None:
+    """Rename `results.taken/` back to `results/`, for a refused seal or the recovery of a dead one, under the held
+    project `lock`."""
+    lock.check(_project_root(build))
     os.rename(build.folder / "results.taken", build.folder / "results")
     sync_folder(build.folder)
