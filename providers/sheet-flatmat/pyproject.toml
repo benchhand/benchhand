@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The sheet-flatmat provider: its own uv project, outside the root workspace, so flatmat's OCP stays out of every
+# other environment. `just provider-sheet-flatmat` runs its tests.
+[project]
+name = "benchhand-sheet-flatmat"
+version = "1.0.0"
+license = "MPL-2.0"
+description = "The sheet provider: cad-app/unfold with flatmat, pinned exactly."
+requires-python = ">=3.12"
+dependencies = ["benchhand-provider", "flatmat==0.2.1"]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-xdist==3.8.0"]
+
+[tool.uv.sources]
+benchhand-provider = { path = "../../packages/benchhand-provider" }
+benchhand-contracts = { path = "../../packages/benchhand-contracts" }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/benchhand_sheet_flatmat"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests", "."]

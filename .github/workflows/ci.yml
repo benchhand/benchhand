@@ -158,6 +158,8 @@ jobs:
       - run: uv sync --all-packages --locked
       - name: The conformance kit against every built-in provider and the reference provider
         run: just provider-conformance
+      - name: The sheet-flatmat provider's tests, in its own uv project
+        run: just provider-sheet-flatmat
 
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`).
   fuzz:

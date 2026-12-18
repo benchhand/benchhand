@@ -159,6 +159,10 @@ class StderrRing:
 class Cancellation(Protocol):
     """What a start publishes as soon as the supervisor runs, before the provider has started: the way to end it."""
 
+    def signal_kill(self) -> None:
+        """Send the supervisor's group SIGKILL now, without waiting, and nothing once the supervisor is reaped."""
+        ...
+
     def kill(self, timeout: float | None = None) -> int:
         """Kill the group now, within `timeout` seconds in all when it is given. Bounded; raises
         subprocess.TimeoutExpired when the supervisor outlives its own KILL, or the budget."""

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Gate state and the slot activations, and the transition core (spec 001, research R2, R7 to R10; data-model.md,
-"Flow activation" and "State transitions"; FR-008 to FR-013, FR-015, FR-017, FR-018, FR-060; SC-001, SC-009), on the
+"Flow activation" and "State transitions"; FR-008 to FR-018, FR-060, FR-072; SC-001, SC-009), on the
 reference lamp-arm record. The transition cases start at "the transition"; each runs `transition` on a copy of the
 record, through the write boundary and the flow writer, and reads the project back."""
 
@@ -32,7 +32,9 @@ from benchhand_contracts.models.flow.activation_schema import (
     LightReviewFacts,
     LightReviewFinding,
     LightReviewFindings,
+    ProvisionalChecks,
     ReviewReturn,
+    SweepFacts,
 )
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionApproval, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Stage
@@ -1274,17 +1276,650 @@ def test_a_plain_edge_whose_guard_fails_is_refused(lamp_arm: Path, intent_flow: 
     assert _project(lamp_arm) == before
 
 
-def test_a_staged_gate_is_refused_until_its_own_steps_land(lamp_arm: Path, intent_flow: LoadedFlow) -> None:
-    _decide(lamp_arm, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
-    _decide(
-        lamp_arm, 12, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"}
-    )
+STAGED_SOURCE = "the engine's provisional step: every fast check it requires passed and is current"
+PROVISIONAL_FILE = "design/decisions/DR-013-layout-freeze-provisional-on-v1.md"
+FULL_PENDING = "the human step of gate layout_freeze opens only after the full check passes on v1"
+
+
+def _staged_record(root: Path, fast: str = "pass") -> str:
+    """The lamp-arm record at `layout` with the gates behind it approved, v1 built, and one sealed fast check,
+    `assembly`, with result `fast`; returns v1's manifest sha256."""
+    _decide(root, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
+    _decide(root, 12, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"})
+    sha = build(root)
+    _bundle(root, "v1", "assembly", _packet(_record(root), fast), sha)
+    return sha
+
+
+def _derived_checks(
+    monkeypatch: pytest.MonkeyPatch,
+    required: list[str],
+    stale: tuple[str, ...] = (),
+    *,
+    sweep_proved: bool = False,
+    failed: tuple[str, ...] = (),
+) -> None:
+    """Derive `required` as the version's provisional_checks, and mark each check of `stale` as no longer current,
+    on what the transition reads of each sealed version. No producer derives the set yet (STUB(bhn-bdbzh)), and
+    every fast check reads current (STUB(bhn-2pbd)), as test_provisional_step.py sets them too. `sweep_proved` gives
+    a full check's sweep no unproved interval, which no producer assesses yet either (STUB(bhn-2pbd)). `failed`
+    is the version's permanent failed checks, which no producer fills yet either (STUB(bhn-bmzl))."""
+    read = transition_module.read_sealed_version
+
+    def derived(
+        root: Path, record: Record, label: str, *, legacy_record: bool = False
+    ) -> SealedVersion | None:
+        sealed = read(root, record, label, legacy_record=legacy_record)
+        if sealed is None:
+            return None
+        fast = [
+            check.model_copy(update={"current": check.id not in stale})
+            for check in sealed.version.fast_checks
+        ]
+        facts = sealed.version.model_copy(
+            update={
+                "provisional_checks": ProvisionalChecks(items=required),
+                "fast_checks": fast,
+                "failed": list(failed),
+            }
+        )
+        full = sealed.full_check
+        if sweep_proved and full is not None:
+            full = full.model_copy(update={"sweep": SweepFacts(unproved_intervals=[])})
+        return replace(sealed, version=facts, full_check=full)
+
+    monkeypatch.setattr(transition_module, "read_sealed_version", derived)
+
+
+def _provisional_on_v1(root: Path) -> None:
+    """Record layout_freeze's provisional decision DR-013 on v1 for its edge, and the stage it moved to."""
+    _decide(root, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _at(root, "parts")
+
+
+def _decisions_of(root: Path) -> list[str]:
+    return sorted(path.name for path in (root / "design" / "decisions").glob("DR-*.md"))
+
+
+def test_a_provisional_step_with_passing_current_fast_checks_records_one_auto_decision_and_advances_the_edge(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _staged_record(lamp_arm)
+    _derived_checks(monkeypatch, ["assembly"])
     before = _project(lamp_arm)
 
-    result = transition(_state(lamp_arm, intent_flow))
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-013")
+    assert result.stage is Stage.parts
+    assert _stage_of(lamp_arm) == "parts"
+    assert sorted(_written(before, lamp_arm)) == [PROVISIONAL_FILE, "design/decisions/index.md", PRODUCT]
+    front = _decision(lamp_arm, "DR-013")
+    assert (front.status.value, front.gate, front.stage.value, front.version) == (
+        "provisional",
+        "layout_freeze",
+        "layout",
+        "v1",
+    )
+    assert front.approval is not None
+    assert (front.approval.channel.value, front.approval.by) == ("auto", STAGED_SOURCE)
+    assert front.transition is not None
+    assert (front.transition.from_.value, front.transition.to.value) == ("layout", "parts")
+    assert front.evidence == ["hw/checks/v1/assembly/result.json"]
+    gate = _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"]
+    assert (gate.state, gate.version, gate.decision) == ("provisional", "v1", "DR-013")
+
+
+@pytest.mark.parametrize(("fast", "stale"), [("fail", ()), ("pass", ("assembly",))], ids=["failed", "stale"])
+def test_a_failed_or_stale_fast_check_refuses_the_provisional_step(
+    lamp_arm: Path,
+    intent_flow: LoadedFlow,
+    monkeypatch: pytest.MonkeyPatch,
+    fast: str,
+    stale: tuple[str, ...],
+) -> None:
+    _staged_record(lamp_arm, fast)
+    _derived_checks(monkeypatch, ["assembly"], stale)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
 
     _refused_with(result, stage="layout")
-    assert result.reason == "the step of the staged gate layout_freeze is not taken by this call"
+    assert [(f.code, f.pointer) for f in result.findings] == [("approval.provisional_check", "/version")]
+    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+        ("checks.run", {"version": "v1", "check": "assembly"}, False)
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_asking_twice_for_the_provisional_step_of_one_gate_and_version_changes_nothing(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _staged_record(lamp_arm)
+    _derived_checks(monkeypatch, ["assembly"])
+    first = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+    assert (first.status, first.decision_id) == (EnvelopeStatus.ok, "DR-013")
+    after_first = _project(lamp_arm)
+
+    again = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+
+    assert (again.status, again.reason, again.decision_id) == (EnvelopeStatus.ok, None, "DR-013")
+    assert again.stage is Stage.parts
+    assert _project(lamp_arm) == after_first
+    assert [name for name in _decisions_of(lamp_arm) if "layout-freeze" in name] == [
+        "DR-013-layout-freeze-provisional-on-v1.md"
+    ]
+
+
+def test_a_repeated_provisional_step_from_its_own_stage_moves_the_stage_and_records_no_second_decision(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The stage is back at layout, as a hand edit leaves it, with the provisional decision on v1 recorded.
+    _staged_record(lamp_arm)
+    _decide(lamp_arm, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _derived_checks(monkeypatch, ["assembly"])
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+
+    assert (result.status, result.stage, result.decision_id) == (EnvelopeStatus.ok, Stage.parts, "DR-013")
+    assert set(_written(before, lamp_arm)) == {PRODUCT}
+    assert [name for name in _decisions_of(lamp_arm) if "layout-freeze" in name] == [
+        "DR-013-layout-freeze-provisional.md"
+    ]
+
+
+def test_a_replay_whose_provisional_decision_a_pending_void_withdrew_is_refused_and_the_stage_stays(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As the repeat above, with a MAJOR light-review finding on v1: the gate reads void, a VOID no one wrote yet.
+    _staged_record(lamp_arm)
+    _decide(lamp_arm, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _derived_checks(monkeypatch, ["assembly"])
+    assert _gates(lamp_arm, intent_flow, _MajorReview(), "v1")["layout_freeze"].state == "void"
+    before = _project(lamp_arm)
+
+    result = transition(
+        replace(_state(lamp_arm, intent_flow), facts=_MajorReview()), to=Stage.parts, version="v1"
+    )
+
+    _refused_with(result, stage="layout")
+    assert result.reason == (
+        "gate layout_freeze reads void, so its provisional decision DR-013 on v1 no longer counts and the stage stays"
+    )
+    assert _project(lamp_arm) == before
+
+
+def test_a_replay_whose_provisional_decision_a_later_approval_supersedes_is_refused_and_the_stage_stays(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As the repeat above, with DR-014 approving the same edge on v1 and superseding DR-013 by name.
+    _staged_record(lamp_arm)
+    _decide(lamp_arm, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _decide(
+        lamp_arm,
+        14,
+        "layout_freeze",
+        "approved",
+        transition={"from": "layout", "to": "parts"},
+        supersedes=["DR-013"],
+    )
+    _derived_checks(monkeypatch, ["assembly"])
+    assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].decision == "DR-014"
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+
+    _refused_with(result, stage="layout")
+    assert result.reason == (
+        "a later decision of gate layout_freeze supersedes its provisional decision DR-013, so the stage stays"
+    )
+    assert _project(lamp_arm) == before
+
+
+def test_a_provisional_step_on_a_version_whose_snapshot_was_edited_is_refused_as_evidence_unavailable(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The gates behind layout are approved on v2, which isn't built, so only v1's folder is read; a byte of its
+    # sealed snapshot is then flipped, so no digest forms and its prerequisites aren't derived either.
+    _decide(lamp_arm, 11, "intent", "approved", version="v2", transition={"from": "intent", "to": "specify"})
+    _decide(
+        lamp_arm,
+        12,
+        "variant",
+        "approved",
+        version="v2",
+        stage="concept",
+        transition={"from": "concept", "to": "layout"},
+    )
+    sha = build(lamp_arm)
+    _bundle(lamp_arm, "v1", "assembly", _packet(_record(lamp_arm), "pass"), sha)
+    snapshot = lamp_arm / "hw/versions/v1/record/requirements.yaml"
+    data = snapshot.read_bytes()
+    snapshot.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+    _derived_checks(monkeypatch, ["assembly"])
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+
+    _refused_with(result, stage="layout")
+    assert [(f.code, f.pointer) for f in result.findings] == [("approval.evidence_unavailable", "/version")]
+    assert _project(lamp_arm) == before
+
+
+def test_a_provisional_step_carrying_an_approval_is_refused(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _staged_record(lamp_arm)
+    _derived_checks(monkeypatch, ["assembly"])
+    before = _project(lamp_arm)
+
+    result = transition(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    _refused_with(result, stage="layout")
+    assert [(f.code, f.pointer) for f in result.findings] == [
+        ("approval.provisional_approval_given", "/approval")
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_a_provisional_step_that_names_no_version_is_refused(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _staged_record(lamp_arm)
+    _derived_checks(monkeypatch, ["assembly"])
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts)
+
+    _refused_with(result, stage="layout")
+    assert [(f.code, f.pointer) for f in result.findings] == [
+        ("approval.provisional_version_missing", "/version")
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_a_provisional_step_on_a_version_whose_full_check_failed_is_refused(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # v1's provisional decision is recorded and the stage is back at layout; v1's full check then failed.
+    sha = _staged_record(lamp_arm)
+    _decide(lamp_arm, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
+    _derived_checks(monkeypatch, ["assembly"])
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+
+    _refused_with(result, stage="layout")
+    assert (
+        result.reason
+        == "the full check of v1 failed, so gate layout_freeze can't pass on it; only a new version can"
+    )
+    assert _project(lamp_arm) == before
+
+
+def test_a_full_check_on_another_version_does_not_open_the_human_step(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _staged_record(lamp_arm)
+    _provisional_on_v1(lamp_arm)
+    v2 = build(lamp_arm, "v2")
+    _bundle(lamp_arm, "v2", "full", _packet(_record(lamp_arm), "pass"), v2)
+    before = _project(lamp_arm)
+    state = _state(lamp_arm, intent_flow)
+
+    on_v1 = transition(state, to=Stage.parts, version="v1", request=_approval_request())
+    on_v2 = transition(state, to=Stage.parts, version="v2", request=_approval_request())
+
+    _refused_with(on_v1, stage="parts")
+    assert on_v1.reason == FULL_PENDING
+    _refused_with(on_v2, stage="parts")
+    assert on_v2.reason == "the human step of gate layout_freeze decides on its provisional version v1"
+    assert [(a.tool, a.arguments, a.needs_user) for a in on_v2.next_actions] == [
+        ("flow.transition", {"to": "parts", "version": "v1"}, True)
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_the_human_step_is_refused_before_the_full_check_passes(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _staged_record(lamp_arm)
+    _provisional_on_v1(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    _refused_with(result, stage="parts")
+    assert result.reason == FULL_PENDING
+    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+        ("checks.run", {"version": "v1", "check": "full"}, False)
+    ]
+    assert _project(lamp_arm) == before
+
+
+UNPROVED = "the human step of gate layout_freeze needs a full sweep on v1 with no interval unproved"
+# The prototype's layout_freeze sweep requirement, and one that reads the field but never fails.
+SHIPPED_SWEEP = (
+    "          full_check.sweep.unproved_intervals.size() == 0\n"
+    "          || decisions.items.exists(d, d.id in answer.cites\n"
+    "          && d.accepts_unproved_intervals && d.version == version.label)\n"
+)
+LAX_SWEEP = "          full_check.sweep.unproved_intervals.size() >= 0\n"
+
+
+def test_the_human_step_is_refused_while_unproved_intervals_remain_and_its_first_call_offers_no_view(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    # No producer assesses the sweep yet, so one unproved interval stands in for it (STUB(bhn-2pbd)), and no
+    # decision accepts it (STUB(bhn-bdbzh)).
+    sha = _staged_record(lamp_arm)
+    _provisional_on_v1(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].state == "full_passed"
+    before = _project(lamp_arm)
+
+    result = transition(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    _refused_with(result, stage="parts")
+    assert result.reason == UNPROVED
+    assert [(f.code, f.pointer) for f in result.findings] == [("approval.unproved_intervals", "/version")]
+    assert result.gate_view is None
+    assert _project(lamp_arm) == before
+
+
+def test_a_sweep_requirement_that_never_fails_still_leaves_the_human_step_refused_on_unproved_intervals(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    # The loader accepts the requirement, since it reads the field (FR-016); the transition refuses on the facts.
+    flow = _edited_flow(flow_folder, (INTENT_HUMAN, OPEN_INTENT), (SHIPPED_SWEEP, LAX_SWEEP))
+    sha = _staged_record(lamp_arm)
+    _provisional_on_v1(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, flow), to=Stage.parts, version="v1", request=_approval_request())
+
+    _refused_with(result, stage="parts")
+    assert result.reason == UNPROVED
+    assert [f.code for f in result.findings] == ["approval.unproved_intervals"]
+    assert _project(lamp_arm) == before
+
+
+def test_a_version_that_failed_a_check_for_good_takes_no_human_step_once_its_rerun_passed(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # v1's assembly check failed, then its rerun passed: the fast and full checks read pass, and the permanent
+    # VersionFacts.failed keeps the failure (FR-072).
+    sha = _staged_record(lamp_arm)
+    _provisional_on_v1(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _derived_checks(monkeypatch, ["assembly"], sweep_proved=True, failed=("assembly",))
+    before = _project(lamp_arm)
+
+    result = _approve(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    _refused_with(result, stage="parts")
+    assert result.reason == (
+        "v1 failed assembly for good, so gate layout_freeze can't pass on it; only a new version can"
+    )
+    assert _project(lamp_arm) == before
+
+
+def test_the_human_step_on_the_recorded_edge_writes_its_decision_and_leaves_the_stage(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = _staged_record(lamp_arm)
+    _provisional_on_v1(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
+    before = _project(lamp_arm)
+
+    result = _approve(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-014")
+    assert result.stage is Stage.parts
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-014-layout-freeze-approved-on-v1.md",
+        "design/decisions/index.md",
+    ]
+    front = _decision(lamp_arm, "DR-014")
+    assert (front.status.value, front.gate, front.stage.value, front.version) == (
+        "approved",
+        "layout_freeze",
+        "layout",
+        "v1",
+    )
+    assert front.approval is not None and front.approval.channel.value == "chat"
+    assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].approved
+
+
+def _agent_owned_parts(root: Path) -> None:
+    """The lamp-arm record at `detail` under the hybrid profile: the gates before `parts` approved, the agent-owned
+    `parts` gate provisional on v1 (DR-015) for its edge, and a passing full check on v1."""
+    (root / POLICY_FILE).write_text(yaml.safe_dump({"policy_version": 1}), encoding="utf-8")
+    _decide(root, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
+    _decide(root, 12, "brief", "approved", stage="specify", transition={"from": "specify", "to": "concept"})
+    _decide(root, 13, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"})
+    _decide(root, 14, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _decide(root, 15, "parts", "provisional", transition={"from": "parts", "to": "detail"})
+    _at(root, "detail")
+    sha = build(root)
+    _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
+
+
+def test_an_agent_owned_staged_human_step_without_an_approval_records_one_auto_decision_and_a_retry_changes_nothing(
+    lamp_arm: Path, hybrid_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The hybrid profile's parts gate is agent-owned and full_passed on v1, so its human step is the one due.
+    hybrid = _edited_flow(hybrid_folder)
+    _agent_owned_parts(lamp_arm)
+    _derived_checks(monkeypatch, [], sweep_proved=True)
+    state = replace(_state(lamp_arm, hybrid), facts=_Synthetic())
+    assert _gates(lamp_arm, hybrid, _Synthetic(), "v1")["parts"].state == "full_passed"
+    before = _project(lamp_arm)
+
+    result = transition(state, to=Stage.detail, version="v1")
+    after_first = _project(lamp_arm)
+    again = transition(state, to=Stage.detail, version="v1")
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-016")
+    assert result.stage is Stage.detail
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-016-parts-approved-on-v1.md",
+        "design/decisions/index.md",
+    ]
+    front = _decision(lamp_arm, "DR-016")
+    assert front.approval is not None
+    assert (front.approval.channel.value, front.approval.by) == (
+        "auto",
+        "the flow profile marks the step agent-owned",
+    )
+    assert (again.status, again.reason, again.decision_id, again.stage) == (
+        EnvelopeStatus.ok,
+        None,
+        "DR-016",
+        Stage.detail,
+    )
+    assert _project(lamp_arm) == after_first
+
+
+def test_a_targetless_agent_owned_human_step_at_a_stage_no_edge_leaves_is_retried_with_no_change(
+    lamp_arm: Path, hybrid_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With the detail to bom edge gone, parts to detail is the call's only step: the first call without `to` takes
+    # the human step, and the same call again finds the approval it wrote. layout_freeze's approval is on v2, so the
+    # parts gate's is the one approved staged step on v1.
+    hybrid = _edited_flow(hybrid_folder, ("  - {from: detail, to: bom, gate: detail}\n", ""))
+    _agent_owned_parts(lamp_arm)
+    _decide(
+        lamp_arm, 14, "layout_freeze", "approved", version="v2", transition={"from": "layout", "to": "parts"}
+    )
+    _derived_checks(monkeypatch, [], sweep_proved=True)
+    state = replace(_state(lamp_arm, hybrid), facts=_Synthetic())
+
+    first = transition(state, version="v1")
+    after_first = _project(lamp_arm)
+    again = transition(state, version="v1")
+
+    assert (first.status, first.reason, first.decision_id) == (EnvelopeStatus.ok, None, "DR-016")
+    assert (again.status, again.reason, again.decision_id, again.stage) == (
+        EnvelopeStatus.ok,
+        None,
+        "DR-016",
+        Stage.detail,
+    )
+    assert _project(lamp_arm) == after_first
+
+
+def test_an_agent_owned_staged_human_step_with_an_approval_records_an_auto_decision(
+    lamp_arm: Path, hybrid_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hybrid = _edited_flow(hybrid_folder)
+    _agent_owned_parts(lamp_arm)
+    _derived_checks(monkeypatch, [], sweep_proved=True)
+    state = replace(_state(lamp_arm, hybrid), facts=_Synthetic())
+    before = _project(lamp_arm)
+
+    result = transition(state, to=Stage.detail, version="v1", request=_approval_request())
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-016")
+    assert result.stage is Stage.detail
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-016-parts-approved-on-v1.md",
+        "design/decisions/index.md",
+    ]
+    front = _decision(lamp_arm, "DR-016")
+    assert front.approval is not None
+    assert (front.approval.channel.value, front.approval.by) == (
+        "auto",
+        "the flow profile marks the step agent-owned",
+    )
+    assert front.transition is not None
+    assert (front.transition.from_.value, front.transition.to.value) == ("parts", "detail")
+
+
+def test_an_alternate_edge_that_would_skip_an_open_gate_is_refused(
+    lamp_arm: Path, flow_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # parts to bom goes through gate detail; the parts gate, on parts to detail, is still open.
+    flow = _two_edges_through_detail(flow_folder)
+    _staged_record(lamp_arm)
+    _decide(lamp_arm, 13, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _at(lamp_arm, "parts")
+    _derived_checks(monkeypatch, ["assembly"])
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, flow), to=Stage.bom, version="v1")
+
+    _refused_with(result, stage="parts")
+    assert result.reason == (
+        "the step parts to bom through gate detail would leave the stage past gate parts, "
+        "with no decision that approves its edge parts to detail"
+    )
+    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+        ("flow.transition", {"to": "detail"}, False)
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_a_provisional_recorded_for_another_edge_of_the_gate_is_never_reused_for_this_one(
+    lamp_arm: Path, flow_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # detail's provisional on v1 names detail to bom; the call takes the alternate parts to bom through detail.
+    flow = _two_edges_through_detail(flow_folder)
+    _staged_record(lamp_arm)
+    _decide(lamp_arm, 13, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _decide(lamp_arm, 14, "parts", "approved", transition={"from": "parts", "to": "detail"})
+    _decide(lamp_arm, 15, "detail", "provisional", transition={"from": "detail", "to": "bom"})
+    _at(lamp_arm, "parts")
+    _derived_checks(monkeypatch, ["assembly"])
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, flow), to=Stage.bom, version="v1")
+
+    _refused_with(result, stage="parts")
+    assert (
+        result.reason
+        == "the decision the step resolves to is not gate detail's on parts to bom through gate detail"
+    )
+    assert _project(lamp_arm) == before
+
+
+def test_an_earlier_human_step_still_resolves_after_a_later_advance_and_writes_only_its_decision(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # v1 has advanced layout to parts (layout_freeze, DR-013) and parts to detail (parts, DR-014).
+    sha = _staged_record(lamp_arm)
+    _decide(lamp_arm, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _decide(lamp_arm, 14, "parts", "provisional", transition={"from": "parts", "to": "detail"})
+    _at(lamp_arm, "detail")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
+    before = _project(lamp_arm)
+
+    result = _approve(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-015")
+    assert result.stage is Stage.detail
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-015-layout-freeze-approved-on-v1.md",
+        "design/decisions/index.md",
+    ]
+    front = _decision(lamp_arm, "DR-015")
+    assert front.transition is not None
+    assert (front.gate, front.transition.from_.value, front.transition.to.value) == (
+        "layout_freeze",
+        "layout",
+        "parts",
+    )
+
+
+def test_a_failed_full_packet_voids_the_recorded_gate_before_its_human_step(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    sha = _staged_record(lamp_arm)
+    _provisional_on_v1(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
+    assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].state == "void"
+    before = _project(lamp_arm)
+
+    result = transition(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    _refused_with(result, stage="parts")
+    assert [(f.code, f.subject) for f in result.findings] == [("flow.stage.unapproved", "layout_freeze")]
+    assert _project(lamp_arm) == before
+
+
+def test_a_provisional_step_on_main_is_refused_until_its_required_checks_are_derived(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    # The unpatched production path: no producer derives version.provisional_checks yet (STUB(bhn-bdbzh)), so the
+    # provisional step fails closed and nothing advances.
+    _staged_record(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+
+    _refused_with(result, stage="layout")
+    assert [(f.code, f.pointer) for f in result.findings] == [
+        ("approval.provisional_checks_unknown", "/version")
+    ]
     assert _project(lamp_arm) == before
 
 

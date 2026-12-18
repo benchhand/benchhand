@@ -166,9 +166,7 @@ class RecheckGit:
                         SNAPSHOT_MOVED, "HEAD moved while the index was captured, so nothing was read."
                     )
                 )
-            listed = self._tracked_files(tree, record_folder, *sealed_folders)
-            files = tuple(file for file in listed if _below(file.path, record_folder))
-            sealed = tuple(file for file in listed if not _below(file.path, record_folder))
+            files, sealed = self._partitioned(tree, record_folder, (record_folder, *sealed_folders))
             return Snapshot(head, head, tree, files, self._stray_files(record_folder), sealed)
         except _Refused as refused:
             return refused.refusal
@@ -185,6 +183,25 @@ class RecheckGit:
             return Snapshot(head, baseline, tree, self._tracked_files(tree, record_folder), ())
         except _Refused as refused:
             return refused.refusal
+
+    def pinned_files(
+        self, tree: str, record_folder: str, sealed_folders: tuple[str, ...]
+    ) -> tuple[tuple[TrackedFile, ...], tuple[TrackedFile, ...]] | GitRefusal:
+        """The files tracked under ``record_folder`` and under ``sealed_folders`` in the pinned ``tree``, listed in
+        one listing under the same bounds, as a staged capture with sealed folders lists them. Verify lists the
+        sealed files this way only once it re-forms an assessment."""
+        try:
+            return self._partitioned(tree, record_folder, (record_folder, *sealed_folders))
+        except _Refused as refused:
+            return refused.refusal
+
+    def _partitioned(
+        self, tree: str, record_folder: str, folders: tuple[str, ...]
+    ) -> tuple[tuple[TrackedFile, ...], tuple[TrackedFile, ...]]:
+        """One listing of ``folders`` in ``tree``, split into the files below ``record_folder`` and the rest."""
+        listed = self._tracked_files(tree, *folders)
+        files = tuple(file for file in listed if _below(file.path, record_folder))
+        return files, tuple(file for file in listed if not _below(file.path, record_folder))
 
     def read(
         self, file: TrackedFile, *, max_bytes: int | None = None, bound: str = "RECHECK_MAX_FILE_BYTES"
@@ -370,6 +387,7 @@ def _read_limit(bound: str) -> _Refused:
 
 
 def _below(path: str, folder: str) -> bool:
+    folder = folder.rstrip("/")
     return path == folder or path.startswith(f"{folder}/")
 
 

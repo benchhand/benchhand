@@ -164,6 +164,25 @@ def test_a_committed_snapshot_holds_the_head_bytes_not_the_index_or_the_working_
     assert snapshot.stray_files == ()
 
 
+def test_a_record_folder_spelled_with_a_trailing_slash_keeps_its_files_out_of_the_sealed_files(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    _write(root, "hw/versions/v1/manifest.json", "{}\n")
+    _commit(root, "v1 built")
+    reader = RecheckGit(root)
+    committed = _snapshot(reader.capture_committed("design/"))
+    staged = _snapshot(reader.capture_staged("design/", sealed_folders=("hw/",)))
+
+    record = ["design/notes.md", "design/product.yaml"]
+    assert ([file.path for file in committed.files], committed.sealed_files) == (record, ())
+    assert [file.path for file in staged.files] == record
+    assert [file.path for file in staged.sealed_files] == ["hw/versions/v1/manifest.json"]
+    pinned = reader.pinned_files(staged.tree or "", "design/", ("hw/",))
+    assert not isinstance(pinned, GitRefusal)
+    assert [[file.path for file in files] for files in pinned] == [record, ["hw/versions/v1/manifest.json"]]
+
+
 def test_a_staged_snapshot_stays_on_its_captured_tree_when_the_index_and_head_move_before_the_read(
     tmp_path: Path,
 ) -> None:

@@ -179,9 +179,9 @@ class VersionSealPayload(ContractModel):
     """
     The job ids of the staged builds the cleanup removed
     """
-    staging_retained_bytes: Annotated[int, Field(ge=0)]
+    staging_retained_bytes: Annotated[int | None, Field(ge=0)] = None
     """
-    The bytes that staging still holds after the cleanup
+    The bytes that staging still holds after the cleanup, from sizes the seal already knows; absent when it knows none, since the seal never walks staging to count them (spec 003, FR-064)
     """
     recovered: RecoveredSeal | None = None
     """

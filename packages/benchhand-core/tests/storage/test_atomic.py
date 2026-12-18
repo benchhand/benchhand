@@ -187,3 +187,51 @@ def test_make_dirs_accepts_a_folder_another_process_made_first(
     atomic.make_dirs(made)
 
     assert made.is_dir()
+
+
+def test_a_before_replace_hook_that_raises_publishes_nothing_and_removes_the_temporary_file(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "target.txt"
+    target.write_bytes(b"old\n")
+
+    def refuse() -> None:
+        raise RuntimeError("refused")
+
+    with pytest.raises(RuntimeError, match="refused"):
+        atomic.write_atomic(target, b"new\n", before_replace=refuse)
+    assert target.read_bytes() == b"old\n"
+    assert [entry.name for entry in tmp_path.iterdir()] == ["target.txt"]
+
+
+def test_the_before_replace_hook_runs_after_the_temporary_file_is_synced_and_before_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "target.txt"
+    target.write_bytes(b"old\n")
+    seen: list[bytes] = []
+
+    def hook() -> None:
+        (temporary,) = [entry for entry in tmp_path.iterdir() if entry.name.endswith(".tmp")]
+        seen.extend([temporary.read_bytes(), target.read_bytes()])
+
+    atomic.write_atomic(target, b"new\n", before_replace=hook)
+    assert seen == [b"new\n", b"old\n"]
+    assert target.read_bytes() == b"new\n"
+
+
+def test_a_failed_folder_sync_after_the_rename_raises_the_published_sync_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "target.txt"
+    target.write_bytes(b"old\n")
+
+    def failing(folder: Path) -> None:
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(atomic, "sync_folder", failing)
+    with pytest.raises(atomic.PublishedSyncError) as caught:
+        atomic.write_atomic(target, b"new\n")
+    assert isinstance(caught.value, OSError)
+    assert caught.value.errno == errno.EIO
+    assert target.read_bytes() == b"new\n"

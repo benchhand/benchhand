@@ -40,6 +40,7 @@ from benchhand_core.providers.connection import (
     snapshot_params,
 )
 from benchhand_core.providers.deadlines import Deadlines
+from benchhand_core.providers.delivery import run_callback
 from benchhand_core.providers.diagnostics import (
     CONTAINER_FIX,
     HOOK_MISSING,
@@ -186,7 +187,7 @@ class PendingCall:
         if self._future is None:
             callback()
         else:
-            self._future.add_done_callback(lambda _: callback())
+            self._future.add_done_callback(lambda _: run_callback(callback))
 
     def done(self) -> bool:
         return self._outcome is not None or (self._future is not None and self._future.done())
@@ -262,18 +263,34 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
         process = ProviderProcess(command, project_root=project_root, on_spawn=on_spawn)
     except (OSError, TimeoutError, ValueError) as exc:
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")
-    connection = Connection(
-        process,
-        manifest,
-        project_root=project_root,
-        initialize_seconds=initialize_seconds,
-        mcp_log=mcp_log,
-        deadlines=deadlines,
-    )
-    try:
+    connection: Connection | None = None
+    try:  # the process is the host's to close until the handshake succeeds
+        connection = Connection(
+            process,
+            manifest,
+            project_root=project_root,
+            initialize_seconds=initialize_seconds,
+            mcp_log=mcp_log,
+            deadlines=deadlines,
+        )
         connection.start()
-    except ProviderFailure as failure:
-        with suppress(Exception):
-            connection.close()
-        return failure
+    except BaseException as error:
+        _abandon(process, connection)
+        if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            raise
+        if isinstance(error, ProviderFailure):
+            return error
+        return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {error}")
     return connection
+
+
+def _abandon(process: ProviderProcess, connection: Connection | None) -> None:
+    """Close what a failed start made: the connection when there is one, and then the process in any case, which
+    kills and reaps the group whatever the connection's close raised, a `BaseException` included."""
+    try:
+        if connection is not None:
+            with suppress(Exception):
+                connection.close()
+    finally:
+        with suppress(Exception):
+            process.close()

@@ -26,6 +26,7 @@ from typing import Any, NamedTuple, get_args
 import yaml
 from benchhand_contracts import ContractViolation, violations
 from benchhand_contracts.models.flow import flow_schema
+from benchhand_contracts.models.flow.activation_schema import Kind
 from benchhand_contracts.models.policy.contribution_schema import PolicyGateRequirements
 from benchhand_contracts.models.record.common_schema import Stage
 from pydantic import BaseModel
@@ -76,6 +77,7 @@ from benchhand_core.flow.findings import (
     DUPLICATE_GATE,
     DUPLICATE_KEY,
     EXPRESSION,
+    FREEZE_EDGE_STAGED,
     FULL_SWEEP_REMAPPED,
     LIMIT_EXCEEDED,
     LOAD_FIDELITY_NONE,
@@ -85,6 +87,7 @@ from benchhand_core.flow.findings import (
     PHASE_REPEATED_STAGE,
     RESERVED_ROOT,
     ROUTE_ACTIVITY_UNDECLARED,
+    SWEEP_RULE_MISSING,
     UNDECLARED_GATE,
     UNKNOWN_SLOT,
 )
@@ -580,6 +583,54 @@ def _asks_user(document: _Document) -> list[LoadIssue]:
             message = "a flow with phases says whether each human step asks the user, and this gate doesn't"
             issues.append(document.issue(ASKS_USER_MISSING, json_pointer("gates", index), message))
     return issues
+
+
+# The activation field a staged gate's human step must read (spec 001, FR-016).
+_SWEEP_FIELD = "full_check.sweep.unproved_intervals"
+
+
+def _sweep_rule(document: _Document) -> list[LoadIssue]:
+    """A staged gate's human step has a requirement that reads the full sweep's unproved between-sample intervals, so
+    no loadable flow approves a version whose sweep left any unproved without a decision accepting them (FR-016)."""
+    issues = []
+    for index, gate in _entries(document.data, "gates"):
+        at = json_pointer("gates", index, "requires", "human")
+        human = _field(_field(gate, "requires"), "human")
+        if (
+            gate.get("kind") != Kind.provisional_full_human.value
+            or not isinstance(human, list)
+            or not document.clear(at)
+        ):
+            continue
+        if not any(isinstance(text, str) and _SWEEP_FIELD in text for text in human):
+            message = (
+                "a staged gate's human step reads full_check.sweep.unproved_intervals, and this one doesn't"
+            )
+            issues.append(document.issue(SWEEP_RULE_MISSING, at, message))
+    return issues
+
+
+def _freeze_edge_gate(document: _Document) -> list[LoadIssue]:
+    """The design freeze edge goes through no staged gate: its freeze check reads the listing a single human gate's
+    step shows, which a staged gate's provisional step has none of (FR-061). A flow with commitments binds the
+    freeze gate's kind already (`_commitment_bindings`), so only a flow without them is checked here."""
+    if _field(document.data, "commitments") is not None:
+        return []
+    staged = {
+        gate_id
+        for _, gate in _entries(document.data, "gates")
+        if gate.get("kind") == Kind.provisional_full_human.value
+        and isinstance(gate_id := gate.get("id"), str)
+    }
+    message = "the design freeze edge goes through a staged gate, and only a single human gate may guard it"
+    return [  # a gate or an id that isn't a string is the contract's issue
+        document.issue(FREEZE_EDGE_STAGED, json_pointer("edges", index, "gate"), message)
+        for index, edge in _entries(document.data, "edges")
+        if (edge.get("from"), edge.get("to")) == (Stage.design_freeze.value, Stage.release.value)
+        and isinstance(gate := edge.get("gate"), str)
+        and gate in staged
+        and _edge_clear(document, index)
+    ]
 
 
 _NO_STAGE = "stage"
@@ -1126,6 +1177,8 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
         _commitment_gates,
         _commitment_bindings,
         _asks_user,
+        _sweep_rule,
+        _freeze_edge_gate,
         _finding_routes,
         _check_evidence,
         _check_ids,
