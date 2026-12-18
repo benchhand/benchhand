@@ -78,4 +78,3 @@ FR-040 lets project settings raise addon transfer bytes from 512 MiB to 8 GiB. A
 **Fix:** Fix the addon byte cap in code and revise T003 and the config contract. Use the earlier of each fetch deadline and spec 010's enclosing build deadline, and honour cancellation. Test a stalled or oversized transfer and confirm the builder leaves no ready marker. Keep configurable waits only where the amended ADR allows them.
 
 **Counts: high 5 · medium 3 · low 0.**
-

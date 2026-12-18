@@ -19,8 +19,9 @@ The published shapes are TypeSpec under `contracts/` (ADR-0017). This page lists
 | Field | Rule |
 | --- | --- |
 | `version` | three numbers, `^[0-9]+\.[0-9]+\.[0-9]+$`; unique in the list |
-| `status` | `supported`, `deprecated` or `removed` (FR-003) |
+| `status` | `candidate`, `supported`, `deprecated` or `removed` (FR-003, FR-054). A `candidate` is never offered and the lookup treats it as unlisted |
 | `release_url` | https, the release page the downloads and checksums come from |
+| `checksums_url` | https, the release's published checksum asset that each platform's sha256 is checked against when the entry changes (FR-063) |
 | `platforms` | at least one `FreecadPlatform`, each platform name at most once (FR-001) |
 
 `FreecadPlatform`: `name` (`macos-arm64`, `linux-x86_64`, `linux-aarch64`; FR-004), `kind` (`dmg`, `appimage`), `url` (https), `sha256` (64 lowercase hex).
@@ -73,18 +74,19 @@ Order and selection (FR-005, FR-006, FR-042):
 2. Otherwise the places are tried in order: managed (newest version first), PATH (`freecadcmd`, then `FreeCADCmd`), the macOS bundle, the AppImage location. The first supported or deprecated candidate is `Selected`.
 3. With no such candidate, the first one found is `Refused`. With none, the result is `Absent`.
 
-With `--allow-unsupported`, an unlisted or unreadable candidate is `Selected` with status `unlisted`, and every result it gives is UNKNOWN (FR-009). `find()` hands the status on with the executable, and spec 010's host downgrades every result of an `unlisted` process to UNKNOWN, treating a missing or unknown status as `unlisted` (FR-052, `bhn-dfpt`). A `removed` one stays `Refused`.
+With `--allow-unsupported`, an unlisted, unreadable or `candidate` version is `Selected` with status `unlisted`, and every result it gives is UNKNOWN (FR-009). `find()` hands the status on with the executable, and spec 010's host downgrades every result of an `unlisted` process to UNKNOWN, treating a missing or unknown status as `unlisted` (FR-052, `bhn-dfpt`). A `removed` one stays `Refused`.
 
 ## Download step (*in-process*)
 
-`DownloadStep` takes the platform's offer, the consent, the registry's bounds and a transport. Tests pass a local transport. Its outcome is `installed` with the record, or `failed` with a finding. The step is in one of these states:
+`DownloadStep` takes the platform's offer, the consent, the fixed bounds and a transport. Tests pass a local transport. Its outcome is `installed` with the record, `already_installed` with the existing record, or `failed` with a finding. The compatibility suite calls its install path with a `candidate` entry directly (FR-054). The step is in one of these states:
 
 ```text
-offered → staging → verified → extracted → published
-   └─────────┴─────────┴──────────┴──→ failed (staging cleaned, any earlier install untouched)
+offered → locked → staging → verified → extracted → recorded → published
+   │        └─→ already_installed (a valid install.json with the same sha256)
+   └─────────┴─────────┴──────────┴───────────┴──────────→ failed (staging cleaned, any earlier install untouched)
 ```
 
-Each arrow past `offered` checks its bounds. `published` is one atomic rename into a destination resolved again just before it (FR-016).
+`locked` holds the exclusive lock on `freecad/.<version>.lock`. Staging lies inside the managed root. `recorded` writes `install.json` by ADR-0026's atomic write. `published` is one rename of staging to `freecad/<version>` and a folder fsync. A `freecad/<version>` folder without a valid record fails with `freecad.install_conflict` and stays (FR-065). Each state past `offered` checks its bounds, and extraction checks them while it writes (FR-064).
 
 ## FreeCAD environment (*in-process*)
 
@@ -92,30 +94,30 @@ Each arrow past `offered` checks its bounds. `published` is one atomic rename in
 
 | Part | Content |
 | --- | --- |
-| key | FreeCAD version, platform and Python ABI, each addon's url and commit, the lock's sha256, each pinned file's sha256 |
-| `site/` | the lock's packages for FreeCAD's Python (R6) |
-| `Mod/<addon>/` | each addon, extracted from its commit archive after the lock's SHA-256 matched (R7) |
-| `user/` | the private FreeCAD user folder |
+| key | spec 010's canonical key (`key.py`) with the FreeCAD version, platform and Python tags, and each addon's url and commit, added; it covers the lock's sha256 and each pinned file's name and sha256 (FR-024, FR-059) |
+| `site/` | the lock's packages for FreeCAD's Python (R6), never written after the build |
+| `Mod/<addon>/` | each addon, extracted from its commit archive after the lock's SHA-256 matched (R7), never written after the build |
+| `user/` | the template of the FreeCAD user folder. Each job gets its own user, data and temp folders in its call's scratch folder, with `Mod` linked to `Mod/` (FR-069) |
 | marker | spec 010's ready marker with the complete key (spec 010 FR-039) |
 
-A failed build leaves no marker, and gives `provider-environment-failed` (FR-025).
+The build runs as FreeCAD steps inside spec 010's builder, which owns the lock bytes, the deadline and cancel, staging, publication and the marker (FR-059). A failed build leaves no marker, and gives `provider-environment-failed` (FR-025).
 
 ## Provider lock (`providers/freecad/requirements.lock`, ruling D1)
 
 A requirements file with a hash for every entry, referenced by the manifest's `lock` with its SHA-256 (spec 005 FR-032):
 
-- the provider's own packages and the addons' packages, as wheels for FreeCAD's bundled ABI, `cp311` for 1.1.4, on each of the three platforms;
+- the provider's own packages and the addons' packages, as pinned distributions with a hash for each wheel, for FreeCAD's bundled Python on each of the three platforms. The installer picks a wheel whose tags FreeCAD accepts: `cp311` for 1.1.4, `abi3` or `py3-none-any` (FR-061). In development and CI, the `benchhand-freecad` entry is replaced by the wheel built from the workspace member (FR-060);
 - one entry for each addon's commit archive, its URL and its SHA-256. F4 reads these itself and doesn't pass them to the installer.
 
-A wheel for another ABI fails the build with `freecad.lock_abi_mismatch` (FR-046).
+A pinned distribution with no compatible wheel fails the build with `freecad.lock_abi_mismatch`, naming FreeCAD's tag and the distribution (FR-046, FR-061).
 
 ## Runtime report (`contracts/common/runtime.tsp`, new, 0.1.0; ruling D2)
 
-`RuntimeReport`: the runtime's name (`freecad`) and version, and each addon's url and commit. It is the one shape: spec 010's `initialize` result and spec 011's `ProvenanceProvider` (bead `bhn-jo67`) both reference it. It is an optional object in the `initialize` result. The host keeps it per process, as it keeps `codeDigest`, and gives it to spec 011's stamp through `ProviderUse`. Until spec 010's minor lands, F5 carries it as a provider-side stub that the host ignores.
+`RuntimeReport`: the runtime's name (`freecad`) and version, and each addon's url and commit. It is the one shape: spec 010's `initialize` result and spec 011's `ProvenanceProvider` (bead `bhn-jo67`) both reference it. It is an optional object in the `initialize` result. The host keeps it per process, as it keeps `codeDigest`, and gives it to spec 011's stamp through `ProviderUse`. Until `bhn-mol-psm3.12` lands the `initialize` field, F5 keeps it in the provider's process and sends nothing (FR-058).
 
 ## FreeCAD job (`contracts/provider/freecad-job.tsp`, new, 0.1.0)
 
-The runner writes the job spec to a file that a separate FreeCAD process reads, and the job writes its result back, so both are published contracts (ADR-0017, FR-048). Their bindings are generated into `benchhand-contracts`, which the job imports under FreeCAD's Python.
+The runner writes the job spec to a file that a separate FreeCAD process reads, and the job writes its result back, so both are published contracts (ADR-0017, FR-048). Both files live in the call's scratch folder, outside `outDir`, which the runner removes before it answers (FR-068). Their bindings are generated into `benchhand-contracts`, which the job imports under FreeCAD's Python.
 
 `JobSpec`:
 
@@ -124,8 +126,9 @@ The runner writes the job spec to a file that a separate FreeCAD process reads, 
 | `run_id` | a fresh id for each call |
 | `hook` | the `cad-app` hook id, such as `cad-app/drawing` |
 | `params` | the hook's params, as the params model that the hook's own spec adds to `provider/protocol` |
-| `result_path` | inside the request's `outDir` |
-| `deadline` | spec 004's `Timestamp` |
+| `result_path` | inside the call's scratch folder, outside `outDir` (FR-068) |
+
+`JobSpec` has no deadline: the host owns it and sends `$/cancelRequest` (FR-062). The earlier `deadline` row is dropped.
 
 `JobResult`:
 
@@ -134,21 +137,21 @@ The runner writes the job spec to a file that a separate FreeCAD process reads, 
 | `run_id` | equal to the spec's, or the result is refused (FR-029) |
 | `status` | `ok` or `failed` |
 | `result` | with `ok`: the hook's result, as the result model that the hook's own spec adds |
-| `finding` | with `failed`: one finding, filtered as FR-035 says |
+| `finding` | with `failed`: one finding, its text capped at the sink as spec 010 FR-073 says (FR-035, FR-067) |
 
-A result that isn't complete JSON, or that fails the contract, is refused (FR-029).
+A result that isn't complete JSON, that fails the contract, that isn't a regular file inside the scratch folder, or that passes the result cap is refused (FR-029, FR-068).
 
-Each job's watchdog leads its own process group and session. It holds the read end of a pipe from the provider from before FreeCAD starts, and ends the group at that pipe's end-of-file (FR-047, FR-051, research R8).
+Each job's watchdog leads its own process group and session. It holds the read end of a pipe from the provider from before FreeCAD starts, and ends the group at that pipe's end-of-file (FR-047, FR-051, research R8). The provider holds the only write end (FR-066).
 
 ```text
-written → running → result seen → its own group reaped → provider answers
-             ├──→ deadline or cancel → its own group killed → hook fails with spec 010's outcome
-             └──→ provider gone (pipe EOF) → the job ends its own group
+written → running → result seen → its own group reaped → scratch removed → provider answers
+             ├──→ $/cancelRequest (host deadline or client cancel) → its own group reaped → request-cancelled
+             └──→ provider gone (pipe EOF) → the watchdog ends its own group
 ```
 
 ## Qualification evidence (CI record, research R10)
 
-One record per platform and run: the platform, the result, the run's URL and the key of FR-049. The key holds the FreeCAD archive's SHA-256, the host runtime's code digest, the lock's SHA-256 and the suite revision. The record is a CI artifact that only the gate job reads, so it stays outside `contracts/`, as the plan's ADR-0017 exception records.
+One record per platform and run: the platform, the result, the run's URL and the key of FR-049. The key holds the FreeCAD archive's SHA-256, the host runtime's CI digest over `inputs.toml` (FR-055), the lock's SHA-256 and the suite revision. The record is a CI artifact that only the gate job reads, so it stays outside `contracts/`, as the plan's ADR-0017 exception records.
 
 ## Limits (`contracts/config/benchhand.tsp`, `freecad` table, minor)
 
@@ -157,7 +160,8 @@ One record per platform and run: the platform, the result, the run's URL and the
 | `freecad.version_read_timeout_s` | 15 | 240 |
 | `freecad.probe_timeout_s` | 120 | 1,920 |
 | `freecad.addon_fetch_timeout_s` | 600 | 9,600 |
-| `freecad.addon_fetch_max_bytes` | 536,870,912 | 8,589,934,592 |
+
+Amended at analyze (FR-070): the addon byte bound is the fixed constant `ADDON_FETCH_MAX_BYTES`, 536,870,912 (512 MiB), not an entry. The earlier row `freecad.addon_fetch_max_bytes` (default 536,870,912, ceiling 8,589,934,592) never shipped.
 
 Precedence is plain within each ceiling (spec 009 FR-074); the earlier "Project may raise" column, all "no", is superseded by ADR-0026.
 
@@ -170,10 +174,11 @@ All under `freecad.`, with severity and a fix:
 - `freecad.absent` and `freecad.unsupported_version`;
 - `freecad.unusable_override` (FR-006);
 - `freecad.cache_unsafe` and `freecad.cache_untrusted` (FR-012, from the prior branch). Superseded by ADR-0026: FR-012 is removed and these two codes are not raised;
-- `freecad.download_digest_mismatch`, `freecad.download_limit` and `freecad.extract_refused` (FR-015 to FR-017);
+- `freecad.download_digest_mismatch`, `freecad.download_limit` and `freecad.extract_refused` (FR-015 to FR-017, FR-064);
+- `freecad.install_conflict`, a version folder without a valid record (FR-065);
 - `freecad.addon_digest_mismatch`, `freecad.addon_fetch_failed` and `freecad.addon_extract_refused` (FR-020, FR-021);
 - `freecad.lock_abi_mismatch`, naming the lock's ABI and FreeCAD's (FR-046);
-- `freecad.job_result_invalid` (FR-029);
+- `freecad.job_result_invalid` (FR-029, FR-068);
 - `freecad.module_missing` (FR-037).
 
 Host diagnostics such as timeouts stay spec 010's `provider.*` codes.

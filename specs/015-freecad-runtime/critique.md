@@ -94,4 +94,3 @@ The policy does not name the searched bundle and user AppImage paths, whether an
 **Fix:** State the concrete locations and tie-breaking rule, clarify that the three names are the supported platform set rather than mandatory assets on every entry, and fold the `bhn-ro6f` clarification into the normative lookup table. Test the no-download manual fix and the override exceptions without fallback.
 
 **Counts: high 4 · medium 5 · low 1.**
-
