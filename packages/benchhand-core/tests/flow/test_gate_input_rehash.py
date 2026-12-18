@@ -28,7 +28,8 @@ from benchhand_core.flow.transition import stage_findings, unapproved_edges
 from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.formats import MAX_TEXT_BYTES
-from record.evidence.conftest import build, seal
+from record.evidence.conftest import build_legacy as build
+from record.evidence.conftest import seal
 
 from .test_approval_scope import _approve_intent
 from .test_transition import _at, _bundle, _decide, _derive, _gates, _packet, _record

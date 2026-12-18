@@ -4,9 +4,9 @@
 
 """What the evidence rules read about a built version, beside the record: the evidence service's only inputs.
 
-The reader (benchhand_core.record.evidence.reader) forms a BuiltVersion from the files of hw/versions/<V>/,
-hw/checks/<V>/ and the files the record cites. Phase 2's snapshot service can replace that reader; the rules
-read only these types.
+The reader (benchhand_core.record.evidence.reader) forms a BuiltVersion from the files of
+.benchhand/sealed/versions/<V>/, .benchhand/sealed/checks/<V>/ (or the prototype's hw/ equivalents) and the files
+the record cites. Phase 2's snapshot service can replace that reader; the rules read only these types.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from benchhand_core.record.finding import Finding
 
 @dataclass(frozen=True)
 class Packet:
-    """A sealed required-check packet: its bundle (hw/checks/<V>/<S>), the sha256 of the bundle's
+    """A sealed required-check packet: its bundle (.benchhand/sealed/checks/<V>/<S>), the sha256 of the bundle's
     manifest.json (what a finding disposition cites) and its result.json, which met the
     manufacturing-check-result contract."""
 
@@ -76,7 +76,7 @@ class NotComputed:
 
 @dataclass(frozen=True)
 class FileState:
-    """One file of the project, below design/ or a sealed bundle under hw/: its sha256, or why it cannot be read (missing, not regular, outside the project, not normalized)."""
+    """One file of the project, below design/ or a sealed bundle under .benchhand/sealed/ or hw/: its sha256, or why it cannot be read (missing, not regular, outside the project, not normalized)."""
 
     sha256: str | None = None
     problem: str | None = None
@@ -125,6 +125,9 @@ class BuiltVersion:
     catalog_missing_subjects: frozenset[str] = frozenset()
     # the record is the prototype's under hw/ with no design/, so the acceptance inventory names its files there
     from_legacy: bool = False
+    # the built version's manifest.json and each file its manifest lists whose bytes matched the listed sha256: the
+    # only paths below a versions/<V>/ folder of either sealed root a ledger entry may rest on (`ledger`)
+    sealed_version_files: frozenset[str] = frozenset()
 
 
 class DigestRefusal(StrEnum):
