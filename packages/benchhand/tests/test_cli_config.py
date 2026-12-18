@@ -528,7 +528,7 @@ def test_config_list_json_prints_one_envelope_of_every_registered_limit(
 ) -> None:
     status, out, err = _run(["config", "list", "--json"], capsys)
 
-    assert (status, err) == (0, "")
+    assert (status, err) == (0, "config list: ok\n")  # the status line of a tool result, FR-064
     envelope = _envelope(out)
     assert envelope.status is EnvelopeStatus.ok
     payload: dict[str, list[dict[str, object]]] = envelope.payload  # type: ignore[assignment]
@@ -574,7 +574,7 @@ def test_config_list_in_text_shows_a_line_for_each_limit(
 ) -> None:
     status, out, err = _run(["config", "list"], capsys)
 
-    assert (status, err) == (0, "")
+    assert (status, err) == (0, "config list: ok\n")  # the status line of a tool result, FR-064
     lines = out.splitlines()
     assert len(lines) == len(REGISTRY.entries())
     assert BYTES_TEXT.format(value=1048576, file="x").replace("user, x", "default") in out
@@ -616,14 +616,14 @@ def test_config_set_then_get_shows_the_value_from_the_user_file(
 ) -> None:
     status, out, err = _run(["config", "set", BYTES, "4096"], capsys)
 
-    assert (status, err) == (0, "")
+    assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
     assert out == BYTES_TEXT.format(value=4096, file=_user_file_shown())
     assert (user_config_path(APP_NAME) / CONFIG_FILE).read_bytes() == b"[chain]\nmax_arguments_bytes = 4096\n"
     assert not (project / CONFIG_FILE).exists()
 
     status, out, err = _run(["config", "get", BYTES, "--json"], capsys)
 
-    assert (status, err) == (0, "")
+    assert (status, err) == (0, "config get: ok\n")  # the status line of a tool result, FR-064
     got = _limit_of(_envelope(out), BYTES)
     assert (got["value"], got["source"], got["file"]) == (4096, "user", _user_file_shown())
 
@@ -660,7 +660,7 @@ def test_config_set_with_project_writes_that_projects_file(
 
     status, out, err = _run(["config", "set", BYTES, "5000", "--project", str(project)], capsys)
 
-    assert (status, err) == (0, "")
+    assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
     assert (
         out
         == "chain.max_arguments_bytes = 5000 (project, benchhand.toml); default 1048576, range 1 to 16777216 bytes\n"
@@ -679,7 +679,7 @@ def test_config_set_with_project_may_raise_a_value_over_the_users(
 
     status, out, err = _run(["config", "set", BYTES, "3000", "--project", str(project), "--json"], capsys)
 
-    assert (status, err) == (0, "")
+    assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
     assert _limit_of(_envelope(out), BYTES)["value"] == 3000
     assert (project / CONFIG_FILE).read_bytes() == b"[chain]\nmax_arguments_bytes = 3000\n"
 
@@ -691,7 +691,7 @@ def test_config_set_with_project_may_lower_a_value_under_the_users(
 
     status, out, err = _run(["config", "set", BYTES, "800", "--project", str(project), "--json"], capsys)
 
-    assert (status, err) == (0, "")
+    assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
     got = _limit_of(_envelope(out), BYTES)
     assert (got["value"], got["source"], got["file"]) == (800, "project", CONFIG_FILE)
     assert (project / CONFIG_FILE).read_bytes() == b"[chain]\nmax_arguments_bytes = 800\n"
@@ -821,7 +821,7 @@ def test_a_project_that_is_not_a_project_is_only_refused_when_it_was_named(
 
     status, out, err = _run(["config", "get", BYTES, "--json"], capsys)
 
-    assert (status, err) == (0, "")
+    assert (status, err) == (0, "config get: ok\n")  # the status line of a tool result, FR-064
     assert _limit_of(_envelope(out), BYTES)["value"] == 1500
 
 
