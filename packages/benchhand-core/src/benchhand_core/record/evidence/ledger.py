@@ -14,7 +14,7 @@ route coverage.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -286,6 +286,7 @@ def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement |
             _stale_citation(entry, index, ctx)
             or _unverified_bundle(entry, index)
             or _unsealed_version_file(entry, index, ctx)
+            or _unsealed_check_file(entry, index, ctx)
         )
     finding = entry_finding("evidence.hash_mismatch", index, f"{ident} cites {found.message()}")
     shown = "does not match" if found.read is not None else "that does not read"
@@ -342,6 +343,31 @@ def _unsealed_version_file(entry: JsonMap, index: int, ctx: EntryContext) -> Ent
     message = f"{ident} cites {found}, which isn't confirmed against the sealed version's manifest, so it earns no credit"
     finding = entry_finding("evidence.unsealed_version_file", index, message)
     return EntryJudgement("unknown", (f"{ident} cites a version file no seal holds",), (finding,))
+
+
+def unsealed_check_file(path: str, label: str, sealed: Collection[str]) -> bool:
+    """Whether `path`, as the reader reads it, lies below a checks/<label>/ folder of either sealed root and is
+    neither a file a bound check bundle's manifest lists whose bytes matched, nor that manifest
+    (`BuiltVersion.sealed_check_files`). A file copied into a check bundle after sealing hashes like any file, but
+    its seal doesn't hold it, so it earns no credit and enters no acceptance digest (a bundle is judged by its
+    manifest.json)."""
+    return path not in sealed and any(path.startswith(f"{checks}/{label}/") for checks in _CHECKS)
+
+
+def _unsealed_check_file(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """The refusal of an entry that rests on a file of the built version's checks folder that no check bundle's
+    verified manifest holds (`unsealed_check_file`), or None. A cited bundle folder is judged by its manifest.json,
+    which `entry_citations` lists beside it."""
+    bundle = mapping(entry.get("bundle")).get("path")
+    paths = [path for paths in entry_citations(entry) for path in paths if path != bundle]
+    sealed, label = ctx.built.sealed_check_files, ctx.built.label
+    found = next((p for p in _read_at(paths, ctx) if unsealed_check_file(p, label, sealed)), None)
+    if found is None:
+        return None
+    ident = entry.get("id")
+    message = f"{ident} cites {found}, which no check bundle's sealed manifest holds, so it earns no credit"
+    finding = entry_finding("evidence.unsealed_check_file", index, message)
+    return EntryJudgement("unknown", (f"{ident} cites a check file no seal holds",), (finding,))
 
 
 def _foreign_check(ident: object, index: int, cited: Sequence[str], label: str) -> EntryJudgement | None:
