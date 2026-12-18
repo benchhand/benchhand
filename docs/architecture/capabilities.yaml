@@ -3224,6 +3224,35 @@ capabilities:
       - sketch-mode-checks
     adrs:
       - 18
+  - id: concept-overlay
+    title: Concept overlay
+    purpose: Show a design alternative on a built version. Core applies
+      named edits (move or hide an occurrence, add a primitive or a
+      STEP solid) to the version's scene and writes a derived,
+      stamped overlay scene that the render tool and the viewer show.
+      It never stretches a real part, rebuilds nothing, writes no
+      version and never counts as record geometry or evidence.
+    layer: core
+    container: containers.md:record
+    phase: 5
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/adr/0030-concept-overlay.md:1
+    owner:
+      - packages/benchhand-core
+      - providers/render-chromium
+      - ui/viewer
+    depends_on:
+      - model-build
+      - render-output
+      - viewer
+    note: 'ADR-0030 (proposed) decides that the overlay is a scene
+      transform in core, with render and viewer as consumers. Register
+      entry IR-213 and RULE-47 carry the acceptance; Spec 48 owns it.'
+    adrs:
+      - 30
   - id: shared-parts
     title: Shared parts across projects
     purpose: A library project releases parts at revisions. Another
