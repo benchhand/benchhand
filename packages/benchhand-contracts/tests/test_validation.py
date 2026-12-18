@@ -649,8 +649,8 @@ DIMENSION_SCHEMA: dict[str, Any] = {
         "anything": {"x-dimension": "any", "$ref": "#/$defs/quantity"},
         "badly_declared": {"x-dimension": 3},
         "any_in_a_list": {"x-dimension": ["length", "any"]},
-        "unknown_name": {"x-dimension": "lenght"},
-        "unknown_name_in_a_list": {"x-dimension": ["length", "lenght"]},
+        "unknown_name": {"x-dimension": "not_a_dimension"},
+        "unknown_name_in_a_list": {"x-dimension": ["length", "not_a_dimension"]},
         "empty_list": {"x-dimension": []},
     },
     "$defs": {
