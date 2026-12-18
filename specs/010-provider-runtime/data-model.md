@@ -124,7 +124,8 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `EnvironmentBuilder` | builds one key under its lock, downloads and checks the pinned files | R9, R11 |
 | `EnvironmentWarmer` | the background build of every missing key at start | R12 |
 | `FreeCADPython` | a protocol: `find() -> interpreter or reason`; the interpreter carries the selection's `status` (`supported`, `deprecated` or `unlisted`) | the FreeCAD runtime (item 28) implements it; the stub finds nothing (R10); the status is FR-077's |
-| `Connection.selection` | the `FreeCADInterpreter` a `freecad` process was started under, kept per process like `codeDigest`; None for any other provider | `start_provider(selection=...)`; `send_hook` downgrades every verdict of an unlisted one to UNKNOWN (FR-077) |
+| `Connection.selection` | the `FreeCADInterpreter` a `freecad` process was started under, kept per process like `codeDigest`; `Connection.environment_kind` says whether the process is a `freecad` one | `start_provider(selection=...)` refuses a `freecad` start without one; `send_hook` downgrades every verdict of an unlisted one to UNKNOWN (FR-077) |
+| `HookOutcome.findings` | the host's own `provider.<name>` findings on a call that didn't fail, such as `provider.freecad_unlisted` | the tool reports them; they don't change the job's exit status (FR-065, FR-077) |
 | `ProviderRequestWork` | one provider request as spec 004's `JobWork` | R15 |
 
 ### The runtime (`benchhand_provider`)
@@ -194,4 +195,4 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | A lock path is relative, resolves inside the provider's package and is a regular file, and its bytes match its sha256 | the builder | FR-076 |
 | A provider's waiting requests stay within `providers.request_queue_length`, and the pool's queue holds one entry per key, at most `providers.build_queue_keys` keys | the host | FR-075 |
 | `maxInFlight` is at most 16 | `Connection` | FR-010 |
-| A verdict (pass or fail) from a `freecad` process whose selection status isn't `supported` or `deprecated`, a missing one included, is UNKNOWN with a reason, in the outcome and in its result | `calls.under_selection` | FR-077 |
+| A verdict (pass or fail) from a `freecad` process whose selection status isn't `supported` or `deprecated`, a missing status or selection included, is UNKNOWN with a reason, in the outcome, in its result and in a `cli/run` report's `verdict`, with the finding `provider.freecad_unlisted` | `calls.under_selection` | FR-077 |

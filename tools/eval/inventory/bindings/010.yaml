@@ -1510,8 +1510,13 @@
       and MUST report UNKNOWN for every verdict of an `unlisted` process,
       in a hook result and in a `cli/run` probe, even when the job
       succeeded. A missing status, or one the host doesn't know, counts
-      as `unlisted`."
-  bound_sha256: a5ea0a1295dd1f8d7de6347bb09ca1757f6791414d1374fcadd4f3db52e17a24
+      as `unlisted`. The manifest's `environment.kind` says whether a
+      provider is a `freecad` one: a `freecad` start without a selection
+      is refused with `infra.provider.environment_failed`, and any other
+      kind keeps its verdicts. A probe report's `verdict` is `unknown` as
+      well as its coverage, and each downgrade carries the finding
+      `provider.freecad_unlisted` without failing the call."
+  bound_sha256: d193ccab2c350d8cf564fb192a076e96b0e8d57f8bcce8bf830d73558fe4cf5a
 
 - id: S010-SC-001
   kind: simple

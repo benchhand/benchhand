@@ -317,9 +317,14 @@ class Connection:
 
     @property
     def selection(self) -> FreeCADInterpreter | None:
-        """The FreeCAD selection this process was started under, or None for a process that isn't a FreeCAD one.
-        The host downgrades the verdicts of an unlisted one (FR-052)."""
+        """The FreeCAD selection this process was started under, or None. Whether the process is a FreeCAD one is
+        `environment_kind`'s to say: a `freecad` process without a selection is unlisted (FR-077)."""
         return self._selection
+
+    @property
+    def environment_kind(self) -> str:
+        """The `environment.kind` of the provider's manifest: `uv`, `freecad` or `system`."""
+        return self._manifest.environment.kind
 
     @property
     def negotiated(self) -> negotiation.Negotiated:
