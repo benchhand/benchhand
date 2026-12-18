@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json",
+  "title": "benchhand runtime shapes, provisional",
+  "description": "Provisional: the runtime shapes every benchhand contract shares. tool/provenance's ProvenanceProvider.runtime refers to RuntimeReport, and spec 010's initialize result will too",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "examples": [
+    "freecad"
+  ],
+  "$defs": {
+    "AddonCommit": {
+      "description": "A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "RuntimeAddon": {
+      "description": "A FreeCAD addon the runtime loaded, at one commit of its repository",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "commit"
+      ],
+      "properties": {
+        "url": {
+          "description": "The addon's git repository",
+          "$ref": "url.schema.json#/$defs/https_url"
+        },
+        "commit": {
+          "description": "The full commit id, never a branch, a tag or an abbreviated id",
+          "$ref": "#/$defs/AddonCommit"
+        }
+      }
+    },
+    "RuntimeReport": {
+      "description": "What a provider's runtime reports once per process, such as FreeCAD's version and the commit of each addon it loaded. It reports what is installed and pins nothing: the pins are the manifest's. The provider reports it and the host doesn't verify it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "addons"
+      ],
+      "properties": {
+        "name": {
+          "description": "The runtime's name, such as freecad",
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "description": "The runtime's version, as the runtime reports it",
+          "type": "string",
+          "minLength": 1
+        },
+        "addons": {
+          "description": "Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuntimeAddon"
+          }
+        }
+      },
+      "examples": [
+        {
+          "name": "freecad",
+          "version": "1.0.2",
+          "addons": [
+            {
+              "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+              "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+            },
+            {
+              "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+              "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

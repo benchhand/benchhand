@@ -2,10 +2,28 @@
 // Source: contracts/common/runtime.tsp
 
 /**
+ * A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+ */
+export type AddonCommit = string;
+
+/**
  * Provisional: the runtime shapes every benchhand contract shares. tool/provenance's ProvenanceProvider.runtime refers to RuntimeReport, and spec 010's initialize result will too
  */
 export interface Runtime {
   [k: string]: unknown;
+}
+/**
+ * A FreeCAD addon the runtime loaded, at one commit of its repository
+ */
+export interface RuntimeAddon {
+  /**
+   * The addon's git repository
+   */
+  url: string;
+  /**
+   * The full commit id, never a branch, a tag or an abbreviated id
+   */
+  commit: string;
 }
 /**
  * What a provider's runtime reports once per process, such as FreeCAD's version and the commit of each addon it loaded. It reports what is installed and pins nothing: the pins are the manifest's. The provider reports it and the host doesn't verify it
@@ -22,18 +40,5 @@ export interface RuntimeReport {
   /**
    * Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none
    */
-  addons: FreecadAddon[];
-}
-/**
- * A FreeCAD addon pinned to one commit of its repository
- */
-export interface FreecadAddon {
-  /**
-   * The addon's git repository
-   */
-  url: string;
-  /**
-   * The full commit id, never a branch, a tag or an abbreviated id
-   */
-  commit: string;
+  addons: RuntimeAddon[];
 }
