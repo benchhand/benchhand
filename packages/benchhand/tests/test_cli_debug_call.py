@@ -136,6 +136,28 @@ def test_a_dash_reads_the_arguments_from_stdin(
     assert (code, _codes(json.loads(out))) == (1, [codes.VALIDATION_ARGUMENT_INVALID])
 
 
+def test_valid_json_just_past_the_bound_on_stdin_gets_the_chains_size_finding(
+    machine: Path,
+    surfaces: list[Surface],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The command reads one byte past the bound, and that prefix is no JSON: it goes to the chain as it is, so the
+    finding is the chain's size finding, not ``cli.debug.json_invalid``."""
+    valid = json.dumps({"allow_unsupported": False, "pad": "x" * 300}).encode()
+    json.loads(valid)
+    _stdin(monkeypatch, valid)
+    args = ["debug", "call", "env.doctor", "-", "--json", "--limit", "chain.max_arguments_bytes=200"]
+    code, out, _err = _run(args, capsys)
+    envelope = json.loads(out)
+    assert (code, envelope["status"], _codes(envelope)) == (
+        1,
+        "error",
+        [codes.VALIDATION_ARGUMENTS_TOO_LARGE],
+    )
+    assert surfaces == [Surface.debug]
+
+
 def test_invalid_json_is_an_error_located_at_the_argument(
     machine: Path, surfaces: list[Surface], capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -28,6 +28,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.middleware.build import RunInputs
+from benchhand_core.record.rules import run_limits
 
 from .checks import ConfigCheck, phase3_sources
 from .doctor import DoctorService
@@ -85,7 +86,8 @@ def env_doctor_body(inputs: RunInputs) -> ToolBody:
         service = DoctorService(sources, benchhand_version=call.context.benchhand_version)
         # STUB(bhn-mfw8): no FreeCAD lookup exists, so no run finds an unlisted version and results_unknown stays
         # false; ``allow_unsupported`` takes effect with spec 28's check (FR-029).
-        report = service.run()
+        with run_limits.in_force(yaml_bytes=inputs.yaml_max_bytes):  # the FEA check reads product.yaml
+            report = service.run()
         if call.context.project_root is not None:
             _report_reads(call, call.context.project_root, reads)
         return _envelope(report)

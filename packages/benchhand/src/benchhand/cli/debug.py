@@ -14,7 +14,8 @@ a name stays the enforcement.
 - The arguments are the positional JSON, or standard input when it is ``-``, and ``{}`` when it is left out. Text
   that isn't JSON is the ``error`` envelope with ``cli.debug.json_invalid`` at the arguments, exit 1; the finding
   gives the position of the fault and never the text. Valid JSON goes to ``Chain.call`` as the bytes given, so a
-  schema failure or an over-budget argument is spec 011's own finding.
+  schema failure or an over-budget argument is spec 011's own finding. Arguments over the chain's bound aren't
+  syntax-checked: a prefix of them says nothing of the whole, so the chain's size finding is what is reported.
 - The envelope is printed as ``--json`` or text, and the exit code is the mapping's (FR-048).
 
 A tool that runs as a job answers ``pending``. Waiting for its final result is bhn-mol-rk7c.2's: until it lands the
@@ -72,7 +73,7 @@ def debug_call(  # noqa: PLR0913  (each command takes --limit, --project and --j
     edge.check_project_given(project)
     _require_offered(edge, tool)
     raw = _arguments(edge, arguments)
-    invalid = _not_json(edge, tool, raw)
+    invalid = _not_json(edge, tool, raw) if len(raw) <= _bound(edge) else None
     if invalid is not None:
         _leave(edge, invalid, json_output)
     envelope = edge.call(tool, raw, surface=Surface.debug)
@@ -110,6 +111,11 @@ def _require_offered(edge: Edge, tool: str) -> None:
     raise typer.Exit(USAGE_EXIT)
 
 
+def _bound(edge: Edge) -> int:
+    """The chain's bound on the argument bytes."""
+    return edge.limits.values["chain.max_arguments_bytes"].value
+
+
 def _arguments(edge: Edge, given: str | None) -> bytes:
     """The argument bytes: the positional text, standard input for ``-``, or the empty object. Standard input is read
     to one byte past the chain's own bound, so a stream with no end can't hold the command, and the chain refuses
@@ -117,8 +123,7 @@ def _arguments(edge: Edge, given: str | None) -> bytes:
     if given is None:
         return NO_ARGUMENTS
     if given == "-":
-        bound = edge.limits.values["chain.max_arguments_bytes"].value
-        return sys.stdin.buffer.read(bound + 1)
+        return sys.stdin.buffer.read(_bound(edge) + 1)
     return given.encode("utf-8", errors="surrogateescape")
 
 

@@ -13,17 +13,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
 from benchhand_core.middleware import findings as codes
+from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
 
 MakeEdge = Callable[..., Edge]
+
+TEMPLATE_HW = Path(__file__).resolve().parents[3] / "reference/skills/cad-record/assets/project-template/hw"
 
 UV_FIX = "Install uv, then run benchhand setup."
 UV_SCRIPT = '#!/bin/sh\necho "uv 0.9.7 (0adb44480 2025-10-30)"\n'
@@ -171,9 +176,50 @@ def test_an_unreadable_config_file_is_a_failed_config_check(
     assert config["fix"]
 
 
-def _project(root: Path) -> Path:
-    (root / "design").mkdir(parents=True)
+def _converted_template(root: Path) -> Path:
+    """Write the project template's record, migrated to this release's record version, to ``root``/design."""
+    scratch = root.parent / "scratch"
+    shutil.copytree(TEMPLATE_HW, scratch / "hw")
+    result = migrate(scratch)
+    assert result.status in (MigrationStatus.ready, MigrationStatus.current), result.refusals
+    design = root / "design"
+    shutil.copytree(scratch / "hw", design)
+    for change in result.changes:
+        (design / Path(change.path).relative_to("hw")).write_bytes(change.after.encode("utf-8"))
+    return design
+
+
+def _project(root: Path, profile: dict[str, Any] | None = None) -> Path:
+    """A project whose design/ is the template's converted record, with ``profile`` as its ``flow.profile``."""
+    design = _converted_template(root)
+    if profile is not None:
+        product = yaml.safe_load((design / "product.yaml").read_text(encoding="utf-8"))
+        product["flow"]["profile"] = profile
+        (design / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
     return root
+
+
+FEA_OFF_PROFILE = {
+    "stack_up": "auto",
+    "critique": "light",
+    "motion": "auto",
+    "storage_results_in_git": False,
+    "processes": {
+        "fdm": {
+            "orientation": "propose",
+            "supports": "allowed",
+            "overhang_deg": "calibrated",
+            "bridge_mm": "calibrated",
+            "min_wall_mm": "calibrated",
+            "min_feature_mm": "calibrated",
+            "warp": "calibrated",
+            "cosmetic_faces": False,
+            "print_in_place": False,
+            "pip_clearance_mm": {"xy": "calibrated", "z": "calibrated"},
+        }
+    },
+    "fea": {"enabled": False},
+}
 
 
 def test_doctor_stamp_inputs(
@@ -181,25 +227,53 @@ def test_doctor_stamp_inputs(
 ) -> None:
     """FR-058: the stamp lists ``benchhand.toml`` under ``user-config`` and, in a project call, the project's
     ``design/product.yaml`` (which holds the profile that gates FEA) under the project root, each with the digest of
-    the bytes read."""
+    the bytes read. The FEA check read the same product: its profile turns FEA off."""
     user = b"[chain]\nmax_arguments_depth = 10\n"
-    product = b"record_version: 3\n"
     (user_config_dir / CONFIG_FILE).write_bytes(user)
-    project = _project(tmp_path / "project")
-    (project / "design" / "product.yaml").write_bytes(product)
+    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    product = (project / "design" / "product.yaml").read_bytes()
     monkeypatch.chdir(project)
 
-    stamped = make_edge(["doctor"]).call("env.doctor", b"{}").provenance
+    envelope = make_edge(["doctor"]).call("env.doctor", b"{}")
+    stamped = envelope.provenance
     assert stamped is not None
     assert [item.model_dump(mode="json", exclude_none=True) for item in stamped.inputs] == [
         {"path": "design/product.yaml", "sha256": hashlib.sha256(product).hexdigest()},
         {"root": "user-config", "path": CONFIG_FILE, "sha256": hashlib.sha256(user).hexdigest()},
     ]
+    assert envelope.payload is not None
+    fea = _checks(envelope.payload)["fea.solver"]
+    assert (fea["status"], fea["reason"]) == ("skip", "The project's profile doesn't enable FEA.")
 
     monkeypatch.chdir(tmp_path / "work")
     outside = make_edge(["doctor"]).call("env.doctor", b"{}").provenance
     assert outside is not None
     assert [item.path for item in outside.inputs] == [CONFIG_FILE]
+
+
+def test_doctor_reads_product_yaml_under_the_record_yaml_limit(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``record.yaml_max_bytes`` bounds the FEA check's read of product.yaml, as it bounds every record read: with
+    the limit under the file's size, the check reports the limit finding."""
+    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    monkeypatch.chdir(project)
+    size = (project / "design" / "product.yaml").stat().st_size
+    assert size > 1024
+    code, out, _err = _run(["doctor", "--json", "--limit", "record.yaml_max_bytes=1024"], capsys)
+    fea = _checks(json.loads(out)["payload"])["fea.solver"]
+    facts = {fact["name"]: fact["value"] for fact in fea["facts"]}
+    assert (fea["status"], facts["code"], facts["path"]) == (
+        "fail",
+        "record.too_large",
+        "design/product.yaml",
+    )
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    assert _checks(json.loads(out)["payload"])["fea.solver"]["status"] == "skip"
 
 
 def test_doctor_over_budget_refused(make_edge: MakeEdge, machine: Path) -> None:
