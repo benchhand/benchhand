@@ -229,6 +229,7 @@ jobs:
             just test-fuzz
           fi
 
+  # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-runner-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
