@@ -60,7 +60,7 @@ from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, send_hook
 from benchhand_core.providers.connection import CRASHED, Connection, HookRequest, ProgressCallback
-from benchhand_core.providers.deadlines import Deadlines
+from benchhand_core.providers.deadlines import DeadlinePolicy, Deadlines
 from benchhand_core.providers.delivery import inside_callback
 from benchhand_core.providers.diagnostics import (
     PROVIDER_EXITED,
@@ -145,6 +145,22 @@ class ProviderLease:
         """Why the lease holds no provider, or None when it does."""
         return self._failure
 
+    def remaining_deadline(self, method: str) -> float:
+        """The dispatch seam (FR-019): the seconds that a call of the hook `method` (`<kind>/<id>`) made now has
+        before its deadline, which the host owns. The deadline starts when `call()` is made, so this is the whole
+        deadline of the provider's hook as the host resolves it: the `providers.timeouts` override, else the
+        manifest's `timeouts`, else the class default. Raises the `ProviderFailure` that ends a call with nothing
+        sent: `SettingsRefused` when a setting is refused, the lease's failure when it holds no provider, and the
+        released failure after `release()`. It sends nothing."""
+        with self._lock:
+            if self._released:
+                raise _released_failure()
+            if self._process is None or self._owner is None:
+                assert self._failure is not None
+                raise self._failure
+            owner = self._owner
+        return owner.deadline_seconds(method)
+
     def call(
         self, method: str, params: dict[str, Any], *, progress: ProgressCallback | None = None
     ) -> LeasedCall:
@@ -219,15 +235,20 @@ class ManagedProvider:
     """One registered provider in one session: its process, its leases, its crashes and its deadline scheduler.
 
     `deadlines` is the scheduler the provider's connections share, passed to the starter. Without one the host makes
-    its own, and `close()` closes it once the connections are closed."""
+    its own, from `policy`, and `close()` closes it once the connections are closed."""
 
     def __init__(
-        self, manifest: ProviderManifest, start: Starter, *, deadlines: Deadlines | None = None
+        self,
+        manifest: ProviderManifest,
+        start: Starter,
+        *,
+        deadlines: Deadlines | None = None,
+        policy: DeadlinePolicy | None = None,
     ) -> None:
         self._manifest = manifest
         self._start = start
         self._owns_deadlines = deadlines is None
-        self._deadlines = deadlines or Deadlines()
+        self._deadlines = deadlines or Deadlines(policy)
         self._lock = threading.Lock()
         self._changed = threading.Condition(self._lock)  # a start or a stop ended
         self._process: _Process | None = None
@@ -377,6 +398,11 @@ class ManagedProvider:
             connection.negotiated.code_digest,
             started,
         )
+
+    def deadline_seconds(self, method: str) -> float:
+        """The deadline of the hook `method` (`<kind>/<id>`) on this provider: the one `Connection.call` gives."""
+        kind, _, hook_id = method.partition("/")
+        return self._deadlines.policy.hook_seconds(self.name, kind, hook_id, self._manifest.timeouts)
 
     def request_begins(self, process: _Process) -> None:
         with self._lock:

@@ -38,7 +38,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.jobs.process import SupervisedProcess
-from benchhand_core.providers import ProviderHost
+from benchhand_core.providers import ProviderHost, SettingsRefused
 from benchhand_core.providers.calls import start_provider
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import Discovery, Source, check_launch, discover
@@ -48,6 +48,8 @@ from benchhand_core.providers.environments.builder import (
     EnvironmentBuildFailure,
     ResolvedBuild,
 )
+from benchhand_core.providers.environments.key import IndexSource, ResolvedDistribution
+from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
 from benchhand_core.providers.manifests import load_manifest
 from job_support import running, wait_until
@@ -1557,3 +1559,210 @@ def test_host_close_that_two_callbacks_run_hands_off_once_and_refuses_the_next_l
     assert seen["lease"] is not None
     assert seen["lease"].code == "infra.provider.exited"
     assert wait_until(lambda: reaped(supervisor) and group_gone(supervisor), WAIT_SECONDS)
+
+
+# ------------------------------------------------------------- the preflight accessor and the dispatch seam (spec 016)
+
+INDEX = "https://index.test/simple"
+WHEEL_ONE, WHEEL_TWO = "1" * 64, "2" * 64
+
+
+def lock_of(wheel: str) -> str:
+    return f"--index-url {INDEX}\nsynthpkg==1.0 \\\n    --hash=sha256:{wheel}\n"
+
+
+@pytest.fixture
+def offline_uv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real ``uv``, which finds an interpreter and reaches nothing else: a locked resolution needs no index."""
+    for name in [name for name in os.environ if name.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+
+
+def locked_host(tmp_path: Path, site: Path, locks: dict[str, str | None]) -> ProviderHost:
+    """A host of uv providers, one per name, whose build request carries that name's lock (None: no uv kind)."""
+    for name in locks:
+        write_manifest(tmp_path / "user" / name, name, environment=UV)
+    listing = tuple(f"{name}/benchhand-provider.toml" for name in locks)
+
+    def request_of(provider: discovery_module.DiscoveredProvider) -> BuildRequest | None:
+        lock = locks[provider.name]
+        return None if lock is None else BuildRequest(provider.name, ">=3.12", ("synthpkg",), lock)
+
+    warmer = EnvironmentWarmer(EnvironmentBuilder(str(shutil.which("uv")), tmp_path / "cache"), request_of)
+    return host_of(tmp_path, site, settings_text(listing), warmer=warmer)
+
+
+@pytest.mark.usefixtures("offline_uv")
+def test_preflight_gives_a_locked_providers_key_and_resolved_distributions_and_builds_nothing(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = locked_host(tmp_path, site, {"beta": lock_of(WHEEL_ONE), "gamma": lock_of(WHEEL_TWO)})
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("a provider was started or an environment built")
+
+    monkeypatch.setattr(process_module.ProviderProcess, "__init__", forbidden)
+    monkeypatch.setattr(EnvironmentBuilder, "build_resolved", forbidden)
+    try:
+        beta, gamma = host.preflight("beta"), host.preflight("gamma")
+        assert host.preflight("beta") == beta  # the key is the same each time it is asked
+    finally:
+        host.close()
+    assert (beta.provider, gamma.provider) == ("beta", "gamma")
+    assert len(beta.key.digest) == 64
+    assert beta.key != gamma.key  # equal versions and another wheel hash: another key (FR-030)
+    assert beta.distributions == (ResolvedDistribution("synthpkg", "1.0", (WHEEL_ONE,), IndexSource(INDEX)),)
+    assert gamma.distributions == (ResolvedDistribution("synthpkg", "1.0", (WHEEL_TWO,), IndexSource(INDEX)),)
+    assert list(environments_folder(tmp_path / "cache").iterdir()) == []  # no folder, partial or lock
+
+
+@pytest.mark.usefixtures("offline_uv")
+def test_preflight_key_is_the_key_the_builder_resolves_for_the_same_request(
+    tmp_path: Path, site: Path
+) -> None:
+    host = locked_host(tmp_path, site, {"beta": lock_of(WHEEL_ONE)})
+    try:
+        asked = host.preflight("beta")
+    finally:
+        host.close()
+    builder = EnvironmentBuilder(str(shutil.which("uv")), tmp_path / "other-cache")
+    resolved = builder.resolve(BuildRequest("beta", ">=3.12", ("synthpkg",), lock_of(WHEEL_ONE)))
+    assert asked.key == resolved.key
+    assert asked.distributions == resolved.distributions
+
+
+def test_preflight_of_a_provider_the_host_builds_no_environment_for_gives_no_key(
+    tmp_path: Path, site: Path
+) -> None:
+    host = locked_host(tmp_path, site, {"beta": None})
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.preflight("beta")
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.environment_failed"
+    assert refused.value.message == "beta has no environment key: the host builds no environment for it"
+
+
+def test_preflight_without_a_warmer_gives_no_key(tmp_path: Path, site: Path) -> None:
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=UV)
+    host = host_of(tmp_path, site, settings_text(("beta/benchhand-provider.toml",)))
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.preflight("beta")
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.environment_failed"
+
+
+def test_preflight_of_an_unselected_or_unknown_name_or_after_the_close_gives_no_key(
+    tmp_path: Path, site: Path
+) -> None:
+    install_synthetic_providers(tmp_path, site)
+    user = settings_text(
+        ("beta/benchhand-provider.toml", "delta/benchhand-provider.toml"), select=("alpha", "beta", "gamma")
+    )
+    host = host_of(tmp_path, site, user)
+    with pytest.raises(ProviderFailure, match="providers.select doesn't name it"):
+        host.preflight("delta")
+    with pytest.raises(ProviderFailure, match="no runnable provider is named nobody"):
+        host.preflight("nobody")
+    host.close()
+    with pytest.raises(ProviderFailure, match="the host closed the provider beta"):
+        host.preflight("beta")
+
+
+@pytest.mark.usefixtures("offline_uv")
+def test_preflight_of_a_provider_whose_interpreter_cant_be_found_raises_and_gives_no_key(
+    tmp_path: Path, site: Path
+) -> None:
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=UV)
+
+    def request_of(provider: discovery_module.DiscoveredProvider) -> BuildRequest:
+        return BuildRequest(provider.name, ">=99", ("synthpkg",), lock_of(WHEEL_ONE))
+
+    warmer = EnvironmentWarmer(EnvironmentBuilder(str(shutil.which("uv")), tmp_path / "cache"), request_of)
+    host = host_of(tmp_path, site, settings_text(("beta/benchhand-provider.toml",)), warmer=warmer)
+    try:
+        with pytest.raises(EnvironmentBuildFailure) as failed:
+            host.preflight("beta")
+    finally:
+        host.close()
+    assert failed.value.code == "infra.provider.environment_failed"
+
+
+def seam_host(
+    tmp_path: Path, site: Path, *, manifest_timeout: int | None, project: str | None = None
+) -> ProviderHost:
+    """A host of the synthetic ``synth`` provider, which declares ``kernel/build``."""
+    config = {"log": str(tmp_path / "received.log")}
+    command = (sys.executable, str(SYNTHETIC), json.dumps(config))
+    path = write_manifest(tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command)
+    if manifest_timeout is not None:
+        path.write_text(path.read_text() + f'\n[timeouts]\n"kernel/build" = {manifest_timeout}\n')
+    return host_of(tmp_path, site, listed("synth/benchhand-provider.toml"), project)
+
+
+def test_remaining_deadline_is_the_class_default_when_no_setting_or_manifest_names_the_hook(
+    tmp_path: Path, site: Path
+) -> None:
+    host = seam_host(tmp_path, site, manifest_timeout=None)
+    try:
+        with host.lease("synth") as lease:
+            assert lease.remaining_deadline("kernel/build") == 300.0
+    finally:
+        host.close()
+
+
+def test_remaining_deadline_is_the_manifests_timeout_for_the_hook(tmp_path: Path, site: Path) -> None:
+    host = seam_host(tmp_path, site, manifest_timeout=600)
+    try:
+        with host.lease("synth") as lease:
+            assert lease.remaining_deadline("kernel/build") == 600.0
+    finally:
+        host.close()
+
+
+def test_remaining_deadline_follows_a_lowered_override_of_the_projects_benchhand_toml(
+    tmp_path: Path, site: Path
+) -> None:
+    project = '[providers.timeouts]\n"kernel/build" = 8\n'
+    host = seam_host(tmp_path, site, manifest_timeout=600, project=project)
+    try:
+        with host.lease("synth") as lease:
+            assert lease.remaining_deadline("kernel/build") == 8.0
+    finally:
+        host.close()
+
+
+def test_remaining_deadline_over_the_class_ceiling_raises_the_refusal(
+    tmp_path: Path, site: Path
+) -> None:
+    host = seam_host(tmp_path, site, manifest_timeout=4801)
+    try:
+        with host.lease("synth") as lease:
+            assert lease.failure is None
+            with pytest.raises(SettingsRefused) as refused:
+                lease.remaining_deadline("kernel/build")
+    finally:
+        host.close()
+    assert refused.value.code == "settings.limit_out_of_range"
+
+
+def test_remaining_deadline_of_a_released_lease_or_one_that_holds_no_provider_raises(
+    tmp_path: Path, site: Path
+) -> None:
+    host = seam_host(tmp_path, site, manifest_timeout=None)
+    try:
+        lease = host.lease("synth")
+        lease.release()
+        with pytest.raises(ProviderFailure, match="the provider lease was released"):
+            lease.remaining_deadline("kernel/build")
+        nothing = host.lease("nobody")
+        with pytest.raises(ProviderFailure, match="no runnable provider is named nobody"):
+            nothing.remaining_deadline("kernel/build")
+    finally:
+        host.close()
