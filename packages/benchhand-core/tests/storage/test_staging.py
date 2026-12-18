@@ -51,7 +51,7 @@ STL_SHA = hashlib.sha256(STL).hexdigest()
 REPORT = b'{"mass_g": 41}'
 REPORT_SHA = hashlib.sha256(REPORT).hexdigest()
 FIXED_DIGEST = (
-    "281c87c95d9e37b5118846679e0390b39e856c38f576a8fd15d9e1f5130087fe"  # sha256 of the sorted, compact JSON
+    "d912d8e868539f86ccd71a0762fb9d41b05dbdbd78bc896d89b2b0191b6807e2"  # sha256 of the sorted, compact JSON
 )
 
 
@@ -105,8 +105,19 @@ def test_a_staged_build_holds_build_and_build_json_and_is_named_by_its_job_id(la
         "outputs": {"arm.stl": STL_SHA, "metrics/report.json": REPORT_SHA},
         "binaries": ["arm.stl"],
         "parts": {"arm": {"outputs": ["arm.stl"]}},
+        "output_bytes": 37,
     }
     assert (folder / "results").is_dir()
+
+
+def test_build_json_records_the_sum_of_the_output_sizes_so_a_seal_knows_them(layout: ProjectLayout) -> None:
+    """FR-064: the build writes the bytes of its outputs into `build.json`, the 23-byte STL linked from the object
+    store and the 14-byte report alike, and a reader of the completed build gets them back."""
+    complete(finished(layout, "job-1"))
+
+    (build,) = completed_builds(layout)
+    assert json.loads(layout.staged_build_manifest("job-1").read_bytes())["output_bytes"] == 37
+    assert build.manifest.output_bytes == 37
 
 
 def test_a_folder_without_build_json_is_incomplete(layout: ProjectLayout) -> None:
@@ -839,7 +850,7 @@ CHECK_INPUT = (
 CHECK_REPORT = b'{"pass": true}'
 CHECK_REPORT_SHA = "3566611fb74fefd9c4bf235acf0c7993e9c056ea186be538ba0ee84b63151321"
 OTHER_REPORT = b'{"pass": false}'
-CHECK_MANIFEST_SHA = "792738c5036529796b882a7c30818047a5fbef0c9c43540ef67649be4b77189f"
+CHECK_MANIFEST_SHA = "9103ead9c610488319cb1badefa6d21141a6556fc357e2e908a6cc172effea00"
 
 
 def built(layout: ProjectLayout, job_id: str = "job-1") -> str:

@@ -81,8 +81,10 @@ JOBS_TABLE = TableSchema(
 # and every lookup would treat as a different key. SQLite has it since 3.37.0.
 _STRICT_SINCE = (3, 37, 0)
 
-_FINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
-_FINAL_VALUES = tuple(sorted(status.value for status in _FINAL))
+FINAL_STATUSES = frozenset(
+    {JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted}
+)
+_FINAL_VALUES = tuple(sorted(status.value for status in FINAL_STATUSES))
 # A key's claim moves to a fresh run only off a row that ended so (FR-028, research R5).
 _CLAIM_MOVES_FROM = frozenset({JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
 
