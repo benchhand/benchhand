@@ -515,7 +515,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `concept.check` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `concept.py` | `concept.py check` |
 | `concept.set_primitive` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
 | `concept.snapshot` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
-| `contracts.describe` | [mcp-server](#mcp-server) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/014-mcp-server/spec.md:311` | – |
+| `contracts.describe` | [mcp-server](#mcp-server) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/014-mcp-server/spec.md:319` | – |
 | `docs.get` | [docs-index](#docs-index) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 6, item 5` | – |
 | `docset.build` | [product-docs](#product-docs) | write | not yet defined | not yet defined | job | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | `build_guide.py` |
 | `docset.list` | [product-docs](#product-docs) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | – |
