@@ -52,11 +52,12 @@ def _schema() -> dict[str, Any]:
     return json.loads((files("benchhand_contracts") / "schemas/flow/guide.schema.json").read_text())
 
 
-def test_the_guide_contract_is_provisional_at_0_2_0() -> None:
-    # 0.2.0 adds the flowGuideTool descriptor (B7); the generator lifts it out of the published schema.
+def test_the_guide_contract_is_provisional_at_0_3_1() -> None:
+    # 0.2.0 added the flowGuideTool descriptor (B7); the generator lifts it out of the published schema. 0.3.0 adds
+    # the request's stage and the payload's reference marker, and 0.3.1 changes descriptions only (bhn-tu5g8).
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.2.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.3.1", "provisional")
     assert not {"x-tool", "x-tool-payload"} & set(schema)
 
 
@@ -81,7 +82,7 @@ def test_a_guide_request_holds_no_role_pattern() -> None:
 
 @pytest.mark.parametrize(
     ("instance", "pointer"),
-    [({"role": ""}, "/role"), ({"unit": ""}, "/unit"), ({"role": "lead", "stage": "brief"}, "")],
+    [({"role": ""}, "/role"), ({"unit": ""}, "/unit"), ({"role": "lead", "depth": 1}, "")],
     ids=["empty-role", "empty-unit", "extra-property"],
 )
 def test_a_guide_request_refuses_an_empty_field_or_an_extra_property(
