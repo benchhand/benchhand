@@ -31,6 +31,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import stat
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,7 @@ from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP
 from benchhand_core.storage.inside import read_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import legacy_tree
+from benchhand_core.storage.strict_read import Absent, lstat_strict, names_strict, read_strict
 
 LABEL_COLLISION = "version.label_collision"
 
@@ -308,6 +310,36 @@ def claimed_manifest_digests(layout: ProjectLayout) -> dict[str, frozenset[str]]
     claim seals. A claim computed from a folder is no claim file and names none. Nothing is written."""
     claims = _claim_seals(layout, _names(layout.sealed(BundleKind.versions)), None)
     return {label: frozenset(seal.claim.manifest_sha256 for seal in held) for label, held in claims.items()}
+
+
+def read_claims_strictly(layout: ProjectLayout) -> list[tuple[LabelClaim, Path]]:
+    """Each valid claim file of `sealed/versions/`, with its path, in name order, for the seal's recovery: the
+    listing and each read go through `strict_read`, so one that fails otherwise than by absence raises
+    `Indeterminate` instead of passing the claim over. A claim that doesn't parse, or doesn't match its own name,
+    is no claim. Nothing is written."""
+    versions = layout.sealed(BundleKind.versions)
+    found: list[tuple[LabelClaim, Path]] = []
+    for name in names_strict(versions):
+        if (parts := _claim_parts(layout, name)) is None:
+            continue
+        try:
+            claim = LabelClaim.model_validate_json(read_strict(versions / name, MANIFEST_CAP))
+        except (Absent, ValueError):  # a ValidationError is a ValueError
+            continue
+        if claim.version == parts[0] and claim.manifest_sha256.startswith(parts[1]):
+            found.append((claim, versions / name))
+    return found
+
+
+def version_folders_strictly(layout: ProjectLayout) -> list[str]:
+    """The labels whose version folder stands in `sealed/versions/`, in name order, for the seal's recovery: the
+    listing and each look go through `strict_read`. Nothing is written."""
+    versions = layout.sealed(BundleKind.versions)
+    return [
+        name
+        for name in names_strict(versions)
+        if _is_label(layout, name) and stat.S_ISDIR(lstat_strict(versions / name).st_mode)
+    ]
 
 
 def claimed_build_digests(layout: ProjectLayout) -> frozenset[str]:

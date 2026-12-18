@@ -29,10 +29,12 @@ import benchhand_core.jobs.process as process_module
 import benchhand_core.providers.deadlines as deadlines_module
 import benchhand_core.providers.residency as residency_module
 import pytest
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_core.envelope import ResultParts
 from benchhand_core.envelope import build as build_envelope
+from benchhand_core.middleware import RegisteredProvider
 from benchhand_core.providers import (
     Connection,
     Deadlines,
@@ -45,11 +47,27 @@ from benchhand_core.providers.connection import HookRequest
 from benchhand_core.providers.diagnostics import PROVIDER_SPAWN_FAILED, host_failure
 from benchhand_core.providers.process import Cancellation
 from job_support import Pids, running, wait_until
+from middleware.conftest import encoded
+from middleware.test_provenance_step import TOOL, Host, Project, chain, context, ok, stamp_of
 
 SYNTHETIC = Path(__file__).resolve().parent.parent / "fixtures" / "synthetic_provider.py"
 WAIT_SECONDS = 15.0
 CLOSE_BOUND_SECONDS = 5.0  # for a close that cancels a stuck start: far below the initialize timer
 CODE_DIGEST = "ab" * 32
+FREECAD_RUNTIME = {
+    "name": "freecad",
+    "version": "1.0.2",
+    "addons": [
+        {
+            "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+            "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382",
+        },
+        {
+            "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+            "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+        },
+    ],
+}
 
 
 def manifest(
@@ -995,6 +1013,108 @@ def test_residency_a_hook_no_provider_declares_reports_no_provider_use(
     assert outcome.failure is not None
     assert outcome.failure.code == "provider.hook_missing"
     assert call.uses == ()
+
+
+# ---- spec 010 FR-029, spec 015 FR-033: the runtime report of the provider's process, kept per process
+
+
+def reported_by(starter_for: Callable[..., tuple[Starter, ManagedProvider]], **reply: Any) -> Any:
+    """The `ProviderUse` of the one call a resident synthetic provider serves, with `reply` over its initialize."""
+    _, managed = starter_for(resident=True, reply=reply)
+    call = managed.lease().call(*build(1))
+    call.result(WAIT_SECONDS)
+    assert len(call.uses) == 1
+    return call.uses[0]
+
+
+def test_residency_the_use_has_the_runtime_report_a_freecad_provider_sent_in_initialize(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    use = reported_by(starter_for, runtime=FREECAD_RUNTIME)
+    assert use.runtime == RuntimeReport.model_validate(FREECAD_RUNTIME)
+    assert use.runtime.model_dump(mode="json") == FREECAD_RUNTIME
+
+
+def test_residency_the_use_has_no_runtime_report_when_the_provider_sent_none(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    assert reported_by(starter_for).runtime is None
+
+
+def test_residency_a_runtime_report_that_breaks_its_contract_stops_the_load(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    broken = {
+        "name": "freecad",
+        "version": "1.0.2",
+        "addons": [{"url": "https://x.example/a", "commit": "e1f0d9c"}],
+    }
+    _, managed = starter_for(resident=True, reply={"runtime": broken})
+    call = managed.lease().call(*build(1))
+    outcome = call.result(WAIT_SECONDS)
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.protocol_violation"
+    assert "/runtime/addons/0/commit" in outcome.failure.message
+    assert call.uses == ()
+
+
+class UsedHost(Host):
+    """The chain's provider port over the `ProviderUse` the real host reported for the call, as the provenance
+    step reads it (spec 011 FR-066)."""
+
+    uses: tuple[Any, ...] = ()
+
+    def provider_use(self, call_id: str, name: str) -> RegisteredProvider | None:
+        use = next((each for each in self.uses if each.name == name), None)
+        if use is None:
+            return None
+        return RegisteredProvider(use.name, use.version, use.code_digest, use.runtime)
+
+
+def stamped_providers(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path, **reply: Any
+) -> Any:
+    """The `providers` of the stamp that the real chain gives a call whose body calls the real host's provider."""
+    _, managed = starter_for(resident=True, reply=reply)
+    host = UsedHost()
+
+    def body(call: Any) -> Any:
+        lease = managed.lease()
+        pending = lease.call(*build(1))
+        assert pending.result(WAIT_SECONDS).coverage == "pass"
+        host.uses = pending.uses
+        call.report.provider("synthetic")
+        lease.release()
+        return ok()
+
+    root, config = tmp_path / "project", tmp_path / "config"
+    root.mkdir()
+    config.mkdir()
+    tool = chain(body, providers=host)
+    return stamp_of(tool.call(TOOL, encoded({}), context(Project(root, config))))["providers"]
+
+
+def test_residency_the_stamp_carries_the_runtime_report_of_a_freecad_provider(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    providers = stamped_providers(
+        starter_for,
+        tmp_path,
+        provider={"name": "synthetic", "version": "1.0.0", "codeDigest": CODE_DIGEST},
+        runtime=FREECAD_RUNTIME,
+    )
+    assert providers == [
+        {"name": "synthetic", "version": "1.0.0", "code_sha256": CODE_DIGEST, "runtime": FREECAD_RUNTIME}
+    ]
+
+
+def test_residency_the_stamp_of_a_provider_that_sent_no_runtime_report_is_unchanged(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    providers = stamped_providers(
+        starter_for, tmp_path, provider={"name": "synthetic", "version": "1.0.0", "codeDigest": CODE_DIGEST}
+    )
+    assert providers == [{"name": "synthetic", "version": "1.0.0", "code_sha256": CODE_DIGEST}]
 
 
 # ---- spec 008 FR-002, FR-003: the envelope's warm report is driven by the host's report

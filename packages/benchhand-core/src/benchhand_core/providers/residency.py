@@ -55,6 +55,7 @@ from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, Protocol
 
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 
@@ -91,12 +92,14 @@ class Starter(Protocol):
 @dataclass(frozen=True)
 class ProviderUse:
     """A provider that a call used (FR-066). `name` and `version` are the registered manifest's; `code_digest` is the
-    provider's own report, or None; `started` is whether the provider process started for this call."""
+    provider's own report, or None; `runtime` is the runtime report the provider's process sent in `initialize`, or
+    None (spec 015, FR-033); `started` is whether the provider process started for this call."""
 
     name: str
     version: str
     code_digest: str | None
     started: bool
+    runtime: RuntimeReport | None = None
 
 
 class LeasedCall(PendingCall):
@@ -376,6 +379,7 @@ class ManagedProvider:
             str(self._manifest.version),
             connection.negotiated.code_digest,
             started,
+            connection.negotiated.runtime,
         )
 
     def request_begins(self, process: _Process) -> None:

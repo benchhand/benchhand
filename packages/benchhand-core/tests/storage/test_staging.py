@@ -819,7 +819,8 @@ def test_order_a_result_writer_is_refused_after_take_results(layout: ProjectLayo
     pending = layout.staged_results("job-1") / ".check.tmp"
     pending.write_bytes(b"late")
 
-    take_results(build)
+    with ProjectLock.hold(layout.root) as held:
+        take_results(build, held)
 
     assert not layout.staged_results("job-1").exists()
     with pytest.raises(FileNotFoundError):
@@ -833,9 +834,10 @@ def test_order_hand_back_restores_results_byte_for_byte(layout: ProjectLayout) -
     (layout.staged_results("job-1") / "lint" / "r.json").write_bytes(b'{"ok": true}')
     (layout.staged_results("job-1") / "top.bin").write_bytes(b"\x00\x01")
 
-    take_results(build)
-    assert layout.taken_results("job-1").is_dir()
-    hand_back(build)
+    with ProjectLock.hold(layout.root) as held:
+        take_results(build, held)
+        assert layout.taken_results("job-1").is_dir()
+        hand_back(build, held)
 
     assert not layout.taken_results("job-1").exists()
     assert (layout.staged_results("job-1") / "lint" / "r.json").read_bytes() == b'{"ok": true}'
@@ -983,8 +985,8 @@ staged_results.write_staged_result(layout, FilesystemObjectStore(layout), job_id
     assert child.returncode == -signal.SIGKILL
     assert [row[:3] for row in rows(layout)] == [(digest, "checks", "LMP-0001")]
     assert not (layout.staged_results("job-1") / "checks" / "LMP-0001").exists()
-    with ProjectLock.hold(layout.root):  # the next seal's take lists nothing and raises nothing
-        take_results(completed_builds(layout)[0])
+    with ProjectLock.hold(layout.root) as held:  # the next seal's take lists nothing and raises nothing
+        take_results(completed_builds(layout)[0], held)
     assert list(layout.taken_results("job-1").rglob("manifest.json")) == []
 
 
@@ -1007,8 +1009,8 @@ def test_result_take_never_lists_a_result_whose_row_is_missing(
     listed: list[bool] = []
 
     def take() -> None:
-        with ProjectLock.hold(layout.root):
-            take_results(completed_builds(layout)[0])
+        with ProjectLock.hold(layout.root) as held:
+            take_results(completed_builds(layout)[0], held)
             listed.append((layout.taken_results("job-1") / "checks" / "LMP-0001").is_dir())
 
     writer.start()
@@ -1041,7 +1043,8 @@ def test_result_for_a_removed_build_is_build_gone_and_names_the_build(layout: Pr
 
 def test_result_after_a_take_is_build_taken_and_names_the_build(layout: ProjectLayout) -> None:
     digest = built(layout)
-    take_results(completed_builds(layout)[0])
+    with ProjectLock.hold(layout.root) as held:
+        take_results(completed_builds(layout)[0], held)
 
     with pytest.raises(StagingError) as error:
         write_result(layout, digest)
