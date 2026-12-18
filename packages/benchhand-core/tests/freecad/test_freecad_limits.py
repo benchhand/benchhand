@@ -8,6 +8,7 @@ table and the addon fetch's fixed byte cap, resolved through the production load
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from benchhand_core.config import (
     SETTINGS_LIMIT_OUT_OF_RANGE,
@@ -16,6 +17,8 @@ from benchhand_core.config import (
     LimitSource,
     LimitUnit,
     LimitValue,
+    LoadedConfig,
+    ResolvedLimits,
     limit_refusals,
     load_config,
     resolve_limits,
@@ -37,7 +40,7 @@ def _paths(tmp_path: Path, project: str | None = None) -> ConfigPaths:
     )
 
 
-def _resolve(tmp_path: Path, project: str | None = None):  # type: ignore[no-untyped-def]
+def _resolve(tmp_path: Path, project: str | None = None) -> tuple[LoadedConfig[Any], ResolvedLimits]:
     registry = limits_module.REGISTRY
     loaded = load_config(_paths(tmp_path, project), limit_paths=registry.key_paths())
     return loaded, resolve_limits(loaded.layers, registry=registry)
