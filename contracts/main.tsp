@@ -88,6 +88,7 @@ import "./record/manufacturing-selection.tsp";
 import "./record/part.tsp";
 import "./record/policy.tsp";
 import "./record/product.tsp";
+import "./record/read.tsp";
 import "./record/recheck-stamp.tsp";
 import "./record/requirements.tsp";
 import "./record/seal-intent.tsp";

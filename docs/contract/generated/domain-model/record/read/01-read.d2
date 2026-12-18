@@ -1,0 +1,17 @@
+...@../../classes
+direction: right
+
+"record_read": {
+  class: document
+  label: "read  «document»"
+  shape: sql_table
+  "path": "string" { constraint: "req" }
+}
+"record_read__RecordReadPayload": {
+  class: owned
+  label: "RecordReadPayload  «type»"
+  shape: sql_table
+  "path": "string" { constraint: "req" }
+  "text": "string" { constraint: "req" }
+}
+
