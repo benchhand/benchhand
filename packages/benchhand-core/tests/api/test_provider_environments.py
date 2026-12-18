@@ -3583,7 +3583,7 @@ def test_system_provider_runs_its_command_from_path_and_builds_no_environment(
         raise AssertionError("an environment was built")
 
     for method in ("build", "resolve", "build_resolved", "resolve_files_only"):
-        monkeypatch.setattr(EnvironmentBuilder, method, forbidden)
+        monkeypatch.setattr(EnvironmentBuilder, method, forbidden, raising=False)
     host = kind_host(
         tmp_path,
         "system",
