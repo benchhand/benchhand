@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
+from ..model import diff_schema
 
 
 class RequestId(RootModel[int]):
@@ -311,6 +312,770 @@ class KernelInspectParams(RootModel[HookParamsBase]):
 
 class KernelInspectResult(RootModel[HookResultBase]):
     root: HookResultBase
+
+
+class KernelName(Enum):
+    """
+    The kernel a part's model.py declares in its inline header (FR-008)
+    """
+
+    cadquery = "cadquery"
+    build123d = "build123d"
+
+
+class KernelFileRef(ContractModel):
+    """
+    A file with the sha256 the provider checks before it reads it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    path: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+    """
+
+
+class Pin(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[str, Field(min_length=1)]
+    version: Annotated[str, Field(min_length=1)]
+
+
+class KernelRuntime(ContractModel):
+    """
+    The kernel a result ran with: its name, its version and every pinned distribution, from the host's resolved environment inputs (FR-005, FR-072). Spec 011's provenance stamp carries them
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: KernelName
+    version: Annotated[str, Field(min_length=1)]
+    pins: Annotated[list[Pin], Field(min_length=1)]
+    """
+    Every pinned distribution of the provider's environment, the kernel's included
+    """
+
+
+class ModelFrame(Enum):
+    """
+    From the part record's model_frame
+    """
+
+    assembly_zero = "assembly_zero"
+    part_local = "part_local"
+
+
+class Outputs(ContractModel):
+    """
+    Where the part's files go, each under `outDir`
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    step: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    glb: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    manufacture_step: Annotated[str | None, Field(alias="manufactureStep", min_length=2, pattern="^/")] = None
+    """
+    Absolute POSIX path.
+    """
+
+
+class Tolerance(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    rel: Annotated[float | None, Field(gt=0.0, le=0.1)] = None
+    """
+    allowed |V_manufactured - V_installed| / V_installed
+    """
+    abs_mm3: Annotated[float | None, Field(alias="absMm3", gt=0.0, le=1000.0)] = None
+    """
+    the absolute floor of the allowed volume difference, in mm³
+    """
+
+
+class Manufacture(ContractModel):
+    """
+    The part record's different manufacturing state and its volume tolerance (FR-026)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    state: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    tolerance: Tolerance
+
+
+class KernelPartRequest(ContractModel):
+    """
+    One part to build (FR-002, FR-008, FR-025, FR-026)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    name: Annotated[str | None, Field(min_length=1)] = None
+    """
+    Written as the STEP product name, encoded as data (FR-022, FR-029)
+    """
+    model: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    The part's model.py
+    """
+    model_frame: Annotated[ModelFrame | None, Field(alias="modelFrame")] = None
+    """
+    From the part record's model_frame
+    """
+    kernel: KernelName
+    """
+    From the model.py inline header; a different value fails the part (FR-008)
+    """
+    outputs: Outputs
+    """
+    Where the part's files go, each under `outDir`
+    """
+    manufacture: Manufacture | None = None
+    """
+    The part record's different manufacturing state and its volume tolerance (FR-026)
+    """
+    expected_solids: Annotated[int, Field(alias="expectedSolids", ge=1)]
+    """
+    The solid count the record declares, for the read-back (FR-025)
+    """
+
+
+class Output(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    model: Annotated[str, Field(pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
+    """
+    An exported model: an assembly or subassembly id, or a part number
+    """
+    product_step: Annotated[str, Field(alias="productStep", min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    scene_step: Annotated[str, Field(alias="sceneStep", min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    product_glb: Annotated[str, Field(alias="productGlb", min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    scene_glb: Annotated[str, Field(alias="sceneGlb", min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+
+
+class Source(Enum):
+    built = "built"
+    reused = "reused"
+
+
+class PartGeometry(ContractModel):
+    """
+    A part's verified geometry: a host verified copy (spec 010 FR-015), or a stored output that passed the reuse check (FR-020). The provider hashes each file before it reads it, and fails the request with kernel.geometry_mismatch on a difference. source is for the log and the payload only
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    step: KernelFileRef
+    glb: KernelFileRef
+    source: Source
+
+
+class ExportTreeLeaf(ContractModel):
+    """
+    One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    occurrence: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    placement: Annotated[list[float], Field(max_length=16, min_length=16)]
+    """
+    A 4×4 row-major matrix, in mm
+    """
+
+
+class Error(ContractModel):
+    """
+    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    code: Annotated[str, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]
+    message: Annotated[str, Field(min_length=1)]
+    file: Annotated[str | None, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")] = None
+    """
+    The file, relative to the project root
+    """
+    line: Annotated[int | None, Field(ge=1)] = None
+
+
+class KernelPartResult(ContractModel):
+    """
+    One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    status: Status9
+    seconds: Annotated[float | None, Field(ge=0.0)] = None
+    error: Error | None = None
+    """
+    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died
+    """
+    warnings: list[str]
+    """
+    Kernel warnings, for diagnosis only (FR-046)
+    """
+    record: Annotated[str | None, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")] = None
+    """
+    The part's PartBuildRecord, relative to `outDir`, with / separators and no .. segment
+    """
+
+
+class Model(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    model: Annotated[str, Field(pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
+    """
+    An exported model: an assembly or subassembly id, or a part number
+    """
+    files: Annotated[list[KernelFileRef], Field(min_length=1)]
+
+
+class KernelBuildAssembleOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Literal["assemble"]
+    kernel: KernelRuntime
+    models: Annotated[list[Model], Field(min_length=1)]
+    """
+    One per tree, in request order; each file is also listed as an artifact
+    """
+
+
+class KernelStagedVersion(ContractModel):
+    """
+    The staged build of a job, by its job id
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    staged: Annotated[str, Field(pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+
+
+class Part(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    colour: Annotated[str | None, Field(pattern="^#[0-9A-F]{6}$")] = None
+    """
+    sRGB #RRGGBB
+    """
+    material: Annotated[str | None, Field(min_length=1)] = None
+
+
+class Format(Enum):
+    stl = "stl"
+    field_3mf = "3mf"
+
+
+class File(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    format: Format
+    path: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+    """
+    bytes: Annotated[int, Field(ge=0)]
+
+
+class Check(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    format: Format
+    closed: bool
+    outward: bool
+    crack: Annotated[str | None, Field(min_length=1)] = None
+    """
+    The crack found, when the mesh has one
+    """
+
+
+class KernelExportOutput(ContractModel):
+    """
+    What a `kernel/export` result carries in `output`: each file, also listed as an artifact, and each mesh check (FR-033)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kernel: KernelRuntime
+    files: list[File]
+    checks: list[Check]
+
+
+class KernelPartRef(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+
+
+class KernelFaceRef(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    face: Annotated[int, Field(ge=0)]
+
+
+class KernelPointRef(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    point: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class Plane(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    origin: Annotated[list[float], Field(max_length=3, min_length=3)]
+    normal: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class Density(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    g_per_cm3: Annotated[float, Field(alias="gPerCm3", gt=0.0)]
+
+
+class Pair(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    b: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+
+
+class SelectEnum(Enum):
+    faces = "faces"
+    bounds = "bounds"
+    solids = "solids"
+    volume = "volume"
+    distances = "distances"
+
+
+class Distance(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_face: Annotated[int, Field(alias="fromFace", ge=0)]
+    to_face: Annotated[int, Field(alias="toFace", ge=0)]
+
+
+class KernelStepQueryInput(ContractModel):
+    """
+    A read-only query of a STEP file outside the record (FR-035). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["step_query"]
+    step: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    select: Annotated[list[SelectEnum], Field(min_length=1)]
+    distances: list[Distance] | None = None
+    """
+    The distances to measure when select names distances, between B-rep faces by index
+    """
+
+
+class Pair1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    a: KernelFileRef
+    b: KernelFileRef
+
+
+class KernelDiffInput(ContractModel):
+    """
+    The diff operation: the parts the host's fast path couldn't decide, each with its STEP in both versions, and the budget in force, above 0 (FR-039, FR-040; research R13)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["diff"]
+    a: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A sealed version's label
+    """
+    b: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A sealed version's label
+    """
+    budget_s: Annotated[float, Field(gt=0.0)]
+    pairs: Annotated[list[Pair1], Field(min_length=1)]
+
+
+class Values(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    distance_mm: Annotated[float, Field(ge=0.0)]
+    method: Literal["exact"]
+
+
+class KernelMeasureOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["measure"]
+    kernel: KernelRuntime
+    values: Values
+
+
+class Values1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    area_mm2: Annotated[float, Field(ge=0.0)]
+    perimeter_mm: Annotated[float, Field(ge=0.0)]
+    svg: Annotated[str | None, Field(min_length=2, pattern="^/")] = None
+    """
+    The section drawing, also listed as an artifact
+    """
+
+
+class KernelSectionOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["section"]
+    kernel: KernelRuntime
+    values: Values1
+
+
+class Part2(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    volume_mm3: Annotated[float, Field(ge=0.0)]
+    mass_g: Annotated[float | None, Field(ge=0.0)] = None
+    """
+    Absent when the part has no density
+    """
+    centre_mm: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class Values2(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    parts: list[Part2]
+
+
+class KernelMassPropsOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["mass_props"]
+    kernel: KernelRuntime
+    values: Values2
+
+
+class Pair2(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    b: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    overlap_mm3: Annotated[float, Field(ge=0.0)]
+
+
+class Values3(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pairs: list[Pair2]
+
+
+class KernelInterferenceOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["interference"]
+    kernel: KernelRuntime
+    values: Values3
+
+
+class Status11(Enum):
+    pass_ = "pass"
+    fail = "fail"
+    not_run = "not_run"
+
+
+class StrictBoolean(ContractModel):
+    """
+    OCCT's strict Boolean argument check, a report and never a gate (FR-036)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    status: Status11
+    failures: list[str]
+
+
+class BoundsMm(ContractModel):
+    """
+    Axis-aligned bounds, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    min: Annotated[list[float], Field(max_length=3, min_length=3)]
+    max: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class Part3(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    valid: bool
+    solids: Annotated[int, Field(ge=0)]
+    strict_boolean: StrictBoolean
+    """
+    OCCT's strict Boolean argument check, a report and never a gate (FR-036)
+    """
+    faces: Annotated[int, Field(ge=0)]
+    bounds_mm: BoundsMm
+    """
+    Axis-aligned bounds, in mm
+    """
+
+
+class Values4(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    parts: list[Part3]
+
+
+class KernelInspectPartsOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["inspect"]
+    kernel: KernelRuntime
+    values: Values4
+
+
+class Distance1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_face: Annotated[int, Field(alias="fromFace", ge=0)]
+    to_face: Annotated[int, Field(alias="toFace", ge=0)]
+    distance_mm: Annotated[float, Field(ge=0.0)]
+
+
+class Values5(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    faces: Annotated[int | None, Field(ge=0)] = None
+    bounds_mm: BoundsMm | None = None
+    """
+    Axis-aligned bounds, in mm
+    """
+    solids: Annotated[int | None, Field(ge=0)] = None
+    volume_mm3: Annotated[float | None, Field(ge=0.0)] = None
+    distances: list[Distance1] | None = None
+
+
+class KernelStepQueryOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["step_query"]
+    kernel: KernelRuntime
+    values: Values5
+
+
+class Operation(Enum):
+    measure = "measure"
+    section = "section"
+    mass_props = "mass_props"
+    interference = "interference"
+    inspect = "inspect"
+    step_query = "step_query"
+    diff = "diff"
+
+
+class Invalid(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    code: Literal["kernel.query_invalid"]
+    message: Annotated[str, Field(min_length=1)]
+
+
+class KernelQueryInvalidOutput(ContractModel):
+    """
+    A malformed query: one finding, and no value (FR-035)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Operation
+    kernel: KernelRuntime
+    invalid: Invalid
 
 
 class CadAppDrawingParams(RootModel[HookParamsBase]):
@@ -753,3 +1518,416 @@ class InitializeResult(ContractModel):
     features: Features
     limits: Limits
     needs: Needs
+
+
+class KernelBuildPartsInput(ContractModel):
+    """
+    The `parts` stage: the parts this provider builds. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Literal["parts"]
+    parts: Annotated[list[KernelPartRequest], Field(min_length=1)]
+    workers: Annotated[int, Field(ge=1, le=64)]
+    """
+    The host's kernel.build_workers, already capped by the CPU count and the number of parts (FR-018)
+    """
+    font: KernelFileRef | None = None
+    """
+    The pinned font, required when a part has text; no system font is used (FR-027)
+    """
+
+
+class KernelBuildPartsOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Literal["parts"]
+    kernel: KernelRuntime
+    parts: Annotated[list[KernelPartResult], Field(min_length=1)]
+    """
+    One per requested part, in request order (FR-002)
+    """
+
+
+class KernelExportInput(ContractModel):
+    """
+    What a `kernel/export` request carries in `input` (FR-030 to FR-033): the version's geometry, which the host resolved, and each part's colour and material from its record. `geometry` holds exactly one entry per part of `parts`
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: KernelStagedVersion | Annotated[str, StringConstraints(pattern=r"^v[1-9][0-9]*$")]
+    """
+    A built version: a sealed label, or the staged build of a job
+    """
+    geometry: Annotated[list[PartGeometry], Field(min_length=1)]
+    parts: Annotated[list[Part], Field(min_length=1)]
+    formats: Annotated[list[Format], Field(min_length=1)]
+
+
+class KernelMeasureInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["measure"]
+    version: KernelStagedVersion | Annotated[str, StringConstraints(pattern=r"^v[1-9][0-9]*$")]
+    """
+    A built version: a sealed label, or the staged build of a job
+    """
+    geometry: Annotated[list[PartGeometry], Field(min_length=1)]
+    from_: Annotated[KernelPartRef | KernelFaceRef | KernelPointRef, Field(alias="from")]
+    """
+    What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
+    """
+    to: KernelPartRef | KernelFaceRef | KernelPointRef
+    """
+    What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
+    """
+
+
+class KernelSectionInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["section"]
+    version: KernelStagedVersion | Annotated[str, StringConstraints(pattern=r"^v[1-9][0-9]*$")]
+    """
+    A built version: a sealed label, or the staged build of a job
+    """
+    geometry: Annotated[list[PartGeometry], Field(min_length=1)]
+    plane: Plane
+    parts: list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None = None
+
+
+class KernelMassPropsInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["mass_props"]
+    version: KernelStagedVersion | Annotated[str, StringConstraints(pattern=r"^v[1-9][0-9]*$")]
+    """
+    A built version: a sealed label, or the staged build of a job
+    """
+    geometry: Annotated[list[PartGeometry], Field(min_length=1)]
+    parts: list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None = None
+    densities: list[Density] | None = None
+    """
+    Each part's density from its record's material; a part without one gets no mass
+    """
+
+
+class KernelInterferenceInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["interference"]
+    version: KernelStagedVersion | Annotated[str, StringConstraints(pattern=r"^v[1-9][0-9]*$")]
+    """
+    A built version: a sealed label, or the staged build of a job
+    """
+    geometry: Annotated[list[PartGeometry], Field(min_length=1)]
+    occurrences: Annotated[list[ExportTreeLeaf], Field(min_length=2)]
+    """
+    The placed occurrences to check
+    """
+    pairs: list[Pair] | None = None
+    """
+    The pairs to check, by occurrence; absent checks every pair
+    """
+
+
+class KernelInspectPartsInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["inspect"]
+    version: KernelStagedVersion | Annotated[str, StringConstraints(pattern=r"^v[1-9][0-9]*$")]
+    """
+    A built version: a sealed label, or the staged build of a job
+    """
+    geometry: Annotated[list[PartGeometry], Field(min_length=1)]
+    parts: list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None = None
+
+
+class KernelBuildOutput(RootModel[KernelBuildPartsOutput | KernelBuildAssembleOutput]):
+    root: Annotated[
+        KernelBuildPartsOutput | KernelBuildAssembleOutput,
+        Field(
+            discriminator="stage",
+            examples=[
+                {
+                    "stage": "parts",
+                    "kernel": {
+                        "name": "cadquery",
+                        "version": "2.5.2",
+                        "pins": [{"name": "cadquery", "version": "2.5.2"}],
+                    },
+                    "parts": [
+                        {
+                            "pn": "LMP-0004",
+                            "status": "pass",
+                            "seconds": 1.8,
+                            "warnings": [],
+                            "record": "LMP-0004.build.json",
+                        }
+                    ],
+                }
+            ],
+        ),
+    ]
+    """
+    What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran with
+    """
+
+
+class KernelInspectInput(
+    RootModel[
+        KernelMeasureInput
+        | KernelSectionInput
+        | KernelMassPropsInput
+        | KernelInterferenceInput
+        | KernelInspectPartsInput
+        | KernelStepQueryInput
+        | KernelDiffInput
+    ]
+):
+    root: Annotated[
+        KernelMeasureInput
+        | KernelSectionInput
+        | KernelMassPropsInput
+        | KernelInterferenceInput
+        | KernelInspectPartsInput
+        | KernelStepQueryInput
+        | KernelDiffInput,
+        Field(
+            discriminator="operation",
+            examples=[
+                {
+                    "operation": "step_query",
+                    "step": "/work/study/bracket.step",
+                    "select": ["faces", "bounds"],
+                },
+                {
+                    "operation": "diff",
+                    "a": "v3",
+                    "b": "v4",
+                    "budget_s": 25,
+                    "pairs": [
+                        {
+                            "pn": "LMP-0003",
+                            "a": {
+                                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                            },
+                            "b": {
+                                "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                                "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+                            },
+                        }
+                    ],
+                },
+            ],
+        ),
+    ]
+    """
+    What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file instead, and diff the two versions' pairs and the budget in force (FR-034 to FR-040)
+    """
+
+
+class KernelDiffOutput(ContractModel):
+    """
+    The diff's rows for the pairs the host sent; the host merges them with its fast-path rows into model.diff's payload
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["diff"]
+    kernel: KernelRuntime
+    diff: diff_schema.VersionDiffResult
+
+
+class KernelInspectOutput(
+    RootModel[
+        KernelMeasureOutput
+        | KernelSectionOutput
+        | KernelMassPropsOutput
+        | KernelInterferenceOutput
+        | KernelInspectPartsOutput
+        | KernelStepQueryOutput
+        | KernelDiffOutput
+        | KernelQueryInvalidOutput
+    ]
+):
+    root: (
+        KernelMeasureOutput
+        | KernelSectionOutput
+        | KernelMassPropsOutput
+        | KernelInterferenceOutput
+        | KernelInspectPartsOutput
+        | KernelStepQueryOutput
+        | KernelDiffOutput
+        | KernelQueryInvalidOutput
+    )
+    """
+    What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035)
+    """
+
+
+class KernelBuildAssembleInput(ContractModel):
+    """
+    The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Literal["assemble"]
+    trees: Annotated[list[ExportTree], Field(min_length=1)]
+    """
+    One per exported model, an assembly or a single part
+    """
+    geometry: Annotated[list[PartGeometry], Field(min_length=1)]
+    outputs: Annotated[list[Output], Field(min_length=1)]
+    """
+    One per tree, each path under `outDir`
+    """
+
+
+class ExportTree(ContractModel):
+    """
+    One exported model's product and scene trees, from spec 006's resolver (research R14)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    model: Annotated[str, Field(pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
+    """
+    An exported model: an assembly or subassembly id, or a part number
+    """
+    product: ExportTreeNode
+    scene: ExportTreeNode
+
+
+class ExportTreeNode(ContractModel):
+    """
+    A group of the tree: a subassembly or a reserved group
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    key: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A subassembly id or a reserved group name
+    """
+    label: Annotated[str, Field(min_length=1)]
+    hidden: bool
+    children: list[ExportTreeNode | ExportTreeLeaf]
+
+
+class KernelBuildInput(RootModel[KernelBuildPartsInput | KernelBuildAssembleInput]):
+    root: Annotated[
+        KernelBuildPartsInput | KernelBuildAssembleInput,
+        Field(
+            discriminator="stage",
+            examples=[
+                {
+                    "stage": "parts",
+                    "parts": [
+                        {
+                            "pn": "LMP-0003",
+                            "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                            "kernel": "build123d",
+                            "outputs": {
+                                "step": "/work/lamp/out/LMP-0003.step",
+                                "glb": "/work/lamp/out/LMP-0003.glb",
+                            },
+                            "expectedSolids": 1,
+                        }
+                    ],
+                    "workers": 1,
+                },
+                {
+                    "stage": "assemble",
+                    "trees": [
+                        {
+                            "model": "LMP-0003",
+                            "product": {
+                                "key": "product",
+                                "label": "LMP-0003",
+                                "hidden": False,
+                                "children": [
+                                    {
+                                        "occurrence": "arm",
+                                        "pn": "LMP-0003",
+                                        "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                                    }
+                                ],
+                            },
+                            "scene": {
+                                "key": "scene",
+                                "label": "LMP-0003",
+                                "hidden": False,
+                                "children": [
+                                    {
+                                        "occurrence": "arm",
+                                        "pn": "LMP-0003",
+                                        "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                    "geometry": [
+                        {
+                            "pn": "LMP-0003",
+                            "step": {
+                                "path": "/work/lamp/out/verified/LMP-0003.step",
+                                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                            },
+                            "glb": {
+                                "path": "/work/lamp/out/verified/LMP-0003.glb",
+                                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+                            },
+                            "source": "built",
+                        }
+                    ],
+                    "outputs": [
+                        {
+                            "model": "LMP-0003",
+                            "productStep": "/work/lamp/out/LMP-0003/product.step",
+                            "sceneStep": "/work/lamp/out/LMP-0003/scene.step",
+                            "productGlb": "/work/lamp/out/LMP-0003/product.glb",
+                            "sceneGlb": "/work/lamp/out/LMP-0003/scene.glb",
+                        }
+                    ],
+                },
+            ],
+        ),
+    ]
+    """
+    What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)
+    """
+
+
+KernelBuildAssembleInput.model_rebuild()
+ExportTree.model_rebuild()
+ExportTreeNode.model_rebuild()

@@ -1,0 +1,380 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json",
+  "title": "benchhand version diff result, provisional",
+  "description": "Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "a",
+    "b",
+    "parts",
+    "budget_s",
+    "complete"
+  ],
+  "properties": {
+    "a": {
+      "description": "The earlier version",
+      "$ref": "../record/common.schema.json#/$defs/version"
+    },
+    "b": {
+      "description": "The later version",
+      "$ref": "../record/common.schema.json#/$defs/version"
+    },
+    "parts": {
+      "description": "One row per part in either version, ordered by part number",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DiffRow"
+      }
+    },
+    "budget_s": {
+      "description": "The budget in force for the exact partition, in seconds",
+      "type": "number",
+      "minimum": 0
+    },
+    "complete": {
+      "description": "false when any row is approximate, unknown or an error, and true otherwise",
+      "type": "boolean"
+    }
+  },
+  "if": {
+    "properties": {
+      "parts": {
+        "contains": {
+          "anyOf": [
+            {
+              "properties": {
+                "method": {
+                  "const": "approximate"
+                }
+              }
+            },
+            {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "unknown",
+                    "error"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "complete": {
+        "const": false
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "complete": {
+        "const": true
+      }
+    }
+  },
+  "examples": [
+    {
+      "a": "v3",
+      "b": "v4",
+      "parts": [
+        {
+          "pn": "LMP-0001",
+          "state": "unchanged",
+          "method": "hash"
+        },
+        {
+          "pn": "LMP-0003",
+          "state": "changed",
+          "method": "exact",
+          "shared_mm3": 41250.5,
+          "a_only_mm3": 0,
+          "b_only_mm3": 1820.25
+        },
+        {
+          "pn": "LMP-0007",
+          "state": "added",
+          "method": "hash"
+        }
+      ],
+      "budget_s": 25,
+      "complete": true
+    },
+    {
+      "a": "v4",
+      "b": "v5",
+      "parts": [
+        {
+          "pn": "LMP-0003",
+          "state": "changed",
+          "method": "approximate",
+          "shared_mm3": 41000,
+          "a_only_mm3": 250,
+          "b_only_mm3": 1750,
+          "pitch_mm": 0.5
+        },
+        {
+          "pn": "LMP-0004",
+          "state": "unknown",
+          "method": "unknown",
+          "reason": "budget"
+        },
+        {
+          "pn": "LMP-0005",
+          "state": "error",
+          "method": "exact",
+          "message": "BRepAlgoAPI_Cut failed"
+        }
+      ],
+      "budget_s": 3,
+      "complete": false
+    }
+  ],
+  "$defs": {
+    "DiffRow": {
+      "description": "One part's row. Each state takes only its methods and fields: unchanged, added and removed by hash carry no volumes; unchanged or changed by exact or approximate carry the three volumes, and approximate its pitch too; unknown carries its reason and no volume; error carries its message",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DiffHashRow"
+        },
+        {
+          "$ref": "#/$defs/DiffExactRow"
+        },
+        {
+          "$ref": "#/$defs/DiffApproximateRow"
+        },
+        {
+          "$ref": "#/$defs/DiffUnknownRow"
+        },
+        {
+          "$ref": "#/$defs/DiffErrorRow"
+        }
+      ]
+    },
+    "DiffHashRow": {
+      "description": "A part decided without a geometry comparison: unchanged when its STEP data sections hash equal, added when only version b has it, removed when only version a has it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "state",
+        "method"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "state": {
+          "enum": [
+            "unchanged",
+            "added",
+            "removed"
+          ]
+        },
+        "method": {
+          "const": "hash"
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0002",
+          "state": "removed",
+          "method": "hash"
+        }
+      ]
+    },
+    "DiffExactRow": {
+      "description": "A part compared by the exact partition, a common and two cuts",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "state",
+        "method",
+        "shared_mm3",
+        "a_only_mm3",
+        "b_only_mm3"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "state": {
+          "enum": [
+            "unchanged",
+            "changed"
+          ]
+        },
+        "method": {
+          "const": "exact"
+        },
+        "shared_mm3": {
+          "description": "The volume both versions hold, in mm³",
+          "type": "number",
+          "minimum": 0
+        },
+        "a_only_mm3": {
+          "description": "The volume only version a holds, in mm³",
+          "type": "number",
+          "minimum": 0
+        },
+        "b_only_mm3": {
+          "description": "The volume only version b holds, in mm³",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0003",
+          "state": "unchanged",
+          "method": "exact",
+          "shared_mm3": 41250.5,
+          "a_only_mm3": 0,
+          "b_only_mm3": 0
+        }
+      ]
+    },
+    "DiffApproximateRow": {
+      "description": "A part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "state",
+        "method",
+        "shared_mm3",
+        "a_only_mm3",
+        "b_only_mm3",
+        "pitch_mm"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "state": {
+          "enum": [
+            "unchanged",
+            "changed"
+          ]
+        },
+        "method": {
+          "const": "approximate"
+        },
+        "shared_mm3": {
+          "description": "The volume both versions hold, in mm³",
+          "type": "number",
+          "minimum": 0
+        },
+        "a_only_mm3": {
+          "description": "The volume only version a holds, in mm³",
+          "type": "number",
+          "minimum": 0
+        },
+        "b_only_mm3": {
+          "description": "The volume only version b holds, in mm³",
+          "type": "number",
+          "minimum": 0
+        },
+        "pitch_mm": {
+          "description": "The voxel pitch, in mm",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0003",
+          "state": "changed",
+          "method": "approximate",
+          "shared_mm3": 41000,
+          "a_only_mm3": 250,
+          "b_only_mm3": 1750,
+          "pitch_mm": 0.5
+        }
+      ]
+    },
+    "DiffUnknownRow": {
+      "description": "A part with no comparison: budget when the budget ran out before or during its exact operation, provider_failed when the provider died or missed its deadline",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "state",
+        "method",
+        "reason"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "state": {
+          "const": "unknown"
+        },
+        "method": {
+          "const": "unknown"
+        },
+        "reason": {
+          "enum": [
+            "budget",
+            "provider_failed"
+          ]
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0004",
+          "state": "unknown",
+          "method": "unknown",
+          "reason": "provider_failed"
+        }
+      ]
+    },
+    "DiffErrorRow": {
+      "description": "A part whose comparison failed; the diff went on",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "state",
+        "method",
+        "message"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "state": {
+          "const": "error"
+        },
+        "method": {
+          "enum": [
+            "exact",
+            "approximate"
+          ]
+        },
+        "message": {
+          "description": "The failure, as text",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0005",
+          "state": "error",
+          "method": "approximate",
+          "message": "the voxel count ran out of memory"
+        }
+      ]
+    }
+  }
+}

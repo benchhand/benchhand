@@ -112,7 +112,7 @@ class Contributor(Enum):
     joining = "joining"
 
 
-class Method2(Enum):
+class Method3(Enum):
     worst_case = "worst_case"
     justified_rss = "justified_rss"
 
@@ -131,7 +131,7 @@ class Variation(ContractModel):
     a design/analysis/cases/<ID> case id
     """
     contributors: Annotated[list[Contributor], Field(min_length=1)]
-    method: Method2
+    method: Method3
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
     A decision record id; design/decisions/DR-###-<slug>.md holds it

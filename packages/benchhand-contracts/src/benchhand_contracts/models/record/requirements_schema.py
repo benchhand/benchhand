@@ -16,7 +16,7 @@ class Status(Enum):
     invalidated = "invalidated"
 
 
-class Status11(Enum):
+class Status13(Enum):
     open = "open"
     resolved = "resolved"
 
@@ -64,7 +64,7 @@ class OpenQuestion(ContractModel):
     owner: Annotated[str, Field(min_length=1)]
     material_to_choice: bool
     safety_relevant: bool
-    status: Status11
+    status: Status13
     resolution: Resolution | Resolution1 | None = None
 
 

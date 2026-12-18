@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "1.3.0",
+  "x-version": "1.4.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -811,6 +811,2757 @@
     },
     "KernelInspectResult": {
       "$ref": "#/$defs/HookResultBase"
+    },
+    "KernelPartNumber": {
+      "description": "A part number, as `KernelBuildPart` has it",
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9-]{1,31}$"
+    },
+    "KernelName": {
+      "description": "The kernel a part's model.py declares in its inline header (FR-008)",
+      "enum": [
+        "cadquery",
+        "build123d"
+      ]
+    },
+    "KernelVersionLabel": {
+      "description": "A sealed version's label",
+      "type": "string",
+      "pattern": "^v[1-9][0-9]*$"
+    },
+    "KernelFileRef": {
+      "description": "A file with the sha256 the provider checks before it reads it",
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/AbsPath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "path": "/work/lamp/out/LMP-0003.step",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ]
+    },
+    "KernelRuntime": {
+      "description": "The kernel a result ran with: its name, its version and every pinned distribution, from the host's resolved environment inputs (FR-005, FR-072). Spec 011's provenance stamp carries them",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/KernelName"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pins": {
+          "description": "Every pinned distribution of the provider's environment, the kernel's included",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "pins"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "name": "build123d",
+          "version": "0.9.1",
+          "pins": [
+            {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            {
+              "name": "bd_warehouse",
+              "version": "0.4.0"
+            },
+            {
+              "name": "bd_materials",
+              "version": "0.2.6"
+            }
+          ]
+        }
+      ]
+    },
+    "KernelBuildInput": {
+      "description": "What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KernelBuildPartsInput"
+        },
+        {
+          "$ref": "#/$defs/KernelBuildAssembleInput"
+        }
+      ],
+      "examples": [
+        {
+          "stage": "parts",
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "model": "/work/lamp/design/parts/LMP-0003/model.py",
+              "kernel": "build123d",
+              "outputs": {
+                "step": "/work/lamp/out/LMP-0003.step",
+                "glb": "/work/lamp/out/LMP-0003.glb"
+              },
+              "expectedSolids": 1
+            }
+          ],
+          "workers": 1
+        },
+        {
+          "stage": "assemble",
+          "trees": [
+            {
+              "model": "LMP-0003",
+              "product": {
+                "key": "product",
+                "label": "LMP-0003",
+                "hidden": false,
+                "children": [
+                  {
+                    "occurrence": "arm",
+                    "pn": "LMP-0003",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  }
+                ]
+              },
+              "scene": {
+                "key": "scene",
+                "label": "LMP-0003",
+                "hidden": false,
+                "children": [
+                  {
+                    "occurrence": "arm",
+                    "pn": "LMP-0003",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/out/verified/LMP-0003.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/out/verified/LMP-0003.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            }
+          ],
+          "outputs": [
+            {
+              "model": "LMP-0003",
+              "productStep": "/work/lamp/out/LMP-0003/product.step",
+              "sceneStep": "/work/lamp/out/LMP-0003/scene.step",
+              "productGlb": "/work/lamp/out/LMP-0003/product.glb",
+              "sceneGlb": "/work/lamp/out/LMP-0003/scene.glb"
+            }
+          ]
+        }
+      ]
+    },
+    "KernelBuildPartsInput": {
+      "description": "The `parts` stage: the parts this provider builds. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)",
+      "type": "object",
+      "properties": {
+        "stage": {
+          "const": "parts"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelPartRequest"
+          },
+          "minItems": 1
+        },
+        "workers": {
+          "description": "The host's kernel.build_workers, already capped by the CPU count and the number of parts (FR-018)",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "font": {
+          "description": "The pinned font, required when a part has text; no system font is used (FR-027)",
+          "$ref": "#/$defs/KernelFileRef"
+        }
+      },
+      "required": [
+        "stage",
+        "parts",
+        "workers"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "stage": "parts",
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "name": "arm link",
+              "model": "/work/lamp/design/parts/LMP-0003/model.py",
+              "modelFrame": "part_local",
+              "kernel": "build123d",
+              "outputs": {
+                "step": "/work/lamp/out/LMP-0003.step",
+                "glb": "/work/lamp/out/LMP-0003.glb"
+              },
+              "expectedSolids": 1
+            },
+            {
+              "pn": "LMP-0007",
+              "model": "/work/lamp/design/parts/LMP-0007/model.py",
+              "kernel": "build123d",
+              "outputs": {
+                "step": "/work/lamp/out/LMP-0007.step",
+                "glb": "/work/lamp/out/LMP-0007.glb",
+                "manufactureStep": "/work/lamp/out/LMP-0007.manufacture.step"
+              },
+              "manufacture": {
+                "state": "flat",
+                "tolerance": {
+                  "rel": 0.005
+                }
+              },
+              "expectedSolids": 1
+            }
+          ],
+          "workers": 2,
+          "font": {
+            "path": "/work/lamp/fonts/osifont.ttf",
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+          }
+        }
+      ]
+    },
+    "KernelPartRequest": {
+      "description": "One part to build (FR-002, FR-008, FR-025, FR-026)",
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "name": {
+          "description": "Written as the STEP product name, encoded as data (FR-022, FR-029)",
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "description": "The part's model.py",
+          "$ref": "#/$defs/AbsPath"
+        },
+        "modelFrame": {
+          "description": "From the part record's model_frame",
+          "enum": [
+            "assembly_zero",
+            "part_local"
+          ]
+        },
+        "kernel": {
+          "description": "From the model.py inline header; a different value fails the part (FR-008)",
+          "$ref": "#/$defs/KernelName"
+        },
+        "outputs": {
+          "description": "Where the part's files go, each under `outDir`",
+          "type": "object",
+          "properties": {
+            "step": {
+              "$ref": "#/$defs/AbsPath"
+            },
+            "glb": {
+              "$ref": "#/$defs/AbsPath"
+            },
+            "manufactureStep": {
+              "$ref": "#/$defs/AbsPath"
+            }
+          },
+          "required": [
+            "step",
+            "glb"
+          ],
+          "additionalProperties": false
+        },
+        "manufacture": {
+          "description": "The part record's different manufacturing state and its volume tolerance (FR-026)",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "tolerance": {
+              "type": "object",
+              "properties": {
+                "rel": {
+                  "description": "allowed |V_manufactured - V_installed| / V_installed",
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 0.1
+                },
+                "absMm3": {
+                  "description": "the absolute floor of the allowed volume difference, in mm³",
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000
+                }
+              },
+              "minProperties": 1,
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "state",
+            "tolerance"
+          ],
+          "additionalProperties": false
+        },
+        "expectedSolids": {
+          "description": "The solid count the record declares, for the read-back (FR-025)",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "pn",
+        "model",
+        "kernel",
+        "outputs",
+        "expectedSolids"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0004",
+          "model": "/work/lamp/design/parts/LMP-0004/model.py",
+          "kernel": "cadquery",
+          "outputs": {
+            "step": "/work/lamp/out/LMP-0004.step",
+            "glb": "/work/lamp/out/LMP-0004.glb"
+          },
+          "expectedSolids": 2
+        }
+      ]
+    },
+    "KernelBuildAssembleInput": {
+      "description": "The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other",
+      "type": "object",
+      "properties": {
+        "stage": {
+          "const": "assemble"
+        },
+        "trees": {
+          "description": "One per exported model, an assembly or a single part",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportTree"
+          },
+          "minItems": 1
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "minItems": 1
+        },
+        "outputs": {
+          "description": "One per tree, each path under `outDir`",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "description": "An exported model: an assembly or subassembly id, or a part number",
+                "type": "string",
+                "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+              },
+              "productStep": {
+                "$ref": "#/$defs/AbsPath"
+              },
+              "sceneStep": {
+                "$ref": "#/$defs/AbsPath"
+              },
+              "productGlb": {
+                "$ref": "#/$defs/AbsPath"
+              },
+              "sceneGlb": {
+                "$ref": "#/$defs/AbsPath"
+              }
+            },
+            "required": [
+              "model",
+              "productStep",
+              "sceneStep",
+              "productGlb",
+              "sceneGlb"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "stage",
+        "trees",
+        "geometry",
+        "outputs"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "stage": "assemble",
+          "trees": [
+            {
+              "model": "lamp",
+              "product": {
+                "key": "product",
+                "label": "Desk lamp",
+                "hidden": false,
+                "children": [
+                  {
+                    "key": "arm",
+                    "label": "Arm",
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "arm-lower",
+                        "pn": "LMP-0003",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          40,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "scene": {
+                "key": "scene",
+                "label": "Desk lamp",
+                "hidden": false,
+                "children": [
+                  {
+                    "occurrence": "arm-lower",
+                    "pn": "LMP-0003",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      40,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "key": "context",
+                    "label": "Context",
+                    "hidden": true,
+                    "children": [
+                      {
+                        "occurrence": "desk",
+                        "pn": "LMP-0009",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/out/verified/LMP-0003.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/out/verified/LMP-0003.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            },
+            {
+              "pn": "LMP-0009",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+              },
+              "source": "reused"
+            }
+          ],
+          "outputs": [
+            {
+              "model": "lamp",
+              "productStep": "/work/lamp/out/lamp/product.step",
+              "sceneStep": "/work/lamp/out/lamp/scene.step",
+              "productGlb": "/work/lamp/out/lamp/product.glb",
+              "sceneGlb": "/work/lamp/out/lamp/scene.glb"
+            }
+          ]
+        }
+      ]
+    },
+    "PartGeometry": {
+      "description": "A part's verified geometry: a host verified copy (spec 010 FR-015), or a stored output that passed the reuse check (FR-020). The provider hashes each file before it reads it, and fails the request with kernel.geometry_mismatch on a difference. source is for the log and the payload only",
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "step": {
+          "$ref": "#/$defs/KernelFileRef"
+        },
+        "glb": {
+          "$ref": "#/$defs/KernelFileRef"
+        },
+        "source": {
+          "enum": [
+            "built",
+            "reused"
+          ]
+        }
+      },
+      "required": [
+        "pn",
+        "step",
+        "glb",
+        "source"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0009",
+          "step": {
+            "path": "/work/lamp/.benchhand/objects/44/4444.step",
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "glb": {
+            "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+            "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+          },
+          "source": "reused"
+        }
+      ]
+    },
+    "ExportTree": {
+      "description": "One exported model's product and scene trees, from spec 006's resolver (research R14)",
+      "type": "object",
+      "properties": {
+        "model": {
+          "description": "An exported model: an assembly or subassembly id, or a part number",
+          "type": "string",
+          "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+        },
+        "product": {
+          "$ref": "#/$defs/ExportTreeNode"
+        },
+        "scene": {
+          "$ref": "#/$defs/ExportTreeNode"
+        }
+      },
+      "required": [
+        "model",
+        "product",
+        "scene"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "model": "LMP-0003",
+          "product": {
+            "key": "product",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": []
+          },
+          "scene": {
+            "key": "scene",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": []
+          }
+        }
+      ]
+    },
+    "ExportTreeNode": {
+      "description": "A group of the tree: a subassembly or a reserved group",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "A subassembly id or a reserved group name",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportTreeChild"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "hidden",
+        "children"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "key": "tooling",
+          "label": "Tooling",
+          "hidden": true,
+          "children": [
+            {
+              "occurrence": "jig",
+              "pn": "LMP-0011",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "ExportTreeChild": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ExportTreeNode"
+        },
+        {
+          "$ref": "#/$defs/ExportTreeLeaf"
+        }
+      ]
+    },
+    "ExportTreeLeaf": {
+      "description": "One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path",
+      "type": "object",
+      "properties": {
+        "occurrence": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        },
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "placement": {
+          "description": "A 4×4 row-major matrix, in mm",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 16
+        }
+      },
+      "required": [
+        "occurrence",
+        "pn",
+        "placement"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "occurrence": "arm-upper",
+          "pn": "LMP-0003",
+          "placement": [
+            0,
+            -1,
+            0,
+            10,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            120,
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    "KernelBuildOutput": {
+      "description": "What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran with",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KernelBuildPartsOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelBuildAssembleOutput"
+        }
+      ],
+      "examples": [
+        {
+          "stage": "parts",
+          "kernel": {
+            "name": "cadquery",
+            "version": "2.5.2",
+            "pins": [
+              {
+                "name": "cadquery",
+                "version": "2.5.2"
+              }
+            ]
+          },
+          "parts": [
+            {
+              "pn": "LMP-0004",
+              "status": "pass",
+              "seconds": 1.8,
+              "warnings": [],
+              "record": "LMP-0004.build.json"
+            }
+          ]
+        }
+      ]
+    },
+    "KernelBuildPartsOutput": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "const": "parts"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "parts": {
+          "description": "One per requested part, in request order (FR-002)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelPartResult"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "stage",
+        "kernel",
+        "parts"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "stage": "parts",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "pins": [
+              {
+                "name": "build123d",
+                "version": "0.9.1"
+              },
+              {
+                "name": "bd_warehouse",
+                "version": "0.4.0"
+              }
+            ]
+          },
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "status": "pass",
+              "seconds": 2.4,
+              "warnings": [
+                "fillet radius clamped to 0.4 mm on a cosmetic edge"
+              ],
+              "record": "LMP-0003.build.json"
+            },
+            {
+              "pn": "LMP-0007",
+              "status": "fail",
+              "seconds": 0.6,
+              "error": {
+                "code": "kernel.glb_disagrees",
+                "message": "the GLB of LMP-0007 does not depict its STEP shape"
+              },
+              "warnings": []
+            }
+          ]
+        }
+      ]
+    },
+    "KernelPartResult": {
+      "description": "One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003)",
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "status": {
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "error": {
+          "description": "The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            },
+            "file": {
+              "description": "The file, relative to the project root",
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^/\\\\][^\\\\]*$",
+              "not": {
+                "pattern": "(^|/)\\.\\.(/|$)"
+              }
+            },
+            "line": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "warnings": {
+          "description": "Kernel warnings, for diagnosis only (FR-046)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "record": {
+          "description": "The part's PartBuildRecord, relative to `outDir`, with / separators and no .. segment",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/\\\\][^\\\\]*$",
+          "not": {
+            "pattern": "(^|/)\\.\\.(/|$)"
+          }
+        }
+      },
+      "required": [
+        "pn",
+        "status",
+        "warnings"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "status": {
+            "const": "fail"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "error"
+        ],
+        "not": {
+          "required": [
+            "record"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "record"
+        ],
+        "not": {
+          "required": [
+            "error"
+          ]
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0005",
+          "status": "fail",
+          "error": {
+            "code": "kernel.model_raised",
+            "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+            "file": "design/parts/LMP-0005/model.py",
+            "line": 42
+          },
+          "warnings": []
+        },
+        {
+          "pn": "LMP-0006",
+          "status": "fail",
+          "error": {
+            "code": "kernel.agreement_unknown",
+            "message": "the GLB agreement of LMP-0006 abstained"
+          },
+          "warnings": []
+        },
+        {
+          "pn": "LMP-0008",
+          "status": "fail",
+          "error": {
+            "code": "kernel.worker_died",
+            "message": "the worker building LMP-0008 exited with signal 9"
+          },
+          "warnings": []
+        }
+      ]
+    },
+    "KernelBuildAssembleOutput": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "const": "assemble"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "models": {
+          "description": "One per tree, in request order; each file is also listed as an artifact",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "description": "An exported model: an assembly or subassembly id, or a part number",
+                "type": "string",
+                "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/KernelFileRef"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "model",
+              "files"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "stage",
+        "kernel",
+        "models"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "stage": "assemble",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "pins": [
+              {
+                "name": "build123d",
+                "version": "0.9.1"
+              }
+            ]
+          },
+          "models": [
+            {
+              "model": "lamp",
+              "files": [
+                {
+                  "path": "/work/lamp/out/lamp/product.step",
+                  "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+                },
+                {
+                  "path": "/work/lamp/out/lamp/scene.step",
+                  "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "KernelVersionRef": {
+      "description": "A built version: a sealed label, or the staged build of a job",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KernelVersionLabel"
+        },
+        {
+          "$ref": "#/$defs/KernelStagedVersion"
+        }
+      ]
+    },
+    "KernelStagedVersion": {
+      "description": "The staged build of a job, by its job id",
+      "type": "object",
+      "properties": {
+        "staged": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        }
+      },
+      "required": [
+        "staged"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "staged": "build-01JDQ3"
+        }
+      ]
+    },
+    "KernelExportInput": {
+      "description": "What a `kernel/export` request carries in `input` (FR-030 to FR-033): the version's geometry, which the host resolved, and each part's colour and material from its record. `geometry` holds exactly one entry per part of `parts`",
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/KernelVersionRef"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "minItems": 1
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pn": {
+                "$ref": "#/$defs/KernelPartNumber"
+              },
+              "colour": {
+                "description": "sRGB #RRGGBB",
+                "type": "string",
+                "pattern": "^#[0-9A-F]{6}$"
+              },
+              "material": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "pn"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "formats": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "stl",
+              "3mf"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "version",
+        "geometry",
+        "parts",
+        "formats"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": "v4",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ],
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "colour": "#FF8000",
+              "material": "PETG"
+            }
+          ],
+          "formats": [
+            "stl",
+            "3mf"
+          ]
+        }
+      ]
+    },
+    "KernelExportOutput": {
+      "description": "What a `kernel/export` result carries in `output`: each file, also listed as an artifact, and each mesh check (FR-033)",
+      "type": "object",
+      "properties": {
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pn": {
+                "$ref": "#/$defs/KernelPartNumber"
+              },
+              "format": {
+                "enum": [
+                  "stl",
+                  "3mf"
+                ]
+              },
+              "path": {
+                "$ref": "#/$defs/AbsPath"
+              },
+              "sha256": {
+                "$ref": "#/$defs/Sha256"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "pn",
+              "format",
+              "path",
+              "sha256",
+              "bytes"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pn": {
+                "$ref": "#/$defs/KernelPartNumber"
+              },
+              "format": {
+                "enum": [
+                  "stl",
+                  "3mf"
+                ]
+              },
+              "closed": {
+                "type": "boolean"
+              },
+              "outward": {
+                "type": "boolean"
+              },
+              "crack": {
+                "description": "The crack found, when the mesh has one",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "pn",
+              "format",
+              "closed",
+              "outward"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "kernel",
+        "files",
+        "checks"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "pins": [
+              {
+                "name": "build123d",
+                "version": "0.9.1"
+              }
+            ]
+          },
+          "files": [
+            {
+              "pn": "LMP-0003",
+              "format": "3mf",
+              "path": "/work/lamp/out/LMP-0003.3mf",
+              "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "bytes": 20480
+            }
+          ],
+          "checks": [
+            {
+              "pn": "LMP-0003",
+              "format": "3mf",
+              "closed": true,
+              "outward": true
+            },
+            {
+              "pn": "LMP-0003",
+              "format": "stl",
+              "closed": false,
+              "outward": true,
+              "crack": "edge (12, 13) has one triangle"
+            }
+          ]
+        }
+      ]
+    },
+    "KernelInspectInput": {
+      "description": "What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file instead, and diff the two versions' pairs and the budget in force (FR-034 to FR-040)",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KernelMeasureInput"
+        },
+        {
+          "$ref": "#/$defs/KernelSectionInput"
+        },
+        {
+          "$ref": "#/$defs/KernelMassPropsInput"
+        },
+        {
+          "$ref": "#/$defs/KernelInterferenceInput"
+        },
+        {
+          "$ref": "#/$defs/KernelInspectPartsInput"
+        },
+        {
+          "$ref": "#/$defs/KernelStepQueryInput"
+        },
+        {
+          "$ref": "#/$defs/KernelDiffInput"
+        }
+      ],
+      "examples": [
+        {
+          "operation": "step_query",
+          "step": "/work/study/bracket.step",
+          "select": [
+            "faces",
+            "bounds"
+          ]
+        },
+        {
+          "operation": "diff",
+          "a": "v3",
+          "b": "v4",
+          "budget_s": 25,
+          "pairs": [
+            {
+              "pn": "LMP-0003",
+              "a": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "b": {
+                "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "KernelMeasureRef": {
+      "description": "What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KernelPartRef"
+        },
+        {
+          "$ref": "#/$defs/KernelFaceRef"
+        },
+        {
+          "$ref": "#/$defs/KernelPointRef"
+        }
+      ]
+    },
+    "KernelPartRef": {
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        }
+      },
+      "required": [
+        "pn"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0003"
+        }
+      ]
+    },
+    "KernelFaceRef": {
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "face": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pn",
+        "face"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0003",
+          "face": 12
+        }
+      ]
+    },
+    "KernelPointRef": {
+      "type": "object",
+      "properties": {
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "point": [
+            0,
+            0,
+            12.5
+          ]
+        }
+      ]
+    },
+    "KernelMeasureInput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "measure"
+        },
+        "version": {
+          "$ref": "#/$defs/KernelVersionRef"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "minItems": 1
+        },
+        "from": {
+          "$ref": "#/$defs/KernelMeasureRef"
+        },
+        "to": {
+          "$ref": "#/$defs/KernelMeasureRef"
+        }
+      },
+      "required": [
+        "operation",
+        "version",
+        "geometry",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "measure",
+          "version": "v4",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ],
+          "from": {
+            "pn": "LMP-0003",
+            "face": 12
+          },
+          "to": {
+            "point": [
+              0,
+              0,
+              12.5
+            ]
+          }
+        }
+      ]
+    },
+    "KernelSectionInput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "section"
+        },
+        "version": {
+          "$ref": "#/$defs/KernelVersionRef"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "minItems": 1
+        },
+        "plane": {
+          "type": "object",
+          "properties": {
+            "origin": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "normal": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "origin",
+            "normal"
+          ],
+          "additionalProperties": false
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelPartNumber"
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "version",
+        "geometry",
+        "plane"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "section",
+          "version": {
+            "staged": "build-01JDQ3"
+          },
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/out/verified/LMP-0003.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/out/verified/LMP-0003.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            }
+          ],
+          "plane": {
+            "origin": [
+              0,
+              0,
+              6
+            ],
+            "normal": [
+              0,
+              0,
+              1
+            ]
+          },
+          "parts": [
+            "LMP-0003"
+          ]
+        }
+      ]
+    },
+    "KernelMassPropsInput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "mass_props"
+        },
+        "version": {
+          "$ref": "#/$defs/KernelVersionRef"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "minItems": 1
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelPartNumber"
+          }
+        },
+        "densities": {
+          "description": "Each part's density from its record's material; a part without one gets no mass",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pn": {
+                "$ref": "#/$defs/KernelPartNumber"
+              },
+              "gPerCm3": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "pn",
+              "gPerCm3"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "version",
+        "geometry"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "mass_props",
+          "version": "v4",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ],
+          "densities": [
+            {
+              "pn": "LMP-0003",
+              "gPerCm3": 1.27
+            }
+          ]
+        }
+      ]
+    },
+    "KernelInterferenceInput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "interference"
+        },
+        "version": {
+          "$ref": "#/$defs/KernelVersionRef"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "minItems": 1
+        },
+        "occurrences": {
+          "description": "The placed occurrences to check",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportTreeLeaf"
+          },
+          "minItems": 2
+        },
+        "pairs": {
+          "description": "The pairs to check, by occurrence; absent checks every pair",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "a": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]*$"
+              },
+              "b": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]*$"
+              }
+            },
+            "required": [
+              "a",
+              "b"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "version",
+        "geometry",
+        "occurrences"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "interference",
+          "version": "v4",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ],
+          "occurrences": [
+            {
+              "occurrence": "arm-lower",
+              "pn": "LMP-0003",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "occurrence": "arm-upper",
+              "pn": "LMP-0003",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                11,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "pairs": [
+            {
+              "a": "arm-lower",
+              "b": "arm-upper"
+            }
+          ]
+        }
+      ]
+    },
+    "KernelInspectPartsInput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "inspect"
+        },
+        "version": {
+          "$ref": "#/$defs/KernelVersionRef"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "minItems": 1
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelPartNumber"
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "version",
+        "geometry"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "inspect",
+          "version": "v4",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ]
+        }
+      ]
+    },
+    "KernelStepQueryInput": {
+      "description": "A read-only query of a STEP file outside the record (FR-035). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "step_query"
+        },
+        "step": {
+          "$ref": "#/$defs/AbsPath"
+        },
+        "select": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "faces",
+              "bounds",
+              "solids",
+              "volume",
+              "distances"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "distances": {
+          "description": "The distances to measure when select names distances, between B-rep faces by index",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fromFace": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "toFace": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "fromFace",
+              "toFace"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "step",
+        "select"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "step_query",
+          "step": "/work/study/bracket.step",
+          "select": [
+            "distances",
+            "solids"
+          ],
+          "distances": [
+            {
+              "fromFace": 3,
+              "toFace": 8
+            }
+          ]
+        }
+      ]
+    },
+    "KernelDiffInput": {
+      "description": "The diff operation: the parts the host's fast path couldn't decide, each with its STEP in both versions, and the budget in force, above 0 (FR-039, FR-040; research R13)",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "diff"
+        },
+        "a": {
+          "$ref": "#/$defs/KernelVersionLabel"
+        },
+        "b": {
+          "$ref": "#/$defs/KernelVersionLabel"
+        },
+        "budget_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pn": {
+                "$ref": "#/$defs/KernelPartNumber"
+              },
+              "a": {
+                "$ref": "#/$defs/KernelFileRef"
+              },
+              "b": {
+                "$ref": "#/$defs/KernelFileRef"
+              }
+            },
+            "required": [
+              "pn",
+              "a",
+              "b"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "operation",
+        "a",
+        "b",
+        "budget_s",
+        "pairs"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "diff",
+          "a": "v4",
+          "b": "v5",
+          "budget_s": 3,
+          "pairs": [
+            {
+              "pn": "LMP-0004",
+              "a": {
+                "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              },
+              "b": {
+                "path": "/work/lamp/.benchhand/objects/55/5555.step",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "KernelInspectOutput": {
+      "description": "What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035)",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KernelMeasureOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelSectionOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelMassPropsOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelInterferenceOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelInspectPartsOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelStepQueryOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelDiffOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelQueryInvalidOutput"
+        }
+      ]
+    },
+    "KernelMeasureOutput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "measure"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "distance_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "method": {
+              "const": "exact"
+            }
+          },
+          "required": [
+            "distance_mm",
+            "method"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "measure",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "pins": [
+              {
+                "name": "build123d",
+                "version": "0.9.1"
+              }
+            ]
+          },
+          "values": {
+            "distance_mm": 12.5,
+            "method": "exact"
+          }
+        }
+      ]
+    },
+    "KernelSectionOutput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "section"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "area_mm2": {
+              "type": "number",
+              "minimum": 0
+            },
+            "perimeter_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "svg": {
+              "description": "The section drawing, also listed as an artifact",
+              "$ref": "#/$defs/AbsPath"
+            }
+          },
+          "required": [
+            "area_mm2",
+            "perimeter_mm"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "section",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "pins": [
+              {
+                "name": "build123d",
+                "version": "0.9.1"
+              }
+            ]
+          },
+          "values": {
+            "area_mm2": 480,
+            "perimeter_mm": 104,
+            "svg": "/work/lamp/out/section.svg"
+          }
+        }
+      ]
+    },
+    "KernelMassPropsOutput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "mass_props"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "parts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "pn": {
+                    "$ref": "#/$defs/KernelPartNumber"
+                  },
+                  "volume_mm3": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "mass_g": {
+                    "description": "Absent when the part has no density",
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "centre_mm": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3
+                  }
+                },
+                "required": [
+                  "pn",
+                  "volume_mm3",
+                  "centre_mm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "parts"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "mass_props",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "pins": [
+              {
+                "name": "build123d",
+                "version": "0.9.1"
+              }
+            ]
+          },
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "volume_mm3": 43070.75,
+                "mass_g": 54.7,
+                "centre_mm": [
+                  50,
+                  0,
+                  6
+                ]
+              },
+              {
+                "pn": "LMP-0004",
+                "volume_mm3": 1200,
+                "centre_mm": [
+                  10,
+                  5,
+                  3
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "KernelInterferenceOutput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "interference"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "pairs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "a": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]*$"
+                  },
+                  "b": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]*$"
+                  },
+                  "overlap_mm3": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "a",
+                  "b",
+                  "overlap_mm3"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "pairs"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "interference",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "pins": [
+              {
+                "name": "build123d",
+                "version": "0.9.1"
+              }
+            ]
+          },
+          "values": {
+            "pairs": [
+              {
+                "a": "arm-lower",
+                "b": "arm-upper",
+                "overlap_mm3": 3.75
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "KernelInspectPartsOutput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "inspect"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "parts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "pn": {
+                    "$ref": "#/$defs/KernelPartNumber"
+                  },
+                  "valid": {
+                    "type": "boolean"
+                  },
+                  "solids": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "strict_boolean": {
+                    "description": "OCCT's strict Boolean argument check, a report and never a gate (FR-036)",
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "enum": [
+                          "pass",
+                          "fail",
+                          "not_run"
+                        ]
+                      },
+                      "failures": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "failures"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "faces": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "bounds_mm": {
+                    "description": "Axis-aligned bounds, in mm",
+                    "type": "object",
+                    "properties": {
+                      "min": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3
+                      },
+                      "max": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3
+                      }
+                    },
+                    "required": [
+                      "min",
+                      "max"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "pn",
+                  "valid",
+                  "solids",
+                  "strict_boolean",
+                  "faces",
+                  "bounds_mm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "parts"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "inspect",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "pins": [
+              {
+                "name": "build123d",
+                "version": "0.9.1"
+              }
+            ]
+          },
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "valid": true,
+                "solids": 1,
+                "strict_boolean": {
+                  "status": "fail",
+                  "failures": [
+                    "BOPAlgo_AlertSelfInterferingShape on the thread"
+                  ]
+                },
+                "faces": 42,
+                "bounds_mm": {
+                  "min": [
+                    -20,
+                    -6,
+                    0
+                  ],
+                  "max": [
+                    120,
+                    6,
+                    12
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "KernelStepQueryOutput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "step_query"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "faces": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bounds_mm": {
+              "description": "Axis-aligned bounds, in mm",
+              "type": "object",
+              "properties": {
+                "min": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                "max": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                }
+              },
+              "required": [
+                "min",
+                "max"
+              ],
+              "additionalProperties": false
+            },
+            "solids": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "volume_mm3": {
+              "type": "number",
+              "minimum": 0
+            },
+            "distances": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "fromFace": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toFace": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "distance_mm": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "fromFace",
+                  "toFace",
+                  "distance_mm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "minProperties": 1,
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "step_query",
+          "kernel": {
+            "name": "cadquery",
+            "version": "2.5.2",
+            "pins": [
+              {
+                "name": "cadquery",
+                "version": "2.5.2"
+              }
+            ]
+          },
+          "values": {
+            "faces": 18,
+            "bounds_mm": {
+              "min": [
+                0,
+                0,
+                0
+              ],
+              "max": [
+                40,
+                20,
+                3
+              ]
+            },
+            "distances": [
+              {
+                "fromFace": 3,
+                "toFace": 8,
+                "distance_mm": 17
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "KernelDiffOutput": {
+      "description": "The diff's rows for the pairs the host sent; the host merges them with its fast-path rows into model.diff's payload",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "diff"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "diff": {
+          "$ref": "../model/diff.schema.json"
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "diff"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "diff",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "pins": [
+              {
+                "name": "build123d",
+                "version": "0.9.1"
+              }
+            ]
+          },
+          "diff": {
+            "a": "v4",
+            "b": "v5",
+            "parts": [
+              {
+                "pn": "LMP-0004",
+                "state": "unknown",
+                "method": "unknown",
+                "reason": "budget"
+              }
+            ],
+            "budget_s": 3,
+            "complete": false
+          }
+        }
+      ]
+    },
+    "KernelQueryInvalidOutput": {
+      "description": "A malformed query: one finding, and no value (FR-035)",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "enum": [
+            "measure",
+            "section",
+            "mass_props",
+            "interference",
+            "inspect",
+            "step_query",
+            "diff"
+          ]
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelRuntime"
+        },
+        "invalid": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "const": "kernel.query_invalid"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "invalid"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "step_query",
+          "kernel": {
+            "name": "cadquery",
+            "version": "2.5.2",
+            "pins": [
+              {
+                "name": "cadquery",
+                "version": "2.5.2"
+              }
+            ]
+          },
+          "invalid": {
+            "code": "kernel.query_invalid",
+            "message": "face 40 is not in the file, which has 18 faces"
+          }
+        }
+      ]
     },
     "CadAppDrawingParams": {
       "$ref": "#/$defs/HookParamsBase"

@@ -6,7 +6,7 @@ Message shapes of the benchhand provider protocol. Prose rules: docs/contract/pr
 
 ## Diagrams
 
-33 types in 5 diagrams.
+101 types in 12 diagrams.
 
 ### 1. `protocol`
 
@@ -24,11 +24,115 @@ Relationships in diagram 1:
 | ErrorResponse | composition via `error` | ErrorObject | 1 |
 | protocol | inheritance (the source is the parent) | ErrorResponse | — |
 
-### 2. `InitializeResult`
+### 2. `KernelInspectInput`
 
-![Diagram 2 of provider/protocol, InitializeResult: the table below lists its relationships](protocol/02-initializeresult.svg)
+![Diagram 2 of provider/protocol, KernelInspectInput: the table below lists its relationships](protocol/02-kernelinspectinput.svg)
 
 Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
+| KernelSectionInput | composition via `version` | KernelStagedVersion | 0..1 |
+| KernelSectionInput | composition via `geometry` | PartGeometry | 1..* |
+| KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
+| KernelMassPropsInput | composition via `version` | KernelStagedVersion | 0..1 |
+| KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..* |
+| KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..* |
+| KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
+| KernelInterferenceInput | composition via `version` | KernelStagedVersion | 0..1 |
+| KernelInterferenceInput | composition via `geometry` | PartGeometry | 1..* |
+| KernelInterferenceInput | composition via `occurrences` | ExportTreeLeaf | 2..* |
+| KernelInterferenceInput | composition via `pairs` | KernelInterferenceInput.pairs | 0..* |
+| KernelInspectInput | inheritance (the source is the parent) | KernelInterferenceInput | — |
+| KernelInspectPartsInput | composition via `version` | KernelStagedVersion | 0..1 |
+| KernelInspectPartsInput | composition via `geometry` | PartGeometry | 1..* |
+| KernelInspectInput | inheritance (the source is the parent) | KernelInspectPartsInput | — |
+| KernelStepQueryInput | composition via `distances` | KernelStepQueryInput.distances | 0..* |
+| KernelInspectInput | inheritance (the source is the parent) | KernelStepQueryInput | — |
+| KernelDiffInput.pairs | composition via `a` | KernelFileRef | 1 |
+| KernelDiffInput.pairs | composition via `b` | KernelFileRef | 1 |
+| KernelDiffInput | composition via `pairs` | KernelDiffInput.pairs | 1..* |
+| KernelInspectInput | inheritance (the source is the parent) | KernelDiffInput | — |
+
+### 3. `KernelBuildInput`
+
+![Diagram 3 of provider/protocol, KernelBuildInput: the table below lists its relationships](protocol/03-kernelbuildinput.svg)
+
+Relationships in diagram 3:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelPartRequest | composition via `outputs` | KernelPartRequest.outputs | 1 |
+| KernelPartRequest.manufacture | composition via `tolerance` | KernelPartRequest.manufacture.tolerance | 1 |
+| KernelPartRequest | composition via `manufacture` | KernelPartRequest.manufacture | 0..1 |
+| KernelBuildPartsInput | composition via `parts` | KernelPartRequest | 1..* |
+| KernelBuildPartsInput | composition via `font` | KernelFileRef | 0..1 |
+| KernelBuildInput | inheritance (the source is the parent) | KernelBuildPartsInput | — |
+| ExportTreeChild | inheritance (the source is the parent) | ExportTreeNode | — |
+| ExportTreeChild | inheritance (the source is the parent) | ExportTreeLeaf | — |
+| ExportTreeNode | composition via `children` | ExportTreeChild | 0..* |
+| ExportTree | composition via `product` | ExportTreeNode | 1 |
+| ExportTree | composition via `scene` | ExportTreeNode | 1 |
+| KernelBuildAssembleInput | composition via `trees` | ExportTree | 1..* |
+| PartGeometry | composition via `step` | KernelFileRef | 1 |
+| PartGeometry | composition via `glb` | KernelFileRef | 1 |
+| KernelBuildAssembleInput | composition via `geometry` | PartGeometry | 1..* |
+| KernelBuildAssembleInput | composition via `outputs` | KernelBuildAssembleInput.outputs | 1..* |
+| KernelBuildInput | inheritance (the source is the parent) | KernelBuildAssembleInput | — |
+
+### 4. `KernelInspectOutput`
+
+![Diagram 4 of provider/protocol, KernelInspectOutput: the table below lists its relationships](protocol/04-kernelinspectoutput.svg)
+
+Relationships in diagram 4:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelMeasureOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelMeasureOutput | composition via `values` | KernelMeasureOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelMeasureOutput | — |
+| KernelSectionOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelSectionOutput | composition via `values` | KernelSectionOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelSectionOutput | — |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
+| KernelInterferenceOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelInterferenceOutput.values | composition via `pairs` | KernelInterferenceOutput.values.pairs | 0..* |
+| KernelInterferenceOutput | composition via `values` | KernelInterferenceOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelInterferenceOutput | — |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
+| KernelDiffOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelDiffOutput | association via `diff` | diff (model/diff) | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelDiffOutput | — |
+| KernelQueryInvalidOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelQueryInvalidOutput | composition via `invalid` | KernelQueryInvalidOutput.invalid | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelQueryInvalidOutput | — |
+
+### 5. `KernelBuildOutput`
+
+![Diagram 5 of provider/protocol, KernelBuildOutput: the table below lists its relationships](protocol/05-kernelbuildoutput.svg)
+
+Relationships in diagram 5:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelRuntime | composition via `pins` | KernelRuntime.pins | 1..* |
+| KernelBuildPartsOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelPartResult | composition via `error` | KernelPartResult.error | 0..1 |
+| KernelBuildPartsOutput | composition via `parts` | KernelPartResult | 1..* |
+| KernelBuildOutput | inheritance (the source is the parent) | KernelBuildPartsOutput | — |
+| KernelBuildAssembleOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelBuildAssembleOutput.models | composition via `files` | KernelFileRef | 1..* |
+| KernelBuildAssembleOutput | composition via `models` | KernelBuildAssembleOutput.models | 1..* |
+| KernelBuildOutput | inheritance (the source is the parent) | KernelBuildAssembleOutput | — |
+
+### 6. `InitializeResult`
+
+![Diagram 6 of provider/protocol, InitializeResult: the table below lists its relationships](protocol/06-initializeresult.svg)
+
+Relationships in diagram 6:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -38,11 +142,57 @@ Relationships in diagram 2:
 | InitializeResult | composition via `limits` | Limits | 1 |
 | InitializeResult | composition via `needs` | Needs | 1 |
 
-### 3. `CadAppUnfoldOutput`
+### 7. `KernelMeasureInput`
 
-![Diagram 3 of provider/protocol, CadAppUnfoldOutput: the table below lists its relationships](protocol/03-cadappunfoldoutput.svg)
+![Diagram 7 of provider/protocol, KernelMeasureInput: the table below lists its relationships](protocol/07-kernelmeasureinput.svg)
 
-Relationships in diagram 3:
+Relationships in diagram 7:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelMeasureInput | composition via `version` | KernelStagedVersion | 0..1 |
+| KernelMeasureInput | composition via `geometry` | PartGeometry | 1..* |
+| KernelMeasureRef | inheritance (the source is the parent) | KernelPartRef | — |
+| KernelMeasureRef | inheritance (the source is the parent) | KernelFaceRef | — |
+| KernelMeasureRef | inheritance (the source is the parent) | KernelPointRef | — |
+| KernelMeasureInput | composition via `from` | KernelMeasureRef | 1 |
+| KernelMeasureInput | composition via `to` | KernelMeasureRef | 1 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
+
+### 8. `KernelInspectPartsOutput`
+
+![Diagram 8 of provider/protocol, KernelInspectPartsOutput: the table below lists its relationships](protocol/08-kernelinspectpartsoutput.svg)
+
+Relationships in diagram 8:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelInspectPartsOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelInspectPartsOutput.values.parts | composition via `strict_boolean` | KernelInspectPartsOutput.values.parts.strict_boolean | 1 |
+| KernelInspectPartsOutput.values.parts | composition via `bounds_mm` | KernelInspectPartsOutput.values.parts.bounds_mm | 1 |
+| KernelInspectPartsOutput.values | composition via `parts` | KernelInspectPartsOutput.values.parts | 0..* |
+| KernelInspectPartsOutput | composition via `values` | KernelInspectPartsOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
+
+### 9. `KernelStepQueryOutput`
+
+![Diagram 9 of provider/protocol, KernelStepQueryOutput: the table below lists its relationships](protocol/09-kernelstepqueryoutput.svg)
+
+Relationships in diagram 9:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelStepQueryOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelStepQueryOutput.values | composition via `bounds_mm` | KernelStepQueryOutput.values.bounds_mm | 0..1 |
+| KernelStepQueryOutput.values | composition via `distances` | KernelStepQueryOutput.values.distances | 0..* |
+| KernelStepQueryOutput | composition via `values` | KernelStepQueryOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
+
+### 10. `CadAppUnfoldOutput`
+
+![Diagram 10 of provider/protocol, CadAppUnfoldOutput: the table below lists its relationships](protocol/10-cadappunfoldoutput.svg)
+
+Relationships in diagram 10:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -50,11 +200,11 @@ Relationships in diagram 3:
 | CadAppUnfoldOutput | composition via `bends` | CadAppUnfoldBend | 0..* |
 | CadAppUnfoldOutput | composition via `warnings` | CadAppUnfoldWarning | 0..* |
 
-### 4. `InitializeParams`
+### 11. `InitializeParams`
 
-![Diagram 4 of provider/protocol, InitializeParams: the table below lists its relationships](protocol/04-initializeparams.svg)
+![Diagram 11 of provider/protocol, InitializeParams: the table below lists its relationships](protocol/11-initializeparams.svg)
 
-Relationships in diagram 4:
+Relationships in diagram 11:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -63,13 +213,29 @@ Relationships in diagram 4:
 | InitializeParams | composition via `limits` | Limits | 1 |
 | HookResultBase | composition via `coverage` | Coverage | 1 |
 | HookResultBase | composition via `artifacts` | Artifact | 0..* |
+| KernelExportOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelExportOutput | composition via `files` | KernelExportOutput.files | 0..* |
+| KernelExportOutput | composition via `checks` | KernelExportOutput.checks | 0..* |
+| KernelMassPropsOutput | composition via `kernel` | KernelRuntime | 1 |
+| KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..* |
+| KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
+
+### 12. `KernelExportInput`
+
+![Diagram 12 of provider/protocol, KernelExportInput: the table below lists its relationships](protocol/12-kernelexportinput.svg)
+
+Relationships in diagram 12:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| ExportTreeChild | inheritance (the source is the parent) | ExportTreeLeaf | — |
+| KernelExportInput | composition via `version` | KernelStagedVersion | 0..1 |
+| KernelExportInput | composition via `geometry` | PartGeometry | 1..* |
+| KernelExportInput | composition via `parts` | KernelExportInput.parts | 1..* |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 5. `KernelBuildPart`
-
-![Diagram 5 of provider/protocol, KernelBuildPart: the table below lists its relationships](protocol/05-kernelbuildpart.svg)
-
-Diagram 5 has no relationships.
+Types of other contracts, drawn as stubs: [`model/diff`](../model/diff.md).
 
 ## Types
 
@@ -150,9 +316,481 @@ In diagram 1.
 | `min` | `ProtocolVersion` | yes |  |
 | `max` | `ProtocolVersion` | yes |  |
 
-### `HookDecl`
+### `KernelInspectInput` «abstract»
 
 In diagram 2.
+
+What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file instead, and diff the two versions' pairs and the budget in force (FR-034 to FR-040)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `discriminator` | yes |  |
+
+### `KernelSectionInput`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const section` | yes |  |
+| `version` | `KernelVersionRef` | yes |  |
+| `geometry` | `PartGeometry[1..*]` | yes |  |
+| `plane` | `object` | yes |  |
+| `parts` | `KernelPartNumber[]` | no |  |
+
+### `KernelSectionInput.plane`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `origin` | `number[3]` | yes |  |
+| `normal` | `number[3]` | yes |  |
+
+### `KernelMassPropsInput`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const mass_props` | yes |  |
+| `version` | `KernelVersionRef` | yes |  |
+| `geometry` | `PartGeometry[1..*]` | yes |  |
+| `parts` | `KernelPartNumber[]` | no |  |
+| `densities` | `object[]` | no | Each part's density from its record's material; a part without one gets no mass |
+
+### `KernelMassPropsInput.densities`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `gPerCm3` | `number` | yes |  |
+
+### `KernelInterferenceInput`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const interference` | yes |  |
+| `version` | `KernelVersionRef` | yes |  |
+| `geometry` | `PartGeometry[1..*]` | yes |  |
+| `occurrences` | `ExportTreeLeaf[2..*]` | yes | The placed occurrences to check |
+| `pairs` | `object[]` | no | The pairs to check, by occurrence; absent checks every pair |
+
+### `KernelInterferenceInput.pairs`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `a` | `string` | yes |  |
+| `b` | `string` | yes |  |
+
+### `KernelInspectPartsInput`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const inspect` | yes |  |
+| `version` | `KernelVersionRef` | yes |  |
+| `geometry` | `PartGeometry[1..*]` | yes |  |
+| `parts` | `KernelPartNumber[]` | no |  |
+
+### `KernelStepQueryInput`
+
+In diagram 2.
+
+A read-only query of a STEP file outside the record (FR-035). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const step_query` | yes |  |
+| `step` | `AbsPath` | yes |  |
+| `select` | `enum faces\|bounds\|solids\|volume\|distances[1..*]` | yes |  |
+| `distances` | `object[]` | no | The distances to measure when select names distances, between B-rep faces by index |
+
+### `KernelStepQueryInput.distances`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `fromFace` | `integer` | yes |  |
+| `toFace` | `integer` | yes |  |
+
+### `KernelDiffInput`
+
+In diagram 2.
+
+The diff operation: the parts the host's fast path couldn't decide, each with its STEP in both versions, and the budget in force, above 0 (FR-039, FR-040; research R13)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const diff` | yes |  |
+| `a` | `KernelVersionLabel` | yes |  |
+| `b` | `KernelVersionLabel` | yes |  |
+| `budget_s` | `number` | yes |  |
+| `pairs` | `object[1..*]` | yes |  |
+
+### `KernelDiffInput.pairs`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `a` | `KernelFileRef` | yes |  |
+| `b` | `KernelFileRef` | yes |  |
+
+### `KernelBuildInput` «abstract»
+
+In diagram 3.
+
+What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `discriminator` | yes |  |
+
+### `KernelBuildPartsInput`
+
+In diagram 3.
+
+The `parts` stage: the parts this provider builds. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `const parts` | yes |  |
+| `parts` | `KernelPartRequest[1..*]` | yes |  |
+| `workers` | `integer` | yes | The host's kernel.build_workers, already capped by the CPU count and the number of parts (FR-018) |
+| `font` | `KernelFileRef` | no | The pinned font, required when a part has text; no system font is used (FR-027) |
+
+### `KernelPartRequest`
+
+In diagram 3.
+
+One part to build (FR-002, FR-008, FR-025, FR-026)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `name` | `string` | no | Written as the STEP product name, encoded as data (FR-022, FR-029) |
+| `model` | `AbsPath` | yes | The part's model.py |
+| `modelFrame` | `enum assembly_zero\|part_local` | no | From the part record's model_frame |
+| `kernel` | `KernelName = cadquery\|build123d` | yes | From the model.py inline header; a different value fails the part (FR-008) |
+| `outputs` | `object` | yes | Where the part's files go, each under `outDir` |
+| `manufacture` | `object` | no | The part record's different manufacturing state and its volume tolerance (FR-026) |
+| `expectedSolids` | `integer` | yes | The solid count the record declares, for the read-back (FR-025) |
+
+### `KernelPartRequest.outputs`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `step` | `AbsPath` | yes |  |
+| `glb` | `AbsPath` | yes |  |
+| `manufactureStep` | `AbsPath` | no |  |
+
+### `KernelPartRequest.manufacture`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `state` | `string` | yes |  |
+| `tolerance` | `object` | yes |  |
+
+### `KernelPartRequest.manufacture.tolerance`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `rel` | `number` | no | allowed \|V_manufactured - V_installed\| / V_installed |
+| `absMm3` | `number` | no | the absolute floor of the allowed volume difference, in mm³ |
+
+### `KernelBuildAssembleInput`
+
+In diagram 3.
+
+The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `const assemble` | yes |  |
+| `trees` | `ExportTree[1..*]` | yes | One per exported model, an assembly or a single part |
+| `geometry` | `PartGeometry[1..*]` | yes |  |
+| `outputs` | `object[1..*]` | yes | One per tree, each path under `outDir` |
+
+### `ExportTree`
+
+In diagram 3.
+
+One exported model's product and scene trees, from spec 006's resolver (research R14)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `model` | `string` | yes | An exported model: an assembly or subassembly id, or a part number |
+| `product` | `ExportTreeNode` | yes |  |
+| `scene` | `ExportTreeNode` | yes |  |
+
+### `ExportTreeNode`
+
+In diagram 3.
+
+A group of the tree: a subassembly or a reserved group
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `key` | `string` | yes | A subassembly id or a reserved group name |
+| `label` | `string` | yes |  |
+| `hidden` | `boolean` | yes |  |
+| `children` | `ExportTreeChild[]` | yes |  |
+
+### `ExportTreeChild` «union»
+
+In diagram 3.
+
+No fields of its own.
+
+### `KernelBuildAssembleInput.outputs`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `model` | `string` | yes | An exported model: an assembly or subassembly id, or a part number |
+| `productStep` | `AbsPath` | yes |  |
+| `sceneStep` | `AbsPath` | yes |  |
+| `productGlb` | `AbsPath` | yes |  |
+| `sceneGlb` | `AbsPath` | yes |  |
+
+### `PartGeometry`
+
+In diagram 3.
+
+A part's verified geometry: a host verified copy (spec 010 FR-015), or a stored output that passed the reuse check (FR-020). The provider hashes each file before it reads it, and fails the request with kernel.geometry_mismatch on a difference. source is for the log and the payload only
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `step` | `KernelFileRef` | yes |  |
+| `glb` | `KernelFileRef` | yes |  |
+| `source` | `enum built\|reused` | yes |  |
+
+### `KernelInspectOutput` «union»
+
+In diagram 4.
+
+What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035)
+
+No fields of its own.
+
+### `KernelMeasureOutput`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const measure` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelMeasureOutput.values`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `distance_mm` | `number` | yes |  |
+| `method` | `const exact` | yes |  |
+
+### `KernelSectionOutput`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const section` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelSectionOutput.values`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `area_mm2` | `number` | yes |  |
+| `perimeter_mm` | `number` | yes |  |
+| `svg` | `AbsPath` | no | The section drawing, also listed as an artifact |
+
+### `KernelInterferenceOutput`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const interference` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelInterferenceOutput.values`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pairs` | `object[]` | yes |  |
+
+### `KernelInterferenceOutput.values.pairs`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `a` | `string` | yes |  |
+| `b` | `string` | yes |  |
+| `overlap_mm3` | `number` | yes |  |
+
+### `KernelDiffOutput`
+
+In diagram 4.
+
+The diff's rows for the pairs the host sent; the host merges them with its fast-path rows into model.diff's payload
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const diff` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `diff` | `diff` | yes |  |
+
+### `KernelQueryInvalidOutput`
+
+In diagram 4.
+
+A malformed query: one finding, and no value (FR-035)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `enum` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `invalid` | `object` | yes |  |
+
+### `KernelQueryInvalidOutput.invalid`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | `const kernel.query_invalid` | yes |  |
+| `message` | `string` | yes |  |
+
+### `KernelBuildOutput` «abstract»
+
+In diagram 5.
+
+What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran with
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `discriminator` | yes |  |
+
+### `KernelBuildPartsOutput`
+
+In diagram 5.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `const parts` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `parts` | `KernelPartResult[1..*]` | yes | One per requested part, in request order (FR-002) |
+
+### `KernelPartResult`
+
+In diagram 5.
+
+One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `status` | `enum pass\|fail` | yes |  |
+| `seconds` | `number` | no |  |
+| `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died |
+| `warnings` | `string[]` | yes | Kernel warnings, for diagnosis only (FR-046) |
+| `record` | `string` | no | The part's PartBuildRecord, relative to `outDir`, with / separators and no .. segment |
+
+### `KernelPartResult.error`
+
+In diagram 5.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | `string` | yes |  |
+| `message` | `string` | yes |  |
+| `file` | `string` | no | The file, relative to the project root |
+| `line` | `integer` | no |  |
+
+### `KernelBuildAssembleOutput`
+
+In diagram 5.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `const assemble` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `models` | `object[1..*]` | yes | One per tree, in request order; each file is also listed as an artifact |
+
+### `KernelBuildAssembleOutput.models`
+
+In diagram 5.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `model` | `string` | yes | An exported model: an assembly or subassembly id, or a part number |
+| `files` | `KernelFileRef[1..*]` | yes |  |
+
+### `KernelRuntime`
+
+In diagram 5.
+
+The kernel a result ran with: its name, its version and every pinned distribution, from the host's resolved environment inputs (FR-005, FR-072). Spec 011's provenance stamp carries them
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `KernelName = cadquery\|build123d` | yes |  |
+| `version` | `string` | yes |  |
+| `pins` | `object[1..*]` | yes | Every pinned distribution of the provider's environment, the kernel's included |
+
+### `KernelRuntime.pins`
+
+In diagram 5.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `string` | yes |  |
+| `version` | `string` | yes |  |
+
+### `KernelFileRef`
+
+In diagram 5.
+
+A file with the sha256 the provider checks before it reads it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `AbsPath` | yes |  |
+| `sha256` | `Sha256` | yes |  |
+
+### `HookDecl`
+
+In diagram 6.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -161,7 +799,7 @@ In diagram 2.
 
 ### `Needs`
 
-In diagram 2.
+In diagram 6.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -171,7 +809,7 @@ In diagram 2.
 
 ### `InitializeResult`
 
-In diagram 2.
+In diagram 6.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -184,7 +822,7 @@ In diagram 2.
 
 ### `InitializeResult.provider`
 
-In diagram 2.
+In diagram 6.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -194,7 +832,7 @@ In diagram 2.
 
 ### `InitializeResult.features`
 
-In diagram 2.
+In diagram 6.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -203,16 +841,161 @@ In diagram 2.
 
 ### `Limits`
 
-In diagram 2.
+In diagram 6.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `maxMessageBytes` | `integer` | no |  |
 | `maxInFlight` | `integer` | no |  |
 
+### `KernelMeasureInput`
+
+In diagram 7.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const measure` | yes |  |
+| `version` | `KernelVersionRef` | yes |  |
+| `geometry` | `PartGeometry[1..*]` | yes |  |
+| `from` | `KernelMeasureRef` | yes |  |
+| `to` | `KernelMeasureRef` | yes |  |
+
+### `KernelMeasureRef` «union»
+
+In diagram 7.
+
+What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
+
+No fields of its own.
+
+### `KernelPartRef`
+
+In diagram 7.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+
+### `KernelFaceRef`
+
+In diagram 7.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `face` | `integer` | yes |  |
+
+### `KernelPointRef`
+
+In diagram 7.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `point` | `number[3]` | yes |  |
+
+### `KernelStagedVersion`
+
+In diagram 7.
+
+The staged build of a job, by its job id
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `staged` | `string` | yes |  |
+
+### `KernelInspectPartsOutput`
+
+In diagram 8.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const inspect` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelInspectPartsOutput.values`
+
+In diagram 8.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `parts` | `object[]` | yes |  |
+
+### `KernelInspectPartsOutput.values.parts`
+
+In diagram 8.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `valid` | `boolean` | yes |  |
+| `solids` | `integer` | yes |  |
+| `strict_boolean` | `object` | yes | OCCT's strict Boolean argument check, a report and never a gate (FR-036) |
+| `faces` | `integer` | yes |  |
+| `bounds_mm` | `object` | yes | Axis-aligned bounds, in mm |
+
+### `KernelInspectPartsOutput.values.parts.strict_boolean`
+
+In diagram 8.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `enum pass\|fail\|not_run` | yes |  |
+| `failures` | `string[]` | yes |  |
+
+### `KernelInspectPartsOutput.values.parts.bounds_mm`
+
+In diagram 8.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `min` | `number[3]` | yes |  |
+| `max` | `number[3]` | yes |  |
+
+### `KernelStepQueryOutput`
+
+In diagram 9.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const step_query` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelStepQueryOutput.values`
+
+In diagram 9.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `faces` | `integer` | no |  |
+| `bounds_mm` | `object` | no | Axis-aligned bounds, in mm |
+| `solids` | `integer` | no |  |
+| `volume_mm3` | `number` | no |  |
+| `distances` | `object[]` | no |  |
+
+### `KernelStepQueryOutput.values.bounds_mm`
+
+In diagram 9.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `min` | `number[3]` | yes |  |
+| `max` | `number[3]` | yes |  |
+
+### `KernelStepQueryOutput.values.distances`
+
+In diagram 9.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `fromFace` | `integer` | yes |  |
+| `toFace` | `integer` | yes |  |
+| `distance_mm` | `number` | yes |  |
+
 ### `CadAppUnfoldFlatSize`
 
-In diagram 3.
+In diagram 10.
 
 The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.size`.
 
@@ -223,7 +1006,7 @@ The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.
 
 ### `CadAppUnfoldBend`
 
-In diagram 3.
+In diagram 10.
 
 One row of the bend table, from flatmat's bend table.
 
@@ -240,7 +1023,7 @@ One row of the bend table, from flatmat's bend table.
 
 ### `CadAppUnfoldWarning`
 
-In diagram 3.
+In diagram 10.
 
 A warning flatmat gave with the flat pattern.
 
@@ -251,7 +1034,7 @@ A warning flatmat gave with the flat pattern.
 
 ### `CadAppUnfoldOutput`
 
-In diagram 3.
+In diagram 10.
 
 What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so floating-point noise doesn't change the record. The host checks `output` against this definition, and holds three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an `output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role `dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that isn't sheet metal, is a `fail` with no `output`.
 
@@ -265,7 +1048,7 @@ What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6
 
 ### `InitializeParams`
 
-In diagram 4.
+In diagram 11.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -278,7 +1061,7 @@ In diagram 4.
 
 ### `InitializeParams.host`
 
-In diagram 4.
+In diagram 11.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -287,7 +1070,7 @@ In diagram 4.
 
 ### `InitializeParams.capabilities`
 
-In diagram 4.
+In diagram 11.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -296,7 +1079,7 @@ In diagram 4.
 
 ### `Artifact`
 
-In diagram 4.
+In diagram 11.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -308,7 +1091,7 @@ In diagram 4.
 
 ### `Coverage`
 
-In diagram 4.
+In diagram 11.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -317,7 +1100,7 @@ In diagram 4.
 
 ### `HookResultBase`
 
-In diagram 4.
+In diagram 11.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -326,9 +1109,97 @@ In diagram 4.
 | `nondeterministic` | `boolean` | no |  |
 | `output` | `object` | no |  |
 
+### `KernelExportOutput`
+
+In diagram 11.
+
+What a `kernel/export` result carries in `output`: each file, also listed as an artifact, and each mesh check (FR-033)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kernel` | `KernelRuntime` | yes |  |
+| `files` | `object[]` | yes |  |
+| `checks` | `object[]` | yes |  |
+
+### `KernelExportOutput.files`
+
+In diagram 11.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `format` | `enum stl\|3mf` | yes |  |
+| `path` | `AbsPath` | yes |  |
+| `sha256` | `Sha256` | yes |  |
+| `bytes` | `integer` | yes |  |
+
+### `KernelExportOutput.checks`
+
+In diagram 11.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `format` | `enum stl\|3mf` | yes |  |
+| `closed` | `boolean` | yes |  |
+| `outward` | `boolean` | yes |  |
+| `crack` | `string` | no | The crack found, when the mesh has one |
+
+### `KernelMassPropsOutput`
+
+In diagram 11.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const mass_props` | yes |  |
+| `kernel` | `KernelRuntime` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelMassPropsOutput.values`
+
+In diagram 11.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `parts` | `object[]` | yes |  |
+
+### `KernelMassPropsOutput.values.parts`
+
+In diagram 11.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `volume_mm3` | `number` | yes |  |
+| `mass_g` | `number` | no | Absent when the part has no density |
+| `centre_mm` | `number[3]` | yes |  |
+
+### `KernelExportInput`
+
+In diagram 12.
+
+What a `kernel/export` request carries in `input` (FR-030 to FR-033): the version's geometry, which the host resolved, and each part's colour and material from its record. `geometry` holds exactly one entry per part of `parts`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version` | `KernelVersionRef` | yes |  |
+| `geometry` | `PartGeometry[1..*]` | yes |  |
+| `parts` | `object[1..*]` | yes |  |
+| `formats` | `enum stl\|3mf[1..*]` | yes |  |
+
+### `KernelExportInput.parts`
+
+In diagram 12.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `colour` | `string` | no | sRGB #RRGGBB |
+| `material` | `string` | no |  |
+
 ### `CliRunInput`
 
-In diagram 4.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -337,7 +1208,7 @@ In diagram 4.
 
 ### `CliRunParams`
 
-In diagram 4.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -347,7 +1218,7 @@ In diagram 4.
 
 ### `CancelParams`
 
-In diagram 4.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -355,7 +1226,7 @@ In diagram 4.
 
 ### `ProgressParams`
 
-In diagram 4.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -366,7 +1237,7 @@ In diagram 4.
 
 ### `LogParams`
 
-In diagram 4.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -376,7 +1247,7 @@ In diagram 4.
 
 ### `HookParamsBase`
 
-In diagram 4.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -386,7 +1257,7 @@ In diagram 4.
 
 ### `KernelBuildPart`
 
-In diagram 5.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -399,7 +1270,7 @@ In diagram 5.
 
 ### `KernelBuildPartResult`
 
-In diagram 5.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -410,7 +1281,7 @@ In diagram 5.
 
 ### `CadAppUnfoldInput`
 
-In diagram 5.
+In diagram 12.
 
 What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
 
@@ -421,6 +1292,18 @@ What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part 
 | `dxf` | `AbsPath` | yes | Where the provider writes the flat pattern's DXF, under `outDir`. Its artifact role is `dxf`. |
 | `flatStep` | `AbsPath` | no | Where the provider writes a flat STEP, extruded from the pattern's outline and holes, under `outDir`. Its artifact role is `flat-step`. Without it, no flat STEP is made. |
 
+### `ExportTreeLeaf`
+
+In diagram 12.
+
+One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `occurrence` | `string` | yes |  |
+| `pn` | `KernelPartNumber` | yes |  |
+| `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
@@ -428,5 +1311,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `HookKind` | `kernel`, `cad-app`, `solver`, `collision`, `renderer`, `viewer`, `process-check`, `store`, `policy`, `cli` |  |
+| `KernelName` | `cadquery`, `build123d` | The kernel a part's model.py declares in its inline header (FR-008) |
 | `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `solver/solve`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
+| `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `step_query`, `diff` |  |

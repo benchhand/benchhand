@@ -57,6 +57,58 @@ export type Coverage = {
   reason?: string;
 };
 /**
+ * A part number, as `KernelBuildPart` has it
+ */
+export type KernelPartNumber = string;
+/**
+ * The kernel a part's model.py declares in its inline header (FR-008)
+ */
+export type KernelName = "cadquery" | "build123d";
+/**
+ * A sealed version's label
+ */
+export type KernelVersionLabel = string;
+/**
+ * What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)
+ */
+export type KernelBuildInput = KernelBuildPartsInput | KernelBuildAssembleInput;
+export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
+/**
+ * What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran with
+ */
+export type KernelBuildOutput = KernelBuildPartsOutput | KernelBuildAssembleOutput;
+/**
+ * A built version: a sealed label, or the staged build of a job
+ */
+export type KernelVersionRef = KernelVersionLabel | KernelStagedVersion;
+/**
+ * What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file instead, and diff the two versions' pairs and the budget in force (FR-034 to FR-040)
+ */
+export type KernelInspectInput =
+  | KernelMeasureInput
+  | KernelSectionInput
+  | KernelMassPropsInput
+  | KernelInterferenceInput
+  | KernelInspectPartsInput
+  | KernelStepQueryInput
+  | KernelDiffInput;
+/**
+ * What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
+ */
+export type KernelMeasureRef = KernelPartRef | KernelFaceRef | KernelPointRef;
+/**
+ * What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035)
+ */
+export type KernelInspectOutput =
+  | KernelMeasureOutput
+  | KernelSectionOutput
+  | KernelMassPropsOutput
+  | KernelInterferenceOutput
+  | KernelInspectPartsOutput
+  | KernelStepQueryOutput
+  | KernelDiffOutput
+  | KernelQueryInvalidOutput;
+/**
  * Numeric code for each data.code.
  */
 export type ErrorCodes = {
@@ -217,6 +269,747 @@ export interface KernelBuildPartResult {
   status: "pass" | "fail";
   error?: string;
   seconds?: number;
+}
+/**
+ * A file with the sha256 the provider checks before it reads it
+ */
+export interface KernelFileRef {
+  path: AbsPath;
+  sha256: Sha256;
+}
+/**
+ * The kernel a result ran with: its name, its version and every pinned distribution, from the host's resolved environment inputs (FR-005, FR-072). Spec 011's provenance stamp carries them
+ */
+export interface KernelRuntime {
+  name: KernelName;
+  version: string;
+  /**
+   * Every pinned distribution of the provider's environment, the kernel's included
+   *
+   * @minItems 1
+   */
+  pins: [
+    {
+      name: string;
+      version: string;
+    },
+    ...{
+      name: string;
+      version: string;
+    }[]
+  ];
+}
+/**
+ * The `parts` stage: the parts this provider builds. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
+ */
+export interface KernelBuildPartsInput {
+  stage: "parts";
+  /**
+   * @minItems 1
+   */
+  parts: [KernelPartRequest, ...KernelPartRequest[]];
+  /**
+   * The host's kernel.build_workers, already capped by the CPU count and the number of parts (FR-018)
+   */
+  workers: number;
+  font?: KernelFileRef1;
+}
+/**
+ * One part to build (FR-002, FR-008, FR-025, FR-026)
+ */
+export interface KernelPartRequest {
+  pn: KernelPartNumber;
+  /**
+   * Written as the STEP product name, encoded as data (FR-022, FR-029)
+   */
+  name?: string;
+  /**
+   * Absolute POSIX path.
+   */
+  model: string;
+  /**
+   * From the part record's model_frame
+   */
+  modelFrame?: "assembly_zero" | "part_local";
+  /**
+   * The kernel a part's model.py declares in its inline header (FR-008)
+   */
+  kernel: "cadquery" | "build123d";
+  /**
+   * Where the part's files go, each under `outDir`
+   */
+  outputs: {
+    step: AbsPath;
+    glb: AbsPath;
+    manufactureStep?: AbsPath;
+  };
+  /**
+   * The part record's different manufacturing state and its volume tolerance (FR-026)
+   */
+  manufacture?: {
+    state: string;
+    tolerance: {
+      /**
+       * allowed |V_manufactured - V_installed| / V_installed
+       */
+      rel?: number;
+      /**
+       * the absolute floor of the allowed volume difference, in mm³
+       */
+      absMm3?: number;
+    };
+  };
+  /**
+   * The solid count the record declares, for the read-back (FR-025)
+   */
+  expectedSolids: number;
+}
+/**
+ * The pinned font, required when a part has text; no system font is used (FR-027)
+ */
+export interface KernelFileRef1 {
+  path: AbsPath;
+  sha256: Sha256;
+}
+/**
+ * The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other
+ */
+export interface KernelBuildAssembleInput {
+  stage: "assemble";
+  /**
+   * One per exported model, an assembly or a single part
+   *
+   * @minItems 1
+   */
+  trees: [ExportTree, ...ExportTree[]];
+  /**
+   * @minItems 1
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * One per tree, each path under `outDir`
+   *
+   * @minItems 1
+   */
+  outputs: [
+    {
+      /**
+       * An exported model: an assembly or subassembly id, or a part number
+       */
+      model: string;
+      productStep: AbsPath;
+      sceneStep: AbsPath;
+      productGlb: AbsPath;
+      sceneGlb: AbsPath;
+    },
+    ...{
+      /**
+       * An exported model: an assembly or subassembly id, or a part number
+       */
+      model: string;
+      productStep: AbsPath;
+      sceneStep: AbsPath;
+      productGlb: AbsPath;
+      sceneGlb: AbsPath;
+    }[]
+  ];
+}
+/**
+ * One exported model's product and scene trees, from spec 006's resolver (research R14)
+ */
+export interface ExportTree {
+  /**
+   * An exported model: an assembly or subassembly id, or a part number
+   */
+  model: string;
+  product: ExportTreeNode;
+  scene: ExportTreeNode;
+}
+/**
+ * A group of the tree: a subassembly or a reserved group
+ */
+export interface ExportTreeNode {
+  /**
+   * A subassembly id or a reserved group name
+   */
+  key: string;
+  label: string;
+  hidden: boolean;
+  children: ExportTreeChild[];
+}
+/**
+ * One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
+ */
+export interface ExportTreeLeaf {
+  occurrence: string;
+  pn: KernelPartNumber;
+  /**
+   * A 4×4 row-major matrix, in mm
+   *
+   * @minItems 16
+   * @maxItems 16
+   */
+  placement: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number
+  ];
+}
+/**
+ * A part's verified geometry: a host verified copy (spec 010 FR-015), or a stored output that passed the reuse check (FR-020). The provider hashes each file before it reads it, and fails the request with kernel.geometry_mismatch on a difference. source is for the log and the payload only
+ */
+export interface PartGeometry {
+  pn: KernelPartNumber;
+  step: KernelFileRef;
+  glb: KernelFileRef;
+  source: "built" | "reused";
+}
+export interface KernelBuildPartsOutput {
+  stage: "parts";
+  kernel: KernelRuntime;
+  /**
+   * One per requested part, in request order (FR-002)
+   *
+   * @minItems 1
+   */
+  parts: [KernelPartResult, ...KernelPartResult[]];
+}
+/**
+ * One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003)
+ */
+export interface KernelPartResult {
+  pn: KernelPartNumber;
+  status: "pass" | "fail";
+  seconds?: number;
+  /**
+   * The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died
+   */
+  error?: {
+    code: string;
+    message: string;
+    /**
+     * The file, relative to the project root
+     */
+    file?: string;
+    line?: number;
+  };
+  /**
+   * Kernel warnings, for diagnosis only (FR-046)
+   */
+  warnings: string[];
+  /**
+   * The part's PartBuildRecord, relative to `outDir`, with / separators and no .. segment
+   */
+  record?: string;
+}
+export interface KernelBuildAssembleOutput {
+  stage: "assemble";
+  kernel: KernelRuntime;
+  /**
+   * One per tree, in request order; each file is also listed as an artifact
+   *
+   * @minItems 1
+   */
+  models: [
+    {
+      /**
+       * An exported model: an assembly or subassembly id, or a part number
+       */
+      model: string;
+      /**
+       * @minItems 1
+       */
+      files: [KernelFileRef, ...KernelFileRef[]];
+    },
+    ...{
+      /**
+       * An exported model: an assembly or subassembly id, or a part number
+       */
+      model: string;
+      /**
+       * @minItems 1
+       */
+      files: [KernelFileRef, ...KernelFileRef[]];
+    }[]
+  ];
+}
+/**
+ * The staged build of a job, by its job id
+ */
+export interface KernelStagedVersion {
+  staged: string;
+}
+/**
+ * What a `kernel/export` request carries in `input` (FR-030 to FR-033): the version's geometry, which the host resolved, and each part's colour and material from its record. `geometry` holds exactly one entry per part of `parts`
+ */
+export interface KernelExportInput {
+  version: KernelVersionRef;
+  /**
+   * @minItems 1
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * @minItems 1
+   */
+  parts: [
+    {
+      pn: KernelPartNumber;
+      /**
+       * sRGB #RRGGBB
+       */
+      colour?: string;
+      material?: string;
+    },
+    ...{
+      pn: KernelPartNumber;
+      /**
+       * sRGB #RRGGBB
+       */
+      colour?: string;
+      material?: string;
+    }[]
+  ];
+  /**
+   * @minItems 1
+   */
+  formats: ["stl" | "3mf", ...("stl" | "3mf")[]];
+}
+/**
+ * What a `kernel/export` result carries in `output`: each file, also listed as an artifact, and each mesh check (FR-033)
+ */
+export interface KernelExportOutput {
+  kernel: KernelRuntime;
+  files: {
+    pn: KernelPartNumber;
+    format: "stl" | "3mf";
+    path: AbsPath;
+    sha256: Sha256;
+    bytes: number;
+  }[];
+  checks: {
+    pn: KernelPartNumber;
+    format: "stl" | "3mf";
+    closed: boolean;
+    outward: boolean;
+    /**
+     * The crack found, when the mesh has one
+     */
+    crack?: string;
+  }[];
+}
+export interface KernelMeasureInput {
+  operation: "measure";
+  version: KernelVersionRef;
+  /**
+   * @minItems 1
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  from: KernelMeasureRef;
+  to: KernelMeasureRef;
+}
+export interface KernelPartRef {
+  pn: KernelPartNumber;
+}
+export interface KernelFaceRef {
+  pn: KernelPartNumber;
+  face: number;
+}
+export interface KernelPointRef {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  point: [number, number, number];
+}
+export interface KernelSectionInput {
+  operation: "section";
+  version: KernelVersionRef;
+  /**
+   * @minItems 1
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  plane: {
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    origin: [number, number, number];
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    normal: [number, number, number];
+  };
+  parts?: KernelPartNumber[];
+}
+export interface KernelMassPropsInput {
+  operation: "mass_props";
+  version: KernelVersionRef;
+  /**
+   * @minItems 1
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  parts?: KernelPartNumber[];
+  /**
+   * Each part's density from its record's material; a part without one gets no mass
+   */
+  densities?: {
+    pn: KernelPartNumber;
+    gPerCm3: number;
+  }[];
+}
+export interface KernelInterferenceInput {
+  operation: "interference";
+  version: KernelVersionRef;
+  /**
+   * @minItems 1
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * The placed occurrences to check
+   *
+   * @minItems 2
+   */
+  occurrences: [ExportTreeLeaf, ExportTreeLeaf, ...ExportTreeLeaf[]];
+  /**
+   * The pairs to check, by occurrence; absent checks every pair
+   */
+  pairs?: {
+    a: string;
+    b: string;
+  }[];
+}
+export interface KernelInspectPartsInput {
+  operation: "inspect";
+  version: KernelVersionRef;
+  /**
+   * @minItems 1
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  parts?: KernelPartNumber[];
+}
+/**
+ * A read-only query of a STEP file outside the record (FR-035). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
+ */
+export interface KernelStepQueryInput {
+  operation: "step_query";
+  step: AbsPath;
+  /**
+   * @minItems 1
+   */
+  select: [
+    "faces" | "bounds" | "solids" | "volume" | "distances",
+    ...("faces" | "bounds" | "solids" | "volume" | "distances")[]
+  ];
+  /**
+   * The distances to measure when select names distances, between B-rep faces by index
+   */
+  distances?: {
+    fromFace: number;
+    toFace: number;
+  }[];
+}
+/**
+ * The diff operation: the parts the host's fast path couldn't decide, each with its STEP in both versions, and the budget in force, above 0 (FR-039, FR-040; research R13)
+ */
+export interface KernelDiffInput {
+  operation: "diff";
+  a: KernelVersionLabel;
+  b: KernelVersionLabel;
+  budget_s: number;
+  /**
+   * @minItems 1
+   */
+  pairs: [
+    {
+      pn: KernelPartNumber;
+      a: KernelFileRef;
+      b: KernelFileRef;
+    },
+    ...{
+      pn: KernelPartNumber;
+      a: KernelFileRef;
+      b: KernelFileRef;
+    }[]
+  ];
+}
+export interface KernelMeasureOutput {
+  operation: "measure";
+  kernel: KernelRuntime;
+  values: {
+    distance_mm: number;
+    method: "exact";
+  };
+}
+export interface KernelSectionOutput {
+  operation: "section";
+  kernel: KernelRuntime;
+  values: {
+    area_mm2: number;
+    perimeter_mm: number;
+    /**
+     * Absolute POSIX path.
+     */
+    svg?: string;
+  };
+}
+export interface KernelMassPropsOutput {
+  operation: "mass_props";
+  kernel: KernelRuntime;
+  values: {
+    parts: {
+      pn: KernelPartNumber;
+      volume_mm3: number;
+      /**
+       * Absent when the part has no density
+       */
+      mass_g?: number;
+      /**
+       * @minItems 3
+       * @maxItems 3
+       */
+      centre_mm: [number, number, number];
+    }[];
+  };
+}
+export interface KernelInterferenceOutput {
+  operation: "interference";
+  kernel: KernelRuntime;
+  values: {
+    pairs: {
+      a: string;
+      b: string;
+      overlap_mm3: number;
+    }[];
+  };
+}
+export interface KernelInspectPartsOutput {
+  operation: "inspect";
+  kernel: KernelRuntime;
+  values: {
+    parts: {
+      pn: KernelPartNumber;
+      valid: boolean;
+      solids: number;
+      /**
+       * OCCT's strict Boolean argument check, a report and never a gate (FR-036)
+       */
+      strict_boolean: {
+        status: "pass" | "fail" | "not_run";
+        failures: string[];
+      };
+      faces: number;
+      /**
+       * Axis-aligned bounds, in mm
+       */
+      bounds_mm: {
+        /**
+         * @minItems 3
+         * @maxItems 3
+         */
+        min: [number, number, number];
+        /**
+         * @minItems 3
+         * @maxItems 3
+         */
+        max: [number, number, number];
+      };
+    }[];
+  };
+}
+export interface KernelStepQueryOutput {
+  operation: "step_query";
+  kernel: KernelRuntime;
+  values: {
+    faces?: number;
+    /**
+     * Axis-aligned bounds, in mm
+     */
+    bounds_mm?: {
+      /**
+       * @minItems 3
+       * @maxItems 3
+       */
+      min: [number, number, number];
+      /**
+       * @minItems 3
+       * @maxItems 3
+       */
+      max: [number, number, number];
+    };
+    solids?: number;
+    volume_mm3?: number;
+    distances?: {
+      fromFace: number;
+      toFace: number;
+      distance_mm: number;
+    }[];
+  };
+}
+/**
+ * The diff's rows for the pairs the host sent; the host merges them with its fast-path rows into model.diff's payload
+ */
+export interface KernelDiffOutput {
+  operation: "diff";
+  kernel: KernelRuntime;
+  diff: VersionDiffResult;
+}
+/**
+ * Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)
+ */
+export interface VersionDiffResult {
+  /**
+   * The earlier version
+   */
+  a: string;
+  /**
+   * The later version
+   */
+  b: string;
+  /**
+   * One row per part in either version, ordered by part number
+   *
+   * Items: One part's row. Each state takes only its methods and fields: unchanged, added and removed by hash carry no volumes; unchanged or changed by exact or approximate carry the three volumes, and approximate its pitch too; unknown carries its reason and no volume; error carries its message
+   *
+   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+   * via the `definition` "DiffRow".
+   */
+  parts: (DiffHashRow | DiffExactRow | DiffApproximateRow | DiffUnknownRow | DiffErrorRow)[];
+  /**
+   * The budget in force for the exact partition, in seconds
+   */
+  budget_s: number;
+  /**
+   * false when any row is approximate, unknown or an error, and true otherwise
+   */
+  complete: boolean;
+}
+/**
+ * A part decided without a geometry comparison: unchanged when its STEP data sections hash equal, added when only version b has it, removed when only version a has it
+ *
+ * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+ * via the `definition` "DiffHashRow".
+ */
+export interface DiffHashRow {
+  /**
+   * A part number
+   */
+  pn: string;
+  state: "unchanged" | "added" | "removed";
+  method: "hash";
+}
+/**
+ * A part compared by the exact partition, a common and two cuts
+ *
+ * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+ * via the `definition` "DiffExactRow".
+ */
+export interface DiffExactRow {
+  /**
+   * A part number
+   */
+  pn: string;
+  state: "unchanged" | "changed";
+  method: "exact";
+  /**
+   * The volume both versions hold, in mm³
+   */
+  shared_mm3: number;
+  /**
+   * The volume only version a holds, in mm³
+   */
+  a_only_mm3: number;
+  /**
+   * The volume only version b holds, in mm³
+   */
+  b_only_mm3: number;
+}
+/**
+ * A part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
+ *
+ * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+ * via the `definition` "DiffApproximateRow".
+ */
+export interface DiffApproximateRow {
+  /**
+   * A part number
+   */
+  pn: string;
+  state: "unchanged" | "changed";
+  method: "approximate";
+  /**
+   * The volume both versions hold, in mm³
+   */
+  shared_mm3: number;
+  /**
+   * The volume only version a holds, in mm³
+   */
+  a_only_mm3: number;
+  /**
+   * The volume only version b holds, in mm³
+   */
+  b_only_mm3: number;
+  /**
+   * The voxel pitch, in mm
+   */
+  pitch_mm: number;
+}
+/**
+ * A part with no comparison: budget when the budget ran out before or during its exact operation, provider_failed when the provider died or missed its deadline
+ *
+ * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+ * via the `definition` "DiffUnknownRow".
+ */
+export interface DiffUnknownRow {
+  /**
+   * A part number
+   */
+  pn: string;
+  state: "unknown";
+  method: "unknown";
+  reason: "budget" | "provider_failed";
+}
+/**
+ * A part whose comparison failed; the diff went on
+ *
+ * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+ * via the `definition` "DiffErrorRow".
+ */
+export interface DiffErrorRow {
+  /**
+   * A part number
+   */
+  pn: string;
+  state: "error";
+  method: "exact" | "approximate";
+  /**
+   * The failure, as text
+   */
+  message: string;
+}
+/**
+ * A malformed query: one finding, and no value (FR-035)
+ */
+export interface KernelQueryInvalidOutput {
+  operation: "measure" | "section" | "mass_props" | "interference" | "inspect" | "step_query" | "diff";
+  kernel: KernelRuntime;
+  invalid: {
+    code: "kernel.query_invalid";
+    message: string;
+  };
 }
 /**
  * What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold
