@@ -60,7 +60,9 @@ returns None to go on, or the result that ends the call:
 
 A pending VOID takes effect for the call as soon as the record is read (FR-017): the gate reads `void` and the
 stage reads as the voided stage, when that is earlier than `flow.stage`. Every step judges the call against that
-stage, a refusal reports it, and a refusal's first next action is the reopened gate's first step.
+stage, a refusal reports it, and a refusal's first next action is the reopened gate's first step. A gate step over
+a stage of spec 013's incomplete recheck window is refused with `flow.transition.recheck_incomplete` (FR-070,
+FR-076).
 
 A refused call has status `refused`, a reason and at least one next action, and writes nothing: the stage stays. A
 call the engine can't judge, an unreadable record or policy or a failed write, has status `error` and its findings.
@@ -88,6 +90,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.flow.activation_schema import Kind
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, GateTransition, GateView, TransitionRequest
+from benchhand_contracts.models.record.change_impact_schema import RecheckStatus
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision, Status
 from pydantic import ValidationError
@@ -121,6 +124,7 @@ from benchhand_core.flow.definition import GateRequirement, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.files import FlowFileError, root_path
 from benchhand_core.flow.findings import (
+    RECHECK_INCOMPLETE,
     REFRESH_FAILED,
     STAGE_UNAPPROVED,
     TRANSITION_TARGET_AMBIGUOUS,
@@ -193,6 +197,13 @@ _VOID_UNRECORDED_ACTION = (
 )
 _VOID_NOT_ACTIVE = "a VOID withdraws its gate's active decision, and this one names another version"
 _VOID_NOT_ACTIVE_ACTION = "Ask the user, then name the version of the gate's active decision."
+_RECHECK_INCOMPLETE = (
+    "the latest comparison couldn't read every input, so a gate over a stage of its window doesn't pass"
+)
+_RECHECK_INCOMPLETE_ACTION = (
+    "Make every input of the comparison readable and compare again; "
+    "the gate passes once the window is complete."
+)
 # The design freeze edge, whose gate is a single human gate: its freeze check reads a human step's listing.
 _FREEZE_EDGE = (Stage.design_freeze, Stage.release)
 
@@ -839,10 +850,32 @@ def _check_approval(call: TransitionState) -> FlowResult | None:
     if edge.gate is None:
         return None
     gate = next(found for found in call.context.gates if found.id == edge.gate)
+    unchecked = _recheck_incomplete(call, gate)
+    if unchecked is not None:
+        return unchecked
     if gate.kind is Kind.provisional_full_human and (edge.from_, edge.to) == _FREEZE_EDGE:
         reason = f"the design freeze edge takes a single human gate, and gate {gate.id} is staged, so it takes no step"
         return _refused(call, reason, ())
     return _GATE_STEPS[gate.kind](call, gate)
+
+
+def _recheck_incomplete(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
+    """Refuse a step on a gate over a stage of spec 013's incomplete recheck window (FR-070, FR-076): the latest
+    comparison couldn't read an input, so the gate doesn't pass, even when the currency fact reads true. A complete
+    window, or none, refuses nothing. A VOID the user names is not a step that passes the gate, so it isn't
+    judged here."""
+    window = call.facts.recheck_window()
+    if window is None or window.status is not RecheckStatus.incomplete or gate.stage not in window.stages:
+        return None
+    finding = error(
+        RECHECK_INCOMPLETE,
+        documents.manufacturing("selection").path,
+        _RECHECK_INCOMPLETE,
+        subject=gate.id,
+        action=_RECHECK_INCOMPLETE_ACTION,
+    )
+    reason = f"gate {gate.id} is over {gate.stage.value}, a stage of an incomplete recheck window, so it doesn't pass"
+    return _refused(call, reason, (), [finding])
 
 
 def _voiding(call: TransitionState) -> bool:

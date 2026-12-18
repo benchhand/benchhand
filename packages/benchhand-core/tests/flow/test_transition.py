@@ -39,6 +39,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     SweepFacts,
 )
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionApproval, TransitionRequest
+from benchhand_contracts.models.record.change_impact_schema import RecheckStatus, RecheckWindow
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.cel import CelHost, CheckedProgram, Evaluation, Program
@@ -1909,6 +1910,57 @@ def test_the_variant_gate_of_every_shipped_profile_is_the_concept_stages_gate_on
 
     assert gates["variant"] is Stage.concept
     assert edges == [(Stage.concept, Stage.layout)]
+
+
+# --- the recheck window of spec 013's comparison (FR-070, FR-076; bhn-mol-g7o.15) --------------------------------
+
+
+class _Recheck(NoLateFacts):
+    """A comparison's recheck window over `layout`, with `status`, and a selection that reads current."""
+
+    def __init__(self, status: RecheckStatus) -> None:
+        self.status = status
+
+    def selection_current(self) -> bool | None:
+        return True
+
+    def recheck_window(self) -> RecheckWindow | None:
+        return RecheckWindow(status=self.status, stages=[Stage.layout])
+
+
+@pytest.mark.parametrize("step", ["provisional", "human"])
+def test_a_gate_step_over_an_incomplete_recheck_window_is_refused_even_when_the_selection_is_current(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    sha = _staged_record(lamp_arm)
+    request = None
+    if step == "human":
+        _provisional_on_v1(lamp_arm)
+        _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+        request = _approval_request()
+    _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
+    state = replace(_state(lamp_arm, intent_flow), facts=_Recheck(RecheckStatus.incomplete))
+    before = _project(lamp_arm)
+
+    result = transition(state, to=Stage.parts, version="v1", request=request)
+
+    _refused_with(result, stage="layout" if step == "provisional" else "parts")
+    assert [(f.code, f.subject) for f in result.findings] == [
+        ("flow.transition.recheck_incomplete", "layout_freeze")
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_a_complete_recheck_window_refuses_no_gate_step(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _staged_record(lamp_arm)
+    _derived_checks(monkeypatch, ["assembly"])
+    state = replace(_state(lamp_arm, intent_flow), facts=_Recheck(RecheckStatus.complete))
+
+    result = transition(state, to=Stage.parts, version="v1")
+
+    assert (result.status, result.decision_id, result.stage) == (EnvelopeStatus.ok, "DR-013", Stage.parts)
 
 
 # --- the selection refresh after a committed advance (spec 013, FR-055; bhn-mol-g7o.15) ----------------------------
