@@ -1,0 +1,158 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""What a command prints for an envelope, and how each outcome splits across the streams (spec 009, FR-007 to
+FR-009, FR-064, FR-065; bead bhn-x2rw; research R4).
+
+The output table of FR-064:
+
+| Outcome                                      | stdout                                   | stderr                    | Exit        |
+| -------------------------------------------- | ---------------------------------------- | ------------------------- | ----------- |
+| usage error, before any call                 | nothing                                  | the usage message         | 2           |
+| edge failure before dispatch                 | with ``--json`` one ``error`` envelope   | the finding               | 2           |
+|                                              | whose first finding is ``infra.``        |                           |             |
+| input that doesn't parse, a refusal          | the envelope, or its text                | nothing more              | by FR-006   |
+| a tool result (``ok`` or ``pending``)        | the envelope, or its text                | a one-line status         | by FR-006   |
+
+A usage error is Click's, so it never reaches this module. ``print_envelope`` prints the envelope on stdout and
+flushes it before it writes the status line on stderr, so a caller that reads stdout never meets the status line.
+The status line is the progress of a tool result, so a refusal and an error, which print nothing more, carry none.
+
+With ``--json`` stdout is the one envelope, whole: the CLI never cuts it (FR-008) and never changes it, so the
+text equals what the MCP surface sends before its bound. Without it, each finding is one line,
+``<severity> <code> <location>: <message>``, and its fix is the next line, ``  fix: <action>``, with the first
+actionable finding first (FR-009). A path under the user's home prints as ``~`` in the text (FR-065).
+
+The CLI keeps no list of finding codes: the exit code is ``exit_codes.exit_code`` of the envelope printed."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Sequence
+from pathlib import Path
+
+import typer
+from benchhand_contracts import Envelope, Finding
+from benchhand_contracts.models.common.finding_schema import Finding as FindingModel
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+
+from benchhand.cli.exit_codes import INFRA_PREFIX, exit_code
+
+EDGE_FAILED = f"{INFRA_PREFIX}cli.edge_failed"
+"""The first finding of the envelope an edge failure before dispatch prints with ``--json``, so that the exit code
+is 2 by the mapping, whatever the findings after it are (FR-064)."""
+EDGE_FAILED_FIX = "run `benchhand doctor` for each file and setting, or fix what the message names"
+JSON_OPTION = "--json"
+_SEVERITY_ORDER = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
+_FIX_PREFIX = "  fix: "
+_NO_PROVIDER = "no provider ran"
+_PRINTED_STATUSES = frozenset({EnvelopeStatus.ok, EnvelopeStatus.pending})
+"""The statuses of a tool result, which print a status line on stderr."""
+
+
+def wants_json(argv: Sequence[str]) -> bool:
+    """Whether ``argv`` gives ``--json`` as an option word. The edge reads it before a command runs, as an edge
+    failure before dispatch prints an envelope only in that mode (FR-064)."""
+    return JSON_OPTION in argv
+
+
+def render_json(envelope: Envelope) -> str:
+    """The one JSON document of ``envelope``: compact, by the contract's names, with each field that was set. A
+    top-level field that is null is absent, as the contract has it; a null inside the payload stays."""
+    fields = envelope.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    return json.dumps({name: value for name, value in fields.items() if value is not None})
+
+
+def render_text(envelope: Envelope, home: Path | None = None) -> str:
+    """The text output of ``envelope`` (FR-009): one line per finding, its fix on the next line, the first
+    actionable finding first. Ends with a newline, and is empty when the envelope has no finding. A path under
+    ``home`` is shown as ``~``."""
+    lines: list[str] = []
+    for finding in ordered(envelope.findings):
+        lines.append(f"{finding.severity.value} {finding.code}{_location(finding)}: {finding.message}")
+        if finding.action is not None:
+            lines.append(f"{_FIX_PREFIX}{finding.action}")
+    text = "".join(f"{line}\n" for line in lines)
+    return _under_home(text, home)
+
+
+def ordered(findings: Sequence[FindingModel]) -> list[FindingModel]:
+    """``findings`` with the actionable ones first (those with a fix, the most severe first), then the rest in the
+    order given by severity. The sort is stable, so equals keep their order, and the first line is the first
+    actionable finding (FR-009)."""
+    return sorted(findings, key=lambda found: (found.action is None, _SEVERITY_ORDER[found.severity]))
+
+
+def _location(finding: FindingModel) -> str:
+    """`` <location>`` of ``finding``, or nothing when it has none. A file with no line is the file alone; an
+    argument is its pointer, which is ``""`` for the whole arguments."""
+    where = finding.path or finding.host_path
+    if where is not None:
+        for part in (finding.line, finding.column):
+            if part is None:
+                break
+            where = f"{where}:{part}"
+        return f" {where}{'#' + finding.pointer if finding.pointer else ''}"
+    if finding.argument is not None:
+        return f" arguments#{finding.argument.pointer}" if finding.argument.pointer else " arguments"
+    return "" if finding.subject is None else f" {finding.subject}"
+
+
+def _under_home(text: str, home: Path | None) -> str:
+    """``text`` with each path under ``home`` written as ``~`` (FR-065); the folder must end where a name ends."""
+    if home is None or str(home) in {"", "/"}:
+        return text
+    return re.sub(rf"(?<![\w/.~-]){re.escape(str(home))}(?![\w.-])", "~", text)
+
+
+def status_line(envelope: Envelope, command: str) -> str:
+    """The one-line status of a tool result, ``<command>: <verdict or status>``, for stderr."""
+    outcome = envelope.verdict.value if envelope.verdict is not None else envelope.status.value
+    return f"{command}: {outcome}"
+
+
+def print_envelope(envelope: Envelope, *, command: str, as_json: bool, home: Path | None = None) -> int:
+    """Print ``envelope`` as the table says and return its exit code (FR-006). Stdout gets the envelope, as JSON or
+    as text, and is flushed whole before stderr gets the status line of a tool result, so the two never mix. A
+    refusal and an error print nothing on stderr."""
+    typer.echo(render_json(envelope) if as_json else render_text(envelope, home), nl=as_json)
+    if envelope.status in _PRINTED_STATUSES:
+        typer.echo(status_line(envelope, command), err=True)
+    return exit_code(envelope)
+
+
+def edge_failure_envelope(message: str, findings: Sequence[FindingModel]) -> Envelope:
+    """The ``error`` envelope of an edge failure before dispatch: ``infra.cli.edge_failed`` first, with the fixed
+    ``message`` of the failure, then the failure's own ``findings``, so its exit code is 2 by FR-006."""
+    first = Finding(
+        code=EDGE_FAILED,
+        severity=Severity.error,
+        subject="benchhand",
+        message=message,
+        action=EDGE_FAILED_FIX,
+    )
+    return Envelope(
+        status=EnvelopeStatus.error,
+        warm=True,
+        warm_reason=_NO_PROVIDER,
+        findings=[first, *(finding.model_copy(deep=True) for finding in findings)],
+        next_actions=[],
+    )
+
+
+def print_edge_failure(message: str, findings: Sequence[FindingModel], *, as_json: bool) -> int:
+    """Print an edge failure before dispatch and return 2 (FR-064): the finding on stderr, one line for the failure
+    and one for each finding, and with ``as_json`` the ``error`` envelope on stdout, flushed first. Without
+    ``--json`` stdout stays empty."""
+    envelope = edge_failure_envelope(message, findings)
+    if as_json:
+        typer.echo(render_json(envelope))
+    typer.echo(f"error {message}", err=True)
+    for finding in findings:
+        typer.echo(f"  {finding.code}: {finding.message}", err=True)
+        if finding.action is not None:
+            typer.echo(f"{_FIX_PREFIX}{finding.action}", err=True)
+    return exit_code(envelope)

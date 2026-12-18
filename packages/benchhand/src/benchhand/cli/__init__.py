@@ -7,8 +7,6 @@
 import sys
 from collections.abc import Sequence
 
-import typer
-
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import (
     EdgeFailed,
@@ -21,6 +19,7 @@ from benchhand.cli.edge import (
     require_readable_settings,
     require_valid_cli_limits,
 )
+from benchhand.cli.output import print_edge_failure, wants_json
 
 
 def main(args: Sequence[str] | None = None) -> None:
@@ -40,13 +39,9 @@ def main(args: Sequence[str] | None = None) -> None:
         require_known_limits(edge, argv)
         print_config_findings(edge, argv)
     except EdgeFailed as failed:
-        # An edge failure before dispatch: the finding on stderr and exit 2 (FR-064).
-        typer.echo(f"error {failed}", err=True)
-        for finding in failed.findings:
-            typer.echo(f"  {finding.code}: {finding.message}", err=True)
-            if finding.action is not None:
-                typer.echo(f"  fix: {finding.action}", err=True)
-        raise SystemExit(2) from None
+        # An edge failure before dispatch: the finding on stderr, with --json one error envelope on stdout, and exit 2
+        # (FR-064).
+        raise SystemExit(print_edge_failure(str(failed), failed.findings, as_json=wants_json(argv))) from None
     cli_app(args=argv, obj=edge, prog_name="benchhand")
 
 
