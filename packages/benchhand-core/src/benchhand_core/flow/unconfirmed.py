@@ -49,10 +49,10 @@ from benchhand_contracts.models.record.decision_schema import DesignDecision, Ga
 
 from benchhand_core.flow.evidence_binding import EvidenceBinding, current_evidence_binding
 from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, human_approvals
-from benchhand_core.flow.migration import migrated_gate_approvals
+from benchhand_core.flow.migration import migrated_gate_approvals, unscoped_acceptances
 from benchhand_core.record.model import Record
 
-__all__ = ["UnconfirmedItems", "current_unconfirmed_items", "unconfirmed_items"]
+__all__ = ["UnconfirmedItems", "current_unconfirmed_items", "unconfirmed_decision_ids", "unconfirmed_items"]
 
 Key = tuple[ApprovedItemKind, str]
 
@@ -127,6 +127,22 @@ def _migrated(record: Record, approvals: list[GateDecision]) -> tuple[GateViewMi
         for front in migrated_gate_approvals(record.decisions)
         if front.migrated_gate is not None and front.id not in confirmed
     )
+
+
+def unconfirmed_decision_ids(record: Record) -> tuple[str, ...]:
+    """The decisions of `record` that no effective decision has confirmed, in id order, once each: the migrated gate
+    approvals and the accepted design decisions with no `accepts` scope (FR-069, FR-071), which block freeze and issue
+    (the activation's `unconfirmed_decisions`). A decision a person's approved gate decision or an accepted design
+    decision lists in `confirms` is no longer listed, and a decision that confirms others accepts no result, so it
+    is never listed as an acceptance itself."""
+    approvals = human_approvals(record)
+    confirmed = _confirmed_decisions(record, approvals)
+    confirming = {
+        ident for ident, found in record.decisions.items() if getattr(found.front, "confirms", None)
+    }
+    unscoped = set(unscoped_acceptances(record.decisions, record.product.owner)) - confirmed - confirming
+    migrated = {front.id for front in _migrated(record, approvals)}
+    return tuple(sorted(migrated | unscoped, key=_number))
 
 
 def unconfirmed_items(record: Record, states: ItemStates, binding: EvidenceBinding) -> UnconfirmedItems:

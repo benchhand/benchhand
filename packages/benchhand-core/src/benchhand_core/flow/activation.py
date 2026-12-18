@@ -46,12 +46,13 @@ from benchhand_contracts.models.flow.activation_schema import (
     UnconfirmedDecisions,
     VersionFacts,
 )
-from benchhand_contracts.models.flow.flow_schema import TransitionRequest
+from benchhand_contracts.models.flow.flow_schema import FlowPhase, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.decision_schema import Status
 from pydantic import ValidationError
 
 from benchhand_core.flow.cel import FlowCel
+from benchhand_core.flow.commitment_facts import commitment_facts
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.flow.findings import PROFILE_CHECK_UNAVAILABLE
@@ -65,8 +66,12 @@ from benchhand_core.flow.gates import (
     judged_on,
     previous_human_gate,
 )
+from benchhand_core.flow.item_states import ItemStates
 from benchhand_core.flow.merge import gate_requirements
+from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
+from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
+from benchhand_core.flow.version_findings import version_findings
 from benchhand_core.record.evidence.built import FULL_CHECK_BUNDLE, BundleKind, Packet
 from benchhand_core.record.evidence.reader import (
     BuiltVersionChangedError,
@@ -87,9 +92,11 @@ __all__ = [
     "edge_activation",
     "gate_activation",
     "gate_context",
+    "gate_phase",
     "read_sealed_version",
     "record_facts",
     "refused_sealed_version",
+    "routed_versions",
     "sealed_version",
 ]
 
@@ -178,6 +185,7 @@ class SealedVersion:
     full_check: FullCheckFacts | None
     stale: frozenset[BundleKind] = frozenset()
     evidence: tuple[str, ...] = ()
+    packets: tuple[Packet, ...] = ()
 
     @property
     def checks(self) -> VersionChecks:
@@ -249,6 +257,7 @@ def sealed_version(
         drawings=[_DRAWING_NOT_ASSESSED],
         # STUB(bhn-bdbzh): expected.match_expected fills failed, expected_checks and results, and the
         # provisional step's prerequisites fill provisional_checks; an absent provisional_checks fails closed.
+        # `findings` is filled by `gate_context`, which routes them over every version it reads.
         failed=[],
         outputs=[],
         expected_checks=[],
@@ -259,7 +268,7 @@ def sealed_version(
         for packet in packets
         if packet.bundle.rsplit("/", 1)[-1] != FULL_CHECK_BUNDLE
     )
-    return SealedVersion(facts, _full_check(label, packets), stale, evidence)
+    return SealedVersion(facts, _full_check(label, packets), stale, evidence, tuple(packets))
 
 
 def refused_sealed_version(label: str, refused: BuiltVersionError) -> SealedVersion | None:
@@ -318,6 +327,9 @@ class GateInputs:
     record: Record
     policy: EffectivePolicy
     facts: FactReader
+    states: ItemStates | None = None
+    """The item states of the record as it reads now (spec 012), which the commitments' currency is judged on; None
+    when they weren't read, so no brief or approach is current."""
 
 
 @dataclass(frozen=True)
@@ -330,6 +342,7 @@ class GateContext:
     policy: EffectivePolicy
     gates: tuple[DerivedGate, ...]
     facts: FactReader
+    states: ItemStates | None = None
 
 
 def gate_activation(
@@ -360,10 +373,21 @@ def gate_activation(
         decisions=_decision_facts(context.record),
         gates=gate_states(judged),
         record=record_facts(context.record, context.facts),
-        # STUB(bhn-bdbzh): the commitment states and the unconfirmed decisions (FR-069).
-        unconfirmed_decisions=UnconfirmedDecisions(items=[]),
-        commitments=CommitmentStates(items=[]),
+        unconfirmed_decisions=UnconfirmedDecisions(items=list(unconfirmed_decision_ids(context.record))),
+        commitments=CommitmentStates(
+            items=commitment_facts(
+                context.record, context.record.product.flow.commitments or [], context.states
+            )
+        ),
     )
+
+
+def gate_phase(context: GateContext, version: str | None = None) -> FlowPhase | None:
+    """The phase the record shows now, derived from its stage, its commitments and the profile (FR-066); None under
+    the legacy profile. `version` is the version the commitments are judged on."""
+    flow = context.record.product.flow
+    states = commitment_facts(context.record, flow.commitments or [], context.states)
+    return phase_of(context.flow.flow, flow.stage, version, states, make_and_test=bool(flow.make_and_test))
 
 
 def edge_activation(record: Record, facts: FactReader) -> EdgeActivation:
@@ -394,6 +418,19 @@ def _full_passed(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: 
     return passed and _full_step_holds(context, cel, gate, sealed)
 
 
+def routed_versions(inputs: GateInputs, sealed: Mapping[str, SealedVersion]) -> dict[str, SealedVersion]:
+    """`sealed` with the routed findings of each version whose check bundles all read (FR-070). A version with a stale
+    bundle keeps `findings` absent."""
+    readable = {label: version.packets for label, version in sealed.items() if not version.stale}
+    routed = version_findings(inputs.flow.flow, inputs.record, readable)
+    return {
+        label: replace(version, version=version.version.model_copy(update={"findings": routed[label]}))
+        if label in routed
+        else version
+        for label, version in sealed.items()
+    }
+
+
 def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVersion]) -> GateContext:
     """The context of one call, with every gate of the flow in flow order and its derived state
     (`gates.decided_gates`). A provisional gate is `full_passed` when its version is among `sealed` (by label), has
@@ -402,7 +439,7 @@ def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVe
     no gate's `approved`."""
     checks = {label: version.checks for label, version in sealed.items()}
     decided = decided_gates(inputs.flow, inputs.record, cel, checks, inputs.facts)
-    context = GateContext(inputs.flow, inputs.record, inputs.policy, decided, inputs.facts)
+    context = GateContext(inputs.flow, inputs.record, inputs.policy, decided, inputs.facts, inputs.states)
     derived = []
     for gate in decided:
         version = sealed.get(gate.version or "") if gate.state == "provisional" else None

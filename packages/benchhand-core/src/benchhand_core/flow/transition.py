@@ -85,6 +85,7 @@ from benchhand_core.flow.activation import (
     gate_context,
     read_sealed_version,
     refused_sealed_version,
+    routed_versions,
 )
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
@@ -105,7 +106,7 @@ from benchhand_core.flow.findings import STAGE_UNAPPROVED, TRANSITION_TARGET_AMB
 from benchhand_core.flow.freeze_check import check_freeze
 from benchhand_core.flow.gate_view import build_listing
 from benchhand_core.flow.gates import STAGES, DerivedGate, counted_gate_decisions, judged_on
-from benchhand_core.flow.item_states import Selector, item_states
+from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.migration import migrated_gate_approvals
@@ -319,6 +320,14 @@ def _sealed_version(call: TransitionState, root: Path, record: Record, label: st
     return read_sealed_version(root, record, checked, legacy_record=call.legacy_record)
 
 
+def _item_states(call: TransitionState, root: Path, record: Record) -> ItemStates | None:
+    """The item states the commitments' currency is judged on; None for a record with no commitment, which has
+    nothing to judge."""
+    if not record.product.flow.commitments:
+        return None
+    return current_item_states(root, record, Selector.of(call.flow, call.cel))
+
+
 def _load(call: TransitionState) -> FlowResult | None:
     """The record, validated, the effective policy and the gate states, read once under the project lock. Either
     one that doesn't load is the call's result."""
@@ -340,7 +349,10 @@ def _load(call: TransitionState) -> FlowResult | None:
         for label in sorted(_labels(call, read.record))
         if (found := _sealed_version(call, root, read.record, label))
     }
-    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts)
+    inputs = GateInputs(
+        call.flow, read.record, loaded.policy, call.facts, _item_states(call, root, read.record)
+    )
+    sealed = routed_versions(inputs, sealed)
     call.policy, call.sealed = loaded.policy, sealed
     call.context = gate_context(inputs, call.cel, sealed)
     return None
