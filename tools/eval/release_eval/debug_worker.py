@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import gc
 import hashlib
 import json
 import os
@@ -57,6 +58,10 @@ from benchhand_core.middleware import Surface
 from benchhand_core.record.validate import validate
 from benchhand_core.storage import atomic
 
+EDGES_KEPT = 8
+"""The most project edges the worker keeps. A cell calls a few project copies at a time, and each edge's setup and
+registries weigh several MiB, so the worker drops the least recently used past this count: a session-long worker
+under its memory cap (bhn-8l6jh)."""
 _WRITE_ATOMIC = atomic.write_atomic
 _WRITE_ATOMIC_NAME = _WRITE_ATOMIC.__name__
 """Each importing module binds the function by this name, so the worker swaps the name in each module."""
@@ -72,15 +77,26 @@ def _host(project: Path, user_config: Path) -> Host:
     )
 
 
+def _edge(project: Path, edges: dict[Path, Edge], user_config: Path) -> Edge:
+    """The project's edge, built on first use. ``edges`` holds the ``EDGES_KEPT`` most recently used and drops the
+    rest, so a long run's worker holds a few projects' setup and registries, not every project's."""
+    edge = edges.pop(project, None)
+    if edge is None:
+        edge = build_edge(project, _host(project, user_config))
+    edges[project] = edge
+    if len(edges) > EDGES_KEPT:
+        del edges[next(iter(edges))]
+        gc.collect()
+    return edge
+
+
 def _reply(request: dict, edges: dict[Path, Edge], user_config: Path) -> dict:
     project = Path(request["project"])
     if request["op"] == "validate":
         return {
             "findings": [finding.model_dump(mode="json", exclude_none=True) for finding in validate(project)]
         }
-    edge = edges.get(project)
-    if edge is None:
-        edge = edges[project] = build_edge(project, _host(project, user_config))
+    edge = _edge(project, edges, user_config)
     if request["op"] == "list":
         return {"offered": sorted(edge.registry.view(Surface.debug))}
     context = dataclasses.replace(edge.context(), surface=Surface.debug)
