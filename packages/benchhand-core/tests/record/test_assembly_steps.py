@@ -1638,6 +1638,38 @@ def test_magnets_bonded_then_cured_then_the_hanger_installed_is_clean() -> None:
     ]
 
 
+def test_the_cure_hold_sees_only_its_sub_build() -> None:
+    """#334 95999a32 SubBuildTests.test_the_cure_hold_sees_only_its_sub_build. The hanger's cure hold is judged
+    against the hanger build, where the hanger is in place. The same hold in the main build, before the install, sees
+    the housing alone: the hanger isn't in place there, so `assembly.part_absent` fails the hold's own step. After the
+    install the main build holds the hanger, and the same hold passes."""
+    in_main = {key: value for key, value in CURE.items() if key != "sub_build"}
+    bench, bond_a, bond_b, place = unit_steps()
+
+    own = order([bench, bond_a, bond_b, dict(CURE), place])
+    assert own.findings == ()
+    assert own.outcome("assembly.order@op:cure-hanger")["outcome"] == "pass"
+
+    early = order([bench, bond_a, bond_b, in_main, place])
+    assert codes(early) == ["assembly.part_absent"]
+    assert codes(early, "cure-hanger") == ["assembly.part_absent"]
+    assert early.outcome("assembly.order@op:cure-hanger")["outcome"] == "fail"
+    assert early.outcome("assembly.order@op:install-hanger")["outcome"] == "pass"
+
+    late = order([bench, bond_a, bond_b, place, in_main])
+    assert late.findings == ()
+    assert late.outcome("assembly.order@op:cure-hanger")["outcome"] == "pass"
+
+
+def test_a_cure_hold_in_the_main_build_does_not_see_a_magnet_bonded_on_the_bench() -> None:
+    """The hold's part is a bench-only occurrence: the main build holds the housing alone until the hanger is
+    installed, so the hold in the main build before the install is `assembly.part_absent`."""
+    in_main = {key: value for key, value in CURE.items() if key != "sub_build"}
+    bench, bond_a, bond_b, place = unit_steps()
+    report = order([bench, bond_a, bond_b, {**in_main, "part": "@mag-a"}, place])
+    assert codes(report, "cure-hanger") == ["assembly.part_absent"]
+
+
 def test_a_hold_normalizes_its_own_fields() -> None:
     """FR-025: a hold reads its duration, fixture, orientation and cure; no other kind has them. It acts on its
     part in place, so it installs and removes nothing."""
