@@ -27,7 +27,7 @@ can't judge counts as running (FR-022).
 `retained_bytes` is the sum of the `output_bytes` that each completed build left in staging records in its
 `build.json`. FR-064 forbids walking staging to count bytes, so it is None when anything else is left there, a
 folder without `build.json`, a `build.json` that records no size or a half-removed folder, and when the cleanup
-stopped.
+stopped. A cleanup that the seal's recovery planned counts nothing: its `retained_bytes` is None.
 """
 
 from __future__ import annotations
@@ -172,14 +172,15 @@ def clean_staging(
 ) -> Cleanup:
     """Remove the staged builds that the seal of the staged build `sealed` (a job id) leaves behind, `sealed` last.
     `claim` is the label claim file and `bundles` the carried bundle folders, synced before any intent goes. The
-    builds are `planned`'s when given, else the ones `_doomed` finds now. A failure is the warning
-    `storage.cleanup_failed`; the builds removed before it stay removed."""
+    builds are `planned`'s when given, else the ones `_doomed` finds now. A planned cleanup reads nothing of staging
+    before it removes, so it counts no retained bytes: None. A failure is the warning `storage.cleanup_failed`; the
+    builds removed before it stay removed."""
     removed: list[str] = []
     findings: list[Finding] = []
     doomed: list[str] = []
     try:
         _make_durable(claim, bundles)
-        ordered = staged_builds_in_order(layout)
+        ordered = staged_builds_in_order(layout) if planned is None else []
         doomed, kept = (
             _doomed(layout, ordered, sealed)
             if planned is None
@@ -190,7 +191,11 @@ def clean_staging(
         for job_id in doomed:
             remove_staged_build(layout, job_id, intent=None if planned is None else job_id in planned.intents)
             removed.append(job_id)
-        retained = _retained_bytes(layout, [build for build in ordered if build.job_id not in removed])
+        retained = (
+            None
+            if planned is not None
+            else _retained_bytes(layout, [build for build in ordered if build.job_id not in removed])
+        )
     except OSError as error:
         left = [job_id for job_id in doomed if job_id not in removed]
         findings.append(_cleanup_failed(left, error))

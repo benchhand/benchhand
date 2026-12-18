@@ -775,7 +775,7 @@ def test_a_failure_after_the_commit_point_answers_seal_incomplete_and_the_versio
 ) -> None:
     _build(layout)
 
-    def no_claim(_layout: ProjectLayout, _label: str) -> Path:
+    def no_claim(_layout: ProjectLayout, _label: str, _manifest: bytes) -> Path:
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(seal, "write_label_claim", no_claim)

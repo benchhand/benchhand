@@ -84,6 +84,8 @@ __all__ = [
     "IgnoresRefused",
     "IgnoresResult",
     "check_tracking",
+    "managed_contents",
+    "read_managed",
     "render_gitattributes",
     "render_gitignore",
     "restore_managed_files",
@@ -160,9 +162,14 @@ def render_gitattributes(choice: SealedBinaries | None = None) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
-def _current(path: Path, cap: int) -> bytes | None:
+def managed_contents(choice: SealedBinaries | None = None) -> tuple[tuple[str, bytes], ...]:
+    """Each managed file, by name, with its content for `choice`, `.gitignore` first."""
+    return ((GITIGNORE, render_gitignore(choice)), (GITATTRIBUTES, render_gitattributes(choice)))
+
+
+def read_managed(path: Path, cap: int) -> bytes | None:
     """The bytes of the managed file `path`, at most `cap` of them; None when it is absent, larger or not a
-    regular file, each of which the restore replaces."""
+    regular file, each of which the restore replaces. Any other failure raises `OSError`."""
     try:
         return read_regular(path, cap)
     except (FileNotFoundError, FileOverCapError, NotRegularFileError):
@@ -216,8 +223,11 @@ def _refused() -> Finding:
 
 def _stale(machine: Path, choice: SealedBinaries | None) -> list[tuple[str, bytes]]:
     """Each managed file, by name, that is absent or differs from its content for `choice`, with that content."""
-    wanted = ((GITIGNORE, render_gitignore(choice)), (GITATTRIBUTES, render_gitattributes(choice)))
-    return [(name, text) for name, text in wanted if _current(machine / name, len(text)) != text]
+    return [
+        (name, text)
+        for name, text in managed_contents(choice)
+        if read_managed(machine / name, len(text)) != text
+    ]
 
 
 def stale_managed_files(
@@ -232,19 +242,22 @@ def stale_managed_files(
 
 
 def restore_managed_files(
-    layout: ProjectLayout, choice: SealedBinaries | None = None
+    layout: ProjectLayout, choice: SealedBinaries | None = None, stale: Sequence[str] | None = None
 ) -> IgnoresResult | IgnoresRefused:
     """Both managed files brought to the content rendered for `choice`: each is compared byte for byte and, on a
-    difference or when absent, replaced atomically, and each replace is reported (FR-030). When `.benchhand` or
-    either file resolves outside the project folder, nothing is written and the result is `IgnoresRefused`
-    (FR-063). A write failure raises `OSError`."""
+    difference or when absent, replaced atomically, and each replace is reported (FR-030). `stale` names the files
+    that a caller found to differ before it wrote anything, so none is read here; None compares them now. When
+    `.benchhand` or either file resolves outside the project folder, nothing is written and the result is
+    `IgnoresRefused` (FR-063). A write failure raises `OSError`."""
     machine = _contained_machine(layout)
     if machine is None:
         return IgnoresRefused(_refused())
     _make_machine(machine)
+    contents = dict(managed_contents(choice))
+    names = [name for name, _ in _stale(machine, choice)] if stale is None else list(stale)
     restored: list[str] = []
-    for name, wanted in _stale(machine, choice):
-        write_atomic(machine / name, wanted)
+    for name in names:
+        write_atomic(machine / name, contents[name])
         restored.append(name)
     return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored))
 

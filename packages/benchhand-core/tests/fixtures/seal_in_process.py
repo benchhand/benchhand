@@ -16,7 +16,10 @@ boundary of research R6's publish table, so the next seal meets what a crash the
 - ``during_carried:<k>``: the claim stands and the first ``k`` carried checks are published (step 11);
 - ``after_carried``: every carried check stands, the managed files aren't restored (step 12 not begun);
 - ``after_managed``: the managed files are restored, the cleanup hasn't begun (step 13);
-- ``during_cleanup``: the cleanup removed the sealed build's intent, and nothing after that.
+- ``during_cleanup``: the cleanup removed the sealed build's intent, and nothing after that;
+- ``after_removing``: the cleanup renamed the sealed build's folder to ``.removing-<job-id>/`` and synced staging,
+  and removed nothing of it;
+- ``during_removing``: the cleanup removed ``build.json`` from ``.removing-<job-id>/``, and nothing else of it.
 
 ``fail_versions_sync`` true makes the sync of ``sealed/versions/`` after the publishing rename fail with ``EIO``. A
 seal that answers before its kill point writes the answer to stdout and exits 3.
@@ -112,6 +115,29 @@ def _killed_after_intent_removed(
     return sync
 
 
+def _killed_after_removing_rename(
+    layout: ProjectLayout, real: Callable[[Path], None]
+) -> Callable[[Path], None]:
+    def sync(folder: Path) -> None:
+        real(folder)
+        if Path(folder) == layout.staging and any(
+            name.startswith(".removing-") for name in os.listdir(folder)
+        ):
+            _kill()
+
+    return sync
+
+
+def _killed_during_removal(real: Callable[..., None]) -> Callable[..., None]:
+    def rmtree(path: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(path).name.startswith(".removing-") and Path(path).is_dir():
+            (Path(path) / "build.json").unlink()
+            _kill()
+        real(path, *args, **kwargs)
+
+    return rmtree
+
+
 def _killed_at_intent_link(real: Callable[[Any, Any], None]) -> Callable[[Any, Any], None]:
     def link(source: Any, target: Any) -> None:
         if Path(target).name == "seal.json":
@@ -151,10 +177,23 @@ def _arm(layout: ProjectLayout, kill_at: str) -> None:
         seal.restore_managed_files = _killed_before(seal.restore_managed_files)
     elif point == "after_managed":
         seal.clean_staging = _killed_before(seal.clean_staging)
-    elif point == "during_cleanup":
-        cleanup.sync_folder = _killed_after_intent_removed(layout, cleanup.sync_folder)
-    else:
+    elif not _arm_cleanup(layout, point):
         sys.exit(f"no kill point {kill_at!r}")
+
+
+def _arm_cleanup(layout: ProjectLayout, point: str) -> bool:
+    """Patch the cleanup at `point` of step 13 so that the process kills itself there; False for another point."""
+    if point == "during_cleanup":
+        cleanup.sync_folder = _killed_after_intent_removed(layout, cleanup.sync_folder)
+    elif point == "after_removing":
+        cleanup.sync_folder = _killed_after_removing_rename(layout, cleanup.sync_folder)
+    elif point == "during_removing":
+        cleanup.shutil.rmtree = _killed_during_removal(
+            cleanup.shutil.rmtree
+        )  # the process ends here, so shutil.rmtree is its own
+    else:
+        return False
+    return True
 
 
 def _killed_seal(config: dict[str, Any]) -> None:
