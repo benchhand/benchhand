@@ -47,7 +47,7 @@ CONFORMANCE = {
         "access": "read",
         "input": DOCTOR_ID,
         "payload": REPORT_ID,
-        "version": "0.1.0",
+        "version": "0.2.0",
         "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
     },
     "env.setup": {

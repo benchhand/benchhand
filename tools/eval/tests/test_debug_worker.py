@@ -29,8 +29,9 @@ def worker() -> ModuleType:
 
 
 def serve(worker: ModuleType, edges: dict, projects: list[Path], user_config: Path) -> None:
+    host = worker._cel_host()
     for project in projects:
-        reply = worker._reply({"op": "list", "project": str(project)}, edges, user_config)
+        reply = worker._reply({"op": "list", "project": str(project)}, edges, user_config, host)
         assert reply["offered"]
 
 

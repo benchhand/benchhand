@@ -147,8 +147,10 @@ __all__ = [
     "PreviewStatus",
     "Unavailable",
     "migrate",
+    "owner_confirms",
     "preview",
     "refused_preview",
+    "unscoped_acceptances",
 ]
 
 # The shipped hybrid profile and its revision, as data/hybrid.yaml's header names them.
@@ -406,18 +408,18 @@ def _ungated_traces(decisions: Mapping[str, Decision], flow: Flow) -> tuple[Find
     )
 
 
-def _owner_confirms(front: DesignDecision, owner: str | None) -> bool:
+def owner_confirms(front: DesignDecision, owner: str | None) -> bool:
     """Whether `front` is the owner's confirmation: accepted, and its decision makers name the project owner. A
     record that names no owner has no owner confirmation."""
     return front.status is Status1.accepted and owner is not None and owner in (front.decision_makers or ())
 
 
-def _unscoped_acceptances(decisions: Mapping[str, Decision], owner: str | None) -> tuple[str, ...]:
+def unscoped_acceptances(decisions: Mapping[str, Decision], owner: str | None) -> tuple[str, ...]:
     """Each effective accepted design decision with no `accepts` scope that no effective owner confirmation
     confirms, in id order: an acceptance that counts for no result until the owner confirms or scopes it (FR-071,
     ruling G4). A proposed, rejected or superseded decision, or one the owner didn't make, confirms nothing."""
     designs = [d.front for d in _effective(decisions) if isinstance(d.front, DesignDecision)]
-    confirmed = {key for front in designs if _owner_confirms(front, owner) for key in front.confirms or ()}
+    confirmed = {key for front in designs if owner_confirms(front, owner) for key in front.confirms or ()}
     return tuple(
         front.id
         for front in designs
@@ -588,7 +590,7 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
         kept=tuple(kept),
         failed_versions=_listed(facts.failed_versions()),
         expected_checks=_listed(facts.newly_expected_checks()),
-        unscoped_acceptances=_unscoped_acceptances(decisions, product.owner),
+        unscoped_acceptances=unscoped_acceptances(decisions, product.owner),
         findings=_ungated_traces(decisions, flow),
         project=read.project,
     )
