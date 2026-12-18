@@ -1,0 +1,18 @@
+...@../../classes
+direction: right
+
+"server_project_open": {
+  class: document
+  label: "project-open  «document»"
+  shape: sql_table
+  "folder": "project_folder"
+}
+"server_project_open__ProjectOpenPayload": {
+  class: owned
+  label: "ProjectOpenPayload  «type»"
+  shape: sql_table
+  "root": "project_folder"
+  "source": "binding_source = option|root|working_directory|project_open"
+  "read_only": "boolean" { constraint: "req" }
+}
+

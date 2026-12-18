@@ -114,6 +114,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.get": _not_built("config.get"),  # STUB(bhn-4fhw)
         "config.list": _not_built("config.list"),  # STUB(bhn-4fhw)
         "config.set": _not_built("config.set"),  # STUB(bhn-4fhw)
+        "contracts.describe": _placeholder("contracts.describe"),  # STUB(bhn-o6zcf)
         "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
         "evidence.assess": _not_built("evidence.assess"),  # STUB(bhn-f9nh)
@@ -125,6 +126,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.result": _not_built("jobs.result"),  # STUB(bhn-3ca0.1)
         "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
+        "project.open": _placeholder("project.open"),  # STUB(bhn-mzzfr)
         "provider.cli": _not_built("provider.cli"),  # STUB(bhn-mol-psm3.3)
         "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
         "recheck.stamp": _recheck_stamp,
