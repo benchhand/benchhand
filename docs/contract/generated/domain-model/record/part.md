@@ -6,7 +6,7 @@ One part's record, design/parts/\<PN>/part.yaml: identity and revision, material
 
 ## Diagrams
 
-35 types in 5 diagrams.
+41 types in 6 diagrams.
 
 ### 1. `part`
 
@@ -43,17 +43,14 @@ Relationships in diagram 2:
 | operation | association via `capability` | fact_unknown (record/common) | 0..1 |
 | operation | association via `targets` | target (record/common) | 0..* |
 | operation | composition via `setup` | setup | 0..1 |
-| orientation.rotation | inheritance (the source is the parent) | orientation.rotation.1 | — |
-| orientation.rotation | inheritance (the source is the parent) | orientation.rotation.2 | — |
-| orientation | composition via `rotation` | orientation.rotation | 1 |
-| operation.orientation | inheritance (the source is the parent) | orientation | — |
-| operation.orientation | inheritance (the source is the parent) | fact_open (record/common) | — |
 | operation | composition via `orientation` | operation.orientation | 0..1 |
 | supports | association via `start_regions` | target (record/common) | 0..* |
 | supports | association via `contact_regions` | target (record/common) | 0..* |
 | supports | composition via `removal` | supports.removal | 0..1 |
 | supports | association via `affected_surfaces` | target (record/common) | 0..* |
 | supports | association via `allowance` | quantity (common/quantity) | 0..1 |
+| support_tradeoff | association via `region` | target (record/common) | 1 |
+| supports | composition via `tradeoffs` | support_tradeoff | 0..* |
 | operation.supports | inheritance (the source is the parent) | supports | — |
 | operation.supports | inheritance (the source is the parent) | fact_open (record/common) | — |
 | operation | composition via `supports` | operation.supports | 0..1 |
@@ -64,6 +61,15 @@ Relationships in diagram 2:
 | operation | composition via `inspection` | inspection | 0..* |
 | operation | association via `criteria` | criterion (record/common) | 0..* |
 | operation | composition via `purchase` | purchase | 0..1 |
+| infill | association via `percentage` | quantity (common/quantity) | 1 |
+| print_settings | composition via `infill` | infill | 1 |
+| ironing | association via `targets` | target (record/common) | 0..* |
+| print_settings | composition via `ironing` | ironing | 0..1 |
+| print_settings | composition via `rationale` | print_rationale | 1 |
+| print_modifier | association via `target` | target (record/common) | 1 |
+| print_modifier | composition via `infill` | infill | 0..1 |
+| print_settings | composition via `modifiers` | print_modifier | 0..* |
+| operation | composition via `print_settings` | print_settings | 0..1 |
 
 ### 3. `intent`
 
@@ -137,6 +143,20 @@ Relationships in diagram 5:
 | setup.access | composition via `tools` | setup.access.tools | 0..* |
 | setup | composition via `access` | setup.access | 0..1 |
 | setup | association via `inspection_access` | text_fact (record/common) | 0..1 |
+
+### 6. `operation.orientation`
+
+![Diagram 6 of record/part, operation.orientation: the table below lists its relationships](part/06-operation-orientation.svg)
+
+Relationships in diagram 6:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| orientation.rotation | inheritance (the source is the parent) | orientation.rotation.1 | — |
+| orientation.rotation | inheritance (the source is the parent) | orientation.rotation.2 | — |
+| orientation | composition via `rotation` | orientation.rotation | 1 |
+| operation.orientation | inheritance (the source is the parent) | orientation | — |
+| operation.orientation | inheritance (the source is the parent) | fact_open (record/common) | — |
 
 Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`record/common`](common.md), [`record/drawing`](drawing.md).
 
@@ -293,49 +313,7 @@ One route operation, in route order: the previous operation is its predecessor u
 | `criteria` | `criterion[1..*]` | no |  |
 | `evidence` | `evidence_id[1..*]` | no |  |
 | `purchase` | `purchase` | no |  |
-
-### `operation.orientation` «union»
-
-In diagram 2.
-
-No fields of its own.
-
-### `orientation`
-
-In diagram 2.
-
-The fixed manufacturing orientation in the native manufacture frame: a proper rotation, as a unit quaternion [w, x, y, z] or an axis and angle. An approved orientation names its decision; an envelope auto-fit is never approved
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `status` | `enum proposed\|approved` | yes |  |
-| `rotation` | `object` | yes |  |
-| `decision` | `decision` | no |  |
-| `selection` | `semantic_id` | no |  |
-| `note` | `text` | no |  |
-
-### `orientation.rotation` «union»
-
-In diagram 2.
-
-No fields of its own.
-
-### `orientation.rotation.1`
-
-In diagram 2.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `quaternion` | `number[4]` | yes |  |
-
-### `orientation.rotation.2`
-
-In diagram 2.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `axis` | `vector` | yes |  |
-| `angle_deg` | `number` | yes |  |
+| `print_settings` | `print_settings` | no | an FDM operation's print settings; any other kind, a purchase among them, carries none (spec 005, FR-069) |
 
 ### `operation.supports` «union»
 
@@ -360,6 +338,7 @@ Where supports start, touch and come off. reachable_noncritical keeps them on re
 | `allowance` | `quantity` | no |  |
 | `finish` | `text` | no |  |
 | `inspection` | `semantic_ids` | no |  |
+| `tradeoffs` | `support_tradeoff[1..*]` | no | The appearance trade-offs: each accepts supports on one contact region of a cosmetic surface, one entry per region (FR-075). The record service refuses two entries with one surface and one region, which the schema can't |
 
 ### `supports.removal`
 
@@ -370,6 +349,19 @@ In diagram 2.
 | `tools` | `texts` | yes |  |
 | `access` | `text` | yes |  |
 | `path` | `text` | no |  |
+
+### `support_tradeoff`
+
+In diagram 2.
+
+Why an approved pose keeps supports on one contact region of a cosmetic surface (FR-075)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `surface` | `semantic_id` | yes | the critical_surfaces id of the cosmetic surface |
+| `region` | `target` | yes | the contact region the trade-off accepts |
+| `reason` | `text` | yes |  |
+| `decision` | `decision` | no |  |
 
 ### `allowance`
 
@@ -402,6 +394,74 @@ In diagram 2.
 | `state` | `dimension_state = as_manufactured\|after_finish\|assembled` | yes |  |
 | `coupon` | `boolean` | no | true when a representative coupon or test piece is the inspected item |
 | `evidence` | `evidence_id[1..*]` | no |  |
+
+### `print_settings`
+
+In diagram 2.
+
+An FDM operation's print settings: infill, walls, top and bottom layers and ironing, whether they are the recommendation or the user's override, the requirements or loads they serve, and the modifier regions that override them (spec 005, FR-069 to FR-072). Each modifier id is unique in its list; the record service refuses a repeated id, which the schema can't. The settings are never written into a 3MF (FR-076)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `infill` | `infill` | yes |  |
+| `walls` | `wall_count` | yes |  |
+| `top_layers` | `layer_count` | yes |  |
+| `bottom_layers` | `layer_count` | yes |  |
+| `ironing` | `ironing` | no |  |
+| `basis` | `enum recommended\|override` | yes | recommended: the settings the tools recommend; override: the user's own, with the reason |
+| `rationale` | `print_rationale` | yes |  |
+| `reason` | `text` | no | why the user overrode the recommendation |
+| `modifiers` | `print_modifier[1..*]` | no |  |
+
+### `infill`
+
+In diagram 2.
+
+The infill: its pattern and how full it is. A new pattern is a minor bump
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pattern` | `infill_pattern` | yes |  |
+| `percentage` | `quantity` | yes | how full the infill is, a ratio such as 20 percent; the record service checks it lies in 0 to 100 percent (FR-073) |
+
+### `ironing`
+
+In diagram 2.
+
+Ironing: whether it is on and, when it is, the faces it smooths (FR-072)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `enabled` | `boolean` | yes |  |
+| `targets` | `target[1..*]` | no |  |
+
+### `print_rationale`
+
+In diagram 2.
+
+Why the settings are what they are: at least one requirement or load they serve, and the reasoning (FR-070)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `requirements` | `requirement_ids` | no |  |
+| `loads` | `semantic_ids` | no | product.yaml use_case.loads ids |
+| `text` | `text` | yes |  |
+
+### `print_modifier`
+
+In diagram 2.
+
+A modifier region: a feature-tied part of the print that overrides at least one of the operation's settings (FR-071)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `semantic_id` | yes |  |
+| `target` | `target` | yes |  |
+| `reason` | `text` | yes |  |
+| `infill` | `infill` | no |  |
+| `walls` | `wall_count` | no |  |
+| `top_layers` | `layer_count` | no |  |
+| `bottom_layers` | `layer_count` | no |  |
 
 ### `intent`
 
@@ -460,13 +520,16 @@ One disconnected solid of the part, bound by an interior witness point in the na
 
 In diagram 3.
 
+A surface of the part that matters to its function or, as role cosmetic, to how it looks in use. A cosmetic surface states whether the user marked it or a tool derived it (spec 005, FR-074)
+
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `semantic_id` | yes |  |
 | `feature` | `semantic_id` | yes |  |
 | `region` | `semantic_id` | no |  |
 | `component` | `semantic_id` | no |  |
-| `role` | `enum` | yes |  |
+| `role` | `enum` | yes | cosmetic: the face is visible in use, so supports may not touch it without a trade-off (FR-074, FR-075) |
+| `marked_by` | `enum user\|derived` | no | who marked a cosmetic surface: the user, or a tool that derived it |
 | `interfaces` | `interface_id[1..*]` | no |  |
 | `requirements` | `requirement_ids` | no |  |
 | `criteria` | `criterion[1..*]` | no |  |
@@ -617,6 +680,49 @@ In diagram 5.
 | `reach` | `quantity_fact` | no |  |
 | `holder` | `text_fact` | no |  |
 
+### `operation.orientation` «union»
+
+In diagram 6.
+
+No fields of its own.
+
+### `orientation`
+
+In diagram 6.
+
+The fixed manufacturing orientation in the native manufacture frame: a proper rotation, as a unit quaternion [w, x, y, z] or an axis and angle. An approved orientation names its decision; an envelope auto-fit is never approved
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `enum proposed\|approved` | yes |  |
+| `rotation` | `object` | yes |  |
+| `decision` | `decision` | no |  |
+| `selection` | `semantic_id` | no |  |
+| `note` | `text` | no |  |
+
+### `orientation.rotation` «union»
+
+In diagram 6.
+
+No fields of its own.
+
+### `orientation.rotation.1`
+
+In diagram 6.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `quaternion` | `number[4]` | yes |  |
+
+### `orientation.rotation.2`
+
+In diagram 6.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `axis` | `vector` | yes |  |
+| `angle_deg` | `number` | yes |  |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
@@ -627,4 +733,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `purchased_class` | `fasteners`, `inserts`, `bearings_and_shafts`, `retaining`, `springs`, `electrical`, `other` | A bought part's product-tree subgroup under [Purchased] (make_buy buy only); an absent class reads as other |
 | `dimension_source_kind` | `datasheet`, `measurement`, `customer` |  |
 | `step_origin` | `supplier`, `generated` | Where a STEP comes from: the supplier, or generated, which needs the maker's verification |
-| `critical_surface.role` | `datum`, `bore`, `seat`, `journal`, `running`, `sliding`, `flank`, `cam`, `seal`, `fastener`, `locating`, `optical`, `other` |  |
+| `infill_pattern` | `gyroid`, `cubic`, `grid`, `honeycomb`, `lines`, `triangles`, `concentric` |  |
+| `critical_surface.role` | `datum`, `bore`, `seat`, `journal`, `running`, `sliding`, `flank`, `cam`, `seal`, `fastener`, `locating`, `optical`, `cosmetic`, `other` | cosmetic: the face is visible in use, so supports may not touch it without a trade-off (FR-074, FR-075) |

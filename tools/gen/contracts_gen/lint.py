@@ -63,6 +63,8 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
     "record/part.schema.json": {
         "/$defs/existing/properties/dimensions/properties/value/required/0": ("lower", BESIDE_FACT_REF),
         "/$defs/existing/properties/dimensions/properties/value/required/1": ("upper", BESIDE_FACT_REF),
+        "/$defs/infill/properties/percentage/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
+        "/$defs/infill/properties/percentage/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
         "/$defs/parameter_spec/properties/default/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
         "/$defs/parameter_spec/properties/default/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
         "/$defs/parameter_spec/properties/min/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),

@@ -6,7 +6,8 @@
 are prototype PR #331's test_schema_manufacturing.py purchase cases. Also an existing part's known dimension
 range (prototype PR #333) and a bought part's purchased-part class (spec 006, FR-004 and FR-037). Also a bought
 part's geometry facts, its dimension source and its STEP (spec 005, FR-011, FR-014, FR-015 and FR-082). Also a
-part's design-parameter specs (spec 005, FR-062, FR-063 and FR-066)."""
+part's design-parameter specs (spec 005, FR-062, FR-063 and FR-066), and an FDM operation's print settings, the
+cosmetic critical-surface role and the support trade-offs (spec 005, FR-069 to FR-072, FR-074 and FR-075)."""
 
 from __future__ import annotations
 
@@ -684,3 +685,228 @@ def test_the_ajv_part_validator_agrees_on_the_parameter_rules() -> None:
         _with_parameters(GripDiameter=GRIP),
     ]
     assert _ajv_verdicts(PART_VALIDATOR, instances) == [True, True, False, False, False, False]
+
+
+# FDM print settings, the cosmetic critical-surface role and the support trade-offs (spec 005 B12; FR-069 to FR-072,
+# FR-074 and FR-075; beads bhn-mntz.1 and bhn-mntz.2). Two modifiers with one id, and two trade-offs with one
+# surface and one region, pass the schema, which compares whole items only; validate() refuses them
+# (packages/benchhand-core/tests/record/test_print_settings_rules.py).
+
+INFILL = {"pattern": "gyroid", "percentage": {"value": 15, "units": "percent"}}
+MODIFIER = {
+    "id": "mount_ring_solid",
+    "target": {"feature": "mount_ring"},
+    "reason": "the screws clamp the mount ring",
+    "walls": 5,
+}
+SETTINGS = {
+    "infill": INFILL,
+    "walls": 3,
+    "top_layers": 4,
+    "bottom_layers": 3,
+    "ironing": {"enabled": True, "targets": [{"feature": "shade_outer"}]},
+    "basis": "override",
+    "rationale": {"requirements": ["REQ-004"], "text": "a light shade needs little infill"},
+    "reason": "the user wants the outer face ironed",
+    "modifiers": [MODIFIER],
+}
+LIP = {"feature": "shade_outer", "region": "lip"}
+TRADEOFF = {"surface": "outer_face", "region": LIP, "reason": "the lip overhangs in the only clean pose"}
+COSMETIC = {
+    "id": "outer_face",
+    "feature": "shade_outer",
+    "role": "cosmetic",
+    "marked_by": "user",
+    "dimension_state": "as_manufactured",
+}
+PRINT_AT = "/intent/route/0"
+SETTINGS_AT = f"{PRINT_AT}/print_settings"
+
+
+def _print(**operation: object) -> dict[str, Any]:
+    return {
+        "id": "print",
+        "kind": "fdm",
+        "capability": "h2d",
+        "orientation": {"status": "approved", "rotation": {"quaternion": [1, 0, 0, 0]}, "decision": "DR-012"},
+        "supports": {
+            "strategy": "reachable_noncritical",
+            "contact_regions": [{"feature": "mount_ring"}, LIP],
+            "removal": {"tools": ["flush cutters"], "access": "from inside the shade"},
+            "tradeoffs": [TRADEOFF],
+        },
+        "print_settings": SETTINGS,
+    } | operation
+
+
+def _fdm_part(*route: dict[str, Any], surfaces: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    unknown = {"status": "unknown", "reason": "not recorded in this fixture", "question": "Q-030"}
+    intent = {
+        "functions": unknown,
+        "material_profile": "petg",
+        "service": unknown,
+        "critical_surfaces": [COSMETIC] if surfaces is None else surfaces,
+        "route": list(route) or [_print()],
+    }
+    return _part("make", process="fdm", material="PETG", intent=intent)
+
+
+def _settings(**change: object) -> dict[str, Any]:
+    return _fdm_part(_print(print_settings=SETTINGS | change))
+
+
+def _settings_without(key: str) -> dict[str, Any]:
+    return _fdm_part(_print(print_settings={name: value for name, value in SETTINGS.items() if name != key}))
+
+
+PURCHASED_BUY = {
+    "id": "buy",
+    "kind": "purchased",
+    "purchase": {"identity": UNKNOWN, "specification": UNKNOWN, "ratings": UNKNOWN},
+    "print_settings": SETTINGS,
+}
+
+
+def test_an_fdm_part_with_settings_a_modifier_ironing_a_cosmetic_face_and_a_tradeoff_validates() -> None:
+    assert violations(PART_ID, _fdm_part()) == []
+
+
+def test_the_published_fdm_example_validates_with_every_new_field() -> None:
+    cases = _published("examples/record/part.examples.json")["cases"]
+    [root] = [case for case in cases if "#" not in case["schema_id"]]
+    [shade] = [part for part in root["valid"] if part["PN"] == "LMP-0016"]
+    [operation] = shade["intent"]["route"]
+    settings = operation["print_settings"]
+    assert (len(settings["modifiers"]), settings["ironing"]["enabled"]) == (1, True)
+    assert [surface["role"] for surface in shade["intent"]["critical_surfaces"]] == ["cosmetic"]
+    assert len(operation["supports"]["tradeoffs"]) == 1
+    assert violations(PART_ID, shade) == []
+
+
+@pytest.mark.parametrize(
+    ("part", "failure"),
+    [
+        pytest.param(
+            _fdm_part(_print(kind="cnc")),
+            (PRINT_AT, "/$defs/operation/allOf/0/else/not"),
+            id="print-settings-on-a-non-fdm-operation",
+        ),
+        pytest.param(
+            _fdm_part(_print(), PURCHASED_BUY),
+            ("/intent/route/1", "/$defs/operation/allOf/0/else/not"),
+            id="print-settings-on-a-purchased-operation",
+        ),
+        pytest.param(
+            _settings_without("reason"),
+            (SETTINGS_AT, "/$defs/print_settings/then/required"),
+            id="override-without-reason",
+        ),
+        pytest.param(
+            _settings(rationale={"text": "no requirement or load named"}),
+            (f"{SETTINGS_AT}/rationale", "/$defs/print_rationale/anyOf"),
+            id="rationale-without-a-requirement-or-load",
+        ),
+        pytest.param(
+            _settings(walls=0),
+            (f"{SETTINGS_AT}/walls", "/$defs/wall_count/minimum"),
+            id="zero-walls",
+        ),
+        pytest.param(
+            _settings(top_layers=-1),
+            (f"{SETTINGS_AT}/top_layers", "/$defs/layer_count/minimum"),
+            id="negative-top-layers",
+        ),
+        pytest.param(
+            _settings(modifiers=[{key: value for key, value in MODIFIER.items() if key != "walls"}]),
+            (f"{SETTINGS_AT}/modifiers/0", "/$defs/print_modifier/anyOf"),
+            id="modifier-with-no-overriding-setting",
+        ),
+        pytest.param(
+            _settings(ironing={"enabled": True}),
+            (f"{SETTINGS_AT}/ironing", "/$defs/ironing/then/required"),
+            id="ironing-enabled-without-targets",
+        ),
+        pytest.param(
+            _fdm_part(
+                _print(
+                    supports=_print()["supports"]
+                    | {"tradeoffs": [{"surface": "outer_face", "reason": "no region"}]}
+                )
+            ),
+            (f"{PRINT_AT}/supports/tradeoffs/0", "/$defs/support_tradeoff/required"),
+            id="tradeoff-without-region",
+        ),
+        pytest.param(
+            _fdm_part(surfaces=[{key: value for key, value in COSMETIC.items() if key != "marked_by"}]),
+            ("/intent/critical_surfaces/0", "/$defs/critical_surface/then/required"),
+            id="cosmetic-surface-without-marked-by",
+        ),
+        pytest.param(
+            _settings(infill={"pattern": "gyroid", "percentage": {"value": 15}}),
+            (f"{SETTINGS_AT}/infill/percentage", "/$defs/quantity/required"),
+            id="infill-percentage-without-units",
+        ),
+        pytest.param(
+            _settings(
+                infill={"pattern": "gyroid", "percentage": {"lower": 10, "upper": 20, "units": "percent"}}
+            ),
+            (f"{SETTINGS_AT}/infill/percentage", "/$defs/infill/properties/percentage/not"),
+            id="infill-percentage-an-interval",
+        ),
+        pytest.param(
+            _settings(infill={"pattern": "voronoi", "percentage": INFILL["percentage"]}),
+            (f"{SETTINGS_AT}/infill/pattern", "/$defs/infill_pattern/enum"),
+            id="infill-pattern-outside-the-list",
+        ),
+    ],
+)
+def test_a_print_setting_cosmetic_face_or_tradeoff_without_its_rule_is_refused_at_its_pointer(
+    part: dict[str, Any], failure: tuple[str, str]
+) -> None:
+    assert _rule_failures(part) == [failure]
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param(
+            _settings(modifiers=[MODIFIER, MODIFIER | {"reason": "a second reason"}]), id="modifiers"
+        ),
+        pytest.param(
+            _fdm_part(
+                _print(
+                    supports=_print()["supports"] | {"tradeoffs": [TRADEOFF, TRADEOFF | {"reason": "again"}]}
+                )
+            ),
+            id="tradeoffs",
+        ),
+    ],
+)
+def test_a_repeated_modifier_id_or_tradeoff_key_passes_the_schema_and_is_left_to_validate(
+    part: dict[str, Any],
+) -> None:
+    """JSON Schema compares whole items only, so the key rules are the record service's (rules/print_settings.py)."""
+    assert violations(PART_ID, part) == []
+
+
+def test_a_part_with_none_of_the_print_setting_fields_validates_as_on_main() -> None:
+    plain = _print()
+    plain.pop("print_settings")
+    plain["supports"] = {key: value for key, value in plain["supports"].items() if key != "tradeoffs"}
+    surface = {key: value for key, value in COSMETIC.items() if key != "marked_by"} | {"role": "datum"}
+    assert violations(PART_ID, _fdm_part(plain, surfaces=[surface])) == []
+    assert violations(PART_ID, _part("make")) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_part_validator_agrees_on_the_print_setting_rules() -> None:
+    instances = [
+        _fdm_part(),
+        _fdm_part(_print(kind="cnc")),
+        _settings_without("reason"),
+        _settings(walls=0),
+        _settings(ironing={"enabled": True}),
+        _fdm_part(surfaces=[{key: value for key, value in COSMETIC.items() if key != "marked_by"}]),
+        _settings(infill={"pattern": "gyroid", "percentage": {"value": 15}}),
+    ]
+    assert _ajv_verdicts(PART_VALIDATOR, instances) == [True, False, False, False, False, False, False]

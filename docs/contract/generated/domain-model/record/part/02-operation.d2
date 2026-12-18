@@ -31,39 +31,7 @@ direction: right
     "criteria": "criterion[1..*]"
     "evidence": "evidence_id[1..*]"
     "purchase": "purchase"
-  }
-  "record_part__operation__orientation": {
-    class: union
-    label: "operation.orientation  «union»"
-    shape: sql_table
-  }
-  "record_part__orientation": {
-    class: owned
-    label: "orientation  «type»"
-    shape: sql_table
-    "status": "enum proposed|approved" { constraint: "req" }
-    "rotation": "object" { constraint: "req" }
-    "decision": "decision"
-    "selection": "semantic_id"
-    "note": "text"
-  }
-  "record_part__orientation__rotation": {
-    class: union
-    label: "orientation.rotation  «union»"
-    shape: sql_table
-  }
-  "record_part__orientation__rotation__1": {
-    class: owned
-    label: "orientation.rotation.1  «type»"
-    shape: sql_table
-    "quaternion": "number[4]" { constraint: "req" }
-  }
-  "record_part__orientation__rotation__2": {
-    class: owned
-    label: "orientation.rotation.2  «type»"
-    shape: sql_table
-    "axis": "vector" { constraint: "req" }
-    "angle_deg": "number" { constraint: "req" }
+    "print_settings": "print_settings"
   }
   "record_part__operation__supports": {
     class: union
@@ -83,6 +51,7 @@ direction: right
     "allowance": "quantity"
     "finish": "text"
     "inspection": "semantic_ids"
+    "tradeoffs": "support_tradeoff[1..*]"
   }
   "record_part__supports__removal": {
     class: owned
@@ -91,6 +60,15 @@ direction: right
     "tools": "texts" { constraint: "req" }
     "access": "text" { constraint: "req" }
     "path": "text"
+  }
+  "record_part__support_tradeoff": {
+    class: owned
+    label: "support_tradeoff  «type»"
+    shape: sql_table
+    "surface": "semantic_id" { constraint: "req" }
+    "region": "target" { constraint: "req" }
+    "reason": "text" { constraint: "req" }
+    "decision": "decision"
   }
   "record_part__allowance": {
     class: owned
@@ -119,6 +97,54 @@ direction: right
     "state": "dimension_state = as_manufactured|after_finish|assembled" { constraint: "req" }
     "coupon": "boolean"
     "evidence": "evidence_id[1..*]"
+  }
+  "record_part__print_settings": {
+    class: owned
+    label: "print_settings  «type»"
+    shape: sql_table
+    "infill": "infill" { constraint: "req" }
+    "walls": "wall_count" { constraint: "req" }
+    "top_layers": "layer_count" { constraint: "req" }
+    "bottom_layers": "layer_count" { constraint: "req" }
+    "ironing": "ironing"
+    "basis": "enum recommended|override" { constraint: "req" }
+    "rationale": "print_rationale" { constraint: "req" }
+    "reason": "text"
+    "modifiers": "print_modifier[1..*]"
+  }
+  "record_part__infill": {
+    class: owned
+    label: "infill  «type»"
+    shape: sql_table
+    "pattern": "infill_pattern" { constraint: "req" }
+    "percentage": "quantity" { constraint: "req" }
+  }
+  "record_part__ironing": {
+    class: owned
+    label: "ironing  «type»"
+    shape: sql_table
+    "enabled": "boolean" { constraint: "req" }
+    "targets": "target[1..*]"
+  }
+  "record_part__print_rationale": {
+    class: owned
+    label: "print_rationale  «type»"
+    shape: sql_table
+    "requirements": "requirement_ids"
+    "loads": "semantic_ids"
+    "text": "text" { constraint: "req" }
+  }
+  "record_part__print_modifier": {
+    class: owned
+    label: "print_modifier  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "target": "target" { constraint: "req" }
+    "reason": "text" { constraint: "req" }
+    "infill": "infill"
+    "walls": "wall_count"
+    "top_layers": "layer_count"
+    "bottom_layers": "layer_count"
   }
 }
 "stub__common_quantity__quantity": {
@@ -151,6 +177,11 @@ direction: right
   label: "target\n(record/common)"
   link: "../common/03-obligation-outcome.svg"
 }
+"stub__record_part__operation__orientation": {
+  class: stub
+  label: "operation.orientation"
+  link: "./06-operation-orientation.svg"
+}
 "stub__record_part__purchase": {
   class: stub
   label: "purchase"
@@ -162,20 +193,17 @@ direction: right
   link: "./05-setup.svg"
 }
 
-"aggregate__record_part__operation"."record_part__orientation__rotation__1" -> "aggregate__record_part__operation"."record_part__orientation__rotation": { class: inheritance }
-"aggregate__record_part__operation"."record_part__orientation__rotation__2" -> "aggregate__record_part__operation"."record_part__orientation__rotation": { class: inheritance }
-"aggregate__record_part__operation"."record_part__orientation" -> "aggregate__record_part__operation"."record_part__operation__orientation": { class: inheritance }
-"stub__record_common__fact_open" -> "aggregate__record_part__operation"."record_part__operation__orientation": { class: inheritance }
 "aggregate__record_part__operation"."record_part__supports" -> "aggregate__record_part__operation"."record_part__operation__supports": { class: inheritance }
 "stub__record_common__fact_open" -> "aggregate__record_part__operation"."record_part__operation__supports": { class: inheritance }
 "aggregate__record_part__operation"."record_part__operation"."capability" -> "stub__record_common__fact_unknown": "capability [0..1]" { class: association }
 "aggregate__record_part__operation"."record_part__operation"."targets" -> "stub__record_common__target": "targets [0..*]" { class: association }
 "aggregate__record_part__operation"."record_part__operation"."setup" -> "stub__record_part__setup": "setup [0..1]" { class: composition }
-"aggregate__record_part__operation"."record_part__orientation"."rotation" -> "aggregate__record_part__operation"."record_part__orientation__rotation": "rotation [1]" { class: composition }
-"aggregate__record_part__operation"."record_part__operation"."orientation" -> "aggregate__record_part__operation"."record_part__operation__orientation": "orientation [0..1]" { class: composition }
+"aggregate__record_part__operation"."record_part__operation"."orientation" -> "stub__record_part__operation__orientation": "orientation [0..1]" { class: composition }
 "aggregate__record_part__operation"."record_part__supports" -> "stub__record_common__target": "start_regions, contact_regions, affected_surfaces [0..*]" { class: association }
 "aggregate__record_part__operation"."record_part__supports"."removal" -> "aggregate__record_part__operation"."record_part__supports__removal": "removal [0..1]" { class: composition }
 "aggregate__record_part__operation"."record_part__supports"."allowance" -> "stub__common_quantity__quantity": "allowance [0..1]" { class: association }
+"aggregate__record_part__operation"."record_part__support_tradeoff"."region" -> "stub__record_common__target": "region [1]" { class: association }
+"aggregate__record_part__operation"."record_part__supports"."tradeoffs" -> "aggregate__record_part__operation"."record_part__support_tradeoff": "tradeoffs [0..*]" { class: composition }
 "aggregate__record_part__operation"."record_part__operation"."supports" -> "aggregate__record_part__operation"."record_part__operation__supports": "supports [0..1]" { class: composition }
 "aggregate__record_part__operation"."record_part__allowance"."amount" -> "stub__common_quantity__quantity": "amount [1]" { class: association }
 "aggregate__record_part__operation"."record_part__allowance"."source" -> "stub__record_common__source": "source [1]" { class: association }
@@ -184,3 +212,12 @@ direction: right
 "aggregate__record_part__operation"."record_part__operation"."inspection" -> "aggregate__record_part__operation"."record_part__inspection": "inspection [0..*]" { class: composition }
 "aggregate__record_part__operation"."record_part__operation"."criteria" -> "stub__record_common__criterion": "criteria [0..*]" { class: association }
 "aggregate__record_part__operation"."record_part__operation"."purchase" -> "stub__record_part__purchase": "purchase [0..1]" { class: composition }
+"aggregate__record_part__operation"."record_part__infill"."percentage" -> "stub__common_quantity__quantity": "percentage [1]" { class: association }
+"aggregate__record_part__operation"."record_part__print_settings"."infill" -> "aggregate__record_part__operation"."record_part__infill": "infill [1]" { class: composition }
+"aggregate__record_part__operation"."record_part__ironing"."targets" -> "stub__record_common__target": "targets [0..*]" { class: association }
+"aggregate__record_part__operation"."record_part__print_settings"."ironing" -> "aggregate__record_part__operation"."record_part__ironing": "ironing [0..1]" { class: composition }
+"aggregate__record_part__operation"."record_part__print_settings"."rationale" -> "aggregate__record_part__operation"."record_part__print_rationale": "rationale [1]" { class: composition }
+"aggregate__record_part__operation"."record_part__print_modifier"."target" -> "stub__record_common__target": "target [1]" { class: association }
+"aggregate__record_part__operation"."record_part__print_modifier"."infill" -> "aggregate__record_part__operation"."record_part__infill": "infill [0..1]" { class: composition }
+"aggregate__record_part__operation"."record_part__print_settings"."modifiers" -> "aggregate__record_part__operation"."record_part__print_modifier": "modifiers [0..*]" { class: composition }
+"aggregate__record_part__operation"."record_part__operation"."print_settings" -> "aggregate__record_part__operation"."record_part__print_settings": "print_settings [0..1]" { class: composition }
