@@ -388,7 +388,7 @@ def test_a_folder_removed_while_the_build_was_hashing_is_found_gone_under_the_lo
     writer = finished(layout)
     hashed = writer._hash_outputs
 
-    def hash_then_remove() -> dict[str, str]:
+    def hash_then_remove() -> tuple[dict[str, str], int]:
         outputs = hashed()
         (layout.staging / "job-1").rename(layout.removing_build("job-1"))
         return outputs
