@@ -30,7 +30,7 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.staging import BuildWriter
 
-from ..evidence.conftest import build
+from ..evidence.conftest import build_legacy as build
 from ..evidence.conftest import snapshot as copy_snapshot
 from ..evidence.test_version_rehash import VERSION_LINKS, opened_for_the_version
 from .test_guideline_staleness import guideline, put

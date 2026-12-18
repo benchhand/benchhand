@@ -45,7 +45,8 @@ from benchhand_core.record.model import Record
 from benchhand_core.record.selection.digest import input_digest
 from benchhand_core.record.store import load_record
 
-from ..evidence.conftest import build, seal
+from ..evidence.conftest import build_legacy as build
+from ..evidence.conftest import seal
 
 RING = (
     "LMP-0011"  # the DIN 471 ring, part_local, placed three times as @ring-base, @ring-elbow and @ring-head
