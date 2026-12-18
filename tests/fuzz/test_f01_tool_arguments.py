@@ -103,6 +103,7 @@ STUB_BEADS = {
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
 BUILT_SEED_RESULTS = {
+    "env.doctor": ("ok", []),
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.write_decision": ("ok", []),

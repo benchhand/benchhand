@@ -5093,7 +5093,7 @@ cli:
     role: dev
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/debug.py:55
+      ref: packages/benchhand/src/benchhand/cli/debug.py:56
     note: Calls any tool of the debug surface through the same code path as
       MCP. A job tool's wait for its final result is bhn-mol-rk7c.2.
   - name: <provider> <cmd>
