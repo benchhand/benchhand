@@ -41,6 +41,8 @@ COMMITMENT_MOVED = "flow.load.commitment_moved"
 COMMITMENT_UNDECLARED_GATE = "flow.load.commitment_undeclared_gate"
 COMMITMENT_NOT_ASKING = "flow.load.commitment_not_asking"
 ASKS_USER_MISSING = "flow.load.asks_user_missing"
+SWEEP_RULE_MISSING = "flow.load.sweep_rule_missing"
+FREEZE_EDGE_STAGED = "flow.load.freeze_edge_staged"
 ROUTE_ACTIVITY_UNDECLARED = "flow.load.route_activity_undeclared"
 FULL_SWEEP_REMAPPED = "flow.load.full_sweep_remapped"
 COMMITMENT_UNBOUND = "flow.load.commitment_unbound"
@@ -151,6 +153,8 @@ SUMMARIES: Mapping[str, str] = {
     COMMITMENT_UNDECLARED_GATE: "a commitment names a gate the flow doesn't declare",
     COMMITMENT_NOT_ASKING: "a commitment gate's human step doesn't ask the user",
     ASKS_USER_MISSING: "a human step of a flow with phases doesn't say whether it asks the user",
+    SWEEP_RULE_MISSING: "a staged gate's human step doesn't read the full sweep's unproved intervals",
+    FREEZE_EDGE_STAGED: "the design freeze edge goes through a staged gate, and only a single human gate may guard it",
     ROUTE_ACTIVITY_UNDECLARED: "a finding route names a stage or a role the flow doesn't declare",
     FULL_SWEEP_REMAPPED: "the full sweep's evidence isn't its pinned bundle identity",
     COMMITMENT_UNBOUND: "a commitment's gate doesn't guard the transition the commitment protects",
