@@ -95,6 +95,7 @@ Source: `contracts/record/staged-build.tsp`, namespace `Records.StagedBuild`, mo
 | `outputs` | sha256 of each output, by path within `build/` | required | FR-054, FR-062 |
 | `binaries` | which keys of `outputs` are object-store binaries | each a key of `outputs` | FR-032 |
 | `parts` | the parts built, by PN, each with `source_sha256` and `outputs` | reuses the bundle manifest's `version_part` | FR-015, FR-054 |
+| `output_bytes?` | the sum of the sizes in bytes of the outputs | optional, at least 0; the writer always records it; absent means not known | FR-064 |
 
 **Build digest**: the sha256 of this document in RFC 8785 canonical JSON (FR-054). It has no version label.
 
@@ -210,7 +211,7 @@ returns `pending` with its own job (FR-050).
 | `not_carried[]` | `kind`, `subject`, `staged_manifest_sha256`, `reason` (`other_build`, `changed_input`, `manifest_unverified` or `writer_unverified`) and `changed_inputs[]` for `changed_input` | FR-057, FR-062 |
 | `managed_files_restored[]` | each managed file the seal restored | FR-030 |
 | `staging_removed[]` | the job ids of the staged builds removed | FR-058 |
-| `staging_retained_bytes` | the bytes that staging still holds after the cleanup | FR-064 |
+| `staging_retained_bytes?` | optional: the bytes of the build outputs that staging still holds after the cleanup, the sum of the `output_bytes` that each staged build left there records. Absent means not known, never 0: the seal leaves it out when a folder left in staging records no size or the cleanup stopped, since it never walks staging to count | FR-064 |
 | `recovered?` | `version`, the label of the interrupted seal that this seal completed first, and `completed[]`, the recovery steps below that it performed, each at most once, in the order of the list | FR-060 |
 
 **Recovery steps** (`recovered.completed[]`). Superseded by bead bhn-8r96: FR-060 listed the steps of a

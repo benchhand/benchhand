@@ -17,7 +17,9 @@ from benchhand_contracts.models.jobs.job_schema import JobStatus, ProcessIdentit
 from benchhand_core.jobs import JobError, JobService, JobStart, JobWork, WorkLaunch, WorkSpec
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.identity import process_identity
+from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
 from benchhand_core.jobs.process import BoundedLog, SupervisedProcess
+from benchhand_core.jobs.staging import job_ended
 from conftest import Pids
 from job_support import EMPTY_RESULT, journal_row, rows
 
@@ -284,6 +286,55 @@ def test_work_whose_identity_read_fails_after_the_launch_is_stopped(jobs: JobSer
     [row] = rows(project).values()
     assert (row["status"], row["error"]) == ("failed", service_module.LAUNCH_FAILED)
     assert [handle.status for handle in jobs.list_jobs()] == [JobStatus.failed]
+
+
+class UnstoppedSupervisor(SyntheticWork):
+    """A real supervisor's work whose stop raises and leaves it running, as a stop that timed out does."""
+
+    def __init__(self, supervisor: SupervisedProcess) -> None:
+        super().__init__(supervisor.identity, provider_id=None)
+
+    def terminate(self, grace_seconds: float) -> int:
+        self.terminated_with.append(grace_seconds)
+        raise RuntimeError("the stop timed out")
+
+
+def test_a_failed_launch_whose_stop_raised_names_its_supervisor_so_a_seal_waits_for_it(
+    jobs: JobService, project: Path, tmp_path: Path
+) -> None:
+    """Review r1 of #608, P2: a launch that fails after its work started, whose stop raised, can't confirm the work
+    ended. Its failed row names the supervisor, and the seal's question (`job_ended`) answers live until that
+    supervisor is gone."""
+    supervisor = SupervisedProcess(
+        [sys.executable, "-c", "import time; time.sleep(600)"],
+        cwd=tmp_path,
+        env=os.environ,
+        output=None,
+        grace_seconds=1,
+    )
+    try:
+        work = UnstoppedSupervisor(supervisor)
+
+        def launch(launch: WorkLaunch) -> JobWork:
+            os.close(launch.log.file.fileno())  # the log's close then fails, after the work started
+            return work
+
+        with pytest.raises(OSError):
+            jobs.start(
+                JobStart("jobs.start", {}, WorkSpec("provider/request", launch), finaliser=EMPTY_RESULT)
+            )
+        [(job_id, row)] = rows(project).items()
+        assert (row["status"], row["error"]) == ("failed", service_module.LAUNCH_FAILED)
+        assert row["process"] == supervisor.identity.model_dump(mode="json")
+        journal = JobJournal(JobsStateDatabase(project))
+        try:
+            assert job_ended(journal, job_id) is False
+            supervisor.terminate()
+            assert job_ended(journal, job_id) is True
+        finally:
+            journal.close()
+    finally:
+        supervisor.terminate()
 
 
 def test_work_whose_log_fails_to_close_after_the_launch_is_stopped(jobs: JobService, project: Path) -> None:
