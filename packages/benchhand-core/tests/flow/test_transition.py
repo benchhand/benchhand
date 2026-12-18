@@ -1000,7 +1000,8 @@ PRODUCT = "design/product.yaml"
 POLICY_FILE = "design/policy.yaml"
 # The digest of the gate view of the intent gate on v1, intent to specify, before v1 is built and before any
 # approval: every item the record holds listed as added, and no evidence digest.
-INTENT_VIEW = "d01167caa07ad70982e70a3fe4ff471ba83e78326071e1bc5e0147ee11662e10"
+# The gate view of gate intent on v1 as `build` builds it.
+INTENT_VIEW = "1ba065db8063813ea33d1dcffc40c948b010d2a131b03eb0f24ce03a9fe64dfa"
 APPROVAL = {"channel": "chat", "by": "the owner", "quote": "Yes, approve the intent."}
 INTENT_HUMAN = "        - record.selection.decision.present\n        - answer.approved\n"
 OPEN_INTENT = '        - policy.mode == "auto" || answer.approved\n'
@@ -1105,9 +1106,10 @@ def test_a_skipped_gate_is_refused_naming_the_missing_step_and_the_stage_stays(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
     _at(lamp_arm, "intent")
+    build(lamp_arm)
     before = _project(lamp_arm)
 
-    result = transition(_state(lamp_arm, intent_flow), to=Stage.concept)
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.concept, version="v1")
 
     _refused_with(result, stage="intent")
     assert (
@@ -1115,15 +1117,34 @@ def test_a_skipped_gate_is_refused_naming_the_missing_step_and_the_stage_stays(
         == "no edge leaves intent for concept; the next step is intent to specify through gate intent"
     )
     assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
-        ("flow.transition", {"to": "specify"}, True)
+        ("flow.transition", {"to": "specify", "version": "v1"}, True)
     ]
     assert _project(lamp_arm) == before
+
+
+def test_a_refusal_names_no_step_the_transition_refuses_even_with_the_users_approval(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    # No version is built, so the human step of gate intent is refused after the user's approval too: no built
+    # version forms the evidence digest it records (FR-068). The refusal names that step neither without a version
+    # nor on v1, only the guide.
+    _at(lamp_arm, "intent")
+
+    skipped = transition(_state(lamp_arm, intent_flow), to=Stage.concept)
+    unapproved = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
+
+    for result in (skipped, unapproved):
+        _refused_with(result, stage="intent")
+        assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+            ("flow.guide", None, False)
+        ]
 
 
 def test_a_human_gate_without_an_approval_is_refused_and_the_stage_stays(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
     _at(lamp_arm, "intent")
+    build(lamp_arm)
     before = _project(lamp_arm)
 
     result = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
@@ -1249,18 +1270,26 @@ def test_a_valid_approval_passes_the_gate_and_writes_one_decision_naming_its_gat
 
 
 def test_an_undeclared_target_is_refused_naming_the_next_valid_call(
-    lamp_arm: Path, intent_flow: LoadedFlow
+    lamp_arm: Path, intent_flow: LoadedFlow, flow_folder: Path
 ) -> None:
+    # the guard reads the record's interfaces, which the record has
+    plain = _edited_flow(flow_folder, ("guard: record.use_case.present", "guard: record.interfaces.present"))
     _at(lamp_arm, "ground")
     before = _project(lamp_arm)
 
-    result = transition(_state(lamp_arm, intent_flow), to=Stage.release)
+    result = transition(_state(lamp_arm, plain), to=Stage.release)
+    unguarded = transition(_state(lamp_arm, intent_flow), to=Stage.release)
 
     _refused_with(result, stage="ground")
     assert result.reason == "no edge leaves ground for release; the next step is ground to intent"
     assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
         ("flow.transition", {"to": "intent"}, False)
     ]
+    # Under the flow whose guard `record.use_case.present` reads false, the transition refuses that step too, so
+    # the refusal names it in its reason but not as a call.
+    _refused_with(unguarded, stage="ground")
+    assert unguarded.reason == result.reason
+    assert [(a.tool, a.arguments) for a in unguarded.next_actions] == [("flow.guide", None)]
     assert _project(lamp_arm) == before
 
 
@@ -1612,8 +1641,9 @@ def test_a_full_check_on_another_version_does_not_open_the_human_step(
     assert on_v1.reason == FULL_PENDING
     _refused_with(on_v2, stage="parts")
     assert on_v2.reason == "the human step of gate layout_freeze decides on its provisional version v1"
+    # The human step on v1 is refused too, as on_v1 shows, so the next action is its prerequisite: the full check.
     assert [(a.tool, a.arguments, a.needs_user) for a in on_v2.next_actions] == [
-        ("flow.transition", {"to": "parts", "version": "v1"}, True)
+        ("checks.run", {"version": "v1", "check": "full"}, False)
     ]
     assert _project(lamp_arm) == before
 
@@ -2146,7 +2176,7 @@ def test_an_alternate_edge_that_would_skip_an_open_gate_is_refused(
         "with no decision that approves its edge parts to detail"
     )
     assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
-        ("flow.transition", {"to": "detail"}, False)
+        ("flow.transition", {"to": "detail", "version": "v1"}, False)
     ]
     assert _project(lamp_arm) == before
 
@@ -2218,11 +2248,11 @@ def test_a_failed_full_packet_voids_the_recorded_gate_before_its_human_step(
         _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
     )
 
-    # The pending VOID reopens layout: the stage reads as layout, the gate's first step comes first, and the
-    # refused call writes nothing.
+    # The pending VOID reopens layout: the stage reads as layout, and the refused call writes nothing. The
+    # reopened gate's first step on v1 is refused for good, as v1's full check failed, so no step is named.
     _refused_with(result, stage="layout")
     assert result.findings == ()
-    assert _first_action(result) == ("flow.transition", {"to": "parts"}, False)
+    assert [(a.tool, a.arguments) for a in result.next_actions] == [("flow.guide", None)]
     assert _project(lamp_arm) == before
 
 
@@ -2319,7 +2349,7 @@ def test_pending_void_then_invalid_request(
     # An out-of-order request: refused, and no write of its own, the VOID included.
     _refused_with(result, stage="layout")
     assert result.voided == ()
-    assert _first_action(result) == ("flow.transition", {"to": "parts"}, False)
+    assert _first_action(result) == ("flow.transition", {"to": "parts", "version": "v2"}, False)
     assert _project(lamp_arm) == before
     assert (lamp_arm / PRODUCT).read_bytes() == product
     assert not [name for name in _decisions_of(lamp_arm) if "withdrawn" in name]
@@ -2344,11 +2374,11 @@ def test_a_call_the_reopened_state_refuses_writes_no_void_and_names_the_gates_fi
 
     result = _new_version_step(lamp_arm, intent_flow)
 
-    # The provisional step on v2 is refused (its required check is stale), so the VOID waits too.
+    # The provisional step on v2 is refused (its required check is stale), so the VOID waits too. The reopened
+    # gate's first step on v2 is that very call, so it is not named: its prerequisite, the check, is.
     _refused_with(result, stage="layout")
     assert [f.code for f in result.findings] == ["approval.provisional_check"]
     assert [(a.tool, a.arguments) for a in result.next_actions] == [
-        ("flow.transition", {"to": "parts"}),
         ("checks.run", {"version": "v2", "check": "assembly"}),
     ]
     assert _project(lamp_arm) == before
@@ -2565,11 +2595,11 @@ def test_a_refusal_never_recommends_a_step_through_a_gate_whose_pending_void_the
     assert _project(lamp_arm) == before
 
 
-def test_an_ambiguous_refusal_names_only_the_steps_that_no_pending_void_holds(
+def test_an_ambiguous_refusal_names_no_step_through_or_past_a_held_gate(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Two edges leave layout: layout_freeze's, which its pending VOID holds, and a plain one to detail. The reason
-    # names the plain step and the hold, as the next actions do, and never the step through the held gate.
+    # names the plain step and the hold, and never the step through the held gate.
     _unrecordable_layout(lamp_arm, monkeypatch, design_freeze=False)
     two_ways = _with_edge(intent_flow, {"from": "layout", "to": "detail"})
     before = _project(lamp_arm)
@@ -2581,9 +2611,9 @@ def test_an_ambiguous_refusal_names_only_the_steps_that_no_pending_void_holds(
         "more than one edge leaves layout: layout to detail; name `to`; a pending VOID the engine can't record "
         "holds gate layout_freeze, so no step goes through it until the hold ends"
     )
-    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
-        ("flow.guide", None, True),
-        ("flow.transition", {"to": "detail"}, False),
+    # The plain step to detail is no next action either: it skips the held gate, so the transition refuses it.
+    assert [(a.tool, a.arguments, a.needs_user, a.reason) for a in result.next_actions] == [
+        ("flow.guide", None, True, _HELD)
     ]
     assert _project(lamp_arm) == before
 

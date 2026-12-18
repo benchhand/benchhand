@@ -9,13 +9,14 @@ the gate state read as a call reads it, each step judged by the transition's own
 refusal run `transition` first, so the gate state is the one the refused call left.
 
 Every case is also replayed: each step its next actions name is taken with `transition` on a fresh copy of the
-record, and none may be refused. A step that needs the user is taken with the user's approval of the gate view its
-first call shows, as a chat caller takes it (FR-073)."""
+record, and none may be refused. So is each step a refusal names, for every call a caller can make in the case's
+gate state (`_refusal_actions`). A step that needs the user is taken with the user's approval of the gate view its first call
+shows, as a chat caller takes it (FR-073)."""
 
 from __future__ import annotations
 
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from benchhand_contracts.models.record.change_impact_schema import RecheckStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
+from benchhand_core.flow.gates import STAGES
 from benchhand_core.flow.next_actions import stage_findings, stage_line, unapproved_edges
 from benchhand_core.flow.transition import next_actions_for, transition
 from record.evidence.conftest import build_legacy as build
@@ -315,6 +317,10 @@ CASES: dict[str, _Case] = {
     ),
     "a held gate": _Case(_held, "v2", [("flow.guide", None, True)]),
     "a held gate beside a plain edge": _Case(_held_two_ways, "v2", [("flow.guide", None, True)]),
+    # The release gate's question, then the question that names the repair of the stage past every unapproved gate.
+    "the edge-less release gate held": _Case(
+        _release_held, "v1", [("flow.guide", None, True), ("flow.guide", None, True)]
+    ),
 }
 
 
@@ -338,21 +344,31 @@ def test_each_gate_state_names_its_next_actions(
 
 def _take(root: Path, flow: LoadedFlow, reader: FactReader, action: EnvelopeNextAction) -> None:
     """Take the step `action` names with `transition` on the record at `root`: one that needs the user with the
-    user's approval of the gate view its first call shows; it must not be refused."""
+    user's approval of the gate view its first call shows, if it shows one; it must not be refused."""
     state = replace(_state(root, flow), facts=reader)
     request = TransitionRequest.model_validate(action.arguments)
     result = transition(state, request=request)
     if action.needs_user:
         assert [finding.code for finding in result.findings] == ["decision.approval_missing"], result.reason
-        assert result.gate_view is not None
+        view = result.gate_view
         approved = request.model_copy(
             update={
                 "approval": TransitionRequest.model_validate({"approval": APPROVAL}).approval,
-                "listing_sha256": result.gate_view.listing_sha256,
+                "listing_sha256": request.listing_sha256 if view is None else view.listing_sha256,
             }
         )
         result = transition(state, request=approved)
     assert result.status is EnvelopeStatus.ok, (action.arguments, result.reason, result.findings)
+
+
+def _replay(
+    root: Path, flow: LoadedFlow, reader: FactReader, actions: Sequence[EnvelopeNextAction], into: Path
+) -> None:
+    """Take each step `actions` name on a fresh copy of the record at `root`, in a folder under `into`."""
+    for index, action in enumerate(a for a in actions if a.tool == "flow.transition"):
+        copy = into / f"replay-{index}"
+        shutil.copytree(root, copy)
+        _take(copy, flow, reader, action)
 
 
 @pytest.mark.parametrize("case", list(CASES))
@@ -361,10 +377,63 @@ def test_every_step_the_next_actions_name_is_one_the_transition_takes(
 ) -> None:
     flow, reader, actions = _actions(case, lamp_arm, intent_flow, monkeypatch)
 
-    for index, action in enumerate(a for a in actions if a.tool == "flow.transition"):
-        copy = tmp_path / f"replay-{index}"
-        shutil.copytree(lamp_arm, copy)
-        _take(copy, flow, reader, action)
+    _replay(lamp_arm, flow, reader, actions, tmp_path)
+
+
+# The requests a caller can make in a gate state, beside `to` and the case's version: a plain step, one with an
+# approval that names no gate view, and a VOID the user names.
+_REQUESTS: tuple[dict[str, object], ...] = (
+    {},
+    {"approval": APPROVAL},
+    {"decision": "void", "approval": APPROVAL},
+)
+
+
+def _targets(root: Path, flow: LoadedFlow) -> list[Stage | None]:
+    """The targets whose calls refuse differently in the gate state at `root`: none, the `to` of each edge that
+    leaves or reaches the stage or the one before it, where a pending VOID reopens it, and release, which no such
+    edge reaches but the last; every other target is refused as release is."""
+    at = STAGES.index(Stage(_stage_of(root)))
+    near = set(STAGES[max(at - 1, 0) : at + 1])
+    reached = {edge.to for edge in flow.flow.edges if edge.from_ in near or edge.to in near}
+    return [None, *sorted(reached | {Stage.release}, key=STAGES.index)]
+
+
+def _refusal_actions(
+    root: Path, flow: LoadedFlow, reader: FactReader, version: str | None, into: Path
+) -> tuple[EnvelopeNextAction, ...]:
+    """The next actions of every refusal `transition` gives in the gate state at `root`, for each request of
+    `_REQUESTS` to each of `_targets` on `version`, each call once. Each probe runs on a copy of the record; one that isn't refused may write, so the
+    copy is made again after it."""
+    work = into / "probe"
+    shutil.copytree(root, work)
+    found: list[EnvelopeNextAction] = []
+    state = replace(_state(work, flow), facts=reader)
+    for to, fields in ((to, fields) for to in _targets(root, flow) for fields in _REQUESTS):
+        arguments = {"to": None if to is None else to.value, "version": version, **fields}
+        result = transition(state, request=TransitionRequest.model_validate(arguments))
+        if result.status is EnvelopeStatus.refused:
+            found += [action for action in result.next_actions if action not in found]
+        else:
+            shutil.rmtree(work)
+            shutil.copytree(root, work)
+    return tuple(found)
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_every_step_a_refusal_names_is_one_the_transition_takes(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
+) -> None:
+    # Every refusal names only steps the transition takes, as the gate state's next actions do: the refusal's next
+    # actions are judged by the same preflight before they are given (FR-010, FR-039).
+    found = CASES[case]
+    flow, reader = found.setup(lamp_arm, intent_flow, monkeypatch)
+
+    actions = _refusal_actions(lamp_arm, flow, reader, found.version, tmp_path)
+
+    assert actions
+    _valid(actions)
+    _replay(lamp_arm, flow, reader, actions, tmp_path)
 
 
 # --- the reasons -------------------------------------------------------------------------------------------------
@@ -446,13 +515,10 @@ def test_a_gate_whose_pending_void_the_engine_cant_record_is_never_named_and_ask
 def test_the_edgeless_release_gate_whose_pending_void_the_engine_cant_record_asks_the_user(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    flow, reader = _release_held(lamp_arm, intent_flow, monkeypatch)
-
-    actions = _next(lamp_arm, flow, "v1", reader)
+    actions = _actions("the edge-less release gate held", lamp_arm, intent_flow, monkeypatch)[2]
 
     # The release gate's question comes first; the stage stands past every unapproved gate too, so the second is
     # the question that names that repair. No step is named.
-    assert _calls(actions) == [("flow.guide", None, True), ("flow.guide", None, True)]
     assert actions[0].reason.startswith("Ask the user how to go on: gate release stays void on v1")
     assert "The hold ends once a VOID of DR-011 is on the record" in actions[0].reason
     assert actions[1].reason == _REPAIR

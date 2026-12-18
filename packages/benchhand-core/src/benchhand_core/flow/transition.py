@@ -8,7 +8,8 @@ producers, and the next actions of a result, are wired into it by bead `bhn-qgpq
 
 `check_transition` is the preflight: it runs every step below but the write, without the lock, and `transition`
 runs the same steps before it writes, so the next actions (`next_actions_for`) judge a step by the transition's
-own checks and never by a second copy of them.
+own checks and never by a second copy of them. A refusal's own next actions are judged the same way before it gives
+them (`_refused`, `vetted_actions`): no result names a step the transition refuses.
 
 `transition(state, to, version, request)` runs a fixed list of step functions over one `TransitionState` (R9). Each
 returns None to go on, or the result that ends the call:
@@ -149,14 +150,17 @@ from benchhand_core.flow.item_states import Selector, item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.next_actions import (
+    Preflight,
     decision_line,
     held_question,
     next_actions,
     stage_findings,
     stage_line,
     stage_question,
+    step_version,
     traced_edges,
     unapproved_edges,
+    vetted_actions,
     withdrawn_decision,
 )
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
@@ -288,6 +292,9 @@ class TransitionState:
     read_stage: Stage | None = None
     # Every gate that read `void` on a pending VOID as the call read the record, recordable or not, earliest first.
     reopening: tuple[DerivedGate, ...] = ()
+    # Whether a refusal's next actions are judged by the preflight before they are given (`_refused`). The preflight
+    # that judges them runs without, so it never judges the actions of its own refusals.
+    vet: bool = True
 
 
 # --- results ------------------------------------------------------------------------------------------------
@@ -313,9 +320,12 @@ def _refused(
     findings: Sequence[Finding] = (),
     gate_view: GateView | None = None,
 ) -> FlowResult:
-    """The refusal of FR-010: the reason, at least one next action and the stage as it is. With no call to name,
-    the next action is the guide."""
+    """The refusal of FR-010: the reason, at least one next action and the stage as it is. Each step it names is
+    judged by the transition's own preflight for its exact arguments, and one it refuses gives the prerequisite
+    that refusal names, or nothing (`vetted_actions`). With no call left to name, the next action is the guide."""
     actions = _reopened_first(call, tuple(next_actions) or (_guide(reason),))
+    if call.vet:
+        actions = vetted_actions(actions, _bare_preflight(call)) or (_guide(reason),)
     return FlowResult(
         EnvelopeStatus.refused, _stage(call), reason, tuple(findings), actions, gate_view=gate_view
     )
@@ -386,10 +396,16 @@ def _step_call(call: TransitionState, edge: FlowEdge, why: str) -> EnvelopeNextA
         return _ask_unrecorded(call, held)
     return EnvelopeNextAction(
         tool=TRANSITION_TOOL,
-        arguments={"to": edge.to.value},
+        arguments=_step_arguments(call, edge),
         reason=f"{why}: {_describe(edge)}.",
         needs_user=_asks(call, edge),
     )
+
+
+def _step_arguments(call: TransitionState, edge: FlowEdge) -> dict[str, str]:
+    """The arguments of the step on `edge`: its `to`, and the version a gate step names (`step_version`)."""
+    version = step_version(None if edge.gate is None else _gate(call, edge.gate), call.request.version)
+    return {"to": edge.to.value} | ({} if version is None else {"version": version})
 
 
 # --- the steps ----------------------------------------------------------------------------------------------
@@ -1509,10 +1525,14 @@ def _run(call: TransitionState) -> FlowResult:
 
 
 def _fresh(
-    state: TransitionState, to: Stage | None, version: str | None, request: TransitionRequest | None
+    state: TransitionState,
+    to: Stage | None,
+    version: str | None,
+    request: TransitionRequest | None,
+    vet: bool = True,
 ) -> TransitionState:
     """A fresh copy of `state` for one call: the caller's fields, the call's `to`, `version` and `request`, and
-    nothing derived yet."""
+    nothing derived yet. Without `vet`, its refusals give their next actions unjudged."""
     return dataclasses.replace(
         state,
         to=to,
@@ -1535,6 +1555,7 @@ def _fresh(
         voids=(),
         read_stage=None,
         reopening=(),
+        vet=vet,
     )
 
 
@@ -1570,10 +1591,32 @@ def check_transition(
     the provisional decision it recorded), else the result it would give: a refusal with its reason, findings and
     next actions, an error, or the result of a repeat that writes nothing. It reads the project without the lock,
     so it is advice: `transition` judges the call again under the lock."""
+    return _check(state, to, version, request)
+
+
+def _check(
+    state: TransitionState,
+    to: Stage | None,
+    version: str | None,
+    request: TransitionRequest | None,
+    vet: bool = True,
+) -> FlowResult | None:
     try:
-        return _preflight(_fresh(state, to, version, request))
+        return _preflight(_fresh(state, to, version, request, vet))
     except (FlowFileError, RecordTooLargeError) as failure:
         return _file_failure(failure)
+
+
+def _bare_preflight(state: TransitionState) -> Preflight:
+    """`check_transition` on the project `state` names, whose refusals give their next actions unjudged: the
+    preflight that judges a refusal's next actions, or the gate state's steps, never judges its own."""
+
+    def preflight(
+        to: Stage | None, version: str | None, request: TransitionRequest | None = None
+    ) -> FlowResult | None:
+        return _check(state, to, version, request, vet=False)
+
+    return preflight
 
 
 def next_actions_for(state: TransitionState, version: str | None = None) -> tuple[EnvelopeNextAction, ...]:
@@ -1587,13 +1630,7 @@ def next_actions_for(state: TransitionState, version: str | None = None) -> tupl
         return ()
     if failed is not None:
         return ()
-
-    def preflight(
-        to: Stage | None, version: str | None, request: TransitionRequest | None = None
-    ) -> FlowResult | None:
-        return check_transition(state, to, version, request)
-
-    return next_actions(_context_of(call), version, preflight)
+    return next_actions(_context_of(call), version, _bare_preflight(state))
 
 
 def transition(

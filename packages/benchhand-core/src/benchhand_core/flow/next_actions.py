@@ -36,6 +36,11 @@ on, a plain edge none, and any other gate step `version`. The preflight then jud
 
 Each call is listed once.
 
+`vetted_actions` holds a refusal's own next actions to the same rule: the transition builds them from the call it
+refused, and each step among them is judged by the preflight for its exact arguments before the refusal gives it, a
+step that asks for the user with the stand-in approval. A step the preflight refuses gives that refusal's
+prerequisites instead, or nothing. The preflight that judges them doesn't judge its own refusals' actions.
+
 `stage_findings` reports each gate a stage stands past, with its subject and the `path:line` of `flow.stage` in
 product.yaml that spec 008's order reads, and `decision_line` the front-matter line of a decision file (FR-041).
 `unapproved_edges` is the order check the transition and these next actions share.
@@ -68,6 +73,7 @@ from benchhand_contracts.models.flow.flow_schema import (
 )
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision, Status
+from pydantic import ValidationError
 
 from benchhand_core.flow.activation import FULL_CHECK_BUNDLE, GateContext
 from benchhand_core.flow.decision_request import CHECKS_TOOL, GUIDE_TOOL, TRANSITION_TOOL
@@ -92,8 +98,10 @@ __all__ = [
     "stage_line",
     "stage_question",
     "stage_repair",
+    "step_version",
     "traced_edges",
     "unapproved_edges",
+    "vetted_actions",
     "withdrawn_decision",
 ]
 
@@ -324,7 +332,7 @@ def _stage(context: GateContext) -> Stage:
     return earliest if STAGES.index(earliest) < STAGES.index(stage) else stage
 
 
-def _version(gate: DerivedGate | None, version: str | None) -> str | None:
+def step_version(gate: DerivedGate | None, version: str | None) -> str | None:
     """The version a step through `gate` names: none on a plain edge, the version a staged gate's recorded step is
     on, else `version`. Whether the step passes on it is the preflight's to judge."""
     if gate is None:
@@ -356,7 +364,7 @@ def _reopened(context: GateContext, version: str | None) -> list[_Step | Envelop
     )
     if edge is None:
         return []
-    return [_Step(edge, _version(gate, version), "Take the reopened gate's first step")]
+    return [_Step(edge, step_version(gate, version), "Take the reopened gate's first step")]
 
 
 def _recorded(context: GateContext, stage: Stage) -> list[tuple[DerivedGate, FlowEdge]]:
@@ -404,7 +412,7 @@ def _proposed(context: GateContext, version: str | None) -> list[_Step | Envelop
         _full_check(gate) for gate, _ in recorded if gate.state == "provisional" and not _held(context, gate)
     ]
     proposed += [
-        _Step(edge, _version(_gate(context, edge.gate), version), "Take the next step")
+        _Step(edge, step_version(_gate(context, edge.gate), version), "Take the next step")
         for edge in context.flow.flow.edges
         if edge.from_ == stage
     ]
@@ -430,27 +438,75 @@ def _prerequisites(judged: Judged) -> list[EnvelopeNextAction]:
     ]
 
 
+def _verdict(
+    preflight: Preflight, request: TransitionRequest, asks: bool = False
+) -> tuple[Judged | None, bool]:
+    """The preflight's judgement of the exact call `request` names: (None, False) when the transition takes it as
+    asked; (None, True) when the transition takes it with the user's approval, the stand-in, of the gate view its
+    refusal shows; else (the refusal, False), of the call with that approval once one was tried. A call that
+    `asks` for the user is judged with the approval after any refusal, and any other only after a refusal for the
+    missing approval alone. One that asks and names its gate view already is judged with the approval at once,
+    as the user's call carries it."""
+    if asks and request.approval is None and request.listing_sha256 is not None:
+        return _with_approval(preflight, request, request.listing_sha256)
+    judged = preflight(None, None, request)
+    if judged is None:
+        return None, False
+    view = _approval_view(judged)
+    if request.approval is not None or not (asks or view is not None):
+        return judged, False
+    shown = judged.gate_view
+    return _with_approval(preflight, request, None if shown is None else shown.listing_sha256)
+
+
+def _with_approval(
+    preflight: Preflight, request: TransitionRequest, listing: str | None
+) -> tuple[Judged | None, bool]:
+    """The preflight's judgement of `request` with the stand-in approval of the gate view `listing` names."""
+    approved = preflight(
+        None, None, request.model_copy(update={"approval": _STAND_IN, "listing_sha256": listing})
+    )
+    return (None, True) if approved is None else (approved, False)
+
+
 def _judge(preflight: Preflight, step: _Step) -> list[EnvelopeNextAction]:
     """The call that takes `step` when the transition takes it as asked, with `needs_user` false; when it waits only
     for the user's approval of the gate view it shows and the transition takes it with that approval, the call with
     `needs_user` true; else what the refusal names as a prerequisite, or nothing (FR-039, FR-040)."""
     to, version = step.edge.to, step.version
-    judged = preflight(to, version)
-    needs_user = False
-    if judged is not None:
-        view = _approval_view(judged)
-        approved = None
-        if view is not None:
-            request = TransitionRequest(approval=_STAND_IN, listing_sha256=view.listing_sha256)
-            approved = preflight(to, version, request)
-        if view is None or approved is not None:
-            return _prerequisites(judged)
-        needs_user = True
+    refusal, needs_user = _verdict(preflight, TransitionRequest(to=to, version=version))
+    if refusal is not None:
+        return _prerequisites(refusal)
     arguments = {"to": to.value} | ({} if version is None else {"version": version})
     reason = f"{step.why}: {describe(step.edge)}."
     return [
         EnvelopeNextAction(tool=TRANSITION_TOOL, arguments=arguments, reason=reason, needs_user=needs_user)
     ]
+
+
+def _vet(preflight: Preflight, action: EnvelopeNextAction) -> list[EnvelopeNextAction]:
+    """`action` when it is no step, or a step the transition takes as its arguments name it, with `needs_user` true
+    when it waits for the user's approval; a step it refuses gives what that refusal names as a prerequisite, or
+    nothing. A step whose arguments no request takes is refused too."""
+    if action.tool != TRANSITION_TOOL:
+        return [action]
+    try:
+        request = TransitionRequest.model_validate(action.arguments or {})
+    except ValidationError:
+        return []
+    refusal, needs_user = _verdict(preflight, request, action.needs_user)
+    if refusal is not None:
+        return _prerequisites(refusal)
+    return [action.model_copy(update={"needs_user": action.needs_user or needs_user})]
+
+
+def vetted_actions(
+    actions: Sequence[EnvelopeNextAction], preflight: Preflight
+) -> tuple[EnvelopeNextAction, ...]:
+    """`actions`, each step judged by the transition's own preflight for its exact arguments (`_vet`), so a
+    refusal names no step the transition refuses either; each call once. `preflight` must not vet the actions of
+    the refusals it gives, or it would judge them again without end."""
+    return _once([kept for action in actions for kept in _vet(preflight, action)])
 
 
 def _once(actions: Sequence[EnvelopeNextAction]) -> tuple[EnvelopeNextAction, ...]:
