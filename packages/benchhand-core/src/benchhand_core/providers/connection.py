@@ -57,7 +57,11 @@ A hook request has a deadline (`deadlines.py`; FR-019). It starts when `call()` 
 provider's environment is ready, and before the request waits for a slot, so the wait counts against it. When it
 passes before the request is sent, the request fails with `provider-timeout` and nothing is sent. Every wait before
 the first byte, for a slot, for the write lock or for room in the pipe, ends with the deadline, and the first byte
-goes out only while the deadline, read off the clock, is still ahead. After it was sent, the host
+goes out only while the deadline, read off the clock, is still ahead. A caller's `reply_headroom` is the dispatch
+seam (FR-019): the host, under the write lock just before the first byte, reads the seconds left on the deadline and
+writes them, less the headroom and at most `budget_cap`, into the request as `input.budget_s` (spec 016). Once less
+than the headroom is left, the request fails with `provider-timeout` and nothing is sent, as at its deadline; no
+caller code runs on the way. After it was sent, the host
 sends `$/cancelRequest` and waits the cancel grace of 5 s; a reply that comes meanwhile, a result or an error, ends the
 request. Without one, the host kills the provider's group and fails the request with its own outcome:
 `provider-timeout`, or `request-cancelled` for `cancel()`. Every other request in flight on the provider fails
@@ -79,6 +83,7 @@ import copy
 import dataclasses
 import functools
 import logging
+import math
 import os
 import select
 import subprocess
@@ -168,11 +173,14 @@ class _Waiter:
     due: float = 0.0  # when it passes, on the clock of the deadlines
     timer: Timer | None = None  # the deadline's
     grace: Timer | None = None  # the cancel grace's, once a cancel went out
+    cutoff: Timer | None = None  # with a reply headroom: when only the headroom is left
     stop: ProviderFailure | None = (
         None  # how the request ends when it is stopped: nothing is sent after it is set
     )
     pending: _Pending | None = None  # set once it is registered, as its first bytes go out
     on_result: Callable[[Any], Any] | None = None
+    headroom: float | None = None  # the reply headroom: with it, the send budget goes in `input.budget_s`
+    cap: float | None = None  # the most the send budget may be
 
 
 @dataclass
@@ -421,6 +429,8 @@ class Connection:
         *,
         progress: ProgressCallback | None = None,
         on_result: Callable[[Any], Any] | None = None,
+        reply_headroom: float | None = None,
+        budget_cap: float | None = None,
     ) -> Future[Any]:
         """Send a hook request and return its future: the validated result, or a `ProviderFailure`. Raises one,
         before anything is sent, when the connection isn't ready or has ended, the provider didn't declare the
@@ -432,7 +442,14 @@ class Connection:
         connection's delivery thread, never the reader's; one may come after the future completes (FR-011).
         `on_result` turns the validated result into what the future holds, on the reader's thread as the reply
         arrives, so it sees the provider's files as they were when it answered (FR-015); a `ProviderFailure` it
-        raises fails the request. A reply accepted during the cancel grace goes through it too."""
+        raises fails the request. A reply accepted during the cancel grace goes through it too.
+
+        `reply_headroom` is the dispatch seam (FR-019), in seconds, above 0, with the params' `input` an object.
+        Once the request holds the write lock, just before its first byte, the host reads the seconds left on the
+        deadline, which started at this call, and sends the send budget, those seconds less the headroom and at
+        most `budget_cap`, as `input.budget_s`. A request with no more than the headroom left is sent at no point:
+        it fails with `provider-timeout` and gives its slot on, whether it waits for a slot, for the write lock or
+        for room in the pipe. No caller code runs as the request is sent."""
         if not self._ready:
             raise RuntimeError("no hook request before initialize and initialized have completed")
         if (request.kind, request.hook_id) not in self.negotiated.hooks:
@@ -443,6 +460,7 @@ class Connection:
             self._manifest.name, request.kind, request.hook_id, self._manifest.timeouts
         )
         params = snapshot_params(request.params)
+        _check_budget_ask(params, reply_headroom, budget_cap)
         waiter = _Waiter(
             dataclasses.replace(request, params=params),
             Future(),
@@ -451,6 +469,8 @@ class Connection:
             name,
             seconds,
             on_result=on_result,
+            headroom=reply_headroom,
+            cap=budget_cap,
         )
         waiter.due = self._deadlines.now() + seconds  # before the wait for a slot, which counts against it
         admitted = self._admit(waiter)
@@ -613,7 +633,7 @@ class Connection:
         """A request that waits is judged now, so that its failure is its caller's at once and not a surprise
         when a slot frees. The id is a stand-in: the real one is assigned when it is sent."""
         try:
-            self._encode(self._request_message(1, waiter))
+            self._encode(self._request_message(1, waiter, waiter.seconds))
         except ProviderFailure:
             self._withdraw(waiter, None)
             self._disarm(waiter)
@@ -626,11 +646,15 @@ class Connection:
             self._live[waiter.future] = waiter
         remaining = waiter.due - self._deadlines.now()
         waiter.timer = self._deadlines.schedule(remaining, lambda: self._deadline_passed(waiter))
+        if waiter.headroom is not None:
+            waiter.cutoff = self._deadlines.schedule(
+                remaining - waiter.headroom, lambda: self._cutoff_passed(waiter)
+            )
         waiter.future.add_done_callback(lambda _: self._disarm(waiter))
 
     def _disarm(self, waiter: _Waiter) -> None:
         """The request is over: its timers have nothing left to do."""
-        for timer in (waiter.timer, waiter.grace):
+        for timer in (waiter.timer, waiter.grace, waiter.cutoff):
             if timer is not None:
                 timer.cancel()
         with self._lock:
@@ -640,20 +664,33 @@ class Connection:
         """The deadline of a request passed. It fails unsent when it hasn't been sent, and is cancelled when it has."""
         self._stop_request(waiter, _timeout_of(waiter))
 
+    def _cutoff_passed(self, waiter: _Waiter) -> None:
+        """No more than the reply headroom is left on a request's deadline. It fails unsent when it hasn't been
+        sent; one on the wire runs on to its deadline."""
+        self._stop_request(waiter, _headroom_timeout(waiter, waiter.headroom or 0.0), unsent_only=True)
+
     def _stopped(self, waiter: _Waiter) -> ProviderFailure | None:
         """How a request that mustn't be sent ends, or None while it may be: it was stopped, or its deadline is
-        behind on the clock though its timer's action hasn't run yet, which stops it now. The caller holds the
+        behind on the clock though its timer's action hasn't run yet, which stops it now, or no more than its reply
+        headroom is left, which leaves no send budget. It is asked only before the first byte. The caller holds the
         lock."""
-        if waiter.stop is None and self._deadlines.now() >= waiter.due:
-            waiter.stop = _timeout_of(waiter)
+        if waiter.stop is None:
+            left = waiter.due - self._deadlines.now()
+            if left <= 0:
+                waiter.stop = _timeout_of(waiter)
+            elif waiter.headroom is not None and left <= waiter.headroom:
+                waiter.stop = _headroom_timeout(waiter, left)
         return waiter.stop
 
-    def _stop_request(self, waiter: _Waiter, outcome: ProviderFailure) -> None:
-        """End a request with `outcome`: at once and unsent while it waits for a slot or hasn't gone out, else
-        after `$/cancelRequest` and the cancel grace, unless the provider answers first (FR-020)."""
+    def _stop_request(self, waiter: _Waiter, outcome: ProviderFailure, *, unsent_only: bool = False) -> None:
+        """End a request with `outcome`: at once and unsent while it waits for a slot or hasn't gone out, else,
+        unless `unsent_only`, after `$/cancelRequest` and the cancel grace, unless the provider answers first
+        (FR-020)."""
         with self._lock:
             if waiter.future.done() or waiter.stop is not None:
                 return
+            if unsent_only and waiter.pending is not None:
+                return  # its first bytes went out
             waiter.stop = outcome
             unsent, launch = self._unqueue(waiter)
             entry = waiter.pending
@@ -856,9 +893,20 @@ class Connection:
 
     # ---- sending
 
-    def _request_message(self, request_id: int, waiter: _Waiter) -> dict[str, Any]:
+    def _request_message(self, request_id: int, waiter: _Waiter, left: float) -> dict[str, Any]:
+        """The request's message, with the send budget of `left` seconds when it has a reply headroom."""
         method = contract.hook_method(waiter.request.kind, waiter.request.hook_id)
-        return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": waiter.request.params}
+        return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": _budgeted(waiter, left)}
+
+    def _seconds_left(self, waiter: _Waiter) -> float:
+        """The seconds left on a request's deadline, read off the clock now, under the write lock. Raises how the
+        request ends unsent when it was stopped or has no more than its reply headroom left."""
+        with self._lock:
+            left = waiter.due - self._deadlines.now()  # read first: the check after it sees no more time left
+            stop = self._stopped(waiter)
+            if stop is not None:
+                raise stop
+            return left
 
     def _send_request(self, waiter: _Waiter, deferred: list[Callable[[], None]] | None = None) -> None:
         """Send a hook request that holds a slot. With `deferred`, a failure that this send owns goes there, for
@@ -874,7 +922,9 @@ class Connection:
             waiter=waiter,
             deferred=deferred,
         )
-        self._transmit(lambda request_id: self._request_message(request_id, waiter), entry)
+        self._transmit(
+            lambda request_id: self._request_message(request_id, waiter, self._seconds_left(waiter)), entry
+        )
 
     def _send(self, method: str, params: Any, on_result: Callable[[Any], Any] | None = None) -> Future[Any]:
         entry = _Pending(method, Future(), on_result)
@@ -1300,6 +1350,44 @@ def _timeout_of(waiter: _Waiter) -> ProviderFailure:
     return host_failure(
         PROVIDER_TIMEOUT, f"the hook {waiter.method} passed its deadline of {waiter.seconds:g} s"
     )
+
+
+def _headroom_timeout(waiter: _Waiter, left: float) -> ProviderFailure:
+    return host_failure(
+        PROVIDER_TIMEOUT,
+        f"the hook {waiter.method} had {max(left, 0.0):.3g} s left of its deadline of {waiter.seconds:g} s, no more "
+        f"than its reply headroom of {waiter.headroom:g} s: nothing was sent",
+    )
+
+
+BUDGET_FIELD = (
+    "budget_s"  # where a request with a reply headroom carries its send budget, in `input` (spec 016)
+)
+
+
+def _check_budget_ask(params: dict[str, Any], headroom: float | None, cap: float | None) -> None:
+    """Refuse, with nothing sent, a reply headroom or a budget cap that isn't a number above 0, a cap without a
+    headroom, or a headroom for params whose `input` isn't an object that can carry the budget."""
+    for name, value in (("reply_headroom", headroom), ("budget_cap", cap)):
+        if value is not None and not (isinstance(value, int | float) and math.isfinite(value) and value > 0):
+            raise provider_failure(INTERNAL_ERROR, f"{name} must be a finite number of seconds above 0")
+    if cap is not None and headroom is None:
+        raise provider_failure(
+            INTERNAL_ERROR, "a budget_cap caps the send budget, which only a reply_headroom asks for"
+        )
+    if headroom is not None and not isinstance(params.get("input"), dict):
+        raise provider_failure("invalid-params", "a request with a reply headroom needs an input object")
+
+
+def _budgeted(waiter: _Waiter, left: float) -> dict[str, Any]:
+    """The params to send: the request's, and, when it has a reply headroom, the send budget in `input`."""
+    params = waiter.request.params
+    if waiter.headroom is None:
+        return params
+    budget = left - waiter.headroom
+    if waiter.cap is not None:
+        budget = min(budget, waiter.cap)
+    return {**params, "input": {**params["input"], BUDGET_FIELD: budget}}
 
 
 def _fail_unsent(waiting: list[_Waiter], failure: ProviderFailure) -> None:

@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +39,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.jobs.process import SupervisedProcess
-from benchhand_core.providers import ProviderHost
+from benchhand_core.providers import PinnedDistribution, ProviderHost
 from benchhand_core.providers.calls import start_provider
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import Discovery, Source, check_launch, discover
@@ -48,6 +49,7 @@ from benchhand_core.providers.environments.builder import (
     EnvironmentBuildFailure,
     ResolvedBuild,
 )
+from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
 from benchhand_core.providers.manifests import load_manifest
 from job_support import running, wait_until
@@ -1557,3 +1559,353 @@ def test_host_close_that_two_callbacks_run_hands_off_once_and_refuses_the_next_l
     assert seen["lease"] is not None
     assert seen["lease"].code == "infra.provider.exited"
     assert wait_until(lambda: reaped(supervisor) and group_gone(supervisor), WAIT_SECONDS)
+
+
+# ------------------------------------------------------------- the preflight accessor and the dispatch seam (spec 016)
+
+INDEX = "https://index.test/simple"
+WHEEL_ONE, WHEEL_TWO = "1" * 64, "2" * 64
+
+
+def lock_of(wheel: str) -> str:
+    return f"--index-url {INDEX}\nsynthpkg==1.0 \\\n    --hash=sha256:{wheel}\n"
+
+
+@pytest.fixture
+def offline_uv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real ``uv``, which finds an interpreter and reaches nothing else: a locked resolution needs no index."""
+    for name in [name for name in os.environ if name.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+
+
+def locked_host(tmp_path: Path, site: Path, locks: dict[str, str | None]) -> ProviderHost:
+    """A host of uv providers, one per name, whose build request carries that name's lock (None: no uv kind)."""
+    for name in locks:
+        write_manifest(tmp_path / "user" / name, name, environment=UV)
+    listing = tuple(f"{name}/benchhand-provider.toml" for name in locks)
+
+    def request_of(provider: discovery_module.DiscoveredProvider) -> BuildRequest | None:
+        lock = locks[provider.name]
+        return None if lock is None else BuildRequest(provider.name, ">=3.12", ("synthpkg",), lock)
+
+    warmer = EnvironmentWarmer(EnvironmentBuilder(str(shutil.which("uv")), tmp_path / "cache"), request_of)
+    return host_of(tmp_path, site, settings_text(listing), warmer=warmer)
+
+
+@pytest.mark.usefixtures("offline_uv")
+def test_preflight_gives_a_locked_providers_key_and_resolved_distributions_and_builds_nothing(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = locked_host(tmp_path, site, {"beta": lock_of(WHEEL_ONE), "gamma": lock_of(WHEEL_TWO)})
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("a provider was started or an environment built")
+
+    monkeypatch.setattr(process_module.ProviderProcess, "__init__", forbidden)
+    monkeypatch.setattr(EnvironmentBuilder, "build_resolved", forbidden)
+    try:
+        beta, gamma = host.preflight("beta"), host.preflight("gamma")
+        assert host.preflight("beta") == beta  # the key is the same each time it is asked
+    finally:
+        host.close()
+    assert (beta.provider, gamma.provider) == ("beta", "gamma")
+    assert len(beta.key.digest) == 64
+    assert beta.key != gamma.key  # equal versions and another wheel hash: another key (FR-030)
+    assert beta.distributions == (PinnedDistribution("synthpkg", "1.0", (WHEEL_ONE,)),)
+    assert gamma.distributions == (PinnedDistribution("synthpkg", "1.0", (WHEEL_TWO,)),)
+    assert list(environments_folder(tmp_path / "cache").iterdir()) == []  # no folder, partial or lock
+
+
+@pytest.mark.usefixtures("offline_uv")
+def test_preflight_key_is_the_key_the_builder_resolves_for_the_same_request(
+    tmp_path: Path, site: Path
+) -> None:
+    host = locked_host(tmp_path, site, {"beta": lock_of(WHEEL_ONE)})
+    try:
+        asked = host.preflight("beta")
+    finally:
+        host.close()
+    builder = EnvironmentBuilder(str(shutil.which("uv")), tmp_path / "other-cache")
+    resolved = builder.resolve(BuildRequest("beta", ">=3.12", ("synthpkg",), lock_of(WHEEL_ONE)))
+    assert asked.key == resolved.key
+    assert asked.distributions == tuple(
+        PinnedDistribution(each.name, each.version, each.sha256) for each in resolved.distributions
+    )
+
+
+def test_preflight_of_a_provider_the_host_builds_no_environment_for_gives_no_key(
+    tmp_path: Path, site: Path
+) -> None:
+    host = locked_host(tmp_path, site, {"beta": None})
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.preflight("beta")
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.environment_failed"
+    assert refused.value.message == "beta has no environment key: the host builds no environment for it"
+
+
+def test_preflight_without_a_warmer_gives_no_key(tmp_path: Path, site: Path) -> None:
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=UV)
+    host = host_of(tmp_path, site, settings_text(("beta/benchhand-provider.toml",)))
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.preflight("beta")
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.environment_failed"
+
+
+def test_preflight_of_an_unselected_or_unknown_name_or_after_the_close_gives_no_key(
+    tmp_path: Path, site: Path
+) -> None:
+    install_synthetic_providers(tmp_path, site)
+    user = settings_text(
+        ("beta/benchhand-provider.toml", "delta/benchhand-provider.toml"), select=("alpha", "beta", "gamma")
+    )
+    host = host_of(tmp_path, site, user)
+    with pytest.raises(ProviderFailure, match="providers.select doesn't name it"):
+        host.preflight("delta")
+    with pytest.raises(ProviderFailure, match="no runnable provider is named nobody"):
+        host.preflight("nobody")
+    host.close()
+    with pytest.raises(ProviderFailure, match="the host closed the provider beta"):
+        host.preflight("beta")
+
+
+@pytest.mark.usefixtures("offline_uv")
+def test_preflight_of_a_provider_whose_interpreter_cant_be_found_raises_and_gives_no_key(
+    tmp_path: Path, site: Path
+) -> None:
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=UV)
+
+    def request_of(provider: discovery_module.DiscoveredProvider) -> BuildRequest:
+        return BuildRequest(provider.name, ">=99", ("synthpkg",), lock_of(WHEEL_ONE))
+
+    warmer = EnvironmentWarmer(EnvironmentBuilder(str(shutil.which("uv")), tmp_path / "cache"), request_of)
+    host = host_of(tmp_path, site, settings_text(("beta/benchhand-provider.toml",)), warmer=warmer)
+    try:
+        with pytest.raises(EnvironmentBuildFailure) as failed:
+            host.preflight("beta")
+    finally:
+        host.close()
+    assert failed.value.code == "infra.provider.environment_failed"
+
+
+@pytest.mark.usefixtures("offline_uv")
+def test_preflight_gives_no_source_location_of_a_distribution(tmp_path: Path, site: Path) -> None:
+    private = "https://reader:s3cret@private.test/simple"
+    lock = (
+        f"--index-url {private}\n--find-links /home/someone/wheels\n"
+        f"synthpkg==1.0 \\\n    --hash=sha256:{WHEEL_ONE}\n"
+        f"directpkg @ https://token@files.test/directpkg-2.0-py3-none-any.whl \\\n    --hash=sha256:{WHEEL_TWO}\n"
+    )
+    host = locked_host(tmp_path, site, {"beta": lock})
+    try:
+        asked = host.preflight("beta")
+    finally:
+        host.close()
+    assert asked.distributions == (
+        PinnedDistribution("directpkg", "", (WHEEL_TWO,)),
+        PinnedDistribution("synthpkg", "1.0", (WHEEL_ONE,)),
+    )
+    shown = repr(asked)
+    for secret in ("s3cret", "private.test", "/home/someone", "token@", "files.test"):
+        assert secret not in shown
+
+
+def test_preflight_of_a_provider_with_no_lock_refuses_and_resolves_nothing(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=UV)
+
+    def request_of(provider: discovery_module.DiscoveredProvider) -> BuildRequest:
+        return BuildRequest(
+            provider.name, ">=3.12", ("synthpkg",), None
+        )  # no lock: a compile would resolve it
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("the preflight resolved a provider that has no lock outside the build pool")
+
+    monkeypatch.setattr(EnvironmentBuilder, "resolve", forbidden)
+    warmer = EnvironmentWarmer(EnvironmentBuilder(str(shutil.which("uv")), tmp_path / "cache"), request_of)
+    host = host_of(tmp_path, site, settings_text(("beta/benchhand-provider.toml",)), warmer=warmer)
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.preflight("beta")
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.environment_failed"
+    assert "beta has no lock" in refused.value.message
+
+
+def seam_host(
+    tmp_path: Path, site: Path, *, project: str | None = None, manifest_timeout: int = 600, slots: int = 1
+) -> ProviderHost:
+    """A host of the synthetic ``synth`` provider, which declares ``kernel/build`` and has ``slots`` slots. A request
+    whose ``input.hold`` names a file is answered once that file is in the ``release`` folder."""
+    limits = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": slots}}
+    (tmp_path / "release").mkdir()
+    config = {"log": str(tmp_path / "received.log"), "release": str(tmp_path / "release"), "reply": limits}
+    command = (sys.executable, str(SYNTHETIC), json.dumps(config))
+    path = write_manifest(tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command)
+    path.write_text(path.read_text() + f'\n[timeouts]\n"kernel/build" = {manifest_timeout}\n')
+    return host_of(tmp_path, site, listed("synth/benchhand-provider.toml"), project)
+
+
+def received_builds(tmp_path: Path) -> list[dict[str, Any]]:
+    """The params of each ``kernel/build`` request the provider read, in order."""
+    log = tmp_path / "received.log"
+    lines = log.read_text().splitlines() if log.exists() else []
+    messages = [json.loads(line) for line in lines]
+    return [message["params"] for message in messages if message.get("method") == "kernel/build"]
+
+
+LOWERED = '[providers.timeouts]\n"kernel/build" = 8\n'
+HELD_SECONDS = 2.0
+SHORT = '[providers.timeouts]\n"kernel/build" = 6\n'
+HEADROOM = 4.5  # under the 6 s deadline, the cutoff comes 1.5 s after the call
+
+
+def params_of(name: str, **given: str) -> dict[str, Any]:
+    return {"projectRoot": "/project", "outDir": f"/project/out/{name}", "input": dict(given)}
+
+
+def sent_out_dirs(tmp_path: Path) -> list[str]:
+    return [params["outDir"] for params in received_builds(tmp_path)]
+
+
+def queue_behind_a_held_request(tmp_path: Path, lease: Any, **budget: float) -> Any:
+    """Take the one slot with a held request, queue a second one with ``budget``, hold the slot ``HELD_SECONDS``
+    and free it. The queued call."""
+    held = lease.call("kernel/build", params_of("held", hold="held"))
+    assert wait_until(lambda: len(received_builds(tmp_path)) == 1, WAIT_SECONDS)
+    queued = lease.call("kernel/build", params_of("queued", part="p1"), **budget)
+    assert not queued.done()  # it waits for the one slot
+    time.sleep(HELD_SECONDS)
+    (tmp_path / "release" / "held").touch()
+    assert held.result(WAIT_SECONDS).coverage == "pass"
+    return queued
+
+
+def test_the_send_budget_is_the_time_left_on_a_lowered_deadline_after_the_slot_wait_less_the_headroom(
+    tmp_path: Path, site: Path
+) -> None:
+    host = seam_host(tmp_path, site, project=LOWERED)
+    try:
+        with host.lease("synth") as lease:
+            queued = queue_behind_a_held_request(tmp_path, lease, reply_headroom=1.0, budget_cap=30.0)
+            outcome = queued.result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert outcome.coverage == "pass", outcome.failure
+    held, sent = received_builds(tmp_path)
+    assert held["input"] == {"hold": "held"}  # a request with no headroom carries no budget
+    assert sent["outDir"] == "/project/out/queued"
+    assert sent["input"]["part"] == "p1"
+    # The project's 8 s, not the manifest's 600 s or the 30 s cap, less the slot wait and the headroom.
+    assert 0 < sent["input"]["budget_s"] <= 8.0 - HELD_SECONDS - 1.0
+
+
+def test_the_send_budget_is_at_most_its_cap(tmp_path: Path, site: Path) -> None:
+    host = seam_host(tmp_path, site, manifest_timeout=600)
+    try:
+        with host.lease("synth") as lease:
+            call = lease.call("kernel/build", params_of("one"), reply_headroom=5.0, budget_cap=30.0)
+            outcome = call.result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert outcome.coverage == "pass", outcome.failure
+    assert received_builds(tmp_path)[0]["input"] == {"budget_s": 30.0}
+
+
+class HeldWrite:
+    """The frame of the first request whose params hold ``marker`` keeps the write lock, just before its first
+    byte, until ``go`` or for ``hold`` seconds."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, marker: bytes, hold: float = WAIT_SECONDS) -> None:
+        self.writing, self.go = threading.Event(), threading.Event()
+        write_all = connection_module._write_all
+
+        def held(stream: Any, data: bytes, start: Any = None) -> None:
+            if marker in bytes(data) and not self.writing.is_set():
+                self.writing.set()
+                self.go.wait(hold)
+            write_all(stream, data, start)
+
+        monkeypatch.setattr(connection_module, "_write_all", held)
+
+
+def test_a_request_held_at_the_write_lock_past_its_headroom_cutoff_is_not_sent_and_the_next_one_advances(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two slots. The blocker's frame holds the write lock; its reply waits for its release file. The budgeted
+    # request takes the second slot and waits for the write lock past its cutoff. It fails unsent, before its
+    # deadline and while the lock is still held, and the request queued behind it takes its slot.
+    held = HeldWrite(monkeypatch, b'"/project/out/blocker"')
+    at_lock = threading.Event()
+    take = connection_module.Connection._take_write_lock
+
+    def taking(self: Any, waiter: Any) -> None:
+        if waiter is not None and "budgeted" in str(waiter.out_dir):
+            at_lock.set()
+        take(self, waiter)
+
+    monkeypatch.setattr(connection_module.Connection, "_take_write_lock", taking)
+    host = seam_host(tmp_path, site, project=SHORT, slots=2)
+    calls = ThreadPoolExecutor(2)
+    try:
+        with host.lease("synth") as lease:
+            blocker = calls.submit(lease.call, "kernel/build", params_of("blocker", hold="blocker"))
+            assert held.writing.wait(WAIT_SECONDS)
+            started = time.monotonic()
+            budgeted = calls.submit(
+                lease.call, "kernel/build", params_of("budgeted"), reply_headroom=HEADROOM
+            )
+            assert at_lock.wait(WAIT_SECONDS)  # it holds the second slot
+            after = lease.call("kernel/build", params_of("after"))  # it waits for a slot
+            outcome = budgeted.result(WAIT_SECONDS).result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
+            assert not blocker.done()  # the write lock is still held
+            held.go.set()
+            assert after.result(WAIT_SECONDS).coverage == "pass"  # in the slot the budgeted request gave on
+            (tmp_path / "release" / "blocker").touch()
+            assert blocker.result(WAIT_SECONDS).result(WAIT_SECONDS).coverage == "pass"
+    finally:
+        held.go.set()
+        calls.shutdown()
+        host.close()
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
+    assert "reply headroom of 4.5 s: nothing was sent" in outcome.failure.message
+    assert elapsed < 6.0 - 1.0  # at its cutoff, not its deadline
+    assert sent_out_dirs(tmp_path) == ["/project/out/blocker", "/project/out/after"]
+
+
+def test_a_request_whose_first_byte_would_go_out_after_its_headroom_cutoff_is_not_sent(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The budgeted request's own frame, its budget written under the write lock, waits 2.5 s before its first
+    # byte: past its 1.5 s cutoff, before its 6 s deadline. Nothing of it is sent.
+    held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=2.5)
+    host = seam_host(tmp_path, site, project=SHORT)
+    try:
+        with host.lease("synth") as lease:
+            started = time.monotonic()
+            call = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM)
+            outcome = call.result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
+            after = lease.call("kernel/build", params_of("after")).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert held.writing.is_set()
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
+    assert "nothing was sent" in outcome.failure.message
+    assert elapsed < 6.0 - 1.0
+    assert after.coverage == "pass", after.failure  # the slot went on
+    assert sent_out_dirs(tmp_path) == ["/project/out/after"]

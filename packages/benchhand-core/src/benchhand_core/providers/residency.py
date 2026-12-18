@@ -61,7 +61,7 @@ from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, send_hook
 from benchhand_core.providers.connection import CRASHED, Connection, HookRequest, ProgressCallback
-from benchhand_core.providers.deadlines import Deadlines
+from benchhand_core.providers.deadlines import DeadlinePolicy, Deadlines
 from benchhand_core.providers.delivery import inside_callback
 from benchhand_core.providers.diagnostics import (
     PROVIDER_EXITED,
@@ -149,12 +149,23 @@ class ProviderLease:
         return self._failure
 
     def call(
-        self, method: str, params: dict[str, Any], *, progress: ProgressCallback | None = None
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        progress: ProgressCallback | None = None,
+        reply_headroom: float | None = None,
+        budget_cap: float | None = None,
     ) -> LeasedCall:
         """Send the hook `method` (`<kind>/<id>`) with `params`. The call is complete already, UNKNOWN with its
         failure, when the lease was released or holds none, the hook isn't declared or the request is refused
         before it is sent; its `cancel()` also stops a request the provider has, and kills the group when it
-        doesn't stop."""
+        doesn't stop.
+
+        `reply_headroom` is the dispatch seam (FR-019; `Connection.call`): as the request's first byte goes out, the
+        host writes the seconds left on its deadline, which started at this call, so a slot wait has taken its
+        share, less the headroom and at most `budget_cap`, into it as `input.budget_s`. A request with no more than
+        the headroom left isn't sent: the call ends UNKNOWN with `provider-timeout` and its slot goes on."""
         kind, _, hook_id = method.partition("/")
         request = HookRequest(kind, hook_id, params)
         with self._lock:
@@ -165,7 +176,14 @@ class ProviderLease:
             assert owner is not None and process is not None
             started, self._started = self._started, False
             owner.request_begins(process)  # under the lease's lock: a release after this sees the request
-        return self._send(owner, process, request, progress, started=started)
+        return self._send(
+            owner,
+            process,
+            lambda connection: send_hook(
+                connection, request, progress, reply_headroom=reply_headroom, budget_cap=budget_cap
+            ),
+            started=started,
+        )
 
     def _refusal(self, kind: str, hook_id: str) -> LeasedCall | None:
         """The finished call of a request that isn't sent, or None when it may be. The caller holds the lock."""
@@ -184,16 +202,16 @@ class ProviderLease:
     def _send(
         owner: ManagedProvider,
         process: _Process,
-        request: HookRequest,
-        progress: ProgressCallback | None,
+        send: Callable[[Connection], Future[HookOutcome]],
         *,
         started: bool,
     ) -> LeasedCall:
-        """Send a request whose in-flight slot is reserved; the slot is given back once the call is over."""
+        """Send a request whose in-flight slot is reserved, with `send` on the process's connection; the slot is
+        given back once the call is over."""
         connection = process.connection
         use = owner.use_of(connection, started=started)
         try:
-            future = send_hook(connection, request, progress)
+            future = send(connection)
         except ProviderFailure as failure:
             owner.request_ends(process)
             return LeasedCall((use,), outcome=failed(failure))
@@ -222,15 +240,20 @@ class ManagedProvider:
     """One registered provider in one session: its process, its leases, its crashes and its deadline scheduler.
 
     `deadlines` is the scheduler the provider's connections share, passed to the starter. Without one the host makes
-    its own, and `close()` closes it once the connections are closed."""
+    its own, from `policy`, and `close()` closes it once the connections are closed."""
 
     def __init__(
-        self, manifest: ProviderManifest, start: Starter, *, deadlines: Deadlines | None = None
+        self,
+        manifest: ProviderManifest,
+        start: Starter,
+        *,
+        deadlines: Deadlines | None = None,
+        policy: DeadlinePolicy | None = None,
     ) -> None:
         self._manifest = manifest
         self._start = start
         self._owns_deadlines = deadlines is None
-        self._deadlines = deadlines or Deadlines()
+        self._deadlines = deadlines or Deadlines(policy)
         self._lock = threading.Lock()
         self._changed = threading.Condition(self._lock)  # a start or a stop ended
         self._process: _Process | None = None
