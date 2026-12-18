@@ -23,7 +23,6 @@ SELECT_RUNNER = "meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29"
 # consumer job -> (selector job, labels, min-idle: one idle runner per job of the class)
 ROUTED = {
     "tests": ("select-runner-tests", HEAVY, "${{ github.event_name == 'pull_request' && 6 || 8 }}"),
-    "fuzz": ("select-runner-fuzz", HEAVY, 1),
     "lint": ("select-runner-lint", LIGHT, 1),
 }
 
@@ -83,6 +82,16 @@ def test_the_gate_needs_each_routed_job_and_no_selector() -> None:
 
     assert set(ROUTED) <= set(needs)
     assert not any(name.startswith("select-runner") for name in needs)
+
+
+def test_fuzz_runs_hosted_and_the_gate_still_needs_it() -> None:
+    # fuzz runs on a hosted runner on purpose: on the pool, test_f02_record_cell[assembly] fails its
+    # oracle check in every merge-queue run (#667). The gate must still require it.
+    job = JOBS["fuzz"]
+
+    assert job["runs-on"] == "ubuntu-latest"
+    assert "needs" not in job
+    assert "fuzz" in JOBS["check"]["needs"]
 
 
 def test_reuse_is_not_a_mise_tool_because_the_pipx_backend_failed_on_the_pool() -> None:
