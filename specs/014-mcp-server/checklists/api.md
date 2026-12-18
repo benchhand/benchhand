@@ -23,13 +23,15 @@ fixes. Neither mark says whether the feature works.
 - [x] CHK002 - Does each declared tool have defined input and payload fields? [Completeness: data model, Contracts]
   **Pass (data model, `ProjectOpenInput`, `DescribeInput`):** Each field has its rule and FR. Both contracts have
   one TypeSpec source (FR-027, FR-048; plan C1, C2).
-- [ ] CHK003 - Does the spec define the outcome of `project.open` called with the folder that is already bound?
+- [x] CHK003 - Does the spec define the outcome of `project.open` called with the folder that is already bound?
   [Edge case: FR-027, FR-028; data model, ProjectBinding] **Gap:** The data model says bound to bound accepts the
   same folder. FR-027 covers no argument and an unbound bind, and FR-028 covers only the two refusals. The status
   and the `source` the payload reports for a same-folder call are not stated.
-- [ ] CHK004 - Is the GROUND spec's create tool named, so that FR-028's next action can be computed? [Clarity:
+  **Fixed by analyze:** FR-027 (a call naming the bound folder returns `ok`, `source` unchanged).
+- [x] CHK004 - Is the GROUND spec's create tool named, so that FR-028's next action can be computed? [Clarity:
   FR-028, FR-053; Clarifications Q1] **Gap:** FR-028 switches the next action to "the GROUND spec's create tool
   once it is in the `mcp` view". No tool name is given, so the server has no way to test that condition.
+  **Fixed by analyze:** FR-028 (the next action is `flow.guide`, and the GROUND spec's own change names its tool).
 - [x] CHK005 - Is `contracts.describe`'s refusal defined, with its next action? [Completeness: FR-048] **Pass (FR-048;
   data model, `DescribePayload`):** An unpublished `$id`, or a `field` that isn't an enumerated property, is
   `refused` with `flow.guide` as the next action.
@@ -55,14 +57,16 @@ fixes. Neither mark says whether the feature works.
 - [x] CHK011 - Is a tool result's shape defined for each envelope status? [Completeness: FR-021 to FR-024; R5] **Pass
   (FR-021 to FR-024; research R5):** Structured content plus one compact-JSON text block from one serialisation,
   and `isError` exactly for `error`.
-- [ ] CHK012 - Does the spec say how a resource read or a prompt get delivers its baseline tool's envelope, including
+- [x] CHK012 - Does the spec say how a resource read or a prompt get delivers its baseline tool's envelope, including
   `refused` and `error`? [Completeness: FR-030, FR-031, FR-032] **Gap:** FR-031 runs the baseline tool through the
   chain. No requirement maps that envelope onto a `resources/read` or `prompts/get` result, or says whether a
   refusal, such as a stage the stub doesn't serve, is content or a protocol error.
-- [ ] CHK013 - Is the set of listed resources defined, and does the list change when a baseline tool or the project
+  **Fixed by analyze:** FR-060 (the envelope as JSON text whatever its status; not-found errors for unlisted URIs and prompts).
+- [x] CHK013 - Is the set of listed resources defined, and does the list change when a baseline tool or the project
   changes? [Completeness: FR-030, FR-032; data model, Baseline table] **Gap:** The spec doesn't say which
   `guide://stage/<stage>` URIs are listed (every stage, or the current one), or whether the server sends a
   resource list change notification when a project binds or its stage moves.
+  **Fixed by analyze:** FR-032 (one URI per stage of the shipped flow once spec 008's argument lands, the current stage only before; a list-changed notification after a binding).
 - [x] CHK014 - Is the guide resource's stub outcome for another stage defined? [Clarity: FR-032; plan, ruling D1]
   **Pass (plan, ruling D1):** Under `STUB(bhn-rfso)` only the current stage is listed, and a read of another stage is
   `refused`, naming the current stage.
@@ -71,6 +75,7 @@ fixes. Neither mark says whether the feature works.
 - [ ] CHK016 - Are the record resources' URIs and their mapping onto `record.read` defined, or deferred by name?
   [Gap: FR-033; data model, Baseline table] **Gap:** The baseline row says only "the record resources". Neither the
   URIs nor the argument mapping is stated, and no line defers them to the typed record operations spec.
+  **Deferred within Phase 3 to bhn-5xset:** `record.read` has no contract yet (epic `bhn-32ac`). That task writes each URI and its mapping into the data model first, and the Phase 3 gate bhn-y4ezz waits on it.
 
 ## The jobs tools
 
@@ -86,19 +91,22 @@ fixes. Neither mark says whether the feature works.
 - [x] CHK019 - Is each cross-spec interface named with its owner and resolution? [Completeness: plan, Cross-spec
   interfaces] **Pass (plan M1 to M9; spec, Dependencies):** Each mismatch names the other spec, its effect and the
   ruling or block that resolves it.
-- [ ] CHK020 - Do the plan, research and data model describe the binding seam that the task graph builds?
+- [x] CHK020 - Do the plan, research and data model describe the binding seam that the task graph builds?
   [Consistency: plan B1, Project structure; research R3; data model, ToolPorts; tasks T001, T003] **Gap:** The plan
   and research name `bound_registry()` in `middleware/bound.py` and a `tools/bindings.py` table. The tasks bind
   through `benchhand_core.tools.wiring` and `build_chain`'s `RunInputs`, which `main` has, and the spec's Current
   state is pinned to `824286ce`.
-- [ ] CHK021 - Does SC-010 trace to a requirement and to the specs it depends on? [Traceability: SC-010; spec,
+  **Fixed by analyze:** FR-019; plan, analyze amendment A1; research R3; the spec's Current state at `4eab4a7ca`.
+- [x] CHK021 - Does SC-010 trace to a requirement and to the specs it depends on? [Traceability: SC-010; spec,
   Dependencies] **Gap:** No FR backs the chat-only slice. The Dependencies list doesn't name spec 012, which owns
   `flow.transition`'s `channel`, or the source of the chat-only client profile.
-- [ ] CHK022 - Is the dotted-names assumption tied to a check before the Phase 3 review? [Dependencies: Assumptions;
+  **Fixed by analyze:** FR-061; Dependencies (spec 012, `bhn-px53`).
+- [x] CHK022 - Is the dotted-names assumption tied to a check before the Phase 3 review? [Dependencies: Assumptions;
   ADR-0016] **Gap:** The spec says the dev probe must check that dotted tool names reach the model in each host
   before the Phase 3 review. No task or acceptance line does that check.
+  **Fixed by analyze:** FR-064; bhn-y4ezz's acceptance links the probe result.
 
 ## Notes
 
-The task beads are under the implement step (`bd query 'spec_id="014-mcp-server"'`). Analyze applies the fixes for
-the unchecked items.
+The task beads are under the implement step (`bd query 'spec_id="014-mcp-server"'`). Analyze (2026-12-18) re-marked
+every item; `../analyze.md` has the findings table.
