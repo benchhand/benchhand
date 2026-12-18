@@ -65,7 +65,7 @@ from benchhand_core.record.impact.sides import (
 )
 from benchhand_core.record.store import load_record, read_record
 
-from ..evidence.conftest import build
+from ..evidence.conftest import build_legacy as build
 from .test_compare import assembly, compared, document, known, part, since_v1
 from .test_sides import SNAPSHOT, tree
 

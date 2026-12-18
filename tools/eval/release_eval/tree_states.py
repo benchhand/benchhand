@@ -57,7 +57,7 @@ from benchhand_core.recheck.stamp import (
     read_pinned_blobs,
     reformed_assessment,
 )
-from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.paths import SEALED_ROOTS
 from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import save_decision
@@ -272,7 +272,7 @@ def _stage_gate_decision(root: Path, evidence_sha256: str) -> None:
 def _reformed(root: Path) -> EvidenceAssessment:
     """The assessment verify re-forms from the copy's index for ``STAMP_DECISION``, on today's date."""
     reader = RecheckGit(root)
-    snapshot = reader.capture_staged("design", sealed_folder=SEALED_ROOT)
+    snapshot = reader.capture_staged("design", sealed_folders=SEALED_ROOTS)
     if isinstance(snapshot, GitRefusal):
         raise RuntimeError(f"the seed copy can't be captured: {snapshot.code}")
     blobs = read_pinned_blobs(reader, snapshot.files, snapshot.sealed_files)

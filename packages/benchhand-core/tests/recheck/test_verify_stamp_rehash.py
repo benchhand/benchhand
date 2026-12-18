@@ -272,3 +272,47 @@ def test_a_sealed_version_manifest_edited_and_committed_after_the_stamp_fails_th
     git(sealed, "commit", "-q", "-am", "v1's manifest edited")
 
     assert _outcome_in(sealed, RecheckMode.committed) == ("fail", [STAMP_STALE])
+
+
+def _stage_entry(root: Path, scratch: Path, path: str, mode: str) -> None:
+    """Stage `path` as a blob of `mode` that holds a link target to nothing: a dangling symlink (120000) or a
+    regular file (100644), with no file in the working tree."""
+    target = scratch / "link-target"
+    target.write_text("nowhere", encoding="utf-8")
+    blob = git(root, "hash-object", "-w", str(target))
+    git(root, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+
+
+NEW_ROOT_ENTRIES = [
+    (".benchhand/sealed/versions/v1", "120000"),
+    (".benchhand/sealed/versions", "120000"),
+    (".benchhand/sealed", "120000"),
+    (".benchhand/sealed/versions/v1", "100644"),
+]
+
+
+@pytest.mark.parametrize(("path", "mode"), NEW_ROOT_ENTRIES)
+def test_a_link_or_file_on_the_new_roots_version_path_fails_verify_though_hw_holds_the_stamped_version(
+    sealed: Path, tmp_path: Path, path: str, mode: str
+) -> None:
+    """Review r1 of #595, P0: a dangling symlink (or a file) staged on `.benchhand/sealed/versions/v1`'s path, with
+    the stamped v1 unchanged under hw/. The reader refuses that root, so verify claims it too and fails, never
+    falling back to hw/'s manifest and the old hash."""
+    _stage_entry(sealed, tmp_path, path, mode)
+
+    verdict = _verdict(sealed)
+
+    assert [(finding.code, finding.path) for finding in verdict.findings] == [(STAMP_STALE, path)]
+
+
+@pytest.mark.parametrize("path", [".benchhand/sealed/versions/v1", ".benchhand"])
+def test_a_stamp_with_a_dangling_symlink_on_the_new_roots_version_path_is_refused(
+    sealed: Path, tmp_path: Path, path: str
+) -> None:
+    """Stamping chooses the root by the same rule, probing the pinned tree: the staged link claims
+    `.benchhand/sealed/`, so no stamp is written from hw/'s v1. A link at `.benchhand` itself hides nothing the
+    sealed listing would show, so only the probe sees it (review delta1 of #595, P2)."""
+    _stage_entry(sealed, tmp_path, path, "120000")
+
+    with ProjectLock.hold(sealed) as lock:
+        assert not isinstance(stamp(sealed, lock, today=DAY), RecheckStamp)
