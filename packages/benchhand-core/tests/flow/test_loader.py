@@ -1525,6 +1525,28 @@ def test_a_staged_gate_on_the_design_freeze_edge_of_a_flow_without_commitments_i
     )
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            "  - {from: design_freeze, to: release, gate: design_freeze}\n",
+            "  - {from: design_freeze, to: release, gate: [design_freeze]}\n",
+        ),
+        ("  - id: layout_freeze\n", "  - id: [layout_freeze]\n"),
+    ],
+    ids=["list-valued freeze gate", "list-valued staged gate id"],
+)
+def test_a_list_where_the_freeze_edge_check_reads_a_gate_id_is_the_contracts_issue(
+    flow_folder: Path, old: str, new: str
+) -> None:
+    _seed(flow_folder, "flow.yaml", old, new)
+
+    codes = _codes(_load(flow_folder))
+
+    assert loader.CONTRACT in codes
+    assert loader.FREEZE_EDGE_STAGED not in codes
+
+
 def test_an_edge_through_the_issue_gate_is_refused_in_either_direction(hybrid_folder: Path) -> None:
     old = "  - {from: design_freeze, to: release, gate: design_freeze}\n"
     text = _seed(

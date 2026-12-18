@@ -104,7 +104,7 @@ from benchhand_core.flow.files import FlowFileError, root_path
 from benchhand_core.flow.findings import STAGE_UNAPPROVED, TRANSITION_TARGET_AMBIGUOUS
 from benchhand_core.flow.freeze_check import check_freeze
 from benchhand_core.flow.gate_view import build_listing
-from benchhand_core.flow.gates import STAGES, DerivedGate, judged_on
+from benchhand_core.flow.gates import STAGES, DerivedGate, counted_gate_decisions, judged_on
 from benchhand_core.flow.item_states import Selector, item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
@@ -403,9 +403,10 @@ def _candidates(
 ) -> list[tuple[int, FlowEdge]]:
     """The steps the call's `to` names: a recorded step first, then an edge out of the stage, then a staged gate's
     edge its human step already approved (spec 012, FR-062). Without `to`, a recorded step on the request's version,
-    else every edge out of the stage."""
+    else every edge out of the stage, else an approved staged edge on the request's version, as a repeat of the
+    human step a call without `to` took there."""
     if call.request.to is None:
-        return _on_version(call, recorded) or leaving
+        return _on_version(call, recorded) or leaving or _on_version(call, settled)
     for pool in (recorded, leaving, settled):
         named = [(index, edge) for index, edge in pool if edge.to == call.request.to]
         if named:
@@ -855,12 +856,17 @@ def _provisional_approval(call: TransitionState, gate: DerivedGate) -> FlowResul
 
 def _no_longer_counts(call: TransitionState, gate: DerivedGate, found: GateDecision) -> FlowResult | None:
     """Refuse a replay of the provisional decision `found` that the derived gate state no longer counts for this
-    gate, edge and version, such as one a pending VOID withdrew: the stage never moves on a decision the next read
-    rejects (FR-018). A gate whose human step approved the same edge and version still counts it."""
+    gate, edge and version, such as one a pending VOID withdrew or a later decision supersedes, by the replay's own
+    rule (`counted_gate_decisions`): the stage never moves on a decision the next read rejects, and the result never
+    names a withdrawn one (FR-018). A gate whose human step approved the same edge and version still counts it."""
     edge = call.edge
-    assert edge is not None
+    assert edge is not None and call.record is not None
+    superseded = any(
+        front.id == found.id and dropped for front, dropped in counted_gate_decisions(call.flow, call.record)
+    )
     counts = (
-        gate.state in (*_RECORDED_STATES, *_SETTLED_STATES)
+        not superseded
+        and gate.state in (*_RECORDED_STATES, *_SETTLED_STATES)
         and (gate.decision == found.id or gate.state in _SETTLED_STATES)
         and gate.version == found.version
         and gate.transition == (edge.from_.value, edge.to.value)
@@ -871,6 +877,8 @@ def _no_longer_counts(call: TransitionState, gate: DerivedGate, found: GateDecis
         f"gate {gate.id} reads {gate.state}, so its provisional decision {found.id} on {found.version} "
         f"no longer counts and the stage stays"
     )
+    if superseded:
+        reason = f"a later decision of gate {gate.id} supersedes its provisional decision {found.id}, so the stage stays"
     return _refused(call, reason, ())
 
 

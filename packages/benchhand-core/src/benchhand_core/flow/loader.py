@@ -617,16 +617,18 @@ def _freeze_edge_gate(document: _Document) -> list[LoadIssue]:
     if _field(document.data, "commitments") is not None:
         return []
     staged = {
-        gate.get("id")
+        gate_id
         for _, gate in _entries(document.data, "gates")
         if gate.get("kind") == Kind.provisional_full_human.value
+        and isinstance(gate_id := gate.get("id"), str)
     }
     message = "the design freeze edge goes through a staged gate, and only a single human gate may guard it"
-    return [
+    return [  # a gate or an id that isn't a string is the contract's issue
         document.issue(FREEZE_EDGE_STAGED, json_pointer("edges", index, "gate"), message)
         for index, edge in _entries(document.data, "edges")
         if (edge.get("from"), edge.get("to")) == (Stage.design_freeze.value, Stage.release.value)
-        and edge.get("gate") in staged
+        and isinstance(gate := edge.get("gate"), str)
+        and gate in staged
         and _edge_clear(document, index)
     ]
 

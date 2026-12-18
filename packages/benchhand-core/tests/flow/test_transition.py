@@ -1449,6 +1449,33 @@ def test_a_replay_whose_provisional_decision_a_pending_void_withdrew_is_refused_
     assert _project(lamp_arm) == before
 
 
+def test_a_replay_whose_provisional_decision_a_later_approval_supersedes_is_refused_and_the_stage_stays(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As the repeat above, with DR-014 approving the same edge on v1 and superseding DR-013 by name.
+    _staged_record(lamp_arm)
+    _decide(lamp_arm, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _decide(
+        lamp_arm,
+        14,
+        "layout_freeze",
+        "approved",
+        transition={"from": "layout", "to": "parts"},
+        supersedes=["DR-013"],
+    )
+    _derived_checks(monkeypatch, ["assembly"])
+    assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].decision == "DR-014"
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+
+    _refused_with(result, stage="layout")
+    assert result.reason == (
+        "a later decision of gate layout_freeze supersedes its provisional decision DR-013, so the stage stays"
+    )
+    assert _project(lamp_arm) == before
+
+
 def test_a_provisional_step_on_a_version_whose_snapshot_was_edited_is_refused_as_evidence_unavailable(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1718,6 +1745,34 @@ def test_an_agent_owned_staged_human_step_without_an_approval_records_one_auto_d
         "auto",
         "the flow profile marks the step agent-owned",
     )
+    assert (again.status, again.reason, again.decision_id, again.stage) == (
+        EnvelopeStatus.ok,
+        None,
+        "DR-016",
+        Stage.detail,
+    )
+    assert _project(lamp_arm) == after_first
+
+
+def test_a_targetless_agent_owned_human_step_at_a_stage_no_edge_leaves_is_retried_with_no_change(
+    lamp_arm: Path, hybrid_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With the detail to bom edge gone, parts to detail is the call's only step: the first call without `to` takes
+    # the human step, and the same call again finds the approval it wrote. layout_freeze's approval is on v2, so the
+    # parts gate's is the one approved staged step on v1.
+    hybrid = _edited_flow(hybrid_folder, ("  - {from: detail, to: bom, gate: detail}\n", ""))
+    _agent_owned_parts(lamp_arm)
+    _decide(
+        lamp_arm, 14, "layout_freeze", "approved", version="v2", transition={"from": "layout", "to": "parts"}
+    )
+    _derived_checks(monkeypatch, [], sweep_proved=True)
+    state = replace(_state(lamp_arm, hybrid), facts=_Synthetic())
+
+    first = transition(state, version="v1")
+    after_first = _project(lamp_arm)
+    again = transition(state, version="v1")
+
+    assert (first.status, first.reason, first.decision_id) == (EnvelopeStatus.ok, None, "DR-016")
     assert (again.status, again.reason, again.decision_id, again.stage) == (
         EnvelopeStatus.ok,
         None,
