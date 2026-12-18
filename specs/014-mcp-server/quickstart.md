@@ -19,7 +19,7 @@ Each scenario names the block that makes it pass, the command, and the outcome. 
 
 | # | Block | Command | Expected |
 | --- | --- | --- | --- |
-| 1 | B1 | `uv run pytest -q tests/test_call_path_imports.py` | Passes with the server modules in the walk; `bound_registry()` is the only route to a body. |
+| 1 | B1 | `uv run pytest -q tests/test_call_path_imports.py` | Passes with the server modules in the walk; `build_chain` over `benchhand_core.tools.wiring.BODIES` is the only route to a body (it supersedes the plan's `bound_registry()`). |
 | 2 | B1 | `uv run pytest -q packages/benchhand-core/tests/config/test_limits.py` | The five `server.*` entries are listed with the defaults, minima and ceilings of data-model.md. |
 | 3 | B2 | `uv run pytest -q packages/benchhand/tests/api/test_server_stdio.py` | A scripted client starts the server as a child, `initialize` returns spec 008's instructions byte for byte, `tools/list` equals the `mcp` view with the bundled schemas, and one call returns the envelope as structured content and as equal text. |
 | 4 | B2 | same file, `-k refused_start` | A fixture registry with a body lacking a descriptor: the process exits non-zero, stderr names the finding code, and no tool is listed. |
@@ -42,5 +42,10 @@ Each scenario names the block that makes it pass, the command, and the outcome. 
 2. Call `project.open`, `flow.guide` and one record write, then approve one gate in chat with `flow.transition`
    (SC-010).
 3. Close stdin and check that no process remains.
-4. Record the timings of SC-004 and SC-005 in `docs/phases/phase-3.md`, with the named gaps: FR-016 where a
-   transport keeps no bytes, and the unaudited `server.busy` refusal of FR-039.
+4. Record the timings of SC-004 and SC-005 in `docs/phases/phase-3.md`, with one line for each named gap, as the
+   Phase 3 checklist of plan.md and bead `bhn-y4ezz` list them, each with the test that shows its bound:
+   - FR-016: a transport that keeps no original bytes can't detect a duplicate key. None in Phase 3.
+   - FR-038: a request over the request bound gets no audit entry, and its id is answered only within the first 64 KiB.
+   - FR-039: the `server.busy` refusal gets no audit entry.
+   - FR-006: a call still running when the server exits gets no audit entry. A job operation refused as `shutting-down`
+     has one.
