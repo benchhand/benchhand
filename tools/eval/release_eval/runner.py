@@ -18,6 +18,7 @@ a worker and its descendants that O2 judges (lead ruling on bhn-mv7d7)."""
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import queue
 import signal
@@ -166,6 +167,9 @@ class ContainedRun:
     dropped_bytes: int
     returncode: int | None = None
     """None while the child of a session still runs."""
+    deadline_seconds: float = math.inf
+    """The deadline the call was given, so a kill at it can be told from the call's own limit. Infinite when a
+    caller doesn't say, which reads as the call's own limit."""
 
 
 class _BoundedStream:
@@ -380,6 +384,7 @@ class ContainedChild:
             stderr,
             dropped_out + dropped_err,
             returncode=self.process.returncode,
+            deadline_seconds=deadline_seconds,
         )
 
     def request(
@@ -412,7 +417,14 @@ class ContainedChild:
         stderr, dropped_err = self._stderr.take()
         reply = replies[0] if replies else b""
         return ContainedRun(
-            breach, elapsed, peak, reply, stderr, dropped_out + dropped_err, returncode=self.process.poll()
+            breach,
+            elapsed,
+            peak,
+            reply,
+            stderr,
+            dropped_out + dropped_err,
+            returncode=self.process.poll(),
+            deadline_seconds=deadline_seconds,
         )
 
     def _launched(self) -> list[Process]:

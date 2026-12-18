@@ -96,6 +96,7 @@ def test_a_timeout_reaps_every_process_the_child_launched(placement: Placement) 
 
     grandchild = int(run.stdout.split()[0])
     assert run.breach is Breach.deadline
+    assert run.deadline_seconds == 1
     assert not alive(child.process.pid)
     assert not alive(grandchild)
 
