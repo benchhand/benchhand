@@ -91,6 +91,10 @@ TRANSITION_TARGET_AMBIGUOUS = "flow.transition.target_ambiguous"
 
 # flow/transition.py
 STAGE_UNAPPROVED = "flow.stage.unapproved"
+REFRESH_FAILED = "flow.transition.refresh_failed"
+VOID_UNRECORDED = "flow.transition.void_unrecorded"
+VOID_NOT_ACTIVE = "flow.transition.void_not_active"
+RECHECK_INCOMPLETE = "flow.transition.recheck_incomplete"
 
 # flow/files.py
 OUTSIDE_ROOT = "flow.file.outside_root"
@@ -189,6 +193,10 @@ SUMMARIES: Mapping[str, str] = {
     TRANSITION_TARGET_AMBIGUOUS: "a provisional request without `to` matches a recorded step and another candidate",
     KIND_CHANGED: "a decision update changes the decision's kind",
     STAGE_UNAPPROVED: "the stage is past a gate that no decision approves",
+    REFRESH_FAILED: "the selection refresh stopped after the advance was committed, which stands",
+    VOID_UNRECORDED: "a pending VOID the engine can't record holds its gate, or this step would hide it, so it is refused",
+    VOID_NOT_ACTIVE: "a VOID names a version its gate's active decision is not on, so it withdraws nothing",
+    RECHECK_INCOMPLETE: "the latest comparison couldn't read every input, so a gate over its window doesn't pass",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",
     UNVALIDATED: "the record can't be validated, so no evaluation reads it",
