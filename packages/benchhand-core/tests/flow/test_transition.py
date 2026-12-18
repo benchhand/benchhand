@@ -1299,15 +1299,12 @@ def _derived_checks(
     *,
     sweep_proved: bool = False,
     failed: tuple[str, ...] = (),
-    drawings_published: bool = False,
 ) -> None:
     """Derive `required` as the version's provisional_checks, and mark each check of `stale` as no longer current,
     on what the transition reads of each sealed version. No producer derives the set yet (STUB(bhn-bdbzh)), and
     every fast check reads current (STUB(bhn-2pbd)), as test_provisional_step.py sets them too. `sweep_proved` gives
     a full check's sweep no unproved interval, which no producer assesses yet either (STUB(bhn-2pbd)). `failed`
-    is the version's permanent failed checks, which no producer fills yet either (STUB(bhn-bmzl)).
-    `drawings_published` gives the version one published drawing, which no producer assesses yet either
-    (STUB(bhn-2pbd))."""
+    is the version's permanent failed checks, which no producer fills yet either (STUB(bhn-bmzl))."""
     read = transition_module.read_sealed_version
 
     def derived(
@@ -1325,7 +1322,6 @@ def _derived_checks(
                 "provisional_checks": ProvisionalChecks(items=required),
                 "fast_checks": fast,
                 "failed": list(failed),
-                **({"drawings": [DrawingFacts(id="drawing", published=True)]} if drawings_published else {}),
             }
         )
         full = sealed.full_check
@@ -1334,6 +1330,23 @@ def _derived_checks(
         return replace(sealed, version=facts, full_check=full)
 
     monkeypatch.setattr(transition_module, "read_sealed_version", derived)
+
+
+def _published_drawings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each version one published drawing on top of what `_derived_checks` derived, which no producer assesses
+    yet either (STUB(bhn-2pbd))."""
+    read = transition_module.read_sealed_version
+
+    def published(
+        root: Path, record: Record, label: str, *, legacy_record: bool = False
+    ) -> SealedVersion | None:
+        sealed = read(root, record, label, legacy_record=legacy_record)
+        if sealed is None:
+            return None
+        facts = sealed.version.model_copy(update={"drawings": [DrawingFacts(id="drawing", published=True)]})
+        return replace(sealed, version=facts)
+
+    monkeypatch.setattr(transition_module, "read_sealed_version", published)
 
 
 def _provisional_on_v1(root: Path) -> None:
@@ -1841,7 +1854,8 @@ def test_under_a_key_gates_policy_the_detail_gate_closes_on_its_passing_full_che
 ) -> None:
     hybrid = _edited_flow(hybrid_folder)
     _detail_provisional(lamp_arm)
-    _derived_checks(monkeypatch, [], sweep_proved=True, drawings_published=True)
+    _derived_checks(monkeypatch, [], sweep_proved=True)
+    _published_drawings(monkeypatch)
     state = replace(_state(lamp_arm, hybrid), facts=_Synthetic())
     before = _project(lamp_arm)
 
