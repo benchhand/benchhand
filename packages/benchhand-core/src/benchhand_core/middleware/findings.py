@@ -50,7 +50,8 @@ JOB_MISMATCH = "chain.job.mismatch"
 JOB_OUTPUT_INVALID = "chain.job.output_invalid"
 """A finished job with no output, or output that isn't the tool's result (FR-062)."""
 JOB_NOT_SUCCEEDED = "chain.job.not_succeeded"
-"""A job that failed or was cancelled with output, which isn't used (FR-062; lead decision on bhn-zjg6)."""
+"""A job that failed or was cancelled with output, which is used only as a failure report (FR-062; lead decision
+on bhn-zjg6; bhn-rv7g0)."""
 JOB_SUBJECT = "chain.job"
 
 CHAIN_RESERVE_BYTES = 2_048

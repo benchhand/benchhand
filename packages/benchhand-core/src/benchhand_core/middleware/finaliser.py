@@ -18,7 +18,11 @@ against the tool's output schema. The finaliser refuses these cases, each with s
 - a job whose tool or arguments digest differs from the start's, with ``chain.job.mismatch``;
 - a job with no output, or output that isn't a payload, with ``chain.job.output_invalid``. A payload is one JSON
   value with an RFC 8785 form, isn't ``null``, and nests no deeper than ``MAX_OUTPUT_DEPTH``;
-- a failed or cancelled job that has output, with ``chain.job.not_succeeded``, without using the output.
+- a failed or cancelled job that has output, with ``chain.job.not_succeeded``. When the output is a *failure
+  report*, one JSON object that holds only ``findings``, a non-empty array of contract findings, and optionally
+  ``payload``, an object, the envelope keeps both: the job's findings come first, in the worker's order, and the
+  payload is the tool's detail (spec 016's part outcomes). ``chain.job.not_succeeded`` follows them, so the first
+  actionable error is the job's own. Any other output is not used.
 
 Every refusal still takes the outbound and commit passes, so it is validated, stamped and audited with the job id.
 A step that fails in those passes gives the outcome of FR-061's table, as on any call, so ``finalise`` doesn't
@@ -40,7 +44,7 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest, canonical_json
 from benchhand_core.middleware.step import CallFacts, CallState, Envelope, ToolReport
-from benchhand_core.record.finding import Severity
+from benchhand_core.record.finding import Finding, Severity
 
 if TYPE_CHECKING:
     from benchhand_core.jobs.finalise import FinishedJob
@@ -123,10 +127,9 @@ def _envelope_of(finished: FinishedJob) -> Envelope:
     if finished.output is None:
         message = f"The job {finished.job_id} ended {status} with no output."
         return _refused(codes.JOB_OUTPUT_INVALID, message)
-    if finished.status is not JobStatus.succeeded:
-        message = f"The job {finished.job_id} ended {status}, so its output is not used."
-        return _refused(codes.JOB_NOT_SUCCEEDED, message)
     payload = _payload_of(finished.output)
+    if finished.status is not JobStatus.succeeded:
+        return _failed(finished, payload)
     if not isinstance(payload, _NotPayload):
         try:
             return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
@@ -134,6 +137,42 @@ def _envelope_of(finished: FinishedJob) -> Envelope:
             pass  # a ContractRefusal: the output isn't a payload the envelope can hold
     message = f"The job {finished.job_id} wrote output that isn't one JSON value the tool's result can hold."
     return _refused(codes.JOB_OUTPUT_INVALID, message)
+
+
+def _failed(finished: FinishedJob, output: JsonValue | _NotPayload) -> Envelope:
+    """The ``error`` envelope of a failed or cancelled job with output. A failure report keeps the job's findings
+    and payload, with ``chain.job.not_succeeded`` after them; any other output isn't used."""
+    report = None if isinstance(output, _NotPayload) else _failure_report(output)
+    status = finished.status.value
+    if report is None:
+        message = f"The job {finished.job_id} ended {status}, so its output is not used."
+        return _refused(codes.JOB_NOT_SUCCEEDED, message)
+    reported, detail = report
+    message = (
+        f"The job {finished.job_id} ended {status}; the findings and detail before this one are its own."
+    )
+    last = codes.chain_finding(codes.JOB_NOT_SUCCEEDED, Severity.error, codes.JOB_SUBJECT, message)
+    try:
+        return build(ResultParts(status=EnvelopeStatus.error, findings=[*reported, last], payload=detail))
+    except ValueError:
+        pass  # a ContractRefusal: the report doesn't fit the envelope
+    message = f"The job {finished.job_id} ended {status}, so its output is not used."
+    return _refused(codes.JOB_NOT_SUCCEEDED, message)
+
+
+def _failure_report(output: JsonValue) -> tuple[list[Finding], JsonValue] | None:
+    """The findings and the payload (None when the report has none) of a failure report, or None when ``output``
+    isn't one."""
+    if not isinstance(output, dict) or not output.keys() <= {"findings", "payload"}:
+        return None
+    listed = output.get("findings")
+    detail = output.get("payload")
+    if not isinstance(listed, list) or not listed or not (detail is None or isinstance(detail, dict)):
+        return None
+    try:
+        return [Finding.model_validate(item) for item in listed], detail
+    except ValueError:  # a ContractRefusal: an item isn't a contract finding
+        return None
 
 
 class _NotPayload:

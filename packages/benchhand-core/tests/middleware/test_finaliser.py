@@ -322,6 +322,95 @@ def test_a_failed_or_cancelled_job_with_output_gives_not_succeeded_and_drops_the
     assert "payload" not in result
 
 
+REPORT_FINDING = {
+    "code": "kernel.part.failed",
+    "severity": "error",
+    "path": "design/parts/LMP-0001/part.py",
+    "line": 12,
+    "message": "LMP-0001 failed at line 12: the sketch isn't closed.",
+}
+"""A typed finding of a failed build's part, as a worker reports it."""
+REPORT_PAYLOAD = {
+    "pairs": 3,
+    "parts": [{"part": "LMP-0001", "built": False}, {"part": "LMP-0002", "built": True}],
+}
+
+
+@pytest.mark.parametrize("status", [JobStatus.failed, JobStatus.cancelled])
+def test_a_failure_report_keeps_the_jobs_findings_first_and_its_payload(
+    project: Path, status: JobStatus
+) -> None:
+    started = _start(project)
+    output = json.dumps({"findings": [REPORT_FINDING], "payload": REPORT_PAYLOAD}).encode()
+
+    result = started.end(status, output)
+
+    assert result["status"] == "error"
+    assert _codes(result) == ["kernel.part.failed", findings.JOB_NOT_SUCCEEDED]
+    assert result["findings"][0] == REPORT_FINDING
+    assert status.value in result["findings"][1]["message"]
+    assert result["payload"] == REPORT_PAYLOAD
+    assert result["provenance"]["tool"] == SWEEP
+    assert "LMP-0001" in result["guidance"]
+    assert [(entry["status"], entry.get("job_id")) for entry in started.audit()][1:] == [
+        ("error", started.job_id)
+    ]
+
+
+def test_a_failure_report_without_a_payload_keeps_its_findings(project: Path) -> None:
+    started = _start(project)
+
+    result = started.end(JobStatus.failed, json.dumps({"findings": [REPORT_FINDING]}).encode())
+
+    assert _codes(result) == ["kernel.part.failed", findings.JOB_NOT_SUCCEEDED]
+    assert "payload" not in result
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {"findings": []},
+        {"findings": [{"code": "kernel.part.failed"}]},
+        {"findings": [REPORT_FINDING], "payload": [1]},
+        {"findings": [REPORT_FINDING], "extra": 1},
+        {"payload": REPORT_PAYLOAD},
+        PAYLOAD,
+    ],
+    ids=[
+        "no findings",
+        "untyped finding",
+        "payload not an object",
+        "extra key",
+        "no findings key",
+        "a payload",
+    ],
+)
+def test_output_that_is_not_a_failure_report_is_still_unused(project: Path, report: dict[str, Any]) -> None:
+    started = _start(project)
+
+    result = started.end(JobStatus.failed, json.dumps(report).encode())
+
+    assert _codes(result) == [findings.JOB_NOT_SUCCEEDED]
+    assert "payload" not in result
+
+
+def test_a_failure_reports_payload_that_breaks_the_output_schema_is_withheld_and_its_findings_kept(
+    project: Path,
+) -> None:
+    started = _start(project)
+    output = json.dumps({"findings": [REPORT_FINDING], "payload": {"pairs": "three"}}).encode()
+
+    result = started.end(JobStatus.failed, output)
+
+    assert result["status"] == "error"
+    assert "payload" not in result
+    assert _codes(result) == [
+        findings.VALIDATION_RESULT_INVALID,
+        "kernel.part.failed",
+        findings.JOB_NOT_SUCCEEDED,
+    ]
+
+
 def test_an_interrupted_job_is_never_finalised_and_has_no_completion_entry(project: Path) -> None:
     started = _start(project)
 

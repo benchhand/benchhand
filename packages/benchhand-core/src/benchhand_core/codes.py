@@ -334,7 +334,7 @@ _OWN: Mapping[str, str] = {
     "chain.dispatch.admin_refused": "an admin command was called as a tool",
     "chain.dispatch.unknown_tool": "the call names no tool that is registered",
     "chain.job.mismatch": "a finished job's tool or arguments digest isn't that of the call that started it",
-    "chain.job.not_succeeded": "a job failed or was cancelled, so its output isn't used",
+    "chain.job.not_succeeded": "a job failed or was cancelled, so its output is used only as a failure report",
     "chain.job.output_invalid": "a finished job has no output, or output that isn't the tool's result",
     "chain.policy.failed": "the policy step failed",
     "chain.policy.stage_unknown": "no stage check is available, so a tool with a stage-gate class can't run",
