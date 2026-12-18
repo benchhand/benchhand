@@ -1000,40 +1000,66 @@ def test_an_eio_on_any_read_of_the_recovery_plan_refuses_the_retry_and_changes_n
         shutil.rmtree(copy.root)
 
 
+class _EntryFailing:
+    """An `os.DirEntry` whose `is_dir` fails with EIO when it is `failing`."""
+
+    def __init__(self, entry: os.DirEntry[str], failing: Path) -> None:
+        self._entry = entry
+        self._failing = failing
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._entry, name)
+
+    def is_dir(self, **kwargs: Any) -> bool:
+        if Path(self._entry.path) == self._failing:
+            raise OSError(errno.EIO, "injected", self._entry.path)
+        return self._entry.is_dir(**kwargs)
+
+
+class _ScandirFailing:
+    """`os.scandir`'s iterator, a context manager too, whose entry `failing` fails to say whether it is a folder."""
+
+    def __init__(self, entries: Any, failing: Path) -> None:
+        self._entries = entries
+        self._failing = failing
+
+    def __iter__(self) -> Iterator[_EntryFailing]:
+        return self
+
+    def __next__(self) -> _EntryFailing:
+        return _EntryFailing(next(self._entries), self._failing)
+
+    def __enter__(self) -> _ScandirFailing:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self._entries.close()
+
+    def close(self) -> None:
+        self._entries.close()
+
+
 def test_an_eio_classifying_a_staged_check_subfolder_refuses_the_retry_and_removes_nothing(
     tmp_path: Path,
 ) -> None:
     """FR-060, delta2 review of #598: an EIO telling what a staged check's subfolder is, below `strictly`, is never
-    taken for an unlisted file; the check isn't lost and its only staged copy isn't removed."""
+    taken for an unlisted file; the check isn't lost and its only staged copy isn't removed. Both ways of asking fail:
+    a `DirEntry.is_dir` and the strict walk's own `lstat`."""
     layout = _staged_project(tmp_path / "project", nested=True)
     _killed(layout, "after_publish")
     subfolder = layout.taken_results("job-1") / "checks/LMP-0002/evidence"
     before = _store(layout)
     real_scandir, real_lstat = os.scandir, os.lstat
 
-    class FailingEntry:
-        def __init__(self, entry: os.DirEntry[str]) -> None:
-            self._entry = entry
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._entry, name)
-
-        def is_dir(self, **kwargs: Any) -> bool:
-            if Path(self._entry.path) == subfolder:
-                raise OSError(errno.EIO, "injected", self._entry.path)
-            return self._entry.is_dir(**kwargs)
-
-    @contextlib.contextmanager
-    def scandir(path: Any = ".") -> Iterator[Iterator[Any]]:
-        with real_scandir(path) as entries:
-            yield (FailingEntry(entry) for entry in entries)
-
     def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
         if Path(path) == subfolder and _called_from("walk_strict", "storage/strict_read.py"):
             raise OSError(errno.EIO, "injected", str(path))
         return real_lstat(path, *args, **kwargs)
 
-    with mock.patch.object(os, "scandir", scandir), mock.patch.object(os, "lstat", lstat):
+    with (
+        mock.patch.object(os, "scandir", lambda path=".": _ScandirFailing(real_scandir(path), subfolder)),
+        mock.patch.object(os, "lstat", lstat),
+    ):
         refused = _refused(seal.seal(layout))
 
     path = _project_path(layout, subfolder)
