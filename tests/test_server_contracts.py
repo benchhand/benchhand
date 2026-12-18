@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.server import contracts_describe_schema, project_open_schema
+from benchhand_core.record.evidence.fingerprints import digest
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 PACKAGE = files("benchhand_contracts")
@@ -26,6 +27,7 @@ DESCRIBE = f"{CONTRACTS}server/contracts-describe.schema.json"
 OPEN_PAYLOAD = f"{PROJECT_OPEN}#/$defs/ProjectOpenPayload"
 DESCRIBE_PAYLOAD = f"{DESCRIBE}#/$defs/DescribePayload"
 PRODUCT_ID = f"{CONTRACTS}record/product.schema.json"
+COMMON_ID = f"{CONTRACTS}record/common.schema.json"
 DIGEST = "9f2c4e1a7b3d5f6e8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7"
 READ_HINTS = {"read_only": True, "destructive": False, "idempotent": True, "open_world": False}
 SHAPES = ("ProjectOpenInput", "ProjectOpenPayload", "DescribeInput", "DescribePayload")
@@ -38,6 +40,19 @@ def _entries() -> dict[str, dict[str, Any]]:
 
 def _published(path: str) -> dict[str, Any]:
     return json.loads((PACKAGE / "schemas" / "server" / path).read_text())
+
+
+def _bundled(schema_id: str) -> dict[str, Any]:
+    """The schema the installed package bundles under `schema_id`."""
+    return json.loads((PACKAGE / "schemas" / schema_id.removeprefix(CONTRACTS)).read_text())
+
+
+def _pointed(schema: dict[str, Any], pointer: str) -> Any:
+    """The node `pointer`, a JSON Pointer (RFC 6901), names in `schema`; KeyError when it names none."""
+    node: Any = schema
+    for token in pointer.split("/")[1:]:
+        node = node[token.replace("~1", "/").replace("~0", "~")]
+    return node
 
 
 @pytest.mark.parametrize(
@@ -131,6 +146,19 @@ def test_project_open_payload_refuses_a_broken_binding(payload: dict[str, Any]) 
     assert violations(OPEN_PAYLOAD, payload) != []
 
 
+def test_project_open_describes_read_only_as_the_calling_client_s_sandbox_state() -> None:
+    """FR-029: read_only is the calling client's sandbox state, never the project's or another client's."""
+    payload = _published("project-open.schema.json")["$defs"]["ProjectOpenPayload"]
+    described = [
+        _entries()["project.open"]["descriptor"]["description"],
+        payload["description"],
+        payload["properties"]["read_only"]["description"],
+    ]
+
+    assert all("calling client" in text for text in described), described
+    assert "for the session" not in payload["properties"]["read_only"]["description"]
+
+
 def test_the_generated_binding_source_has_the_four_sources_of_data_model() -> None:
     assert [member.value for member in project_open_schema.BindingSource] == [
         "option",
@@ -145,21 +173,47 @@ def test_the_generated_binding_source_has_the_four_sources_of_data_model() -> No
 
 @pytest.mark.parametrize(
     "arguments",
-    [{"schema_id": PRODUCT_ID}, {"schema_id": PRODUCT_ID, "field": "/properties/stage"}],
+    [{"schema_id": PRODUCT_ID}, {"schema_id": COMMON_ID, "field": "/$defs/stage"}],
 )
-def test_contracts_describe_takes_a_published_id_and_an_optional_pointer(arguments: dict[str, Any]) -> None:
+def test_contracts_describe_input_accepts_an_id_and_a_pointer_by_syntax_alone(
+    arguments: dict[str, Any],
+) -> None:
+    """The schema checks the id's and the pointer's form only; that the pointer resolves is a tool rule, which
+    the next test holds the published examples to."""
     assert violations(DESCRIBE, arguments) == []
+
+
+def test_each_published_describe_example_resolves_against_the_bundled_schemas() -> None:
+    """Each example field names an enumerated property of its bundled schema, and each example payload carries
+    that schema's x-version, its digest from the shared helper and the enum in schema order (FR-048). When the
+    named schema changes, update contracts/server/contracts-describe.tsp's examples and run `just contracts`."""
+    describe = _published("contracts-describe.schema.json")
+    asked = [example for example in describe["examples"] if "field" in example]
+    payloads = describe["$defs"]["DescribePayload"]["examples"]
+    assert asked and payloads
+
+    for example in asked:
+        assert "enum" in _pointed(_bundled(example["schema_id"]), example["field"]), example
+    for payload in payloads:
+        schema = _bundled(payload["schema_id"])
+        enums = [
+            _pointed(schema, ask["field"])["enum"]
+            for ask in asked
+            if ask["schema_id"] == payload["schema_id"]
+        ]
+        assert (payload["version"], payload["digest"]) == (schema["x-version"], digest(schema))
+        assert "values" not in payload or payload["values"] in enums, payload
 
 
 @pytest.mark.parametrize(
     "arguments",
     [
         {},
-        {"field": "/properties/stage"},
+        {"field": "/$defs/stage"},
         {"schema_id": f"{PRODUCT_ID}#/$defs/Product"},
         {"schema_id": "https://example.com/contracts/record/product.schema.json"},
         {"schema_id": "record/product.schema.json"},
-        {"schema_id": PRODUCT_ID, "field": "properties/stage"},
+        {"schema_id": PRODUCT_ID, "field": "$defs/stage"},
         {"schema_id": PRODUCT_ID, "field": "/a~2b"},
         {"schema_id": PRODUCT_ID, "depth": 1},
     ],
@@ -179,23 +233,23 @@ def test_contracts_describe_refuses_an_id_that_isnt_a_published_one(arguments: d
 
 
 def _described(**part: Any) -> dict[str, Any]:
-    return {"schema_id": PRODUCT_ID, "version": "0.4.0", "digest": DIGEST, **part}
+    return {"schema_id": COMMON_ID, "version": "1.6.0", "digest": DIGEST, **part}
 
 
 def test_contracts_describe_payload_holds_the_schema_or_the_values() -> None:
     assert violations(DESCRIBE_PAYLOAD, _described(schema={"type": "object"})) == []
-    assert violations(DESCRIBE_PAYLOAD, _described(values=["discover", "design"])) == []
+    assert violations(DESCRIBE_PAYLOAD, _described(values=["ground", "intent"])) == []
 
 
 @pytest.mark.parametrize(
     "payload",
     [
         _described(),
-        _described(schema={"type": "object"}, values=["discover"]),
+        _described(schema={"type": "object"}, values=["ground"]),
         {**_described(values=[]), "digest": "sha256:" + DIGEST[:57]},
         {**_described(values=[]), "version": "v0.4"},
-        {"version": "0.4.0", "digest": DIGEST, "values": []},
-        _described(values=[], field="/properties/stage"),
+        {"version": "1.6.0", "digest": DIGEST, "values": []},
+        _described(values=[], field="/$defs/stage"),
     ],
     ids=["neither", "both", "bad-digest", "bad-version", "no-id", "unknown-key"],
 )

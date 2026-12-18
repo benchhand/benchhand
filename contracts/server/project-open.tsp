@@ -14,7 +14,7 @@ namespace Server.ProjectOpen;
 const ProjectOpenTool: Tool.Descriptor.ToolDescriptor = #{
   name: "project.open",
   title: "Open a project",
-  description: "Reports the project this session is bound to: its folder, what set it and whether the host runs it read-only. With `folder`, an absolute path, binds the session to that folder when no project is bound yet and the folder holds a record. A session holds one project: a folder with no record, or a folder other than the bound project, is refused and the session keeps its project. Writes nothing in the project.",
+  description: "Reports the project this session is bound to: its folder, what set it and whether the calling client's sandbox is read-only. With `folder`, an absolute path, binds the session to that folder when no project is bound yet and the folder holds a record. A session holds one project: a folder with no record, or a folder other than the bound project, is refused and the session keeps its project. Writes nothing in the project.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -39,7 +39,7 @@ model ProjectOpenInput {
   folder?: project_folder;
 }
 
-/** The session's project: its folder and what set it, both absent when no project is bound, and whether the host reports a read-only sandbox (spec 014, FR-027 and FR-029). A read-only project is reported, never refused: no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule */
+/** The session's project: its folder and what set it, both absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule */
 @extension("dependentRequired", #{ root: #["source"], source: #["root"] })
 model ProjectOpenPayload {
   /** The bound project's folder, resolved; absent when no project is bound */
@@ -47,7 +47,7 @@ model ProjectOpenPayload {
 
   source?: binding_source;
 
-  /** Whether the host reports a read-only sandbox for the session, such as Codex's codex/sandbox-state (FR-029) */
+  /** Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029) */
   read_only: boolean;
 }
 

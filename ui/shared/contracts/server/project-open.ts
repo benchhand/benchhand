@@ -20,7 +20,7 @@ export interface ProjectOpenInput {
   folder?: string;
 }
 /**
- * The session's project: its folder and what set it, both absent when no project is bound, and whether the host reports a read-only sandbox (spec 014, FR-027 and FR-029). A read-only project is reported, never refused: no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule
+ * The session's project: its folder and what set it, both absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule
  */
 export interface ProjectOpenPayload {
   /**
@@ -29,7 +29,7 @@ export interface ProjectOpenPayload {
   root?: string;
   source?: BindingSource;
   /**
-   * Whether the host reports a read-only sandbox for the session, such as Codex's codex/sandbox-state (FR-029)
+   * Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029)
    */
   read_only: boolean;
 }

@@ -24,13 +24,13 @@ Diagram 1 has no relationships.
 
 ### `ProjectOpenPayload`
 
-The session's project: its folder and what set it, both absent when no project is bound, and whether the host reports a read-only sandbox (spec 014, FR-027 and FR-029). A read-only project is reported, never refused: no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule
+The session's project: its folder and what set it, both absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `root` | `project_folder` | no | The bound project's folder, resolved; absent when no project is bound |
 | `source` | `binding_source = option\|root\|working_directory\|project_open` | no |  |
-| `read_only` | `boolean` | yes | Whether the host reports a read-only sandbox for the session, such as Codex's codex/sandbox-state (FR-029) |
+| `read_only` | `boolean` | yes | Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029) |
 
 ## Enums
 

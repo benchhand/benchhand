@@ -412,7 +412,7 @@
       "descriptor": {
         "name": "project.open",
         "title": "Open a project",
-        "description": "Reports the project this session is bound to: its folder, what set it and whether the host runs it read-only. With `folder`, an absolute path, binds the session to that folder when no project is bound yet and the folder holds a record. A session holds one project: a folder with no record, or a folder other than the bound project, is refused and the session keeps its project. Writes nothing in the project.",
+        "description": "Reports the project this session is bound to: its folder, what set it and whether the calling client's sandbox is read-only. With `folder`, an absolute path, binds the session to that folder when no project is bound yet and the folder holds a record. A session holds one project: a folder with no record, or a folder other than the bound project, is refused and the session keeps its project. Writes nothing in the project.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",

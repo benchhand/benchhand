@@ -78,16 +78,30 @@ scalar published_schema_id extends string;
 @@example(
   DescribeInput,
   #{
-    schema_id: "https://benchhand.github.io/benchhand/contracts/record/product.schema.json",
-    field: "/properties/stage",
+    schema_id: "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
+    field: "/$defs/stage",
   }
 );
 @@example(
   DescribePayload,
   #{
-    schema_id: "https://benchhand.github.io/benchhand/contracts/record/product.schema.json",
-    version: "0.4.0",
-    digest: "9f2c4e1a7b3d5f6e8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7",
-    values: #["discover", "design", "build"],
+    schema_id: "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
+    version: "1.6.0",
+    digest: "9c64bb64956fd24c2cc097138f41afe09d6b4a76ce5c44c92df754e34b73b42b",
+    values: #[
+      "ground",
+      "intent",
+      "specify",
+      "concept",
+      "layout",
+      "parts",
+      "detail",
+      "bom",
+      "analysis",
+      "critique",
+      "reconcile",
+      "design_freeze",
+      "release"
+    ],
   }
 );

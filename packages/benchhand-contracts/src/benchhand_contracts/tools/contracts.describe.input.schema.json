@@ -29,8 +29,8 @@
       "schema_id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
     },
     {
-      "schema_id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json",
-      "field": "/properties/stage"
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
+      "field": "/$defs/stage"
     }
   ],
   "$defs": {
