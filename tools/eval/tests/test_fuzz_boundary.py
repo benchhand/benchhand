@@ -294,11 +294,22 @@ def test_a_planted_twin_crash_is_saved_with_its_twin_and_fails_on_replay(
 
 def test_a_call_killed_before_its_own_limit_is_the_cap_not_an_o2_breach() -> None:
     limit = declared_limit(TOOL, None)
-    cut = ContainedRun(Breach.deadline, 1.0, 0, b"", b"", 0)
-    hung = ContainedRun(Breach.deadline, limit.seconds + 1.0, 0, b"", b"", 0)
+    cut = ContainedRun(Breach.deadline, 1.0, 0, b"", b"", 0, deadline_seconds=1.0)
+    hung = ContainedRun(Breach.deadline, limit.seconds + 1.0, 0, b"", b"", 0, deadline_seconds=limit.seconds)
 
     assert call_bounded(cut, limit).outcome is Outcome.incomplete
     assert call_bounded(hung, limit).outcome is Outcome.failed
+
+
+def test_a_cap_kill_that_the_poll_overshoots_past_the_call_limit_is_still_the_cap() -> None:
+    limit = declared_limit(TOOL, None)
+    overshot = ContainedRun(
+        Breach.deadline, limit.seconds + 0.05, 0, b"", b"", 0, deadline_seconds=limit.seconds - 0.01
+    )
+    no_deadline_given = ContainedRun(Breach.deadline, 1.0, 0, b"", b"", 0)
+
+    assert call_bounded(overshot, limit).outcome is Outcome.incomplete
+    assert call_bounded(no_deadline_given, limit).outcome is Outcome.failed
 
 
 @dataclass
@@ -311,7 +322,9 @@ class CutByCap:
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
     ) -> tuple[ContainedRun, Any]:
         time.sleep(self.deadline.left())
-        return ContainedRun(Breach.deadline, deadline_seconds, 0, b"", b"", 0), None
+        return ContainedRun(
+            Breach.deadline, deadline_seconds, 0, b"", b"", 0, deadline_seconds=deadline_seconds
+        ), None
 
 
 def test_an_example_the_cap_cut_short_is_left_unspent_with_no_draft(
@@ -340,7 +353,9 @@ class CrashThenCutTwin:
         if project.name != "twin":
             return clean_run(CRASH), ERROR_ENVELOPE
         time.sleep(self.deadline.left())
-        return ContainedRun(Breach.deadline, deadline_seconds, 0, b"", b"", 0), None
+        return ContainedRun(
+            Breach.deadline, deadline_seconds, 0, b"", b"", 0, deadline_seconds=deadline_seconds
+        ), None
 
 
 def test_a_crash_seen_before_the_cap_cut_the_twin_is_saved_with_its_draft(

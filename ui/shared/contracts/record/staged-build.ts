@@ -37,6 +37,10 @@ export interface StagedBuildManifest {
   parts: {
     [k: string]: VersionPart;
   };
+  /**
+   * The sum of the sizes in bytes of the outputs, as the build wrote them, so a seal can report what staging keeps without walking it; absent in a build.json that records no size, which a reader takes as not known, never as 0
+   */
+  output_bytes?: number;
 }
 /**
  * One built part of a version or a staged build
