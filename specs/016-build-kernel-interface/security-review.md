@@ -71,4 +71,3 @@ The plan assumes an interrupted parent leaves no `build.json`. If the server die
 **Fix:** Define the publication point and both sides of it using spec 003's writer and project lock. An accepted cancel before publication must leave no complete build; after publication, do not claim cancellation prevented it. Agree with spec 004 how to report and rerun a job interrupted after a complete marker, without deleting a valid staged build merely because its journal did not finish. Test cancel during writing, process death immediately before and after publication, and a disk error in the staging write.
 
 Counts: high 6, medium 2, low 0.
-

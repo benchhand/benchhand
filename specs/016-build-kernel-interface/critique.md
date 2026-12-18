@@ -73,4 +73,3 @@ The plan checks AP242 with the writer's kernel and tests a mixed-kernel assembly
 **Fix:** Agree on a small mixed-kernel AP242 fixture and the expected hierarchy, names and placements. Assign its readback to the first FreeCAD hook that consumes it, using spec 015's compatibility harness. Keep this a file-interface test, not a dependency on FreeCAD at kernel runtime.
 
 Counts: high 4, medium 4, low 0.
-
