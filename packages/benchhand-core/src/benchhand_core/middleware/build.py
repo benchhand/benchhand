@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
+    from benchhand_core.config.limits import ResolvedLimits
     from benchhand_core.config.load import ConfigRead
     from benchhand_core.middleware.step import CallState
 
@@ -45,6 +46,17 @@ class RunInputs(Protocol):
         """The record YAML file bound the run resolved, ``record.yaml_max_bytes`` from the user's file, the
         project's file or ``--limit``; None for its registry default. The wiring puts it in force around each
         built body."""
+        ...
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        """Each registered limit's value in force for this run and the source that set it, ``--limit`` values
+        included (spec 009, FR-072)."""
+        ...
+
+    @property
+    def home(self) -> Path | None:
+        """The home folder, which a report shows the user's configuration file below as ``~`` (FR-065)."""
         ...
 
     def config(self) -> BenchhandConfig:

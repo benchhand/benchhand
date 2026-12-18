@@ -67,6 +67,7 @@ from benchhand_core.providers.environments.builder import (
 )
 from benchhand_core.providers.environments.freecad import (
     FREECAD_VARIABLE,
+    FreeCADInterpreter,
     FreeCADNotFound,
     FreeCADPython,
     NoFreeCAD,
@@ -220,7 +221,11 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
     def start(
         *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
     ) -> Connection | ProviderFailure:
-        prepared: tuple[list[str], dict[str, str]] | ProviderFailure = (list(provider.manifest.command), {})
+        prepared: tuple[list[str], dict[str, str], FreeCADInterpreter | None] | ProviderFailure = (
+            list(provider.manifest.command),
+            {},
+            None,
+        )
         if provider.manifest.environment.kind == "freecad":
             prepared = _freecad_launch(provider, preparation)
         if (
@@ -229,7 +234,7 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
             return closed_failure(provider.name)
         if isinstance(prepared, ProviderFailure):
             return prepared
-        command, variables = prepared
+        command, variables, selection = prepared
         return start_provider(
             provider.manifest,
             command,
@@ -238,6 +243,7 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
             on_spawn=on_spawn,
             discovered=provider,
             host_variables=variables,
+            selection=selection,
         )
 
     return start
@@ -245,8 +251,8 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
 
 def _freecad_launch(
     provider: DiscoveredProvider, preparation: _Preparation
-) -> tuple[list[str], dict[str, str]] | ProviderFailure:
-    """The command and the host-set variables of a ``freecad`` provider's launch, or why it can't launch. Nothing
+) -> tuple[list[str], dict[str, str], FreeCADInterpreter] | ProviderFailure:
+    """The command, the host-set variables and the selection of a ``freecad`` provider's launch, or why it can't launch. Nothing
     is looked for or downloaded on a platform that can't run providers or for a provider the launch check refuses,
     and nothing is started on any failure here (FR-032, FR-074). ``start_provider`` checks the launch again."""
     if (refusal := platform_refusal() or check_launch(provider)) is not None:
@@ -262,7 +268,7 @@ def _freecad_launch(
             return built
         variables[ENV_KEY_VARIABLE] = built.key.digest
         variables.update(provider_files_variables(built.path, pinned_files(provider.manifest)))
-    return [interpreter, *provider.manifest.command[1:]], variables
+    return [interpreter, *provider.manifest.command[1:]], variables, found
 
 
 def _files_environment(

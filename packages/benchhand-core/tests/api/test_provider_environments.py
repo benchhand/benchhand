@@ -3405,13 +3405,14 @@ def test_pinned_file_whose_staging_folder_cannot_be_made_fails_the_build_and_lea
 
 
 class FoundFreeCAD:
-    """A test locator that finds the interpreter it was given."""
+    """A test locator that finds the interpreter it was given, as a ``supported`` selection: a selection with no
+    status fails closed, and every verdict of it is UNKNOWN (FR-052)."""
 
     def __init__(self, interpreter: Path) -> None:
         self.interpreter = interpreter
 
     def find(self) -> FreeCADInterpreter | FreeCADNotFound:
-        return FreeCADInterpreter(self.interpreter)
+        return FreeCADInterpreter(self.interpreter, status="supported")
 
 
 def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two optional inputs, named

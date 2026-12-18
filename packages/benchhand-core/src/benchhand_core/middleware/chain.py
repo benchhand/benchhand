@@ -100,9 +100,9 @@ class ChainSlots:
     """The policy step's stage check, asked about every ``seal``, ``freeze`` and ``release`` call (FR-040). The
     default refuses each of them (FR-032)."""
     audit: AuditSettings = field(default_factory=audit_defaults, kw_only=True)
-    """The audit's retention and lock wait (FR-047, FR-068), given by keyword only so the positional order stays
-    ``stage_check``, ``cache``, ``telemetry``. STUB(bhn-3ncn): the default stands until spec 009's audit table in
-    ``benchhand.toml`` gives them (plan.md, M9)."""
+    """The audit's retention and rotation size (FR-047), given by keyword only so the positional order stays
+    ``stage_check``, ``cache``, ``telemetry``. The default is for a chain built without a configuration; the
+    edge passes the run's ``[audit]`` table, resolved by spec 009's loader (FR-072)."""
     arguments: ArgumentBounds = field(default=DEFAULT_BOUNDS, kw_only=True)
     """The byte and depth bounds on a call's arguments (FR-069), the values in force for the run: the registry
     defaults unless the user's file, the project's file or ``--limit`` set them (spec 009, FR-072)."""

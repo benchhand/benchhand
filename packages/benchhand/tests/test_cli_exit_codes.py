@@ -181,6 +181,21 @@ SWEEP = [
     (["record", "migrate"], ["--resume", "hw"], REFUSED, "error migrate.deprecated hw"),
     (["record", "migrate"], ["--undo", "x", "hw"], USAGE, "takes no HW, --apply or --resume"),
     (["record", "migrate"], ["not-hw"], USAGE, "expected the project's hw/ directory"),
+    (["config", "list"], [], OK, "chain.max_arguments_bytes = 1048576 (default)"),
+    (["config", "list"], ["--no-such-option"], USAGE, "No such option"),
+    (["config", "get"], [], USAGE, "Missing argument"),
+    (["config", "get"], ["chain.max_arguments_bytes"], OK, "chain.max_arguments_bytes = 1048576 (default)"),
+    (["config", "get"], ["chain.no_such_limit"], REFUSED, "error settings.limit_unknown"),
+    (["config", "get"], ["\x00"], REFUSED, "chain.validation.argument_invalid"),
+    (["config", "set"], [], USAGE, "Missing argument"),
+    (
+        ["config", "set"],
+        ["chain.max_arguments_bytes", "abc"],
+        REFUSED,
+        "error chain.validation.argument_invalid",
+    ),
+    (["config", "set"], ["chain.no_such_limit", "5"], REFUSED, "error settings.limit_unknown"),
+    (["config", "set"], ["chain.max_arguments_bytes", "0"], REFUSED, "error settings.limit_out_of_range"),
 ]
 
 
@@ -276,6 +291,7 @@ def test_the_sweep_covers_every_registered_command() -> None:
     leaves = _leaf_commands()
     assert ["version"] in leaves
     assert ["record", "migrate"] in leaves
+    assert ["config", "list"] in leaves
     assert {tuple(path) for path, *_ in SWEEP} == {tuple(leaf) for leaf in leaves}
 
 
