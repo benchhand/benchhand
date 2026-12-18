@@ -548,7 +548,9 @@ def test_a_string_option_that_is_not_utf8_gets_the_utf8_finding_under_a_tight_by
     bound ahead of the UTF-8 check."""
     calls = synthetic([INSPECT])
     argv = os.fsdecode(b'a"\x80')
-    code, out, _ = _run(["inspect", "--pn", argv, "--limit", "chain.max_arguments_bytes=10", "--json"], capsys)
+    code, out, _ = _run(
+        ["inspect", "--pn", argv, "--limit", "chain.max_arguments_bytes=10", "--json"], capsys
+    )
     assert code == 1
     assert _findings(out) == [(NOT_JSON, "The arguments are not valid UTF-8.")]
     assert calls.seen == []
