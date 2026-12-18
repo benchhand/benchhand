@@ -443,6 +443,7 @@ def test_a_next_seal_refused_by_a_label_collision_leaves_the_interrupted_seal_un
 
     assert _codes(refused.findings) == ["version.label_collision"]
     assert _store(layout) == before
+    assert layout.seal_intent("job-1").is_file()
 
 
 def test_a_next_seal_refused_off_the_main_line_leaves_the_interrupted_seal_unchanged(tmp_path: Path) -> None:
@@ -719,6 +720,7 @@ def test_a_second_seal_while_a_live_seal_holds_the_lock_is_busy_changes_nothing_
         _wait(folder / "ready-holder-1", holder)
         (folder / "go-holder-1").touch()
         _wait(folder / "holding-1", holder)
+        assert layout.seal_intent("job-1").is_file()  # the live seal's intent, which the second seal leaves
         before = _store(layout)
         with mock.patch("benchhand_core.storage.lock.LOCK_WAIT_SECONDS", 0.5):
             second = _refused(seal.seal(layout))
