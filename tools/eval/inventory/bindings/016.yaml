@@ -44,9 +44,11 @@
   expected:
     given: an unchanged record built twice
     when: the second build runs
-    then: no part is built again, and the STEP bytes and the manifest
-      digest match the first build.
-  bound_sha256: 5bf7507b0fbbc880ba3a430814dce48bbc88defaa13f55b4eb79d1febcbb34c9
+    then: no part is built again, and the STEP and GLB bytes and
+      each part's build record match the first build. `build.json`
+      carries each job's own id and time, so its digest is not compared
+      (FR-019).
+  bound_sha256: f0999b4246ab879082f0d7a0b5454bb052fd6087184ff2f022f0b6ded2c36c24
 
 - id: S016-US1-AS4
   kind: simple
@@ -452,17 +454,36 @@
       is staged (FR-062).
   bound_sha256: 24bfb1760fbe0a4dde0bc459c84106ce051edb9fdba03d8db91b7ee9744bcd59
 
-- id: S016-EDGE-14-8c77ed
+- id: S016-EDGE-14-22fbc7
   kind: simple
   surface: mcp
   expected:
-    outcome: The server restarts during a build. The parent and
-      its children answer `interrupted`, the staging folder is removed,
-      and each one's next action is the original `model.build` call
-      (FR-061).
-  bound_sha256: 8c77ed9582f74a7d686ebeb1565d735cb0a4e10a1275ba1eb62cd553bd6dbb3c
+    outcome: The server restarts during a build, before `build.json`
+      is written. The parent and its children answer `interrupted`,
+      the staging folder is removed, and each one's next action
+      is the original `model.build` call (FR-061).
+  bound_sha256: 22fbc749f933196046240e6254854d39d7fdb59c1ca9acb2aae1602537af9472
 
-- id: S016-EDGE-15-340a5a
+- id: S016-EDGE-15-378194
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: The server dies just after `build.json` is written.
+      The staged build is complete and stays sealable, the job answers
+      `interrupted`, and its next action is still the `model.build`
+      re-run (FR-071).
+  bound_sha256: 378194d9fe7c45d0c18d6009ff2dcc3f86876eb434383cc55e7e214fc6569d95
+
+- id: S016-EDGE-16-2bda7b
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Two parts write a scratch file with the same relative
+      name. Each writes into its own scratch folder, and neither
+      file reaches the reply (FR-066).
+  bound_sha256: 2bda7bd1e593ebc52c142ec0e863c0aaff56ee7cdba49bade11ebbc9f5361a9d
+
+- id: S016-EDGE-17-340a5a
   kind: simple
   surface: internal
   expected:
@@ -471,7 +492,7 @@
       that deadline and keeps the rows it completed (FR-040).
   bound_sha256: 340a5a3133ac11968cb270d0a119f4182aafef06719869998fbf3a1411de65a7
 
-- id: S016-EDGE-16-dfb6d2
+- id: S016-EDGE-18-dfb6d2
   kind: simple
   surface: internal
   expected:
@@ -584,13 +605,13 @@
   surface: internal
   expected:
     requirement: 'Model code MUST run inside the kernel provider''s
-      process with `outDir` as its working directory (FR-056). An
-      argument that would write a shared record file MUST be refused.
-      The provider writes only under `outDir`, and the server alone
-      writes staging (FR-055). Superseded by ADR-0026; see FR-056:
-      the restricted working tree and the refusal of a write outside
-      the run folder.'
-  bound_sha256: 99d04dce8d5ce8b61682141baefcf5a07f607e6ccd223e9ed52fb71d73a6e484
+      process, in a worker whose working directory is the part''s
+      own scratch folder under `outDir` (FR-066). An argument that
+      would write a shared record file MUST be refused. The provider
+      writes only under `outDir`, and the server alone writes staging
+      (FR-055). Superseded by ADR-0026; see FR-056: the restricted
+      working tree and the refusal of a write outside the run folder.'
+  bound_sha256: 1d3e76195824f506c80823c061624aa49f1e4fe512667fdf9929e47e2cacb129
 
 - id: S016-FR-012
   kind: simple
@@ -661,33 +682,44 @@
   surface: internal
   expected:
     requirement: Each part MUST build in its own worker, in parallel
-      up to the limit `kernel.build_workers`. The effective count
-      MUST be at most the number of parts. A failing part MUST fail
-      alone, with the same error a serial build gives.
-  bound_sha256: 4b651df2c62fcb55f82dc5da46cac4af79e1e8684afbaf10fd34e5f87eda9ba5
+      up to the limit `kernel.build_workers`, inside the server-wide
+      bound of FR-067. The effective count MUST be at most the number
+      of parts. A failing part MUST fail alone, with the same error
+      a serial build gives.
+  bound_sha256: c96beac5f1affd859e3eb489c916f5c39a3de7c11506be692b5f8d3e3a0f661f
 
 - id: S016-FR-019
   kind: simple
   surface: internal
   expected:
-    requirement: The STEP bytes, GLB bytes and manifest MUST be
-      the same for one worker and for several, and for two builds
-      of the same inputs. The STEP `FILE_NAME` timestamp MUST be
-      fixed, and the hashed manifest MUST hold no volatile field.
-  bound_sha256: 0fc1d53254c5b872115eaef871917a6c339821701f6416ee8bb4d1c703b1de7b
+    requirement: Two builds of the same inputs MUST give the same
+      STEP bytes, GLB bytes, `PartBuildRecord`s and `build.json`
+      input and output maps. That holds whatever the worker count,
+      and for a cold and a warm build. The STEP `FILE_NAME` timestamp
+      MUST be fixed, and no hashed part record MAY hold a volatile
+      field. `build.json` keeps spec 003's job id, completion time
+      and build digest. Its digest therefore differs between jobs,
+      and no test compares it.
+  bound_sha256: a570cd1bd4710d03eb8b8c2e84ed28891970282aec9cd84def0a699bd2017f2e
 
 - id: S016-FR-020
   kind: simple
   surface: internal
   expected:
-    requirement: A build MUST build again only the parts whose inputs
-      changed. A part's key MUST change with every build input (its
-      part folder files except metadata, its runner sources and
-      its runtime, keyed as FR-059 states) and never with output
-      paths. A stored part result stands in only for a successful
-      build whose files are all present and still hash to their
-      names.
-  bound_sha256: 1284ad631650a9361c3e05b9818831e82a638a39a82083fa955259feca50d7be
+    requirement: 'A build MUST build again only the parts whose
+      inputs changed. A part''s key MUST change with every input
+      that its output or its acceptance reads: its part folder files
+      except metadata, its runner sources, its runtime (keyed as
+      FR-059 states), and the request fields it is built from, which
+      are the part number, product name, model frame, kernel, manufacturing
+      state and tolerance, expected solid count, and the pinned
+      font''s sha256 when the part has text. It MUST NOT change
+      with output paths, times or record metadata that no build
+      reads. On a key hit the build still runs FR-017''s checks,
+      FR-028''s comparison and FR-072''s header check. A stored
+      part result stands in only for a successful build whose files
+      are all present and still hash to their names.'
+  bound_sha256: 1e8276a7663dbc0bd0b58f96b8e9ad321b1cd5e99ad2d3d2182f8bef4342ab64
 
 - id: S016-FR-021
   kind: simple
@@ -723,9 +755,13 @@
   expected:
     requirement: As a build-time read-back, the build MUST check
       that each GLB depicts the STEP shape it is placed for. An
-      agreement that abstains MUST be UNKNOWN, never a pass. The
-      result measures the build and judges nothing in the record.
-  bound_sha256: a9b8fc49446035873106017cf3443b61c513711b906638bf99acaa077a3701cc
+      agreement that abstains MUST be UNKNOWN, never a pass. `agree`
+      lets the part pass. `disagree` MUST fail the part with `kernel.glb_disagrees`,
+      so nothing is staged. `unknown` passes the part with a `kernel.agreement_unknown`
+      finding and records `unknown` in its `PartBuildRecord`; the
+      part stages, and no later consumer MAY credit it as agreement.
+      The result measures the build and judges nothing in the record.
+  bound_sha256: a4f04a9e40df6ef72d779506a4de24605f0983cb8dc1ea04bfaedf71835dd95b
 
 - id: S016-FR-025
   kind: simple
@@ -754,7 +790,12 @@
     requirement: The build MUST pass the pinned font to every hook
       it runs, manufacturing-state hooks included. Text with no
       font path MUST be refused, and no system font MAY be used.
-  bound_sha256: 1ec69dadfe2e17a86d069a8fed97dbddefb527d36a1aa5ba93f7e58cfee3b6a5
+      A hosted build passes the record's pinned font as a path and
+      its sha256 (FR-070); a standalone model passes its font path
+      to the SDK itself. A font that is unreadable, differs from
+      its hash or doesn't load in the kernel MUST be refused with
+      `kernel.font_unusable`.
+  bound_sha256: 82321c92c5c257e94723ef5840cca4f311778afefef0afad4c0da77f6cea9b3e
 
 - id: S016-FR-028
   kind: simple
@@ -833,10 +874,12 @@
   surface: mcp
   expected:
     requirement: '`model.inspect` MUST also query a STEP file that
-      isn''t a part of the record (faces, bounds, distances), in
-      the provider''s pinned environment, and a malformed query
-      MUST give one named finding.'
-  bound_sha256: 89f36bac9eb0b91d09c0851a8901706bfe4cfcc9e1fcdb9821916e7e571e3654
+      isn''t a part of the record, in the provider''s pinned environment.
+      The query MUST name its selectors: the file''s faces, its
+      bounds, or a distance between two targets, each a face index
+      or a point in millimetres. A malformed query MUST give one
+      named finding.'
+  bound_sha256: 9846aa1dd35eaabb67d7fd111ee3434d489e948286d7fab9bf62dcb90f435613
 
 - id: S016-FR-036
   kind: simple
@@ -852,8 +895,9 @@
   expected:
     requirement: Each inspection MUST measure each read-back shape
       once, and MUST read its version's shapes and declarations
-      from the version snapshot, not the working record.
-  bound_sha256: 18bbca0aacd05799fb6c938aa10edabc385698a37b80f04ed4867ca006869acb
+      from the version snapshot, not the working record, through
+      the host's resolution of FR-065.
+  bound_sha256: e6941abca6139c6b9accd03384fb65624b421bd095318c5f3fde566266786155
 
 - id: S016-FR-038
   kind: simple
@@ -885,12 +929,13 @@
       host's effective deadline for the request (spec 010 FR-019)
       less the limit `kernel.diff_reply_headroom_s`. A part the
       budget doesn't reach MUST be compared by a fallback labelled
-      approximate, or reported unknown, never unchanged. An exact
-      operation that is still running when the budget runs out MUST
-      be stopped, and its part reported unknown. Every row completed
-      before the budget ran out MUST be kept in the result, and
-      the provider MUST reply before the host's deadline.
-  bound_sha256: 165f48f7b2b231de69f5007973f2b1b9e8a526acc19a3037dfe32b825a65bc5b
+      approximate, within FR-067's fixed caps, or reported unknown,
+      never unchanged. An exact operation that is still running
+      when the budget runs out MUST be stopped, and its part reported
+      unknown. Every row completed before the budget ran out MUST
+      be kept in the result, and the provider MUST reply before
+      the host's deadline.
+  bound_sha256: b158fc2f2bfc5519d301eda36c99d6d9b286a9d22a42388c0785db9e460fca5f
 
 - id: S016-FR-041
   kind: simple
@@ -898,8 +943,14 @@
   expected:
     requirement: A successful diff MUST return status ok and no
       verdict. A failure on one part MUST be an error row for that
-      part, and the diff MUST continue.
-  bound_sha256: 34483861adbd252b616917add02041d38f2deed53baeb4125850477e196369fb
+      part, and the diff MUST continue. Each row MUST take one of
+      the combinations that data-model.md lists for `DiffRow`. A
+      `changed` row carries its three volumes, an `unknown` row
+      its reason and no volumes, and an `error` row its message.
+      `complete` MUST be false when any row is `approximate`, `unknown`
+      or `error`. The result holds a row for every part, unchanged
+      ones included.
+  bound_sha256: 1ddffedb6b133a68d50f560232f7ad268cea96a9d1b0a71fe43a110d6faf2300
 
 - id: S016-FR-042
   kind: simple
@@ -974,8 +1025,15 @@
       process profile, at least 92 degrees at a 45-degree overhang
       limit, and its radial allowance from a per-printer calibration.
       Its guard MUST always be on: one valid solid, with a net volume
-      change within tolerance of the expected value.'
-  bound_sha256: d65067c3904dea7bccbbd6a5559201744c4469138f15fbfffb82dd414495f185
+      change within tolerance of the expected value. Its inputs
+      are finite numbers in millimetres and degrees: the included
+      angle from the process profile, the radial allowance from
+      the printer calibration (0 or more), and the expected volume
+      change and its tolerance (above 0). A missing calibration
+      MUST be refused with `sdk.thread_calibration_missing` and
+      an invalid value with `sdk.thread_input_invalid`, before any
+      kernel call.'
+  bound_sha256: 3e71c0c9686f25c0df9fab0e563fbff1bbf50ab8f0f952fe9e19f396809278c0
 
 - id: S016-FR-049
   kind: simple
@@ -1096,15 +1154,16 @@
       the part's STEP and GLB with their sha256, taken from the
       host's verified copies (spec 010 FR-015) or from the stored
       outputs that a reused part stands in with. The provider MUST
-      check each sha256 before it reads the file, and MUST fail
-      the request on a mismatch. A tree MAY mix parts built by either
-      kernel and parts reused from storage. The provider that assembles
-      MUST be a fixed function of the set of kernels the record
-      uses, so the same inputs give the same bytes. An assembly
-      whose trees, geometry digests and assembling provider's environment
-      key are unchanged MUST be reused like a part (FR-020), under
-      the same eligibility rule as a part (FR-059).
-  bound_sha256: 55cddfecf9ced007e86a28a1b5e37d74321ab7afd7c157d728e34e15674aba2d
+      hash the bytes it reads and use only those bytes (FR-070),
+      and MUST fail the request on a mismatch. A tree MAY mix parts
+      built by either kernel and parts reused from storage. The
+      provider that assembles MUST be a fixed function of the set
+      of kernels the record uses, so the same inputs give the same
+      bytes. An assembly whose trees, geometry digests and assembling
+      provider's environment key are unchanged MUST be reused like
+      a part (FR-020), under the same eligibility rule as a part
+      (FR-059).
+  bound_sha256: cf9ea1bcc015a96986c60d239b071e6f851fd91d46a147401b1181e3c820ac4f
 
 - id: S016-FR-059
   kind: simple
@@ -1131,37 +1190,48 @@
   kind: simple
   surface: mcp
   expected:
-    requirement: Each child job's input and result MUST have a generated
-      internal contract in `contracts/`, with an internal descriptor
-      per child kind. No MCP, debug or command-line surface MAY
-      list or dispatch an internal descriptor. Each child job MUST
-      run through spec 011's chain with its private descriptor,
+    requirement: 'Each child job''s input and result MUST have a
+      generated internal contract in `contracts/`, with an internal
+      descriptor per child kind. No MCP, debug or command-line surface
+      MAY list or dispatch an internal descriptor: they live in
+      a registry of their own that only the build coordinator''s
+      chain loads, so no surface''s view holds them and a surface
+      call that names one gets `chain.dispatch.unknown_tool`. Spec
+      011''s descriptor contract is unchanged. A child''s payload
+      MUST name each artifact by part, role, sha256 and size, never
+      by a path; the host keeps the verified copies for the coordinator,
+      and `jobs.result` on a child is diagnostics only. Each child
+      job MUST run through spec 011''s chain with its private descriptor,
       so its result is a chain-finalised envelope whose payload
-      is the child result contract, and `jobs.result` on a child's
+      is the child result contract, and `jobs.result` on a child''s
       id returns that envelope. Only the parent job emits the public
-      `model.build` result.
-  bound_sha256: 8853dbcbf3cb2d3ba897376aad095b159ac36f96ce723d7b83f2161081e0374f
+      `model.build` result.'
+  bound_sha256: dd0ddf787b635061d50cd755f44ade63fc04edb538c9e402343a6445440d3db1
 
 - id: S016-FR-061
   kind: simple
   surface: mcp
   expected:
-    requirement: The parent kind and the child kinds MUST be registered
-      with spec 004's job kinds, each with its generated argument
-      contract and the provider ids it may call (004 FR-054). A
-      job of these kinds MUST start only from the `model.build`
-      body or from its own parent build, with an admission context
-      that the job service receives apart from the tool arguments.
-      The admission context MUST NOT be part of the validated or
-      journaled arguments. Any other start, `jobs.start` included,
-      MUST be refused before anything is journaled. The server that
-      starts a parent build MUST own it and its children, and only
-      that server writes the build's staging folder. After a restart,
-      the parent and each child MUST answer `interrupted`. Their
-      staging folder MUST be removed by spec 004's rule for a folder
-      with no `build.json`. The next action of each MUST be the
-      parent's `model.build` call with its original arguments.
-  bound_sha256: e6f0c7a06f3199def9ab1ad0bc29e3f14c6c30c410a4a7443e377f850d01e365
+    requirement: The parent kind `model/build` and the child kinds
+      `kernel/build_parts` and `kernel/build_assemble` MUST be spec
+      004 own-tool kinds, each an additive member of `OwnToolJobKind`,
+      as `version/seal` is. `jobs.start` therefore refuses each
+      with `jobs.kind_requires_own_tool` before anything is journaled.
+      Only the `model.build` body starts a parent, and only a running
+      parent's coordinator starts its children, each with its generated
+      argument contract. Before a child starts, the coordinator
+      MUST check that its parent is running and owned by this server,
+      that the child's stage matches its kind, and that its provider
+      is one of the two kernel providers, and MUST refuse a mismatch
+      with `kernel.build_job_mismatch` before anything is journaled.
+      The server that starts a parent build MUST own it and its
+      children, and only that server writes the build's staging
+      folder. After a restart, the parent and each child MUST answer
+      `interrupted`. Their staging folder MUST be removed by spec
+      004's rule for a folder with no `build.json`. The next action
+      of each MUST be the parent's `model.build` call with its original
+      arguments.
+  bound_sha256: 7fbc748e4e3dd8afc1b27280523edf8b6e5bab7b706df206aed7aeff35d78a4d
 
 - id: S016-FR-062
   kind: simple
@@ -1189,6 +1259,176 @@
       publishing pipeline belongs to list item 42.
   bound_sha256: 2a7aa3a08399c715dee84e388d9660fee51a77984c751225aa240adb5900adb1
 
+- id: S016-FR-064
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A build that fails or is cancelled MUST end its
+      parent job `failed` or `cancelled`, and its finalised result
+      MUST be an `error` envelope whose payload lists one row per
+      requested part: `built`, `reused`, `failed` with its error,
+      `cancelled` when its child was stopped, or `not_run` when
+      no child reached it. Its first finding MUST be the first actionable
+      one: the failed part''s error with its file and line (FR-003),
+      or spec 004''s slot refusal (FR-062). The waiting call and
+      `jobs.result` MUST return the same bytes. Nothing is staged,
+      and a part that passed in a failed build is not stored. `BuildInput`
+      MUST declare spec 004''s optional idempotency key, and a re-run
+      under that key after `failed`, `cancelled` or `interrupted`
+      MUST start a fresh parent. This needs spec 011''s finaliser
+      to build the envelope from a failed job''s typed output instead
+      of discarding it (011 FR-062).'
+  bound_sha256: ffdb7a86444722aa28fa0d9b750dd736e0c3595dcde63185665910586a5f9b80
+
+- id: S016-FR-065
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'For `model.export`, the inspect tools and `model.diff`,
+      the host MUST resolve the named version once per call, a sealed
+      version from spec 003''s snapshot or a staged build by its
+      job id, and MUST send the provider that version''s verified
+      geometry as `PartGeometry` entries (FR-058) with only the
+      record declarations the operation reads. A diff MUST send
+      each compared part''s two geometries. No provider resolves
+      a version label. `model.export` MUST write nothing into the
+      record, staging or `.benchhand/sealed/`: the server writes
+      the verified STL and 3MF files under `.benchhand/exports/<version>/`,
+      as machine data that no evidence credits.'
+  bound_sha256: 6a75adfef554fbf2f266e9da14a6a2a03e8680f02fbc6e30d8693a947705ab62
+
+- id: S016-FR-066
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each part MUST run with its own scratch folder,
+      `outDir/scratch/<pn>/`, as the worker's working directory,
+      apart from the folder its deliverables go to. The provider
+      MUST remove each scratch folder before it replies, so no scratch
+      file reaches spec 010's artifact check. Before a worker takes
+      another part, it MUST restore its working directory, the SDK's
+      report state and its standard streams, and a worker whose
+      reset fails MUST be discarded. A worker's stdout and stderr
+      MUST never reach the protocol stream. The provider drains
+      them concurrently, keeps at most 64 KiB per part with each
+      line cut at 4 KiB, and forwards them to the job log under
+      the part number (FR-013). This contains ordinary mistakes
+      and is not a sandbox (ADR-0026).
+  bound_sha256: 9c09bb0930b28ddcb89bf4e5d9d34cf031490004806fe792b5591798e07627f6
+
+- id: S016-FR-067
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'One server MUST run at most a fixed number of
+      kernel workers at once, across every kernel request of every
+      job: the CPU count, at most 16. A request''s `workers` value
+      is a preference inside that bound. The host grants each request
+      at least one worker and at most its value at dispatch, and
+      a request that gets none waits in arrival order within its
+      own deadline. Job admission stays fail-fast (FR-062). The
+      diff''s voxel fallback MUST run only inside the budget in
+      force, on a grid of at most 2^24 cells per part, and a part
+      whose fallback doesn''t fit is `unknown` with the reason `budget`.
+      ADR-0026 makes these caps fixed constants.'
+  bound_sha256: 81133062515279667bfad364f6980c32c092607330677ed092d34dd67c105bea
+
+- id: S016-FR-068
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each kernel worker MUST lead its own process group,
+      and the provider MUST hold a pipe whose end-of-file ends that
+      group, as spec 015's job runner does (015 R8). On each exit
+      path the provider MUST terminate the worker's group, wait
+      at most 2 seconds, kill and join it, and close its pipes.
+      The exit paths are a discard after a part, a crash, an operation's
+      deadline and request cancellation. After a crash the part
+      fails with `kernel.worker_died` and its queued siblings run
+      on a replacement. After a deadline every row already returned
+      is kept. Provider death and server shutdown end every worker
+      through the pipe and spec 010's supervisor (010 FR-024).
+  bound_sha256: f9b44c2fa31a0c720f027fd7f898427815ef3005c7c3a0852dd90339fac6f4b3
+
+- id: S016-FR-069
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST generate every output destination
+      of a kernel request under a fresh request output root before
+      dispatch, and MUST refuse a destination outside that root,
+      or one that two outputs share, before any provider writes.
+      At the reply it MUST match each expected output, by part or
+      model and by role, to exactly one verified artifact, and stage
+      only that copy. It MUST refuse a reply whose advertised artifact
+      sizes pass a fixed cap of 1 GiB per file or 4 GiB per request
+      before it copies any of them. This follows the destination
+      preflight of `cad-app/unfold`; no inode check is needed (ADR-0026).
+  bound_sha256: 4241632a4bfdf0f6979920e14d1ce19ba57ff66399b7c9b84b4d38d6ad0400eb
+
+- id: S016-FR-070
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'A provider MUST read each input file that comes
+      with a digest once, as a copy of at most 1 GiB, hash those
+      bytes and use only them: stored geometry, an external STEP
+      and the pinned font. Where a library needs a path, it MUST
+      write the verified bytes into the request''s scratch and pass
+      that path. A missing, unreadable, non-regular, oversized or
+      mismatched input MUST give its named finding: `kernel.input_missing`,
+      `kernel.input_unreadable`, `kernel.input_too_large` or `kernel.geometry_mismatch`.
+      An external STEP''s path passes spec 011''s allowed-root and
+      regular-file checks first (011 FR-065).'
+  bound_sha256: bf416f6ea4d94a87112d46895a745f70e8f17abd1dd3453d6b680281a53a858a
+
+- id: S016-FR-071
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A staged build MUST become complete at one publication
+      point: spec 003''s writer writes `build.json` under the project
+      lock. The coordinator MUST check for an accepted cancel under
+      that lock immediately before it writes `build.json`. A cancel
+      accepted before then leaves no `build.json`, and the parent
+      ends `cancelled`. Once `build.json` is written, the parent
+      ends `succeeded`, and a later cancel MUST NOT claim it stopped
+      the build. A server that dies after publication and before
+      the job''s final write leaves a complete staged build, which
+      spec 004 keeps (004 FR-033, FR-035): the job answers `interrupted`,
+      its next action stays the `model.build` re-run, and the staged
+      build stays sealable. A disk error in the staging write MUST
+      fail the parent and leave no `build.json`.'
+  bound_sha256: 1e8df1f78cf803623370f2f4637b82f4d685f59764f2f2b21fb83b659b1f8068
+
+- id: S016-FR-072
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST read each part's inline header once,
+      with no kernel, before it chooses a provider, and MUST refuse
+      with `kernel.header_incompatible` a header whose Python or
+      pins the chosen manifest's lock doesn't satisfy. The lock
+      selects what runs, and the header declares what the part needs.
+      A part that a benchhand tool scaffolds MUST get the build123d
+      header (FR-010). A result's pins MUST come from the selected
+      environment's resolved inputs, which spec 010's accessor returns
+      apart from the key, never from the provider's reply, and the
+      provenance stamp MUST be checked against them.
+  bound_sha256: a066656f3cba22634bbe82da3efff4b62489186f85616f4f92287a1aeaef32c5
+
+- id: S016-FR-073
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'This spec MUST ship a small mixed-kernel AP242
+      fixture: a product file with one part from each kernel, with
+      its expected hierarchy, product names and placements. Spec
+      015''s compatibility suite owns its FreeCAD read-back, added
+      by the first FreeCAD hook that reads a kernel STEP (015 FR-045).
+      The kernel providers never depend on FreeCAD.'
+  bound_sha256: c418ee921f128578d82463a0646a772fcac69532138c65081473d3a8c81b7172
+
 - id: S016-SC-001
   kind: simple
   surface: internal
@@ -1202,10 +1442,11 @@
   kind: simple
   surface: internal
   expected:
-    requirement: Building the same inputs twice, and with one worker
-      and four, gives byte-identical STEP files and manifests in
-      every tested case.
-  bound_sha256: d70206cf5eb0b853e6ec86c3d34983eec754e153876b5a3f3432f8a850a5f536
+    requirement: Building the same inputs twice, cold with one worker
+      and with four and then warm, gives byte-identical STEP and
+      GLB files, part build records and `build.json` input and output
+      maps in every tested case.
+  bound_sha256: eb07ef3d36cc849c52639c411c02d5080010ebf3ee360c99e34f30c77edc9075
 
 - id: S016-SC-003
   kind: simple
@@ -1255,9 +1496,10 @@
   surface: internal
   expected:
     requirement: A diff of two versions that differ in one part
-      returns status ok, no verdict and that one part, and a diff
-      past its budget reports no unreached part as unchanged.
-  bound_sha256: adf898912cff4bfa1b932d8c5471b88294ec3702fdd327a61055f27a12fe58ec
+      returns status ok, no verdict, that one part as its only `changed`
+      row and every other part `unchanged`, and a diff past its
+      budget reports no unreached part as unchanged.
+  bound_sha256: c984f448156706deb3654a542bb50d9824444612c2dc62633f86b1ad652984ce
 
 - id: S016-SC-009
   kind: simple
@@ -1266,8 +1508,10 @@
     requirement: A synthetic build123d part with its parameters
       file rebuilds in an environment with only build123d and the
       `benchhand-sdk` version its header pins, installed from the
-      package index.
-  bound_sha256: 682ff49d3ff4c127a64ab02b916b2fe312fd31fbb9a3acb87a970a701d489c46
+      package index. Until PyPI publishing lands (Phase 7, list
+      item 42), rc.9 shows it with the locally built wheel and with
+      the candidate's prerelease wheel.
+  bound_sha256: 63ac4bd6c651235fee2e7f47390a459447e620a7d734f1ad00145c3d6a4fa1bf
 
 - id: S016-SC-010
   kind: simple

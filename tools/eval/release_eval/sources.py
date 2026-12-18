@@ -38,7 +38,8 @@ _SCENARIO = re.compile(r"^(\d+)\. (\*\*Given\*\*.*)")
 _REQUIREMENT = re.compile(r"^- (\*\*((?:FR|SC)-\d{3})\*\*.*)")
 _BULLET = re.compile(r"^\s*- (.*)")
 _EDGE_CASES = "Edge Cases"
-_HISTORY = "History:"
+_HISTORY = re.compile(r"History(?:, superseded by [^\s:]+)?:")
+"""The start of a History note: `History:`, or `History, superseded by X:` (spec 004 SC-009)."""
 _BREAK = re.compile(r"\n\s*(?:- |\n)")
 """A blank line or the next list item ends a History note wherever it is."""
 _SENTENCE_END = re.compile(r'\.("?)(?=\s+[A-Z(]|\s*$)')
@@ -146,19 +147,20 @@ def cut_history(raw: str) -> str:
     The note goes with or without a `Superseded by` marker before it, and the current text after it stays."""
     kept: list[str] = []
     rest = raw
-    while (start := rest.find(_HISTORY)) >= 0:
-        kept.append(rest[:start])
-        rest = rest[start + _history_note_length(rest[start:]) :]
+    while found := _HISTORY.search(rest):
+        kept.append(rest[: found.start()])
+        rest = rest[found.start() + _history_note_length(rest[found.start() :]) :]
     kept.append(rest)
     return normalise("".join(kept))
 
 
 def _history_note_length(note: str) -> int:
-    """How far a note that starts with `History:` runs. A quoted note ends at its first sentence end outside a
+    """How far a note that starts with a History marker runs. A quoted note ends at its first sentence end outside a
     quote; an unquoted note runs on. Either stops at a blank line or the next list item."""
     stop = _BREAK.search(note)
     limit = stop.start() if stop else len(note)
-    if not note[len(_HISTORY) :].lstrip().startswith('"'):
+    marker = _HISTORY.match(note)
+    if not marker or not note[marker.end() :].lstrip().startswith('"'):
         return limit
     for end in _SENTENCE_END.finditer(note, 0, limit):
         quotes = note.count('"', 0, end.start()) + len(end.group(1))
