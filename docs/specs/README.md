@@ -5,6 +5,7 @@ specs:
   - decisions-approvals
   - record-validation
   - selection-change-impact
+  - build-kernel-interface
 not_yet_specced: []
 speckit:
   middleware-chain: 011-tool-contract-middleware

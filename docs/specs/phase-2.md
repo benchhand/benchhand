@@ -38,7 +38,7 @@ Every Phase 2 capability of the catalogue, in catalogue order.
 | [product-scene-structure](../architecture/capabilities.md#product-scene-structure) | Product and scene exports by occurrence role | proposed | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
 | [units-model](../architecture/capabilities.md#units-model) | Units model, quantities and dimensions | partial | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 
-The specs also cover capabilities of other phases: `record-validate` (record-validation), `record-migrate` (record-validation).
+The specs also cover capabilities of other phases: `record-validate` (record-validation), `record-migrate` (record-validation), `model-build` (build-kernel-interface), `model-export` (build-kernel-interface), `model-inspect` (build-kernel-interface), `model-diff` (build-kernel-interface), `part-sdk` (build-kernel-interface).
 
 ## Specs
 
@@ -49,6 +49,7 @@ The specs also cover capabilities of other phases: `record-validate` (record-val
 | [decisions-approvals](decisions-approvals.md) | Decisions and approvals | in-progress | `decision-records`, `scoped-reapproval` | 9 | 3 S, 6 M |
 | [record-validation](record-validation.md) | Record validation and migration in Phase 2 | draft | `record-validate`, `record-migrate` | 10 | 7 S, 3 M |
 | [selection-change-impact](selection-change-impact.md) | Selection, change impact and re-checks | in-progress | `selection-assessment`, `change-impact`, `design-recheck` | 8 | 2 S, 3 M, 3 L |
+| [build-kernel-interface](build-kernel-interface.md) | Build kernel interface | in-progress | `model-build`, `model-export`, `model-inspect`, `model-diff`, `part-sdk` | 10 | 1 S, 5 M, 4 L |
 
 ## Block graph
 
@@ -120,10 +121,26 @@ flowchart TD
     SI_7["SI-7 (S): The tool descriptors and payload contracts"]
     SI_8["SI-8 (M): A multi-material part judged per component (needs owner approval of REQ-22 before it starts)"]
   end
+  subgraph spec_build_kernel_interface["build-kernel-interface"]
+    BK_1["BK-1 (M): The kernel contracts"]
+    BK_2["BK-2 (L): The part SDK"]
+    BK_3["BK-3 (L): The kernel provider package"]
+    BK_4["BK-4 (L): The kernel/build hook"]
+    BK_5["BK-5 (L): model.build in the server"]
+    BK_6["BK-6 (M): Export"]
+    BK_7["BK-7 (M): Inspect"]
+    BK_8["BK-8 (M): Diff"]
+    BK_9["BK-9 (S): The standalone script"]
+    BK_10["BK-10 (M): The lamp-arm build end to end"]
+  end
   question_user_bundle_location{{"question: user-bundle-location"}}
   question_envelope_phase{{"question: envelope-phase"}}
   capability_evidence_assessment(["capability: evidence-assessment"])
   capability_version_snapshots(["capability: version-snapshots"])
+  capability_provider_host(["capability: provider-host"])
+  capability_job_journal(["capability: job-journal"])
+  capability_product_scene_structure(["capability: product-scene-structure"])
+  capability_middleware_chain(["capability: middleware-chain"])
   question_user_bundle_location --> CP_1
   question_user_bundle_location --> CP_2
   CP_1 --> CP_3
@@ -197,6 +214,30 @@ flowchart TD
   SI_4 --> SI_7
   SI_6 --> SI_7
   SI_2 --> SI_8
+  BK_1 --> BK_2
+  BK_1 --> BK_3
+  capability_provider_host --> BK_3
+  BK_2 --> BK_4
+  BK_3 --> BK_4
+  BK_1 --> BK_5
+  BK_4 --> BK_5
+  capability_provider_host --> BK_5
+  capability_job_journal --> BK_5
+  capability_version_snapshots --> BK_5
+  capability_product_scene_structure --> BK_5
+  capability_middleware_chain --> BK_5
+  BK_4 --> BK_6
+  BK_5 --> BK_6
+  BK_4 --> BK_7
+  BK_5 --> BK_7
+  BK_7 --> BK_8
+  capability_version_snapshots --> BK_8
+  BK_2 --> BK_9
+  BK_5 --> BK_10
+  BK_6 --> BK_10
+  BK_7 --> BK_10
+  BK_8 --> BK_10
+  BK_9 --> BK_10
 ```
 
 ## Suggested order
@@ -221,6 +262,7 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **RV-8** (S, record-validation): Clearance margins from design_rules.py.
 - **RV-9** (S, record-validation): Visibility bindings from design_rules.py.
 - **SI-1** (S, selection-change-impact): The selection digest and the currency fact.
+- **BK-1** (M, build-kernel-interface): The kernel contracts.
 
 ### Wave 2
 
@@ -231,6 +273,8 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **RV-10** (S, record-validation): Clearance margins read from a version snapshot. After RV-8. Waits on capability `version-snapshots`.
 - **SI-2** (L, selection-change-impact): The selection assessment and the occurrence resolver. After SI-1.
 - **SI-4** (L, selection-change-impact): Change impact over two record states. After SI-1. Waits on capability `version-snapshots`.
+- **BK-2** (L, build-kernel-interface): The part SDK. After BK-1.
+- **BK-3** (L, build-kernel-interface): The kernel provider package. After BK-1. Waits on capability `provider-host`.
 
 ### Wave 3
 
@@ -239,22 +283,29 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **SI-3** (M, selection-change-impact): The refresh and the confirmation. After SI-2.
 - **SI-5** (M, selection-change-impact): What a change reopens. After SI-4.
 - **SI-8** (M, selection-change-impact): A multi-material part judged per component (needs owner approval of REQ-22 before it starts). After SI-2.
+- **BK-4** (L, build-kernel-interface): The kernel/build hook. After BK-2, BK-3.
+- **BK-9** (S, build-kernel-interface): The standalone script. After BK-2.
 
 ### Wave 4
 
 - **CP-6** (M, cel-pipeline): The pinned cel-go tool and its environment checks. After CP-5.
+- **BK-5** (L, build-kernel-interface): model.build in the server. After BK-1, BK-4. Waits on capability `provider-host`, capability `job-journal`, capability `version-snapshots`, capability `product-scene-structure`, capability `middleware-chain`.
 
 ### Wave 5
 
 - **CP-7** (M, cel-pipeline): Compiling a rule list in the restricted profile. After CP-6.
+- **BK-6** (M, build-kernel-interface): Export. After BK-4, BK-5.
+- **BK-7** (M, build-kernel-interface): Inspect. After BK-4, BK-5.
 
 ### Wave 6
 
 - **CP-8** (S, cel-pipeline): Writing the rules bundle. After CP-7.
+- **BK-8** (M, build-kernel-interface): Diff. After BK-7. Waits on capability `version-snapshots`.
 
 ### Wave 7
 
 - **CP-9** (M, cel-pipeline): The host adapter and bundle verification. After CP-5, CP-8.
+- **BK-10** (M, build-kernel-interface): The lamp-arm build end to end. After BK-5, BK-6, BK-7, BK-8, BK-9.
 
 ### Wave 8
 
@@ -352,7 +403,7 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 | IR-095 | contract | none | Designation parsers disagree and are incomplete, so JIS screws, Unified threads and fine-pitch metric threads are refused, and a blank standard crashes the BOM. |
 | IR-096 | contract | none | A cosmetic purchase needs a functional rating, and a not-applicable rating with a reason still counts as unknown. |
 | IR-097 | port-fix | none | Zero thread engagement passes the engagement check. |
-| IR-130 | contract | none | A supplier STEP can only be used through a Python wrapper; a part can't declare a STEP as its model. |
+| IR-130 | contract | step-import | A supplier STEP can only be used through a Python wrapper; a part can't declare a STEP as its model. |
 | IR-133 | contract | none | Service access is only checked in the nominal posture, with no per-operation joint pose. |
 | IR-134 | contract | none | Removal paths can't use the waypoints that insertion accepts. |
 | IR-136 | contract | assembly-steps-and-coupons | A cylindrical joint, sliding and rotating on one pair, is rejected. |
@@ -361,8 +412,8 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 | IR-143 | contract | none | An as-printed finish can't be declared sufficient, so a printed part's drawing needs edge limits and a roughness value. |
 | IR-146 | contract | none | Decorative ribs need individual dimensions. |
 | IR-153 | port-fix | none | The assembly-drawing guide's own worked example is rejected by the record checks. |
-| IR-160 | design-input | none | A fixed joint needs the parts to touch, so a flexible member such as a belt has no honest mount. |
-| IR-162 | port-fix | none | The connection check reports assembly structure errors one build at a time. |
+| IR-160 | design-input | assembly-steps-and-coupons | A fixed joint needs the parts to touch, so a flexible member such as a belt has no honest mount. |
+| IR-162 | port-fix | product-scene-structure | The connection check reports assembly structure errors one build at a time. |
 | IR-165 | port-fix | none | The start questions are not chosen by applicability, so a project with no printing is asked every filament setting, and a skipped option is not named when an answer is also missing. |
 | IR-166 | design-input | guide-service | Approved profile choices, such as no FEA, no stack-up or light critique, are ignored by the stage instructions. |
 | IR-168 | contract | none | Separate operating loads must all be in every FEA case, because the record has no notion of load combination. |
@@ -373,8 +424,8 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 | IR-176 | port-fix | none | The flow asks for and blocks on a printer profile, and rejects a machine identity the user declares. |
 | IR-177 | design-input | none | There is no guided machine setup that builds a capability profile from published specifications. |
 | IR-190 | port-fix | none | Scratch delivery copies and renames by path name, so a linked parts folder can redirect publication outside the record. |
-| IR-202 | port-fix | none | A killed build leaves its staging folder behind for good, and while it is there the store's garbage collection refuses to run. |
-| IR-227 | contract | none | The only assembly a build writes is the check scene, with context equipment, fitting tools and every variant in it, so there is no product export. |
+| IR-202 | port-fix | job-journal | A killed build leaves its staging folder behind for good, and while it is there the store's garbage collection refuses to run. |
+| IR-227 | contract | product-scene-structure | The only assembly a build writes is the check scene, with context equipment, fitting tools and every variant in it, so there is no product export. |
 | IR-237 | contract | none | A printed tool's access envelope must cite a byte-exact copy of the tool's built STEP with its digest, and no tool makes that copy. |
 | IR-241 | already-covered | none | A standalone form check writes its result outside the record, so an approved waiver of one of its findings has no check bundle to bind to. |
 | IR-242 | contract | none | A tool envelope is placed in the operated part's frame, which nothing documents, so an envelope modelled in assembly coordinates lands offset and reports a false collision. |
