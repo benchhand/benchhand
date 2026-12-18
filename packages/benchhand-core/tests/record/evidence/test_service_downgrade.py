@@ -14,10 +14,12 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_core.record.evidence import reader
 from benchhand_core.record.evidence.ledger import target_refusal
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.service_downgrade import ServiceClassDowngrade, service_class_downgrade
 from benchhand_core.record.evidence.view import RecordView, view
+from benchhand_core.record.impact import sides
 from benchhand_core.record.rules.service_downgrade import SERVICE_CLASS_DOWNGRADE
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
@@ -192,3 +194,22 @@ def test_a_downgrade_lists_only_a_waiver_that_assessment_credits_to_the_target(
     refused = target_refusal(misplaced.evidence[0], _route_obligation(misplaced))
     assert refused is not None
     assert refused[0] == finding
+
+
+def test_validate_hashes_the_frozen_version_once_for_the_anchor_and_the_downgrade(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The anchor check and the downgrade warning share one checked folder: the version is verified once."""
+    root = _frozen_as(lamp_arm, "safety_critical")
+    _now(root, "production")
+    verified: list[str] = []
+    for module in (reader, sides):
+        original = module.confirm_version_folder
+
+        def spy(*args: Any, _original: Any = original, **kwargs: Any) -> Any:
+            verified.append(str(args[1]))
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(module, "confirm_version_folder", spy)
+    assert len(_downgrades(root)) == 1
+    assert len(verified) == 1

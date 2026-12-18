@@ -21,6 +21,7 @@ from pathlib import Path
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding, pointer, warning
+from benchhand_core.record.rules.frozen_folder import FrozenFolder
 from benchhand_core.record.store import RecordRead
 
 SERVICE_CLASS_DOWNGRADE = "record.service_class_downgrade"
@@ -28,8 +29,13 @@ SERVICE_CLASS_POINTER = pointer("use_case", "service_class")
 __all__ = ["SERVICE_CLASS_DOWNGRADE", "check"]
 
 
-def check(root: Path, read: RecordRead, *, legacy_record: bool = False) -> list[Finding]:
-    """The downgrade warning of the project at `root`, whose record `read` holds: none without a freeze."""
+def check(
+    root: Path, read: RecordRead, *, legacy_record: bool = False, folder: FrozenFolder | None = None
+) -> list[Finding]:
+    """The downgrade warning of the project at `root`, whose record `read` holds: none without a freeze. `folder`
+    is the frozen version's folder as `validate()` hashes it once for every rule; without it the version is read
+    here."""
+    from benchhand_core.record.evidence.reader import BuiltVersionError
     from benchhand_core.record.evidence.service_downgrade import service_class_downgrade
     from benchhand_core.record.evidence.view import view
     from benchhand_core.record.impact.sides import NoSide, version_side
@@ -41,7 +47,11 @@ def check(root: Path, read: RecordRead, *, legacy_record: bool = False) -> list[
         record = read.record()
     except RecordError:
         return []  # a document that didn't read has its own finding (FR-026)
-    baseline = version_side(root, record, frozen.version, legacy_record=legacy_record)
+    try:
+        version = frozen.version if folder is None else folder.get()
+    except BuiltVersionError:
+        return []  # no baseline: the anchor check reports why the version doesn't read
+    baseline = version_side(root, record, version, legacy_record=legacy_record)
     if isinstance(baseline, NoSide):
         return []
     downgrade = service_class_downgrade(view(baseline.record), view(record))
