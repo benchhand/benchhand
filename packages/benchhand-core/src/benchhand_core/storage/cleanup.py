@@ -214,13 +214,14 @@ def _incomplete_jobs(layout: ProjectLayout) -> list[str]:
     return running
 
 
-def _running_jobs(layout: ProjectLayout) -> list[str]:
+def _running_jobs(layout: ProjectLayout, lock: ProjectLock) -> list[str]:
     """The job ids of the folders in staging without `build.json` whose job the job service's journal doesn't show
-    ended. The journal is opened only when such a folder exists."""
+    ended. The journal is opened only when such a folder exists, under the seal's `lock`, so a reset of a damaged
+    database runs under it rather than waiting on it."""
     incomplete = _incomplete_jobs(layout)
     if not incomplete:
         return []
-    journal = JobJournal(JobsStateDatabase(layout.root))
+    journal = JobJournal(JobsStateDatabase(layout.root, project_lock=lock))
     try:
         return [job_id for job_id in incomplete if not job_ended(journal, job_id)]
     finally:
@@ -231,7 +232,7 @@ def collect_garbage(layout: ProjectLayout, lock: ProjectLock) -> tuple[Finding, 
     """Run the garbage collection under the seal's `lock`, unless a job with a folder in staging may still run, by
     the job service's journal. Its findings, and a failure of it, are warnings; a deferral is an info finding."""
     try:
-        running = _running_jobs(layout)
+        running = _running_jobs(layout, lock)
         if running:
             return (
                 _info(

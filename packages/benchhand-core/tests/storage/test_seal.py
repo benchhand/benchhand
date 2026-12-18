@@ -34,7 +34,11 @@ from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind,
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOffReason, JournalUnavailable
+from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.jobs.recovery import INTERRUPTED_ERROR
+from benchhand_core.jobs.service import LAUNCH_FAILED
 from benchhand_core.storage import bundles, cleanup, seal, staged_results, staging
+from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.ignores import render_gitattributes, render_gitignore, restore_managed_files
 from benchhand_core.storage.layout import ProjectLayout
@@ -1606,6 +1610,132 @@ def test_cleanup_defers_the_collection_while_the_journal_shows_the_job_of_a_stag
 
     assert _collection_codes(outcome) == ["objects.collection_deferred"]
     assert layout.object_file(orphan_sha).is_file()
+
+
+@pytest.fixture
+def live_supervisor(tmp_path: Path) -> Iterator[dict[str, Any]]:
+    """A real job supervisor that still runs its command: the `process` a row records, as the job service starts
+    one. Stopped at the end whatever the test did."""
+    supervisor = SupervisedProcess(
+        [sys.executable, "-c", "import time; time.sleep(600)"],
+        cwd=tmp_path,
+        env=os.environ,
+        output=None,
+        grace_seconds=1,
+    )
+    try:
+        yield {"pid": supervisor.identity.pid, "identity": supervisor.identity.identity}
+    finally:
+        supervisor.terminate()
+
+
+def _final_row(
+    layout: ProjectLayout, pids: Pids, job_id: str, process: dict[str, Any] | None = None, **changes: Any
+) -> None:
+    """Commit a `running` row for `job_id` whose owner ended, its supervisor `process` (one that ended when None),
+    then the final row `changes` make of it, through the job service's own journal: a row recovery or a failed
+    launch left."""
+    recorded = {} if process is None else {"process": process}
+    running = journal_row(layout.root, pids, job_id, **recorded)
+    journal = JobJournal(JobsStateDatabase(layout.root))
+    try:
+        journal.write(
+            JobJournalEntry.model_validate(running | {"finishedAt": running["startedAt"], **changes})
+        )
+    finally:
+        journal.close()
+
+
+@pytest.mark.parametrize(
+    "ended",
+    [
+        {"status": "interrupted", "error": INTERRUPTED_ERROR},
+        {"status": "failed", "error": LAUNCH_FAILED},
+    ],
+    ids=["interrupted", "launch_failed"],
+)
+def test_cleanup_defers_the_collection_while_the_supervisor_of_a_final_row_still_runs(
+    layout: ProjectLayout, pids: Pids, live_supervisor: dict[str, Any], ended: dict[str, str]
+) -> None:
+    """Review r1 of #608, P2: recovery writes `interrupted` once the owner is gone, while its supervisor may still
+    run and end the job's group, and a failed launch may not have stopped its work. Either final row, whose recorded
+    supervisor still runs, is no proof that the build stopped, so the seal doesn't collect the old object it copied
+    and has not yet named in `build.json`."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _final_row(layout, pids, "job-0", process=live_supervisor, **ended)
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == ["objects.collection_deferred"]
+    assert layout.object_file(orphan_sha).is_file()
+
+
+@pytest.mark.parametrize("supervisor", ["unrecorded", "of_another_host"])
+def test_cleanup_defers_the_collection_for_an_interrupted_row_whose_supervisor_cant_be_confirmed_gone(
+    layout: ProjectLayout, pids: Pids, supervisor: str
+) -> None:
+    """An `interrupted` row whose owner died before it recorded the supervisor, or whose supervisor runs on another
+    host and can't be checked from here, may still have a build running: the seal defers the collection."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    if supervisor == "unrecorded":
+        row = journal_row(layout.root, pids, "job-0", status="queued")
+        row |= {"finishedAt": row["createdAt"]}
+    else:
+        row = journal_row(layout.root, pids, "job-0", host="another-host.invalid")
+        row |= {"finishedAt": row["startedAt"]}
+    journal = JobJournal(JobsStateDatabase(layout.root))
+    try:
+        journal.write(
+            JobJournalEntry.model_validate(row | {"status": "interrupted", "error": INTERRUPTED_ERROR})
+        )
+    finally:
+        journal.close()
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == ["objects.collection_deferred"]
+    assert layout.object_file(orphan_sha).is_file()
+
+
+def test_cleanup_collects_despite_an_interrupted_row_whose_supervisor_is_gone(
+    layout: ProjectLayout, pids: Pids
+) -> None:
+    """FR-022, FR-068: an `interrupted` row whose recorded supervisor ended is a job that runs no more."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _final_row(layout, pids, "job-0", status="interrupted", error=INTERRUPTED_ERROR)
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == []
+    assert not layout.object_file(orphan_sha).exists()
+
+
+def test_cleanup_resets_a_damaged_journal_under_the_seals_own_lock(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review r1 of #608, P2: the journal is opened under the seal's project lock, so a confirmed reset of a damaged
+    database runs under that lock rather than waiting on it until it times out. The fresh journal has no row of the
+    folder's job, so the collection is still deferred."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _build(layout, "job-1", minute=1)
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
+    incomplete = cleanup._incomplete_jobs
+
+    def torn_then_listed(layout: ProjectLayout) -> list[str]:
+        (layout.machine / "state.sqlite").write_bytes(b"not a database, torn mid-write " * 64)
+        return incomplete(layout)
+
+    with mock.patch.object(cleanup, "_incomplete_jobs", torn_then_listed):
+        outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == ["objects.collection_deferred"]
+    assert layout.object_file(orphan_sha).is_file()
+    assert [
+        entry.name for entry in layout.machine.iterdir() if entry.name.startswith("state.sqlite.corrupt-")
+    ]
 
 
 def test_cleanup_defers_the_collection_when_the_journal_is_unavailable(layout: ProjectLayout) -> None:
