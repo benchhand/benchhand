@@ -38,7 +38,7 @@ Every Phase 2 capability of the catalogue, in catalogue order.
 | [product-scene-structure](../architecture/capabilities.md#product-scene-structure) | Product and scene exports by occurrence role | proposed | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
 | [units-model](../architecture/capabilities.md#units-model) | Units model, quantities and dimensions | partial | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 
-The specs also cover capabilities of other phases: `record-validate` (record-validation), `record-migrate` (record-validation).
+The specs also cover capabilities of other phases: `record-validate` (record-validation), `record-migrate` (record-validation), `mcp-server` (mcp-server), `project-session` (mcp-server).
 
 ## Specs
 
@@ -49,6 +49,7 @@ The specs also cover capabilities of other phases: `record-validate` (record-val
 | [decisions-approvals](decisions-approvals.md) | Decisions and approvals | in-progress | `decision-records`, `scoped-reapproval` | 9 | 3 S, 6 M |
 | [record-validation](record-validation.md) | Record validation and migration in Phase 2 | draft | `record-validate`, `record-migrate` | 10 | 7 S, 3 M |
 | [selection-change-impact](selection-change-impact.md) | Selection, change impact and re-checks | in-progress | `selection-assessment`, `change-impact`, `design-recheck` | 8 | 2 S, 3 M, 3 L |
+| [mcp-server](mcp-server.md) | MCP server | draft | `mcp-server`, `project-session` | 9 | 2 S, 6 M, 1 L |
 
 ## Block graph
 
@@ -119,6 +120,17 @@ flowchart TD
     SI_6["SI-6 (L): The recheck stamp and verify"]
     SI_7["SI-7 (S): The tool descriptors and payload contracts"]
     SI_8["SI-8 (M): A multi-material part judged per component (needs owner approval of REQ-22 before it starts)"]
+  end
+  subgraph spec_mcp_server["mcp-server"]
+    MS_1["MS-1 (M): Contracts, limit entries and the binding seam"]
+    MS_2["MS-2 (L): The stdio server"]
+    MS_3["MS-3 (M): Session, project.open and contracts.describe"]
+    MS_4["MS-4 (M): Guide and schema resources and the stage prompt"]
+    MS_5["MS-5 (S): Record resources over record.read"]
+    MS_6["MS-6 (M): The jobs tools, Phase 3 part"]
+    MS_7["MS-7 (S): jobs.start bound behind its flag"]
+    MS_8["MS-8 (M): Loopback HTTP"]
+    MS_9["MS-9 (M): Conformance and the Phase 3 gate"]
   end
   question_user_bundle_location{{"question: user-bundle-location"}}
   question_envelope_phase{{"question: envelope-phase"}}
@@ -197,6 +209,20 @@ flowchart TD
   SI_4 --> SI_7
   SI_6 --> SI_7
   SI_2 --> SI_8
+  MS_1 --> MS_2
+  MS_2 --> MS_3
+  MS_3 --> MS_4
+  MS_4 --> MS_5
+  MS_2 --> MS_6
+  MS_6 --> MS_7
+  MS_2 --> MS_8
+  MS_3 --> MS_8
+  MS_6 --> MS_8
+  MS_3 --> MS_9
+  MS_4 --> MS_9
+  MS_6 --> MS_9
+  MS_7 --> MS_9
+  MS_8 --> MS_9
 ```
 
 ## Suggested order
@@ -221,6 +247,7 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **RV-8** (S, record-validation): Clearance margins from design_rules.py.
 - **RV-9** (S, record-validation): Visibility bindings from design_rules.py.
 - **SI-1** (S, selection-change-impact): The selection digest and the currency fact.
+- **MS-1** (M, mcp-server): Contracts, limit entries and the binding seam.
 
 ### Wave 2
 
@@ -231,6 +258,7 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **RV-10** (S, record-validation): Clearance margins read from a version snapshot. After RV-8. Waits on capability `version-snapshots`.
 - **SI-2** (L, selection-change-impact): The selection assessment and the occurrence resolver. After SI-1.
 - **SI-4** (L, selection-change-impact): Change impact over two record states. After SI-1. Waits on capability `version-snapshots`.
+- **MS-2** (L, mcp-server): The stdio server. After MS-1.
 
 ### Wave 3
 
@@ -239,14 +267,21 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **SI-3** (M, selection-change-impact): The refresh and the confirmation. After SI-2.
 - **SI-5** (M, selection-change-impact): What a change reopens. After SI-4.
 - **SI-8** (M, selection-change-impact): A multi-material part judged per component (needs owner approval of REQ-22 before it starts). After SI-2.
+- **MS-3** (M, mcp-server): Session, project.open and contracts.describe. After MS-2.
+- **MS-6** (M, mcp-server): The jobs tools, Phase 3 part. After MS-2.
 
 ### Wave 4
 
 - **CP-6** (M, cel-pipeline): The pinned cel-go tool and its environment checks. After CP-5.
+- **MS-4** (M, mcp-server): Guide and schema resources and the stage prompt. After MS-3.
+- **MS-7** (S, mcp-server): jobs.start bound behind its flag. After MS-6.
+- **MS-8** (M, mcp-server): Loopback HTTP. After MS-2, MS-3, MS-6.
 
 ### Wave 5
 
 - **CP-7** (M, cel-pipeline): Compiling a rule list in the restricted profile. After CP-6.
+- **MS-5** (S, mcp-server): Record resources over record.read. After MS-4.
+- **MS-9** (M, mcp-server): Conformance and the Phase 3 gate. After MS-3, MS-4, MS-6, MS-7, MS-8.
 
 ### Wave 6
 
