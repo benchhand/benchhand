@@ -10,6 +10,7 @@ place of the real tools, so these run on Linux. Every refusal leaves nothing out
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import os
@@ -17,10 +18,13 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
 import time
+import warnings
 import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -318,6 +322,136 @@ def test_an_archive_that_does_not_match_its_sha256_is_not_unpacked(
     assert not hdiutil.exists()
 
 
+DEADLINE_PASSED = "the extraction did not finish before the download step's deadline"
+
+
+NOT_REGULAR = "FreeCAD.download is not a regular file"
+PIPE_CASES = {
+    "tar": ("tar", 60.0, NOT_REGULAR),
+    "zip": ("zip", 60.0, NOT_REGULAR),
+    "dmg": ("dmg", 60.0, NOT_REGULAR),
+    "appimage": ("appimage", 60.0, NOT_REGULAR),
+    "deadline-passed": ("tar", -1.0, DEADLINE_PASSED),
+}
+
+
+@pytest.mark.parametrize("case", PIPE_CASES)
+@pytest.mark.usefixtures("unchanged_outside")
+def test_an_archive_that_is_a_pipe_with_no_writer_is_refused_without_waiting(
+    tmp_path: Path, staging: Path, hdiutil: Path, case: str
+) -> None:
+    """A named pipe with no writer is refused at once, not waited on: the deadline is checked before the open,
+    the open doesn't block, and anything but a regular file is refused."""
+    kind, seconds, reason = PIPE_CASES[case]
+    calls: dict[str, Extract] = {
+        "tar": extract_tar,
+        "zip": extract_zip,
+        "dmg": extract_dmg,
+        "appimage": extract_appimage,
+    }
+    pipe = tmp_path / "in" / "FreeCAD.download"
+    os.mkfifo(pipe)
+    outcome: list[BaseException | None] = []
+
+    def run() -> None:
+        try:
+            _unpack(calls[kind], pipe, staging, seconds=seconds, sha256="0" * 64)
+            outcome.append(None)
+        except BaseException as raised:  # noqa: BLE001 - handed to the test's thread
+            outcome.append(raised)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout=10)
+    if worker.is_alive():
+        os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+        worker.join(timeout=10)
+        pytest.fail("opening a pipe with no writer blocked")
+
+    assert isinstance(outcome[0], ExtractRefused)
+    assert str(outcome[0]) == reason
+    assert _files(staging) == []
+    assert not hdiutil.exists()
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_repeated_member_counts_toward_the_entry_cap(
+    tmp_path: Path, staging: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Six records of the one folder ``Addon/`` make one folder, but are six members, past a cap of five."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        if kind == "tar":
+            folder = (_member("Addon", tarfile.DIRTYPE), b"")
+            archive, call = _tar(tmp_path / "in" / "repeated.tar.gz", *[folder] * 6), extract_tar
+        else:
+            archive, call = _zip(tmp_path / "in" / "repeated.zip", *[("Addon/", b"")] * 6), extract_zip
+    monkeypatch.setattr(env_limits, "EXTRACT_MAX_ENTRIES", 5)
+
+    assert "more than 5 entries" in str(_refused(call, archive, staging / "capped"))
+
+    monkeypatch.setattr(env_limits, "EXTRACT_MAX_ENTRIES", 6)
+    _unpack(call, archive, staging / "fits")
+    assert _files(staging / "fits") == ["Addon"]
+
+
+def _clock(monkeypatch: pytest.MonkeyPatch, passed: Callable[[], bool]) -> None:
+    """Gives ``unpack`` a clock that reads 0 until ``passed`` holds, then 100: past a deadline of 50."""
+    clock = SimpleNamespace(monotonic=lambda: 100.0 if passed() else 0.0, sleep=time.sleep)
+    monkeypatch.setattr(unpack, "time", clock)
+
+
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_zip_member_copy_stops_at_the_deadline(
+    tmp_path: Path, staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deadline passes once the one large member's file is made; the copy stops at its next block."""
+    monkeypatch.setattr(unpack, "BLOCK_BYTES", 4096)
+    flat = _zip(tmp_path / "in" / "big.zip", ("big.bin", b"x" * 65_536))
+    big = staging / "big.bin"
+    _clock(monkeypatch, big.exists)
+
+    with pytest.raises(ExtractRefused) as refused:
+        extract_zip(flat, staging, sha256=_sha256(flat), deadline=50.0)
+
+    assert str(refused.value) == DEADLINE_PASSED
+    assert big.stat().st_size < 65_536
+
+
+def test_a_dmg_mount_listing_stops_at_the_deadline(
+    tmp_path: Path, staging: Path, hdiutil: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deadline passes while the mount's root is listed: nothing is copied, and the image is detached."""
+    image = _image(tmp_path, {"Contents/Info.plist": b"<plist/>"})
+    mount = staging / ".mount"
+    listed: list[str] = []
+    scandir = os.scandir
+
+    @contextlib.contextmanager
+    def recorded(listing: Any) -> Iterator[Iterator[os.DirEntry[str]]]:
+        def entries() -> Iterator[os.DirEntry[str]]:
+            for item in listing:
+                listed.append(item.name)
+                yield item
+
+        with listing:
+            yield entries()
+
+    def listing_of(path: Any) -> Any:
+        return recorded(scandir(path)) if Path(path) == mount else scandir(path)
+
+    monkeypatch.setattr(os, "scandir", listing_of)
+    _clock(monkeypatch, lambda: bool(listed))
+
+    with pytest.raises(ExtractRefused) as refused:
+        extract_dmg(image, staging, sha256=_sha256(image), deadline=50.0)
+
+    assert str(refused.value) == DEADLINE_PASSED
+    assert not (staging / "FreeCAD.app").exists()
+    assert hdiutil.read_text().splitlines() == [ATTACH, "detach .mount"]
+
+
 def test_a_refusal_gives_the_extract_refused_finding() -> None:
     finding = ExtractRefused("the archive holds more than 3 entries").finding(
         "FreeCAD_1.1.4-Linux-x86_64.AppImage"
@@ -524,6 +658,19 @@ def test_an_appimage_extracts_itself_into_staging(tmp_path: Path, staging: Path)
     assert tree == staging / "squashfs-root"
     assert _files(tree) == ["AppRun", "usr", "usr/bin", "usr/bin/freecadcmd"]
     assert os.readlink(tree / "AppRun") == "usr/bin/freecadcmd"
+
+
+def test_an_appimage_named_by_a_relative_path_extracts_in_staging(
+    tmp_path: Path, staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The AppImage runs in ``staging``; one named relative to the caller's folder is still the one hashed."""
+    image = _appimage(tmp_path, "printf x > squashfs-root/AppRun")
+    monkeypatch.chdir(tmp_path)
+
+    tree = _unpack(extract_appimage, image.relative_to(tmp_path), staging, sha256=_sha256(image))
+
+    assert tree == staging / "squashfs-root"
+    assert (tree / "AppRun").read_bytes() == b"x"
 
 
 CAP_CASES = {

@@ -6,18 +6,20 @@
 FR-017, FR-021 and FR-064; SC-004; research R5; spec 009 FR-068; ADR-0026).
 
 Each function takes the sha256 the caller checked against the pinned list (FR-015, FR-059) and the download
-step's absolute deadline, a ``time.monotonic()`` value. It hashes the archive again and refuses one that doesn't
-match before it reads a member, mounts it or runs it, so it only ever unpacks a verified archive. The caller makes
+step's absolute deadline, a ``time.monotonic()`` value. It opens the archive without blocking and without following
+a link, refuses anything but a regular file, hashes it again and refuses one that doesn't match before it reads a
+member, mounts it or runs it, so it only ever unpacks a verified archive. A tar or a zip is read from the very handle
+that was hashed; a dmg or an AppImage is named by the absolute path it was hashed at, made before the hash. The caller makes
 an empty staging folder and removes it after a refusal (FR-016). Each function writes inside ``staging`` only and
 holds the fixed caps ``EXTRACT_MAX_BYTES`` and ``EXTRACT_MAX_ENTRIES`` of ``benchhand_core.env.limits`` while it
 writes, read at each call. Every folder an extraction makes counts as an entry, the ones a nested member implies
-included:
+included, and so does every tar or zip member, a repeated one included:
 
 - ``extract_tar``: a tar refused before a member that has an absolute or ``..`` name, a type other than a file, a
   folder or a link, or would pass a cap, is written; the stdlib ``data`` filter stays as a second check;
 - ``extract_zip``: a zip refusing an escaping member name, a member whose Unix mode is a link or a special file,
-  and more entries than the cap, before anything is written, its bytes counted as they are written, since a member
-  can hold more than its header says;
+  and more entries than the cap, before anything is written, its bytes counted, and the deadline checked, as each
+  block is written, since a member can hold more than its header says;
 - ``extract_dmg``: a read-only ``hdiutil`` mount inside staging, benchhand's own counting copy of the one ``.app``
   out of it, and a detach on every path, bounded by its own timeout so that it runs after the deadline too, with a
   forced detach after one that fails or times out;
@@ -42,8 +44,10 @@ import tarfile
 import time
 import zipfile
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 
 from benchhand_contracts import Finding
 
@@ -69,9 +73,9 @@ MOUNT_FOLDER = ".mount"
 
 
 class ExtractRefused(Exception):
-    """An archive refused: a sha256 that doesn't match, an escaping or special member, a link out of the tree, a
-    cap passed, a deadline passed, a tree that can't be read, or a tool that failed. Whatever it wrote stays inside
-    staging, for the caller to remove."""
+    """An archive refused: one that isn't a regular file, a sha256 that doesn't match, an escaping or special
+    member, a link out of the tree, a cap passed, a deadline passed, a tree that can't be read, or a tool that
+    failed. Whatever it wrote stays inside staging, for the caller to remove."""
 
     code = FREECAD_EXTRACT_REFUSED
 
@@ -87,16 +91,22 @@ class ExtractRefused(Exception):
 
 @dataclass
 class _Tally:
-    """The entries and bytes an extraction has written so far, against the fixed caps read at each check."""
+    """The entries and bytes an extraction has written so far, and the members it has read, against the fixed caps
+    read at each check."""
 
     entries: int = 0
+    members: int = 0
     written: int = 0
     paths: set[PurePosixPath] = field(default_factory=set)
 
     def entry(self) -> None:
         self.entries += 1
-        if self.entries > env_limits.EXTRACT_MAX_ENTRIES:
-            raise ExtractRefused(f"the archive holds more than {env_limits.EXTRACT_MAX_ENTRIES:,} entries")
+        _cap_entries(self.entries)
+
+    def member(self) -> None:
+        """Count one tar or zip member, a repeat of a name already counted by ``path`` included."""
+        self.members += 1
+        _cap_entries(self.members)
 
     def add(self, size: int) -> None:
         self.written += size
@@ -112,23 +122,51 @@ class _Tally:
                 self.paths.add(prefix)
 
 
+def _cap_entries(count: int) -> None:
+    if count > env_limits.EXTRACT_MAX_ENTRIES:
+        raise ExtractRefused(f"the archive holds more than {env_limits.EXTRACT_MAX_ENTRIES:,} entries")
+
+
 def _check_deadline(deadline: float) -> None:
     if time.monotonic() >= deadline:
         raise ExtractRefused("the extraction did not finish before the download step's deadline")
 
 
-def _verify(archive: Path, sha256: str, deadline: float) -> None:
-    """Refuse ``archive`` unless its bytes hash to ``sha256``, the value the caller checked against the list."""
-    digest = hashlib.sha256()
+@contextlib.contextmanager
+def _verified(archive: Path, sha256: str, deadline: float) -> Iterator[BinaryIO]:
+    """Open ``archive``, not blocking on a pipe and not following a link, and refuse it unless it is a regular file
+    whose bytes hash to ``sha256``, the value the caller checked against the list. Gives the open file, at its
+    start, so that what is unpacked is what was hashed."""
+    _check_deadline(deadline)
     try:
-        with archive.open("rb") as source:
-            while block := source.read(BLOCK_BYTES):
-                _check_deadline(deadline)
-                digest.update(block)
+        descriptor = os.open(archive, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError as failed:
         raise ExtractRefused(f"{archive.name} can't be read: {failed}") from failed
+    with os.fdopen(descriptor, "rb") as source:
+        _hash(source, archive.name, sha256, deadline)
+        yield source
+
+
+def _hash(source: BinaryIO, name: str, sha256: str, deadline: float) -> None:
+    digest = hashlib.sha256()
+    try:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ExtractRefused(f"{name} is not a regular file")
+        os.set_blocking(source.fileno(), True)
+        while block := source.read(BLOCK_BYTES):
+            _check_deadline(deadline)
+            digest.update(block)
+        source.seek(0)
+    except OSError as failed:
+        raise ExtractRefused(f"{name} can't be read: {failed}") from failed
     if digest.hexdigest() != sha256.lower():
-        raise ExtractRefused(f"{archive.name} doesn't match the sha256 it was checked against")
+        raise ExtractRefused(f"{name} doesn't match the sha256 it was checked against")
+
+
+def _verify(archive: Path, sha256: str, deadline: float) -> None:
+    """Refuse ``archive`` unless ``_verified`` accepts it. For a dmg or an AppImage, which a tool reads by path."""
+    with _verified(archive, sha256, deadline):
+        return
 
 
 def _member_path(kind: str, name: str, path: PurePosixPath) -> PurePosixPath:
@@ -143,13 +181,16 @@ def _member_path(kind: str, name: str, path: PurePosixPath) -> PurePosixPath:
 def extract_tar(archive: Path, staging: Path, *, sha256: str, deadline: float) -> None:
     """Extract the tar ``archive``, compressed or not, into ``staging``: each member checked by benchhand's own
     rules, then by the stdlib ``data`` filter, before it is written."""
-    _verify(archive, sha256, deadline)
     tally = _Tally()
     try:
-        with tarfile.open(archive, "r:*") as bundle:
+        with (
+            _verified(archive, sha256, deadline) as source,
+            tarfile.open(fileobj=source, mode="r:*") as bundle,
+        ):
             for member in bundle:
                 _check_deadline(deadline)
                 _check_tar_member(member)
+                tally.member()
                 tally.path(_member_path("tar", member.name, PurePosixPath(member.name)))
                 tally.add(member.size if member.isreg() else 0)
                 bundle.extract(member, staging, filter="data")
@@ -167,16 +208,18 @@ def _check_tar_member(member: tarfile.TarInfo) -> None:
 def extract_zip(archive: Path, staging: Path, *, sha256: str, deadline: float) -> None:
     """Extract the zip ``archive`` into ``staging``. Every member's name and type, and the entry count, are
     checked before anything is written."""
-    _verify(archive, sha256, deadline)
     tally = _Tally()
     root = staging.resolve()
     try:
-        with zipfile.ZipFile(archive) as bundle:
+        with _verified(archive, sha256, deadline) as source, zipfile.ZipFile(source) as bundle:
             members = bundle.infolist()
-            destinations = [_zip_destination(root, member, tally) for member in members]
+            destinations = []
+            for member in members:
+                _check_deadline(deadline)
+                destinations.append(_zip_destination(root, member, tally))
             for member, destination in zip(members, destinations, strict=True):
                 _check_deadline(deadline)
-                _extract_zip_member(bundle, member, destination, tally)
+                _extract_zip_member(bundle, member, destination, tally, deadline)
     except (zipfile.BadZipFile, OSError) as failed:
         raise ExtractRefused(f"{archive.name} can't be extracted: {failed}") from failed
 
@@ -192,12 +235,13 @@ def _zip_destination(root: Path, member: zipfile.ZipInfo, tally: _Tally) -> Path
     destination = root.joinpath(*relative.parts)
     if not destination.resolve().is_relative_to(root):
         raise ExtractRefused(f"the zip member {name!r} escapes the staging folder")
+    tally.member()
     tally.path(relative)
     return destination
 
 
 def _extract_zip_member(
-    bundle: zipfile.ZipFile, member: zipfile.ZipInfo, destination: Path, tally: _Tally
+    bundle: zipfile.ZipFile, member: zipfile.ZipInfo, destination: Path, tally: _Tally, deadline: float
 ) -> None:
     if member.is_dir():
         destination.mkdir(parents=True, exist_ok=True)
@@ -205,6 +249,7 @@ def _extract_zip_member(
     destination.parent.mkdir(parents=True, exist_ok=True)
     with bundle.open(member) as source, destination.open("xb") as out:
         while block := source.read(BLOCK_BYTES):
+            _check_deadline(deadline)
             tally.add(len(block))
             out.write(block)
 
@@ -212,6 +257,7 @@ def _extract_zip_member(
 def extract_dmg(archive: Path, staging: Path, *, sha256: str, deadline: float) -> Path:
     """Mount the disk image ``archive`` read-only inside ``staging``, copy its one ``.app`` bundle out into
     ``staging`` with the caps held while it writes, and detach. Gives the copied bundle."""
+    archive = archive.absolute()
     _verify(archive, sha256, deadline)
     mount = staging / MOUNT_FOLDER
     mount.mkdir()
@@ -279,12 +325,12 @@ def _hdiutil(*arguments: str, timeout: float) -> int | None:
 
 def _one_app(archive: Path, mount: Path, deadline: float) -> Path:
     _check_deadline(deadline)
+    apps: list[Path] = []
     with os.scandir(mount) as listing:
-        apps = [
-            Path(item.path)
-            for item in listing
-            if item.name.endswith(".app") and item.is_dir(follow_symlinks=False)
-        ]
+        for item in listing:
+            _check_deadline(deadline)
+            if item.name.endswith(".app") and item.is_dir(follow_symlinks=False):
+                apps.append(Path(item.path))
     if len(apps) != 1:
         raise ExtractRefused(f"{archive.name} holds {len(apps)} .app bundles, not one")
     return apps[0]
@@ -333,7 +379,8 @@ def _copy_entry(item: os.DirEntry[str], destination: Path, tally: _Tally, deadli
 def extract_appimage(archive: Path, staging: Path, *, sha256: str, deadline: float) -> Path:
     """Run the AppImage ``archive``'s own ``--appimage-extract`` in the empty ``staging`` folder, in a process group
     of its own that a monitor ends at a cap, a special file, a scan error or the deadline. Gives the extracted
-    tree."""
+    tree. ``archive`` is made absolute before it is hashed, so the file run in ``staging`` is the one hashed."""
+    archive = archive.absolute()
     _verify(archive, sha256, deadline)
     archive.chmod(stat.S_IMODE(archive.stat().st_mode) | stat.S_IRWXU)
     try:
