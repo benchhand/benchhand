@@ -109,7 +109,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.select-runner-tests.outputs.matrix) }}
+      # The defaults repeat the plan (a test checks they match), so a selector job that fails before its plan step
+      # publishes still leaves the shards running, on ubuntu-latest.
+      matrix: ${{ fromJSON(needs.select-runner-tests.outputs.matrix || '{"splits":[6],"group":[1,2,3,4,5,6]}') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -183,7 +185,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       # `check` reads the count from here, so it needs no selector.
-      splits: ${{ needs.select-runner-tests.outputs.splits }}
+      splits: ${{ needs.select-runner-tests.outputs.splits || '6' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -193,7 +195,7 @@ jobs:
       - run: uv sync --all-packages --locked
       - name: The shards collect the same tests as the full run
         env:
-          SPLITS: ${{ needs.select-runner-tests.outputs.splits }}
+          SPLITS: ${{ needs.select-runner-tests.outputs.splits || '6' }}
         run: just test-shards-complete "$SPLITS"
 
   wheels:

@@ -162,7 +162,7 @@ Measured on 2026-12-02 from the job timestamps of each run (`gh run view <run> -
 | Tests | 504 s in one step | 137 s to 220 s per shard (four shards) |
 | Wheels, TypeScript, contracts, prose | 23 s of steps in the same job | 15 s to 55 s per job, setup included, beside the tests |
 
-The cap is 15 minutes per job. An earlier run of the single job (run 46794419314) took 890 s, 817 s of it in the tests, so the cap was close. The test shards are about 30 s of setup and 25 s of pytest start-up plus the tests. On 2026-12-03 (run 47185289637) each of four shards spent 280 s to 305 s in its tests, so CI went to eight shards. The shards are unequal because `tests/.test_durations` was recorded on a developer laptop, not on a CI runner. Refresh it with `just test-durations` when a shard drifts far from the others.
+The cap was 15 minutes per job; each of the six test shards now has 20, because a shard with coverage took up to 808 s on the pool (run 50396950057). An earlier run of the single job (run 46794419314) took 890 s, 817 s of it in the tests, so the cap was close. The test shards are about 30 s of setup and 25 s of pytest start-up plus the tests. On 2026-12-03 (run 47185289637) each of four shards spent 280 s to 305 s in its tests, so CI went to eight shards. The shards are unequal because `tests/.test_durations` was recorded on a developer laptop, not on a CI runner. Refresh it with `just test-durations` when a shard drifts far from the others.
 
 Why CI looked as if it didn't build or test:
 

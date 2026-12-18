@@ -120,20 +120,26 @@ def test_the_shard_count_has_one_source_and_fits_the_heavy_runners_of_an_org(tmp
     assert matrix == {"splits": [splits], "group": list(range(1, splits + 1))}
     assert selector["outputs"]["matrix"] == "${{ steps.plan.outputs.matrix }}"
     assert selector["outputs"]["splits"] == "${{ steps.plan.outputs.splits }}"
-    assert JOBS["tests"]["strategy"]["matrix"] == "${{ fromJSON(needs.select-runner-tests.outputs.matrix) }}"
+    # A selector that fails before its plan step publishes leaves the outputs empty; the defaults keep the shards running.
+    default_matrix = json.dumps(matrix, separators=(",", ":"))
+    assert JOBS["tests"]["strategy"]["matrix"] == (
+        f"${{{{ fromJSON(needs.select-runner-tests.outputs.matrix || '{default_matrix}') }}}}"
+    )
     assert select_step("select-runner-tests")["with"]["min-idle"] == "${{ steps.plan.outputs.splits }}"
     # All the shards fit the pool at once, so a heavy class that finds six idle runners can take every one of them.
-    assert splits <= HEAVY_RUNNERS_PER_ORG
+    assert splits == HEAVY_RUNNERS_PER_ORG
 
 
-def test_every_other_shard_count_reads_the_plan() -> None:
+def test_every_other_shard_count_reads_the_plan(tmp_path: Path) -> None:
     shards_job = JOBS["shards"]
     shards_step = next(s for s in shards_job["steps"] if "test-shards-complete" in s.get("run", ""))
     coverage_step = next(s for s in JOBS["check"]["steps"] if "coverage combine" in s.get("run", ""))
 
     assert shards_job["needs"] == "select-runner-tests"
-    assert shards_job["outputs"] == {"splits": "${{ needs.select-runner-tests.outputs.splits }}"}
-    assert shards_step["env"] == {"SPLITS": "${{ needs.select-runner-tests.outputs.splits }}"}
+    default_splits = int(run_plan(tmp_path)["splits"])
+    from_plan = f"${{{{ needs.select-runner-tests.outputs.splits || '{default_splits}' }}}}"
+    assert shards_job["outputs"] == {"splits": from_plan}
+    assert shards_step["env"] == {"SPLITS": from_plan}
     assert shards_step["run"] == 'just test-shards-complete "$SPLITS"'
     assert coverage_step["env"] == {"SPLITS": "${{ needs.shards.outputs.splits }}"}
     # No literal shard count is left to drift: the matrix, `just` calls and loops hold none.
@@ -189,7 +195,7 @@ def test_the_gate_fails_when_the_tests_do_not_all_pass_on_any_event(event: str, 
 
 
 @pytest.mark.parametrize("job", ["lint", "fuzz"])
-def test_the_gate_fails_when_a_routed_job_is_skipped_even_on_a_pull_request(job: str) -> None:
+def test_the_gate_fails_when_a_required_job_is_skipped_even_on_a_pull_request(job: str) -> None:
     assert run_gate("pull_request", **{job: "skipped"}).returncode == 1
 
 
