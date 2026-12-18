@@ -777,11 +777,23 @@ their calls, and compare the envelopes.
   - refuse a `FinishedJob` whose tool name or arguments digest differ from the ones it holds, with status `error`
     and `chain.job.mismatch`;
   - build the envelope from the worker's output with spec 008's builder; no output, or output that isn't the
-    tool's result, gives status `error` with `chain.job.output_invalid`. Output whose arrays and objects nest
-    deeper than 64 levels, the outermost counting as one, is refused the same way, before the envelope is built:
-    a fixed cap, so the outbound pass can't exhaust the stack (lead decision on bhn-zjg6, 2026-12-08);
+    tool's result, gives status `error` with `chain.job.output_invalid`. Output in which any object repeats a
+    member name is refused the same way, because a decode that keeps the last one would hide a worker's mistake.
+    Output whose arrays and objects nest deeper than 64 levels, the outermost counting as one, is refused the
+    same way, before the envelope is built: a fixed cap, so the outbound pass can't exhaust the stack (lead
+    decision on bhn-zjg6, 2026-12-08);
   - give a `failed` or `cancelled` job that has output status `error` with `chain.job.not_succeeded`, whose
-    message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29);
+    message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29). The one
+    exception is a *failure report*: output that is one JSON object holding only `findings`, a non-empty array of
+    contract findings, and optionally `payload`, an object. A `payload` of `null` is not an object, so it is not
+    a failure report, and a report without `payload` is. The envelope then keeps the report's findings and its
+    payload. Findings are in severity order, as the builder sorts any envelope, and keep the worker's order
+    within a severity. `chain.job.not_succeeded` is an error the finaliser adds after the worker's own, so it
+    follows the worker's errors and comes before its warnings and infos. The chain removes `after_cut` from the
+    worker's findings, because only the chain sets it (FR-028). The payload is checked against the tool's output
+    schema as any payload is. The
+    job's status stays `failed` or `cancelled`, so spec 004's keyed retry starts a fresh run (spec 004 FR-024,
+    FR-028). Output that is not a failure report is unused, as above (bhn-rv7g0; spec 016 critique C1);
   - run the outbound steps and commit once, with the held context and descriptor, and without spec 008's cut:
     the kept bytes stay whole, and the `jobs.result` call that sends them is cut (lead decision on bhn-zjg6,
     2026-11-29);
