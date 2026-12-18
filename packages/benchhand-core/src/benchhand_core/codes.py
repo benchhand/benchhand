@@ -377,6 +377,7 @@ _OWN: Mapping[str, str] = {
     "evidence.uncovered_route": "an obligation covers a route kind with no check contract, so it stays unknown",
     "evidence.unexpected_obligation": "an entry names an obligation that the record doesn't expect, so it credits nothing",
     "evidence.unqualified": "an entry records no fingerprint of what it relied on",
+    "evidence.unsealed_check_file": "an entry cites a file in a check bundle that no verified check manifest holds, so it earns no credit",
     "evidence.unsealed_version_file": "an entry cites a file in a sealed version folder that its manifest doesn't list, so it earns no credit",
     "evidence.unverified_bundle": "an entry cites a sealed bundle that no check verifies, so it earns no credit",
     "intent.dual_authority": "the operations of an assembly are declared in both assembly.yaml and drawing.operations",

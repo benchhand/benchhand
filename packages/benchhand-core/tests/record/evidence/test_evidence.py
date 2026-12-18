@@ -29,7 +29,7 @@ from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import DigestRefusal, NotComputed
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
-from benchhand_core.record.evidence.paths import LEGACY_ROOT, SEALED_ROOT
+from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import read_built_version, version_digest
 from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.evidence.view import view
@@ -38,7 +38,7 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.inside import PathOutsideRootError
 
-from .conftest import WritePacket, build, build_legacy, seal, sealed_root_of, sha256, write_yaml
+from .conftest import WritePacket, build, seal, sealed_root_of, sha256, write_yaml
 
 TODAY = date(2026, 6, 1)
 READBACK = "cad.readback@LMP-0001"
@@ -1086,7 +1086,7 @@ def carried_check(
     producer: str = "TST producer 1.0",
 ) -> dict[str, str]:
     """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path below
-    the root v1 was built under (`sealed_root_of`: `.benchhand/sealed/`, or hw/ for `legacy_built`), with
+    the root v1 was built under (`sealed_root_of`: `.benchhand/sealed/`, or hw/ for `build_legacy`), with
     `outcomes` (a route pass when None), each shown at `level` when one is given, produced by `producer`.
     Returns the ledger's citation of it: the sealed path and the sha256 of the bundle's manifest (FR-034)."""
     path = f"{sealed_root_of(root)}/checks/v1/route"
@@ -1174,13 +1174,13 @@ def foreign_check(root: Path, version_sha: str) -> dict[str, str]:
 
 @pytest.mark.parametrize("cited", ["bundle", "result.json"])
 def test_a_citation_of_another_versions_stale_check_bundle_credits_nothing(
-    lamp_arm: Path, cited: str
+    built: tuple[Path, str], cited: str
 ) -> None:
     """The reader re-hashes only the built version's check bundles, so another version's check bundle, cited by
     its bundle or a file below it, can't be confirmed against its seal: the entry credits nothing, even with an
     approving impact decision (ADR-0026, amendment of 2026-12-16; audit bhn-wg954 G1). A file of a bundle is cited
-    in `artifacts`, whose contract path names design/ or hw/ only, so that case is the prototype's under hw/."""
-    root, version_sha = lamp_arm, (build_legacy if cited == "result.json" else build)(lamp_arm)
+    in `artifacts`, which names a file inside a sealed bundle (record/common 2.0.0)."""
+    root, version_sha = built
     citation = foreign_check(root, version_sha)
     entry = {**carried_entry(root, version_sha, citation), "decisions": [APPROVED]}
     shown = citation["path"]
@@ -1264,11 +1264,11 @@ def test_a_ledger_pass_citing_a_check_with_no_outcome_for_its_obligation_credits
 
 
 def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packet(
-    legacy_built: tuple[Path, str],
+    built: tuple[Path, str],
 ) -> None:
-    """A row citing a file of a check bundle as an artifact cites that check too: a failed packet refuses its
-    pass the same way. An artifact path names design/ or hw/ only, so the check is the prototype's under hw/."""
-    root, version_sha = legacy_built
+    """A row citing a file of a check bundle under .benchhand/sealed/ as an artifact cites that check too: a failed
+    packet refuses its pass the same way."""
+    root, version_sha = built
     citation = carried_check(root, version_sha, {READBACK: "fail"})
     result_json = f"{citation['path']}/result.json"
     artifact = {"path": result_json, "sha256": sha256(root / result_json)}
@@ -1281,14 +1281,59 @@ def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packe
     assert statuses(result)[READBACK]["result"] == "fail"
 
 
-def test_a_ledger_pass_citing_a_file_of_no_check_bundle_below_the_checks_folder_credits_nothing(
-    legacy_built: tuple[Path, str],
+@pytest.mark.parametrize("packet_shows", ["pass", "fail"])
+def test_a_file_copied_into_a_check_bundle_after_sealing_earns_no_credit_and_no_digest(
+    built: tuple[Path, str], packet_shows: str
 ) -> None:
-    """A file below hw/checks/ that no check bundle holds shows no outcome the row can be held to, so its pass
-    credits nothing. (Another version's check bundle is refused before, by `_foreign_check`.) The file is cited in
-    `artifacts`, whose path names design/ or hw/ only."""
-    root, version_sha = legacy_built
-    path = f"{LEGACY_ROOT}/checks/notes.txt"
+    """Review r1 of #608, P1: notes.txt copied into the sealed route bundle after sealing, and cited with its correct
+    hash as the only artifact of a row. The bundle's manifest doesn't list it, so no seal holds it: the row credits
+    nothing, even when the route packet passes the row's obligation, and no acceptance digest forms beside it (a
+    bundle is judged by its manifest.json). The packet's own outcome still counts."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: packet_shows})
+    copied = f"{citation['path']}/notes.txt"
+    (root / copied).write_text("readback passed\n", encoding="utf-8")
+    write_ledger(
+        root, ledger_entry(root, version_sha, artifacts=[{"path": copied, "sha256": sha256(root / copied)}])
+    )
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.unsealed_check_file"]
+    assert (finding["severity"], finding["pointer"]) == ("error", "/entries/0")
+    assert copied in finding["message"]
+    assert "EV-001 cites a check file no seal holds" in statuses(result)[READBACK]["reasons"]
+    assert result["acceptance"]["status"] == "refused"
+    assert copied not in result["acceptance"].get("inventory", {})
+    digest = version_digest(root, load_record(root), "v1", legacy_record=True)
+    assert (digest.digest, digest.refusal) == (None, DigestRefusal.UNSEALED)
+
+
+def test_a_file_its_check_manifest_lists_still_earns_credit_and_a_digest(built: tuple[Path, str]) -> None:
+    """The same row resting on the route bundle's result.json, a member its manifest lists with matching bytes, is
+    credited, and the digest forms with it."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    member = f"{citation['path']}/result.json"
+    write_ledger(
+        root, ledger_entry(root, version_sha, artifacts=[{"path": member, "sha256": sha256(root / member)}])
+    )
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert "evidence.unsealed_check_file" not in codes(result)
+    assert member in result["acceptance"]["inventory"]
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is None
+
+
+def test_a_ledger_pass_citing_a_file_of_no_check_bundle_below_the_checks_folder_credits_nothing(
+    built: tuple[Path, str],
+) -> None:
+    """A file below .benchhand/sealed/checks/ that no check bundle holds shows no outcome the row can be held to, so
+    its pass credits nothing. (Another version's check bundle is refused before, by `_foreign_check`.)"""
+    root, version_sha = built
+    path = f"{SEALED_ROOT}/checks/notes.txt"
     (root / path).parent.mkdir(parents=True)
     (root / path).write_text("readback passed\n", encoding="utf-8")
     write_ledger(
@@ -1352,7 +1397,7 @@ def cite_check_result(root: Path, entry: dict[str, Any], spelling: str, holder: 
 REFUSED_SPELLING = {
     "link": "design/manufacturing/sources/route-result.json, which goes through a link",
     "folder": "design/docs/checks/route/result.json, which goes through a link",
-    "case": f"{LEGACY_ROOT}/Checks/v1/route/result.json, which is named by another spelling than its own",
+    "case": f"{SEALED_ROOT}/Checks/v1/route/result.json, which is named by another spelling than its own",
     "manifest": "design/docs/route-bundle/manifest.json, which goes through a link",
 }
 
@@ -1370,14 +1415,13 @@ REFUSED_SPELLING = {
     ],
 )
 def test_a_ledger_pass_citing_a_check_by_a_link_or_another_spelling_credits_nothing(
-    lamp_arm: Path, spelling: str, holder: str, stale: bool
+    built: tuple[Path, str], spelling: str, holder: str, stale: bool
 ) -> None:
     """A citation is matched to a check by its own spelling, so one through a link to a file or folder, in another
     case or of a linked manifest is refused with evidence.hash_mismatch, a source's included, whether the check
     passed or went stale (#553; reviews r1, delta1 and delta2 of #562). The check is sealed under
-    .benchhand/sealed/; the case spelling cites it in `artifacts`, whose path names design/ or hw/ only, so that
-    check is the prototype's under hw/."""
-    root, version_sha = lamp_arm, (build_legacy if spelling == "case" else build)(lamp_arm)
+    .benchhand/sealed/."""
+    root, version_sha = built
     carried_check(root, version_sha, {READBACK: "pass"})
     if stale:
         result_json = root / route_result(root)
@@ -1421,19 +1465,17 @@ def test_a_check_bundle_holding_a_link_is_stale_and_credits_no_row_citing_it(
 
 @pytest.mark.parametrize("linked", ["symbolic", "hard"])
 def test_a_ledger_pass_citing_a_linked_file_of_a_stale_check_credits_nothing(
-    legacy_built: tuple[Path, str], write_packet: WritePacket, linked: str
+    built: tuple[Path, str], write_packet: WritePacket, linked: str
 ) -> None:
     """Review delta2 of #562, P1: route's report.csv is a link to a file of another bundle kind (`symbolic`), or
     hard-linked from the passing check `readback` (`hard`), and route's result.json changes, so collection stops
     before it hashes the report. A row citing route's report is held to route, which its path names, and refused."""
     # A hard link is an accepted P3 gap (ADR-0026): it reads as a file of its own, so a citation of a file hard-linked
     # out of a check, below design/ say, isn't tied to that check. A citation inside a check is tied by its path.
-    root, version_sha = (
-        legacy_built  # report.csv is cited in `artifacts`, whose path names design/ or hw/ only
-    )
+    root, version_sha = built
     citation = carried_check(root, version_sha, {READBACK: "pass"})
     route = root / citation["path"]
-    shared = root / LEGACY_ROOT / "analysis/v1/shared/report.csv"
+    shared = root / SEALED_ROOT / "analysis/v1/shared/report.csv"
     shared.parent.mkdir(parents=True)
     shared.write_text("readback,pass\n", encoding="utf-8")
     if linked == "symbolic":
@@ -1444,8 +1486,8 @@ def test_a_ledger_pass_citing_a_linked_file_of_a_stale_check_credits_nothing(
     result_json = route / "result.json"
     result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     if linked == "hard":
-        (root / LEGACY_ROOT / "checks/v1/readback").mkdir()
-        os.link(route / "report.csv", root / LEGACY_ROOT / "checks/v1/readback/report.csv")
+        (root / SEALED_ROOT / "checks/v1/readback").mkdir()
+        os.link(route / "report.csv", root / SEALED_ROOT / "checks/v1/readback/report.csv")
         write_packet(root, "readback", packet(root, {READBACK: "pass"}), version_sha)
     report = f"{citation['path']}/report.csv"
     artifact = {"path": report, "sha256": sha256(root / report)}
