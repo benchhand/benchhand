@@ -51,7 +51,13 @@
             "edges_node": 1
           },
           "report": {
-            "arm_length_mm": 120
+            "arm_length_mm": 120,
+            "hole_centres_mm": [
+              12,
+              24,
+              36
+            ],
+            "finish": "anodised"
           },
           "warnings": []
         },
@@ -152,7 +158,13 @@
               "edges_node": 1
             },
             "report": {
-              "arm_length_mm": 120
+              "arm_length_mm": 120,
+              "hole_centres_mm": [
+                12,
+                24,
+                36
+              ],
+              "finish": "anodised"
             },
             "warnings": []
           }
@@ -208,7 +220,13 @@
               "edges_node": 1
             },
             "report": {
-              "arm_length_mm": 120
+              "arm_length_mm": 120,
+              "hole_centres_mm": [
+                12,
+                24,
+                36
+              ],
+              "finish": "anodised"
             },
             "warnings": [],
             "x-conformance-unknown": true
@@ -265,7 +283,13 @@
               "edges_node": 1
             },
             "report": {
-              "arm_length_mm": 120
+              "arm_length_mm": 120,
+              "hole_centres_mm": [
+                12,
+                24,
+                36
+              ],
+              "finish": "anodised"
             },
             "warnings": []
           }

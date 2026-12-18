@@ -108,6 +108,8 @@ Baseline: pointers checked against `main` at `d5ed596b`.
 
 This is the capability page of Spec Kit spec `specs/016-build-kernel-interface`. Where the two differ, the Spec Kit spec holds the decision. Its plan's blocks map to this page's blocks one to one: K1 is BK-1, K2 is BK-2, K3 is BK-3, K4a is BK-4, K4b is BK-5, K5 is BK-6, K6 is BK-7, K7 is BK-8, K8 is BK-9, and the closing block is BK-10 (`specs/016-build-kernel-interface/plan.md:185-195`). Its tasks are beads under the spec's run, and this page restates no task.
 
+The spec's analyze step amended it, and the amendment is on the spec's branch `specs/016-build-kernel-interface-tasks`, not yet on `main`: it adds FR-064 to FR-073 and rewords FR-005, FR-011 and FR-061, among others. Where a requirement below follows the amended spec, it says so and names the amended FR; the `main` lines it cites hold the earlier plan's wording. The amended spec holds the decision.
+
 ## Capabilities
 
 - [`model-build`](../architecture/capabilities.md#model-build): build a version from the agent's `model.py` in the CadQuery or build123d kernel provider, and stage STEP AP242, GLB and the build manifest. Tool: `model.build` (planned, Phase 4). Contracts: `provider/protocol#/$defs/KernelBuildParams`, `provider/protocol#/$defs/KernelBuildResult`, with the bodies `KernelBuildInput` and `KernelBuildOutput`, and `record/part-build`.
@@ -127,13 +129,13 @@ Every later stage reads a build: checks, drawings, release and the viewer. The p
 
 ## Requirements
 
-- **REQ-1.** The params and results of `kernel/build`, `kernel/export` and `kernel/inspect` are defined in `contracts/provider/` as a minor version of the protocol contract, with no Python or TypeScript copy. A build request carries each part's number, model, frame, outputs and manufacturing state, and the result gives one part result per request part, in request order. A failed part carries its error text, file and line. Every result states its coverage, and the kernel, its version and every pinned distribution. Source: `specs/016-build-kernel-interface/spec.md:231-235`.
+- **REQ-1.** The params and results of `kernel/build`, `kernel/export` and `kernel/inspect` are defined in `contracts/provider/` as a minor version of the protocol contract, with no Python or TypeScript copy. A build request carries each part's number, model, frame, outputs and manufacturing state, and the result gives one part result per request part, in request order. A failed part carries its error text, file and line. Every result states its coverage, and the kernel and its version. The pinned distributions come from the selected environment's resolved inputs, never from a provider's reply (amended FR-005 and FR-072). Source: `specs/016-build-kernel-interface/spec.md:231-235`.
 - **REQ-2.** The version-diff result is its own contract that list item 30's edit loop reuses unchanged, and each staged part has a build record with its kernel, key, outputs, metrics, read-back and GLB layout. Source: `specs/016-build-kernel-interface/spec.md:293`, `specs/016-build-kernel-interface/research.md:24-32`.
 - **REQ-3.** The limits `kernel.build_workers` (4, ceiling 64), `kernel.diff_time_budget_s` (30, ceiling 480) and `kernel.diff_reply_headroom_s` (5, ceiling 80) are registered in spec 009's limit registry, with plain precedence within the ceiling. Source: `specs/016-build-kernel-interface/spec.md:313-319`.
 - **REQ-4.** benchhand ships two `kernel` providers, `kernel-cadquery` and `kernel-build123d`, each in its own environment and never in one process, from one MPL-2.0 package `benchhand-kernel`, and each passes spec 010's conformance kit in CI. Source: `specs/016-build-kernel-interface/spec.md:239-240`, `specs/016-build-kernel-interface/spec.md:335`.
 - **REQ-5.** A part's kernel comes from exactly one inline script header in its `model.py`. A kernel the call names must match every part. A record may mix kernels, and build123d becomes the default kernel for new parts. Source: `specs/016-build-kernel-interface/spec.md:241`, `specs/016-build-kernel-interface/spec.md:243`.
 - **REQ-6.** The build123d environment pins `bd_warehouse` at 0.4.0, with a row-audit test over its known-bad hex-nut rows, and pins `bd_materials`. Source: `specs/016-build-kernel-interface/spec.md:242`.
-- **REQ-7.** Model code runs in the kernel provider's process with `outDir` as its working directory. No provider writes into the record, staging or sealed versions; the server alone writes staging. Source: `specs/016-build-kernel-interface/spec.md:244`, `specs/016-build-kernel-interface/spec.md:324-325`.
+- **REQ-7.** Model code runs in the kernel provider's process, in a worker whose working directory is the part's own scratch folder, `outDir/scratch/<pn>/`, which the provider removes before it replies (amended FR-011 and FR-066). The earlier plan made `outDir` itself the working directory. No provider writes into the record, staging or sealed versions; the server alone writes staging. Source: `specs/016-build-kernel-interface/spec.md:244`, `specs/016-build-kernel-interface/spec.md:324-325`.
 - **REQ-8.** A kernel worker silences OCCT's printers and sends its messages as `$/log` lines (IR-203), and a part's stdout and stderr reach the build log under its part number (IR-219). Source: `specs/016-build-kernel-interface/spec.md:245-246`.
 - **REQ-9.** `model.build` is a spec 011 descriptor that runs at any stage, as one spec 004 parent job whose id names the staged build. It runs spec 006's budget check and spec 007's completeness rule before it dispatches anything, writes the host's verified copies into staging with `build.json` last, and never writes a sealed version. Source: `specs/016-build-kernel-interface/spec.md:250-253`.
 - **REQ-10.** Each part builds in its own worker, up to `kernel.build_workers` and at most the number of parts. A failing part fails alone with the error a serial build gives, and the STEP bytes, GLB bytes and manifest are the same for one worker and for several. Source: `specs/016-build-kernel-interface/spec.md:254-255`.
@@ -149,13 +151,13 @@ Every later stage reads a build: checks, drawings, release and the viewer. The p
 - **REQ-20.** A refused functional fillet fails and leaves the model unchanged (IR-128). The printed-thread helper is build123d only, with its guard always on (RULE-43, IR-024). One read tool lists the SDK's signatures, and `sdk://describe` is a resource over it. Source: `specs/016-build-kernel-interface/spec.md:306-308`.
 - **REQ-21.** `model.diff` compares two versions part by part on the inspect hook: equal STEP data-section hashes are unchanged, a changed part gives its shared, A-only and B-only volumes, a part the budget doesn't reach is approximate or unknown and never unchanged, and one failing part is an error row. The budget is the smaller of `kernel.diff_time_budget_s` and the host's deadline less the headroom. Source: `specs/016-build-kernel-interface/spec.md:290-292`.
 - **REQ-22.** A build123d `model.py` runs standalone on build123d and the `benchhand-sdk` version its header pins from PyPI, refuses a parameter outside its range, and no bundle vendors the SDK. Source: `specs/016-build-kernel-interface/spec.md:309`, `specs/016-build-kernel-interface/spec.md:323`.
-- **REQ-23.** A build runs one child job per kernel provider and one assembly job under its parent, aggregates their progress, cancels them together and stages only after all finish. Each child has an internal contract and descriptor that no surface lists, starts only with an out-of-band admission context, and a refused job slot fails the build at once. Source: `specs/016-build-kernel-interface/spec.md:329`, `specs/016-build-kernel-interface/spec.md:332-334`.
+- **REQ-23.** A build runs one child job per kernel provider and one assembly job under its parent, aggregates their progress, cancels them together and stages only after all finish. Each child has an internal contract and a private descriptor, `kernel.build_parts` or `kernel.build_assemble`, that no surface lists, and a refused job slot fails the build at once. The parent and child job kinds are the spec 004 own-tool kinds `model/build`, `kernel/build_parts` and `kernel/build_assemble`, additive members of `OwnToolJobKind`, so `jobs.start` refuses each with `jobs.kind_requires_own_tool` before anything is journaled, and no input holds an admission field (amended FR-061). The earlier plan gave them an out-of-band admission context instead. Source: `specs/016-build-kernel-interface/spec.md:329`, `specs/016-build-kernel-interface/spec.md:332-334`.
 - **REQ-24.** This spec defines no resident worker, `warm` field or fact cache, and the kernel tools leave validation, policy, audit, provenance and caching to spec 011's chain. Source: `specs/016-build-kernel-interface/spec.md:321-322`.
 - **REQ-25.** Until the lamp-arm build passes end to end, the `model.*` tools ship behind the flag `kernel-tools`, off by default, and the closing block removes the flag. Source: `specs/016-build-kernel-interface/plan.md:24`, `specs/016-build-kernel-interface/plan.md:195`.
 
 ## Interfaces
 
-- **MCP tools**, Phase 4: `model.build`, `model.export`, `model.measure`, `model.section`, `model.mass_props`, `model.interference`, `model.inspect`, `model.diff` and `sdk.describe`, each a spec 011 descriptor behind the flag `kernel-tools`. The child kinds `kernel.build_parts` and `kernel.build_assemble` are internal and listed on no surface.
+- **MCP tools**, Phase 4: `model.build`, `model.export`, `model.measure`, `model.section`, `model.mass_props`, `model.interference`, `model.inspect`, `model.diff` and `sdk.describe`, each a spec 011 descriptor behind the flag `kernel-tools`. The private child descriptors `kernel.build_parts` and `kernel.build_assemble` are internal and listed on no surface. They are distinct from the job kinds: the parent and children run as the own-tool job kinds `model/build`, `kernel/build_parts` and `kernel/build_assemble` (slash form, `OwnToolJobKind`), which `jobs.start` refuses (amended FR-061). Registering the three kinds is a separate BK-1 task on `contracts/jobs/job.tsp`.
 - **CLI:** none of its own.
 - **Contracts:**
   - changed: `provider/protocol` 1.4.0 adds the kernel hook bodies as new definitions, a minor bump (BK-1). The hook params and results stay the hook-base unions, as the 2026-12-16 ruling for `cad-app/unfold` keeps them;
@@ -199,7 +201,7 @@ The plan names each ported case and its new home (`specs/016-build-kernel-interf
 - `model.check` and every verdict over the record: list item 31, checks. This spec measures and never judges.
 - The fragment generators and the sheet flanges: list items 33 and 34.
 - Publishing `benchhand-sdk` and `benchhand-kernel` to PyPI: list item 42.
-- The write guard of the kernel worker: superseded by ADR-0026, so nothing refuses a stray write beyond the `outDir` working directory.
+- The write guard of the kernel worker: superseded by ADR-0026, so nothing refuses a stray write beyond the part's scratch working directory.
 
 ## Open questions
 
@@ -213,7 +215,7 @@ Size M. No dependencies.
 
 **Scope.** The kernel hook bodies in `contracts/provider/protocol.tsp` as protocol 1.4.0: the build input and output as a union on `stage`, with the part request and result, the part geometry and the export trees; the export input and output; and the inspect input and output as a union on `operation`, `diff` included. New provisional contracts: `record/part-build`, `kernel/settings` and `model/diff`. Later tasks of the block add the tool contracts, `sdk/describe` and `kernel/build-jobs`.
 
-**Acceptance.** `just contracts-check` is clean and records the bumps. `tests/test_kernel_contracts.py`: every example validates; `kernel/build` accepts a `parts` and an `assemble` example and refuses an unknown stage; `kernel/inspect` accepts each operation and refuses an unknown one; an export or inspect request without geometry, a STEP query without `select`, a changed diff row without its volumes and an unknown row with volumes are refused.
+**Acceptance.** `just contracts-check` is clean and records the bumps. `tests/test_kernel_contracts.py`: every example validates; `kernel/build` accepts a `parts` and an `assemble` example and refuses an unknown stage; `kernel/inspect` accepts each operation and refuses an unknown one; an export or inspect request without geometry, a STEP query without `select` or with a bare path, a diff pair of bare STEP files, a provider reply that names pins, and every diff row off the data model's table are refused; a STEP distance to a point, and a part whose agreement abstained, passing with its record and a `kernel.agreement_unknown` finding, are accepted; every output names a destination the host made; and an oversized string, list, tree or report is refused.
 
 ### BK-2: The part SDK
 
@@ -227,7 +229,7 @@ Size L. After BK-1.
 
 Size L. After BK-1, and spec 010's runtime.
 
-**Scope.** `providers/kernel/` as `benchhand-kernel`, with two manifests and two locks; the inline header parser and the kernel adapters; the worker pool with results in request order; `outDir` as the worker's working directory; quiet OCCT logs; the stdout and stderr capture; the pins and the `bd_warehouse` row audit; the conformance kit in CI.
+**Scope.** `providers/kernel/` as `benchhand-kernel`, with two manifests and two locks; the inline header parser and the kernel adapters; the worker pool with results in request order; each part's scratch folder, `outDir/scratch/<pn>/`, as its worker's working directory, removed before the reply (amended FR-066); quiet OCCT logs; the stdout and stderr capture; the pins and the `bd_warehouse` row audit; the conformance kit in CI.
 
 **Acceptance.** `test_header.py` refuses a script with no header block or two. `test_pool.py` ports the prototype's parallel-runner cases, with the default of 4 capped by the CPUs and the parts. A STEP write leaves no banner byte and no ANSI escape on stderr. Both providers pass the conformance kit.
 
@@ -243,7 +245,7 @@ Size L. After BK-2 and BK-3.
 
 Size L. After BK-1 and BK-4, and the host, job, storage, resolver and chain work of specs 010, 004, 003, 006 and 011.
 
-**Scope.** The descriptor; the budget and completeness checks before dispatch; the part key and the assembly key on spec 010's environment key, and reuse; the tree message; the build coordinator with its child jobs, aggregated progress, cancel-all and all-or-nothing staging; the job kinds and their admission context; the `PARAMS` comparison; the limits; the slot count in `docs/contract/kernel.md`.
+**Scope.** The descriptor; the budget and completeness checks before dispatch; the part key and the assembly key on spec 010's environment key, and reuse; the tree message; the build coordinator with its child jobs, aggregated progress, cancel-all and all-or-nothing staging; the three own-tool job kinds (amended FR-061); the `PARAMS` comparison; the limits; the slot count in `docs/contract/kernel.md`.
 
 **Acceptance.** `test_coordinator.py` and `test_keys.py` with the cases the plan lists, and `tests/api/test_model_tools.py`: a mixed-kernel build stages one product and one scene file, an unchanged build sends no request, and a cancelled two-kernel build stages nothing.
 

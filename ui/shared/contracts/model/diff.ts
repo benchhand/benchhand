@@ -2,16 +2,33 @@
 // Source: contracts/model/diff.tsp
 
 /**
- * One part's row. Each state takes only its methods and fields: unchanged, added and removed by hash carry no volumes; unchanged or changed by exact or approximate carry the three volumes, and approximate its pitch too; unknown carries its reason and no volume; error carries its message
+ * One part's row: one of the combinations data-model.md's table lists, and no other (FR-041). unchanged by hash or exact, with no field; changed by exact, with the three volumes; changed by approximate, with the three volumes and the pitch; added or removed, with no method and no field; unknown by unknown, with its reason; error by the method that failed, with its message
  */
-export type DiffRow = DiffHashRow | DiffExactRow | DiffApproximateRow | DiffUnknownRow | DiffErrorRow;
+export type DiffRow =
+  DiffUnchangedRow | DiffExactRow | DiffApproximateRow | DiffPresenceRow | DiffUnknownRow | DiffErrorRow;
 /**
- * The comparison that failed: the exact partition or the voxel count
+ * How an unchanged part was decided
  */
-export type DiffErrorMethod = "exact" | "approximate";
+export type DiffUnchangedMethod = "hash" | "exact";
+/**
+ * Which version alone has the part
+ */
+export type DiffPresenceState = "added" | "removed";
+/**
+ * Why a part has no comparison
+ */
+export type DiffUnknownReason = "budget" | "provider_failed";
+/**
+ * The comparison that failed: the hash, the exact partition or the voxel count
+ */
+export type DiffErrorMethod = "hash" | "exact" | "approximate";
+/**
+ * A built version label of at most 16 characters: Records.Common.version, bounded
+ */
+export type DiffVersion = string;
 
 /**
- * Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)
+ * Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison, and one the exact partition finds equal is unchanged by exact; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part only one version has is added or removed, with no method. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)
  */
 export interface VersionDiffResult {
   /**
@@ -23,11 +40,13 @@ export interface VersionDiffResult {
    */
   b: string;
   /**
-   * One row per part in either version, ordered by part number
+   * One row per part in either version, ordered by part number: at most 10,000, twice spec 006's budget of 5,000 occurrences
+   *
+   * @maxItems 10000
    */
   parts: DiffRow[];
   /**
-   * The budget in force for the exact partition, in seconds
+   * The budget in force for the exact partition, in seconds, at most kernel.diff_time_budget_s's ceiling of 480
    */
   budget_s: number;
   /**
@@ -36,25 +55,25 @@ export interface VersionDiffResult {
   complete: boolean;
 }
 /**
- * A part decided without a geometry comparison: unchanged when its STEP data sections hash equal, added when only version b has it, removed when only version a has it
+ * A part that didn't change: by hash when its STEP data sections hash equal, or by exact when the partition found no A-only and no B-only volume
  */
-export interface DiffHashRow {
+export interface DiffUnchangedRow {
   /**
    * A part number
    */
   pn: string;
-  state: "unchanged" | "added" | "removed";
-  method: "hash";
+  state: "unchanged";
+  method: DiffUnchangedMethod;
 }
 /**
- * A part compared by the exact partition, a common and two cuts
+ * A changed part, compared by the exact partition, a common and two cuts
  */
 export interface DiffExactRow {
   /**
    * A part number
    */
   pn: string;
-  state: "unchanged" | "changed";
+  state: "changed";
   method: "exact";
   /**
    * The volume both versions hold, in mm³
@@ -70,14 +89,14 @@ export interface DiffExactRow {
   b_only_mm3: number;
 }
 /**
- * A part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
+ * A changed part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
  */
 export interface DiffApproximateRow {
   /**
    * A part number
    */
   pn: string;
-  state: "unchanged" | "changed";
+  state: "changed";
   method: "approximate";
   /**
    * The volume both versions hold, in mm³
@@ -97,7 +116,17 @@ export interface DiffApproximateRow {
   pitch_mm: number;
 }
 /**
- * A part with no comparison: budget when the budget ran out before or during its exact operation, provider_failed when the provider died or missed its deadline
+ * A part only one version has: added when only version b has it, removed when only version a has it. No comparison runs, so the row has no method
+ */
+export interface DiffPresenceRow {
+  /**
+   * A part number
+   */
+  pn: string;
+  state: DiffPresenceState;
+}
+/**
+ * A part with no comparison: budget when the budget ran out before or during its exact operation or its fallback didn't fit, provider_failed when the provider died or missed its deadline
  */
 export interface DiffUnknownRow {
   /**
@@ -106,7 +135,7 @@ export interface DiffUnknownRow {
   pn: string;
   state: "unknown";
   method: "unknown";
-  reason: "budget" | "provider_failed";
+  reason: DiffUnknownReason;
 }
 /**
  * A part whose comparison failed; the diff went on
@@ -119,7 +148,7 @@ export interface DiffErrorRow {
   state: "error";
   method: DiffErrorMethod;
   /**
-   * The failure, as text
+   * The failure, as text, of 1 to 4,000 characters
    */
   message: string;
 }

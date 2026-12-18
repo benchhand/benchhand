@@ -1,0 +1,97 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelBuildAssembleInput": {
+  class: aggregate
+  label: "KernelBuildAssembleInput"
+  "provider_protocol__KernelBuildAssembleInput": {
+    class: owned
+    label: "KernelBuildAssembleInput  «type»"
+    shape: sql_table
+    "stage": "const assemble" { constraint: "req" }
+    "trees": "ExportTree[1..8000]" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "outputs": "object[1..8000]" { constraint: "req" }
+  }
+  "provider_protocol__ExportTree": {
+    class: owned
+    label: "ExportTree  «type»"
+    shape: sql_table
+    "model": "string" { constraint: "req" }
+    "product": "ExportTreeNode" { constraint: "req" }
+    "scene": "ExportTreeNode" { constraint: "req" }
+  }
+  "provider_protocol__ExportTreeNode": {
+    class: owned
+    label: "ExportTreeNode  «type»"
+    shape: sql_table
+    "key": "KernelSlug" { constraint: "req" }
+    "label": "KernelLabel" { constraint: "req" }
+    "hidden": "boolean" { constraint: "req" }
+    "descendants": "ExportTreeDescendant[0..20000]" { constraint: "req" }
+  }
+  "provider_protocol__ExportTreeDescendant": {
+    class: union
+    label: "ExportTreeDescendant  «union»"
+    shape: sql_table
+  }
+  "provider_protocol__ExportTreeGroup": {
+    class: owned
+    label: "ExportTreeGroup  «type»"
+    shape: sql_table
+    "depth": "integer" { constraint: "req" }
+    "key": "KernelSlug" { constraint: "req" }
+    "label": "KernelLabel" { constraint: "req" }
+    "hidden": "boolean" { constraint: "req" }
+  }
+  "provider_protocol__ExportTreeOccurrence": {
+    class: owned
+    label: "ExportTreeOccurrence  «type»"
+    shape: sql_table
+    "depth": "integer" { constraint: "req" }
+    "occurrence": "KernelSlug" { constraint: "req" }
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "placement": "number[16]" { constraint: "req" }
+  }
+  "provider_protocol__KernelBuildAssembleInput__outputs": {
+    class: owned
+    label: "KernelBuildAssembleInput.outputs  «type»"
+    shape: sql_table
+    "model": "string" { constraint: "req" }
+    "productStep": "KernelAbsPath" { constraint: "req" }
+    "sceneStep": "KernelAbsPath" { constraint: "req" }
+    "productGlb": "KernelAbsPath" { constraint: "req" }
+    "sceneGlb": "KernelAbsPath" { constraint: "req" }
+  }
+}
+"provider_protocol__PartGeometry": {
+  class: owned
+  label: "PartGeometry  «type»"
+  shape: sql_table
+  "pn": "KernelPartNumber" { constraint: "req" }
+  "step": "KernelFileRef" { constraint: "req" }
+  "glb": "KernelFileRef" { constraint: "req" }
+  "source": "enum built|reused" { constraint: "req" }
+}
+"provider_protocol__KernelFileRef": {
+  class: owned
+  label: "KernelFileRef  «type»"
+  shape: sql_table
+  "path": "KernelAbsPath" { constraint: "req" }
+  "sha256": "Sha256" { constraint: "req" }
+}
+"stub__provider_protocol__KernelBuildInput": {
+  class: stub
+  label: "KernelBuildInput"
+  link: "./07-kernelbuildinput.svg"
+}
+
+"aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__ExportTreeGroup" -> "aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__ExportTreeDescendant": { class: inheritance }
+"aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__ExportTreeOccurrence" -> "aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__ExportTreeDescendant": { class: inheritance }
+"aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__KernelBuildAssembleInput" -> "stub__provider_protocol__KernelBuildInput": { class: inheritance }
+"aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__ExportTreeNode"."descendants" -> "aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__ExportTreeDescendant": "descendants [0..20000]" { class: composition }
+"aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__ExportTree" -> "aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__ExportTreeNode": "product, scene [1]" { class: composition }
+"aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__KernelBuildAssembleInput"."trees" -> "aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__ExportTree": "trees [1..8000]" { class: composition }
+"provider_protocol__PartGeometry" -> "provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
+"aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__KernelBuildAssembleInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__KernelBuildAssembleInput"."outputs" -> "aggregate__provider_protocol__KernelBuildAssembleInput"."provider_protocol__KernelBuildAssembleInput__outputs": "outputs [1..8000]" { class: composition }

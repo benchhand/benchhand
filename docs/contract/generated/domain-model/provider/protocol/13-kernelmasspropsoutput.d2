@@ -1,25 +1,31 @@
 ...@../../classes
 direction: right
 
-"aggregate__provider_protocol__KernelExportInput": {
+"aggregate__provider_protocol__KernelMassPropsOutput": {
   class: aggregate
-  label: "KernelExportInput"
-  "provider_protocol__KernelExportInput": {
+  label: "KernelMassPropsOutput"
+  "provider_protocol__KernelMassPropsOutput": {
     class: owned
-    label: "KernelExportInput  «type»"
+    label: "KernelMassPropsOutput  «type»"
     shape: sql_table
-    "version": "KernelVersionRef" { constraint: "req" }
-    "geometry": "PartGeometry[1..*]" { constraint: "req" }
-    "parts": "object[1..*]" { constraint: "req" }
-    "formats": "enum stl|3mf[1..*]" { constraint: "req" }
+    "operation": "const mass_props" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
   }
-  "provider_protocol__KernelExportInput__parts": {
+  "provider_protocol__KernelMassPropsOutput__values": {
     class: owned
-    label: "KernelExportInput.parts  «type»"
+    label: "KernelMassPropsOutput.values  «type»"
+    shape: sql_table
+    "parts": "object[0..5000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelMassPropsOutput__values__parts": {
+    class: owned
+    label: "KernelMassPropsOutput.values.parts  «type»"
     shape: sql_table
     "pn": "KernelPartNumber" { constraint: "req" }
-    "colour": "string"
-    "material": "string"
+    "volume_mm3": "number" { constraint: "req" }
+    "mass_g": "number"
+    "centre_mm": "number[3]" { constraint: "req" }
   }
 }
 "aggregate__provider_protocol__CliRunParams": {
@@ -101,32 +107,19 @@ direction: right
   "dxf": "AbsPath" { constraint: "req" }
   "flatStep": "AbsPath"
 }
-"provider_protocol__ExportTreeLeaf": {
-  class: owned
-  label: "ExportTreeLeaf  «type»"
-  shape: sql_table
-  "occurrence": "string" { constraint: "req" }
-  "pn": "KernelPartNumber" { constraint: "req" }
-  "placement": "number[16]" { constraint: "req" }
-}
-"stub__provider_protocol__ExportTreeChild": {
+"stub__provider_protocol__KernelIdentity": {
   class: stub
-  label: "ExportTreeChild"
-  link: "./03-kernelbuildinput.svg"
+  label: "KernelIdentity"
+  link: "./03-kernelinspectoutput.svg"
 }
-"stub__provider_protocol__KernelStagedVersion": {
+"stub__provider_protocol__KernelInspectOutput": {
   class: stub
-  label: "KernelStagedVersion"
-  link: "./07-kernelmeasureinput.svg"
-}
-"stub__provider_protocol__PartGeometry": {
-  class: stub
-  label: "PartGeometry"
-  link: "./03-kernelbuildinput.svg"
+  label: "KernelInspectOutput"
+  link: "./03-kernelinspectoutput.svg"
 }
 
-"provider_protocol__ExportTreeLeaf" -> "stub__provider_protocol__ExportTreeChild": { class: inheritance }
-"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."version" -> "stub__provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
-"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..*]" { class: composition }
-"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."parts" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts": "parts [1..*]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The kernel contracts of spec 016 (K1, bead bhn-bam64): the kernel hook bodies in provider/protocol 1.4.0,
-record/part-build, kernel/settings and model/diff, each 0.1.0 provisional (plan.md, Contracts; data-model.md).
-The hook params and results stay the hook-base unions (the 2026-12-16 ruling for cad-app/unfold), so the bodies
-are the `input` and `output` definitions these tests judge."""
+record/part-build, kernel/settings and model/diff, each 0.1.0 provisional (plan.md, Contracts; data-model.md as
+amended on the spec's analyze branch). The hook params and results stay the hook-base unions (the 2026-12-16
+ruling for cad-app/unfold), so the bodies are the `input` and `output` definitions these tests judge."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import CALLS, ajv_verdicts, run_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.kernel.settings_schema import KernelSettings
 from benchhand_contracts.models.model.diff_schema import VersionDiffResult
@@ -32,10 +32,11 @@ DIFF = f"{CONTRACTS}model/diff.schema.json"
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATORS = ROOT / "ui/shared/contracts"
 VERSIONING = ROOT / "docs/contract/versioning.md"
+STANDALONE = ("record/part-build", "kernel/settings", "model/diff")
 
 KERNEL_DEFINITIONS = (
     "KernelFileRef",
-    "KernelRuntime",
+    "KernelIdentity",
     "KernelBuildInput",
     "KernelBuildPartsInput",
     "KernelPartRequest",
@@ -43,10 +44,13 @@ KERNEL_DEFINITIONS = (
     "PartGeometry",
     "ExportTree",
     "ExportTreeNode",
+    "ExportTreeGroup",
+    "ExportTreeOccurrence",
     "ExportTreeLeaf",
     "KernelBuildOutput",
     "KernelBuildPartsOutput",
     "KernelPartResult",
+    "KernelPartFinding",
     "KernelBuildAssembleOutput",
     "KernelStagedVersion",
     "KernelExportInput",
@@ -61,13 +65,21 @@ KERNEL_DEFINITIONS = (
     "KernelInterferenceInput",
     "KernelInspectPartsInput",
     "KernelStepQueryInput",
+    "KernelStepFaces",
+    "KernelStepBounds",
+    "KernelStepDistance",
+    "KernelStepFace",
     "KernelDiffInput",
+    "KernelDiffPair",
     "KernelMeasureOutput",
     "KernelSectionOutput",
     "KernelMassPropsOutput",
     "KernelInterferenceOutput",
     "KernelInspectPartsOutput",
     "KernelStepQueryOutput",
+    "KernelStepFacesValue",
+    "KernelStepBoundsValue",
+    "KernelStepDistanceValue",
     "KernelDiffOutput",
     "KernelQueryInvalidOutput",
 )
@@ -99,6 +111,7 @@ OUTPUTS = (
     "KernelDiffOutput",
     "KernelQueryInvalidOutput",
 )
+PINS = [{"name": "build123d", "version": "0.9.1"}, {"name": "bd_warehouse", "version": "0.4.0"}]
 
 
 def _schema(rel_path: str) -> dict[str, Any]:
@@ -136,6 +149,12 @@ def _new_contract_examples() -> list[tuple[str, str, dict[str, Any]]]:
     return found
 
 
+def _fixture(stem: str) -> list[dict[str, Any]]:
+    return json.loads(files("benchhand_contracts").joinpath(f"examples/{stem}.examples.json").read_text())[
+        "cases"
+    ]
+
+
 # ---- versions and the versioning doc --------------------------------------------------------------------
 
 
@@ -158,7 +177,7 @@ def test_the_versioning_doc_lists_the_protocol_bump_and_the_three_new_contracts(
     assert "`kernel/settings.schema.json` (version `0.1.0`) is provisional." in doc
 
 
-# ---- every example validates ----------------------------------------------------------------------------
+# ---- every example validates, and every generated invalid fixture is refused ---------------------------
 
 
 @pytest.mark.parametrize("name", KERNEL_DEFINITIONS)
@@ -177,6 +196,62 @@ def test_every_example_of_part_build_settings_and_diff_validates(
     schema_id: str, where: str, example: dict[str, Any]
 ) -> None:
     assert _paths(f"{schema_id}{where}", example) == []
+
+
+FIXTURE_CASES = {
+    "record/part-build": [
+        PART_BUILD,
+        f"{PART_BUILD}#/$defs/PartBuildOutput",
+        f"{PART_BUILD}#/$defs/PartBuildMetrics",
+        f"{PART_BUILD}#/$defs/PartBuildGlbLayout",
+    ],
+    "kernel/settings": [SETTINGS],
+    "model/diff": [
+        DIFF,
+        *(
+            f"{DIFF}#/$defs/{name}"
+            for name in (
+                "DiffUnchangedRow",
+                "DiffExactRow",
+                "DiffApproximateRow",
+                "DiffPresenceRow",
+                "DiffUnknownRow",
+                "DiffErrorRow",
+            )
+        ),
+    ],
+}
+
+
+def test_every_generated_fixture_of_the_three_new_contracts_keeps_its_verdict() -> None:
+    """The conformance fixtures `just contracts` generates for each definition with examples: every valid one is
+    accepted and every invalid one, a mutation of an example, refused."""
+    assert {stem: [case["schema_id"] for case in _fixture(stem)] for stem in STANDALONE} == FIXTURE_CASES
+    for case in (case for stem in STANDALONE for case in _fixture(stem)):
+        assert case["invalid"], case["schema_id"]
+        assert [_paths(case["schema_id"], each) for each in case["valid"]] == [[] for _ in case["valid"]]
+        refused = [bool(violations(case["schema_id"], each["instance"])) for each in case["invalid"]]
+        assert refused == [True] * len(case["invalid"]), case["schema_id"]
+
+
+def _validator_of(schema_id: str) -> tuple[str, str]:
+    root, _, pointer = schema_id.partition("#/$defs/")
+    module = VALIDATORS / root.removeprefix(CONTRACTS).replace(".schema.json", ".validate.js")
+    return module.as_uri(), f"validate{pointer}" if pointer else "validate"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_validators_give_every_generated_fixture_of_the_three_new_contracts_the_same_verdict() -> (
+    None
+):
+    calls, expected = [], []
+    for case in (case for stem in STANDALONE for case in _fixture(stem)):
+        assert case["schema_id"] in FIXTURE_CASES[case["schema_id"].removeprefix(CONTRACTS).split(".")[0]]
+        module, name = _validator_of(case["schema_id"])
+        calls += [[module, name, each] for each in case["valid"]]
+        calls += [[module, name, each["instance"]] for each in case["invalid"]]
+        expected += [True] * len(case["valid"]) + [False] * len(case["invalid"])
+    assert run_ajv(CALLS, calls) == expected
 
 
 def test_the_root_examples_load_into_the_generated_models() -> None:
@@ -236,6 +311,23 @@ def test_a_placement_is_sixteen_numbers() -> None:
     ]
 
 
+def test_a_tree_lists_its_nodes_and_leaves_in_depth_first_order_with_no_nesting() -> None:
+    scene = _example("KernelBuildAssembleInput")["trees"][0]["scene"]
+    assert [(each["depth"], each.get("key") or each["occurrence"]) for each in scene["descendants"]] == [
+        (1, "arm-lower"),
+        (1, "context"),
+        (2, "desk"),
+    ]
+    nested = _example("ExportTreeNode")
+    nested["children"] = nested.pop("descendants")
+    assert _paths(_def("ExportTreeNode"), nested) == [
+        ("", f"{_def('ExportTreeNode')}/required"),
+        ("", f"{_def('ExportTreeNode')}/additionalProperties"),
+    ]
+    group = {**_example("ExportTreeGroup"), "children": []}
+    assert _paths(_def("ExportTreeGroup"), group) == [("", f"{_def('ExportTreeGroup')}/additionalProperties")]
+
+
 def test_a_failed_part_carries_its_error_and_no_record() -> None:
     failed = _example("KernelPartResult")
     assert failed["error"] == {
@@ -248,7 +340,7 @@ def test_a_failed_part_carries_its_error_and_no_record() -> None:
     assert _paths(_def("KernelPartResult"), without_error) == [
         ("", f"{_def('KernelPartResult')}/then/required")
     ]
-    with_record = {**failed, "record": "LMP-0005.build.json"}
+    with_record = {**failed, "record": "parts/LMP-0005/build.json"}
     assert _paths(_def("KernelPartResult"), with_record) == [("", f"{_def('KernelPartResult')}/then/not")]
 
 
@@ -263,16 +355,67 @@ def test_a_passed_part_carries_its_record_and_no_error() -> None:
     assert _paths(_def("KernelPartResult"), with_error) == [("", f"{_def('KernelPartResult')}/else/not")]
 
 
-def test_a_part_result_names_the_three_kernel_error_codes_among_its_examples() -> None:
+def test_an_agreement_that_abstained_passes_the_part_with_its_record_and_a_finding() -> None:
+    abstained = _example("KernelPartResult", 1)
+    assert (abstained["status"], abstained["record"]) == ("pass", "parts/LMP-0006/build.json")
+    assert [each["code"] for each in abstained["findings"]] == ["kernel.agreement_unknown"]
+    assert _paths(_def("KernelPartResult"), abstained) == []
+    as_failure = {
+        "pn": "LMP-0006",
+        "status": "fail",
+        "error": {"code": "kernel.agreement_unknown", "message": "the agreement abstained"},
+        "warnings": [],
+    }
+    assert _paths(_def("KernelPartResult"), as_failure) == [
+        ("/error/code", f"{_def('KernelPartResult')}/properties/error/properties/code/not")
+    ]
+
+
+def test_a_disagreeing_glb_and_a_dead_worker_fail_the_part() -> None:
     parts = [
         *_protocol()["$defs"]["KernelPartResult"]["examples"],
         *_example("KernelBuildPartsOutput")["parts"],
     ]
-    codes = {each["error"]["code"] for each in parts if "error" in each}
-    assert {"kernel.glb_disagrees", "kernel.agreement_unknown", "kernel.worker_died"} <= codes
+    errors = {each["error"]["code"] for each in parts if each["status"] == "fail"}
+    assert {"kernel.glb_disagrees", "kernel.worker_died"} <= errors
+    assert "kernel.agreement_unknown" not in errors
 
 
-# ---- each result states its coverage and its kernel, version and pins ------------------------------------
+# ---- destinations: the host makes every output path before dispatch (FR-069) -----------------------------
+
+
+def test_a_part_request_names_the_destination_of_its_build_record() -> None:
+    request = _example("KernelPartRequest")
+    assert request["outputs"] == {
+        "step": "/work/lamp/out/parts/LMP-0004/part.step",
+        "glb": "/work/lamp/out/parts/LMP-0004/part.glb",
+        "record": "/work/lamp/out/parts/LMP-0004/build.json",
+    }
+    del request["outputs"]["record"]
+    assert _paths(_def("KernelPartRequest"), request) == [
+        ("/outputs", f"{_def('KernelPartRequest')}/properties/outputs/required")
+    ]
+
+
+def test_an_export_request_names_a_destination_for_each_part_and_format() -> None:
+    request = _example("KernelExportInput")
+    assert [(each["format"], each["path"]) for each in request["outputs"]] == [
+        ("stl", "/work/lamp/out/exports/LMP-0003.stl"),
+        ("3mf", "/work/lamp/out/exports/LMP-0003.3mf"),
+    ]
+    del request["outputs"]
+    assert _paths(_def("KernelExportInput"), request) == [("", f"{_def('KernelExportInput')}/required")]
+
+
+def test_a_section_request_names_the_destination_of_its_drawing() -> None:
+    request = _example("KernelSectionInput")
+    assert request["svg"] == "/work/lamp/out/section.svg"
+    assert _paths(_def("KernelSectionInput"), {**request, "svg": "section.svg"}) == [
+        ("/svg", f"{_def('KernelAbsPath')}/pattern")
+    ]
+
+
+# ---- each result states its coverage and its kernel, and no provider reply names pins --------------------
 
 
 @pytest.mark.parametrize("name", ["KernelBuildResult", "KernelExportResult", "KernelInspectResult"])
@@ -286,18 +429,20 @@ def test_each_kernel_output_states_its_kernel(name: str) -> None:
     assert _paths(_def(name), output) == [("", f"{_def(name)}/required")]
 
 
-def test_the_kernel_of_a_result_names_its_version_and_every_pinned_distribution() -> None:
-    runtime = _example("KernelRuntime")
-    assert runtime["pins"] == [
-        {"name": "build123d", "version": "0.9.1"},
-        {"name": "bd_warehouse", "version": "0.4.0"},
-        {"name": "bd_materials", "version": "0.2.6"},
-    ]
-    assert _paths(_def("KernelRuntime"), {**runtime, "pins": []}) == [
-        ("/pins", f"{_def('KernelRuntime')}/properties/pins/minItems")
-    ]
-    without_version = {key: value for key, value in runtime.items() if key != "version"}
-    assert _paths(_def("KernelRuntime"), without_version) == [("", f"{_def('KernelRuntime')}/required")]
+@pytest.mark.parametrize("name", OUTPUTS)
+def test_a_provider_reply_that_names_its_pins_is_refused(name: str) -> None:
+    output = _example(name)
+    assert set(output["kernel"]) == {"name", "version"}
+    output["kernel"]["pins"] = PINS
+    assert _paths(_def(name), output) == [("/kernel", f"{_def('KernelIdentity')}/additionalProperties")]
+
+
+def test_no_kernel_definition_of_the_protocol_carries_pins() -> None:
+    defs = _protocol()["$defs"]
+    assert "KernelRuntime" not in defs
+    assert [
+        name for name in KERNEL_DEFINITIONS if "pins" in json.dumps(defs[name].get("properties", {}))
+    ] == []
 
 
 # ---- kernel/export and kernel/inspect -------------------------------------------------------------------
@@ -340,6 +485,41 @@ def test_a_step_query_without_select_is_refused() -> None:
     assert _paths(_def("KernelInspectInput"), request) == [("", f"{_def('KernelStepQueryInput')}/required")]
 
 
+def test_a_step_query_carries_its_file_with_a_sha256_and_refuses_a_bare_path() -> None:
+    request = _example("KernelStepQueryInput")
+    assert set(request["step"]) == {"path", "sha256"}
+    bare = {**request, "step": request["step"]["path"]}
+    assert _paths(_def("KernelStepQueryInput"), bare) == [("/step", f"{_def('KernelFileRef')}/type")]
+    without_digest = {**request, "step": {"path": request["step"]["path"]}}
+    assert _paths(_def("KernelStepQueryInput"), without_digest) == [
+        ("/step", f"{_def('KernelFileRef')}/required")
+    ]
+
+
+def test_a_step_distance_runs_between_a_face_and_a_point() -> None:
+    request = _example("KernelStepQueryInput")
+    assert request["select"] == {"kind": "distance", "from": {"face": 3}, "to": {"point": [0.0, 0.0, 12.5]}}
+    assert _paths(_def("KernelInspectInput"), request) == []
+    two_points = {**request, "select": {**request["select"], "from": {"point": [1.0, 2.0, 3.0]}}}
+    assert _paths(_def("KernelStepQueryInput"), two_points) == []
+    neither = {**request, "select": {**request["select"], "to": {"edge": 4}}}
+    assert _paths(_def("KernelStepQueryInput"), neither) == [
+        ("/select/to", f"{_def('KernelStepEndpoint')}/oneOf")
+    ]
+
+
+def test_a_step_query_selects_one_of_faces_bounds_or_distance() -> None:
+    request = _example("KernelStepQueryInput", 1)
+    assert request["select"] == {"kind": "faces"}
+    for select in (["faces", "bounds"], {"kind": "volume"}):
+        assert _paths(_def("KernelStepQueryInput"), {**request, "select": select}) == [
+            ("/select", f"{_def('KernelStepSelect')}/oneOf")
+        ], select
+    assert _paths(_def("KernelStepQueryInput"), {**request, "select": {"kind": "distance"}}) == [
+        ("/select", f"{_def('KernelStepDistance')}/required")
+    ]
+
+
 def test_a_diff_request_carries_its_pairs_and_a_budget_above_zero() -> None:
     request = _example("KernelDiffInput")
     assert _paths(_def("KernelDiffInput"), {**request, "budget_s": 0}) == [
@@ -349,15 +529,35 @@ def test_a_diff_request_carries_its_pairs_and_a_budget_above_zero() -> None:
     assert _paths(_def("KernelDiffInput"), request) == [("", f"{_def('KernelDiffInput')}/required")]
 
 
-def test_a_malformed_query_gives_one_query_invalid_finding_and_no_value() -> None:
-    invalid = _example("KernelQueryInvalidOutput")
-    assert _paths(_def("KernelInspectOutput"), invalid) == []
+def test_a_diff_pair_carries_each_version_s_resolved_geometry() -> None:
+    pair, added = _example("KernelDiffInput")["pairs"]
+    assert {key: set(value) for key, value in pair.items() if key != "pn"} == {
+        "a": {"pn", "step", "glb", "source"},
+        "b": {"pn", "step", "glb", "source"},
+    }
+    assert set(added) == {"pn", "b"}
+    assert _paths(_def("KernelDiffPair"), added) == []
+    step_only = {**pair, "a": pair["a"]["step"], "b": pair["b"]["step"]}
+    refused = _paths(_def("KernelDiffPair"), step_only)
+    assert ("/a", f"{_def('PartGeometry')}/required") in refused
+    assert ("/b", f"{_def('PartGeometry')}/required") in refused
+    neither = {"pn": pair["pn"]}
+    assert _paths(_def("KernelDiffPair"), neither) == [("", f"{_def('KernelDiffPair')}/anyOf")]
+
+
+def test_a_refused_inspection_gives_one_named_finding_and_no_value() -> None:
+    invalid, mismatch = (_example("KernelQueryInvalidOutput", index) for index in (0, 1))
+    assert [invalid["invalid"]["code"], mismatch["invalid"]["code"]] == [
+        "kernel.query_invalid",
+        "kernel.geometry_mismatch",
+    ]
+    assert [_paths(_def("KernelInspectOutput"), each) for each in (invalid, mismatch)] == [[], []]
     assert _paths(_def("KernelInspectOutput"), {**invalid, "values": {"faces": 18}}) == [
         ("", f"{_def('KernelInspectOutput')}/oneOf")
     ]
     wrong_code = {**invalid, "invalid": {"code": "kernel.other", "message": "m"}}
     assert _paths(_def("KernelQueryInvalidOutput"), wrong_code) == [
-        ("/invalid/code", f"{_def('KernelQueryInvalidOutput')}/properties/invalid/properties/code/const")
+        ("/invalid/code", f"{_def('KernelRefusalCode')}/enum")
     ]
 
 
@@ -369,7 +569,188 @@ def test_the_diff_output_is_a_version_diff_result() -> None:
     }
 
 
-# ---- model/diff -----------------------------------------------------------------------------------------
+# ---- bounds: every new string, array and map has a maximum ------------------------------------------------
+
+
+def _set(instance: dict[str, Any], pointer: str, value: Any) -> dict[str, Any]:
+    *parents, last = pointer.strip("/").split("/")
+    node: Any = instance
+    for key in parents:
+        node = node[int(key)] if isinstance(node, list) else node[key]
+    if isinstance(node, list):
+        node[int(last)] = value
+    else:
+        node[last] = value
+    return instance
+
+
+LONG_PATH = "/" + "a" * 4096
+OCCURRENCE = {"depth": 1, "occurrence": "arm", "pn": "LMP-0003", "placement": [0.0] * 16}
+OVERSIZED = {
+    "a path past 4,096 characters": ("KernelFileRef", "/path", LONG_PATH, "KernelAbsPath/maxLength"),
+    "a model path past 4,096 characters": (
+        "KernelPartRequest",
+        "/model",
+        LONG_PATH,
+        "KernelAbsPath/maxLength",
+    ),
+    "a product name past 200 characters": (
+        "KernelBuildPartsInput",
+        "/parts/0/name",
+        "n" * 201,
+        "KernelLabel/maxLength",
+    ),
+    "more than 5,000 parts": (
+        "KernelBuildPartsInput",
+        "/parts",
+        [{}] * 5001,
+        "KernelBuildPartsInput/properties/parts/maxItems",
+    ),
+    "a kernel version past 64 characters": (
+        "KernelIdentity",
+        "/version",
+        "9" * 65,
+        "KernelIdentity/properties/version/maxLength",
+    ),
+    "more than 64 warnings": (
+        "KernelPartResult",
+        "/warnings",
+        ["w"] * 65,
+        "KernelPartResult/properties/warnings/maxItems",
+    ),
+    "a warning past 4,000 characters": (
+        "KernelPartResult",
+        "/warnings",
+        ["w" * 4001],
+        "KernelText/maxLength",
+    ),
+    "an error message past 4,000 characters": (
+        "KernelPartResult",
+        "/error/message",
+        "m" * 4001,
+        "KernelText/maxLength",
+    ),
+    "an error code past 128 characters": (
+        "KernelPartResult",
+        "/error/code",
+        "kernel." + "x" * 122,
+        "KernelCode/maxLength",
+    ),
+    "a tree key past 64 characters": ("ExportTreeNode", "/key", "k" * 65, "KernelSlug/maxLength"),
+    "a tree of more than 20,000 descendants": (
+        "ExportTreeNode",
+        "/descendants",
+        [OCCURRENCE] * 20001,
+        "ExportTreeNode/properties/descendants/maxItems",
+    ),
+    "a tree deeper than 288": ("ExportTreeGroup", "/depth", 289, "ExportTreeGroup/properties/depth/maximum"),
+    "an occurrence deeper than 288": (
+        "ExportTreeOccurrence",
+        "/depth",
+        289,
+        "ExportTreeOccurrence/properties/depth/maximum",
+    ),
+    "a crack past 500 characters": (
+        "KernelExportOutput",
+        "/checks/1/crack",
+        "c" * 501,
+        "KernelExportOutput/properties/checks/items/properties/crack/maxLength",
+    ),
+    "a version label past 16 characters": (
+        "KernelDiffInput",
+        "/a",
+        "v" + "1" * 16,
+        "KernelVersionLabel/maxLength",
+    ),
+    "more than 10,000 interference pairs": (
+        "KernelInterferenceInput",
+        "/pairs",
+        [{"a": "arm-lower", "b": "arm-upper"}] * 10001,
+        "KernelInterferenceInput/properties/pairs/maxItems",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(OVERSIZED))
+def test_an_oversized_kernel_input_or_output_is_refused(case: str) -> None:
+    name, pointer, value, keyword = OVERSIZED[case]
+    definition, rule = keyword.split("/", 1)
+    found = {schema_path for _, schema_path in _paths(_def(name), _set(_example(name), pointer, value))}
+    assert f"{_def(definition)}/{rule}" in found
+
+
+def test_the_released_shared_path_scalar_keeps_its_definition_and_a_bounded_variant_is_new() -> None:
+    defs = _protocol()["$defs"]
+    assert {key: defs["AbsPath"][key] for key in ("type", "pattern", "minLength")} == {
+        "type": "string",
+        "pattern": "^/",
+        "minLength": 2,
+    }
+    assert "maxLength" not in defs["AbsPath"]
+    assert defs["KernelAbsPath"]["maxLength"] == 4096
+    assert defs["CadAppUnfoldInput"]["properties"]["step"] == {
+        "description": "The part's folded sheet-metal solid, as a STEP.",
+        "$ref": "#/$defs/AbsPath",
+    }
+
+
+REPORT_LIMITS = {
+    "more than 64 keys": ({f"k{n}": n for n in range(65)}, "", "maxProperties"),
+    "a key past 64 characters": ({"k" * 65: 1.0}, "/" + "k" * 65, "propertyNames/maxLength"),
+    "a nested object": ({"arm": {"length_mm": 1.0}}, "/arm", "additionalProperties/anyOf"),
+    "a string past 1,000 characters": (
+        {"finish": "f" * 1001},
+        "/finish",
+        "additionalProperties/anyOf/2/maxLength",
+    ),
+    "a list past 64 numbers": ({"holes": [1.0] * 65}, "/holes", "additionalProperties/anyOf/3/maxItems"),
+    "a list of strings": ({"holes": ["a"]}, "/holes/0", "additionalProperties/anyOf/3/items/type"),
+}
+
+
+@pytest.mark.parametrize("case", list(REPORT_LIMITS))
+def test_the_open_report_of_a_part_build_record_has_a_bounded_size_and_depth(case: str) -> None:
+    report, pointer, keyword = REPORT_LIMITS[case]
+    record = {**_record(), "report": report}
+    found = _paths(PART_BUILD, record)
+    assert (f"/report{pointer}", f"{PART_BUILD}#/properties/report/{keyword}") in found
+
+
+@pytest.mark.parametrize(
+    ("pointer", "value", "keyword"),
+    [
+        ("/outputs", [{"path": "parts/x.glb", "sha256": "9" * 64}] * 9, "properties/outputs/maxItems"),
+        ("/outputs/1/path", "p" * 1025, "$defs/PartBuildOutputPath/maxLength"),
+        ("/warnings", ["w"] * 65, "properties/warnings/maxItems"),
+        ("/warnings", ["w" * 4001], "properties/warnings/items/maxLength"),
+        ("/kernel/version", "9" * 65, "properties/kernel/properties/version/maxLength"),
+    ],
+)
+def test_an_oversized_part_build_record_is_refused(pointer: str, value: Any, keyword: str) -> None:
+    found = {schema_path for _, schema_path in _paths(PART_BUILD, _set(_record(), pointer, value))}
+    assert f"{PART_BUILD}#/{keyword}" in found
+
+
+@pytest.mark.parametrize(
+    ("instance", "keyword"),
+    [
+        ({"parts": [{"pn": "LMP-0001", "state": "added"}] * 10001}, "properties/parts/maxItems"),
+        ({"a": "v" + "1" * 16}, "$defs/DiffVersion/maxLength"),
+    ],
+)
+def test_an_oversized_diff_result_is_refused(instance: dict[str, Any], keyword: str) -> None:
+    result = {**_diff(complete=True), **instance}
+    assert f"{DIFF}#/{keyword}" in {schema_path for _, schema_path in _paths(DIFF, result)}
+
+
+def test_a_diff_error_message_past_4000_characters_is_refused() -> None:
+    row = {"pn": "LMP-0005", "state": "error", "method": "exact", "message": "m" * 4001}
+    assert _paths(f"{DIFF}#/$defs/DiffErrorRow", row) == [
+        ("/message", f"{DIFF}#/$defs/DiffErrorRow/properties/message/maxLength")
+    ]
+
+
+# ---- model/diff: the closed row table -------------------------------------------------------------------
 
 
 def _diff(*rows: dict[str, Any], complete: bool) -> dict[str, Any]:
@@ -377,65 +758,76 @@ def _diff(*rows: dict[str, Any], complete: bool) -> dict[str, Any]:
 
 
 VOLUMES = {"shared_mm3": 10.0, "a_only_mm3": 0.0, "b_only_mm3": 2.0}
-
-
-def test_a_changed_row_without_its_volumes_is_refused() -> None:
-    row = {"pn": "LMP-0003", "state": "changed", "method": "exact"}
-    assert _paths(DIFF, _diff(row, complete=True)) == [("/parts/0", f"{DIFF}#/$defs/DiffRow/oneOf")]
-    assert _paths(f"{DIFF}#/$defs/DiffExactRow", row) == [("", f"{DIFF}#/$defs/DiffExactRow/required")] * 3
-
-
-def test_an_unknown_row_with_volumes_is_refused() -> None:
-    row = {"pn": "LMP-0004", "state": "unknown", "method": "unknown", "reason": "budget", **VOLUMES}
-    assert _paths(DIFF, _diff(row, complete=False)) == [("/parts/0", f"{DIFF}#/$defs/DiffRow/oneOf")]
-    assert _paths(f"{DIFF}#/$defs/DiffUnknownRow", row) == [
-        ("", f"{DIFF}#/$defs/DiffUnknownRow/additionalProperties")
-    ]
-
-
-def test_a_hash_row_carries_no_volume_and_never_says_changed() -> None:
-    with_volumes = {"pn": "LMP-0001", "state": "unchanged", "method": "hash", **VOLUMES}
-    assert _paths(f"{DIFF}#/$defs/DiffHashRow", with_volumes) == [
-        ("", f"{DIFF}#/$defs/DiffHashRow/additionalProperties")
-    ]
-    changed = {"pn": "LMP-0001", "state": "changed", "method": "hash"}
-    assert _paths(f"{DIFF}#/$defs/DiffHashRow", changed) == [
-        ("/state", f"{DIFF}#/$defs/DiffHashRow/properties/state/enum")
-    ]
-
-
-def test_an_approximate_row_needs_its_pitch() -> None:
-    row = {"pn": "LMP-0003", "state": "changed", "method": "approximate", **VOLUMES}
-    assert _paths(f"{DIFF}#/$defs/DiffApproximateRow", row) == [
-        ("", f"{DIFF}#/$defs/DiffApproximateRow/required")
-    ]
-
-
-EXACT = {"pn": "LMP-0003", "state": "changed", "method": "exact", **VOLUMES}
-INCOMPLETE_ROWS = {
-    "approximate": {
-        "pn": "LMP-0003",
-        "state": "changed",
+PN = {"pn": "LMP-0003"}
+TABLE_ROWS = {
+    "unchanged by hash": {**PN, "state": "unchanged", "method": "hash"},
+    "unchanged by exact": {**PN, "state": "unchanged", "method": "exact"},
+    "changed by exact": {**PN, "state": "changed", "method": "exact", **VOLUMES},
+    "changed by approximate": {**PN, "state": "changed", "method": "approximate", **VOLUMES, "pitch_mm": 0.5},
+    "added": {**PN, "state": "added"},
+    "removed": {**PN, "state": "removed"},
+    "unknown for the budget": {**PN, "state": "unknown", "method": "unknown", "reason": "budget"},
+    "unknown as the provider failed": {
+        **PN,
+        "state": "unknown",
+        "method": "unknown",
+        "reason": "provider_failed",
+    },
+    "error by exact": {**PN, "state": "error", "method": "exact", "message": "BRepAlgoAPI_Cut failed"},
+    "error by approximate": {**PN, "state": "error", "method": "approximate", "message": "out of memory"},
+    "error by hash": {**PN, "state": "error", "method": "hash", "message": "the STEP is unreadable"},
+}
+OFF_TABLE_ROWS = {
+    "added by hash": {**PN, "state": "added", "method": "hash"},
+    "removed by hash": {**PN, "state": "removed", "method": "hash"},
+    "added with volumes": {**PN, "state": "added", **VOLUMES},
+    "unchanged by exact with volumes": {**PN, "state": "unchanged", "method": "exact", **VOLUMES},
+    "unchanged by approximate": {
+        **PN,
+        "state": "unchanged",
         "method": "approximate",
         **VOLUMES,
         "pitch_mm": 0.5,
     },
-    "unknown": {"pn": "LMP-0004", "state": "unknown", "method": "unknown", "reason": "provider_failed"},
-    "error": {"pn": "LMP-0005", "state": "error", "method": "exact", "message": "BRepAlgoAPI_Cut failed"},
+    "unchanged by hash with volumes": {**PN, "state": "unchanged", "method": "hash", **VOLUMES},
+    "changed by hash": {**PN, "state": "changed", "method": "hash"},
+    "changed by exact without volumes": {**PN, "state": "changed", "method": "exact"},
+    "changed by approximate without its pitch": {
+        **PN,
+        "state": "changed",
+        "method": "approximate",
+        **VOLUMES,
+    },
+    "unknown with volumes": {**PN, "state": "unknown", "method": "unknown", "reason": "budget", **VOLUMES},
+    "error by unknown": {**PN, "state": "error", "method": "unknown", "message": "m"},
+    "error without its message": {**PN, "state": "error", "method": "exact"},
 }
 
 
-@pytest.mark.parametrize("kind", list(INCOMPLETE_ROWS))
+def test_the_diff_row_table_accepts_exactly_its_combinations_and_refuses_every_other() -> None:
+    row = f"{DIFF}#/$defs/DiffRow"
+    assert {name: _paths(row, each) for name, each in TABLE_ROWS.items()} == {name: [] for name in TABLE_ROWS}
+    assert {name: _paths(row, each) for name, each in OFF_TABLE_ROWS.items()} == {
+        name: [("", f"{row}/oneOf")] for name in OFF_TABLE_ROWS
+    }
+
+
+EXACT = TABLE_ROWS["changed by exact"]
+INCOMPLETE_ROWS = ("changed by approximate", "unknown as the provider failed", "error by exact")
+COMPLETE_ROWS = ("unchanged by hash", "unchanged by exact", "added", "removed")
+
+
+@pytest.mark.parametrize("kind", INCOMPLETE_ROWS)
 def test_a_diff_with_an_approximate_unknown_or_error_row_is_not_complete(kind: str) -> None:
-    rows = (EXACT, INCOMPLETE_ROWS[kind])
+    rows = (EXACT, TABLE_ROWS[kind])
     assert _paths(DIFF, _diff(*rows, complete=False)) == []
     assert _paths(DIFF, _diff(*rows, complete=True)) == [
         ("/complete", f"{DIFF}#/then/properties/complete/const")
     ]
 
 
-def test_a_diff_of_hash_and_exact_rows_only_is_complete() -> None:
-    rows = ({"pn": "LMP-0001", "state": "unchanged", "method": "hash"}, EXACT)
+def test_a_diff_of_unchanged_changed_by_exact_added_and_removed_rows_is_complete() -> None:
+    rows = (*(TABLE_ROWS[kind] for kind in COMPLETE_ROWS), EXACT)
     assert _paths(DIFF, _diff(*rows, complete=True)) == []
     assert _paths(DIFF, _diff(*rows, complete=False)) == [
         ("/complete", f"{DIFF}#/else/properties/complete/const")
@@ -481,7 +873,12 @@ def test_the_glb_layout_gives_the_face_count_and_the_face_and_edge_nodes() -> No
 def test_a_record_without_a_part_key_is_valid_and_one_with_an_open_report_is_too() -> None:
     record = _record()
     del record["part_key"]
-    record["report"] = {"arm_length_mm": 120.0, "notes": ["a", "b"]}
+    record["report"] = {
+        "arm_length_mm": 120.0,
+        "finish": "anodised",
+        "threaded": True,
+        "holes_mm": [3.0, 4.0],
+    }
     assert _paths(PART_BUILD, record) == []
 
 
@@ -493,22 +890,22 @@ def test_the_ajv_validators_agree_with_the_schemas() -> None:
     record = _record()
     disagree = _record()
     disagree["readback"]["agreement"] = "disagree"
-    assert ajv_verdicts(VALIDATORS / "record/part-build.validate.js", [record, disagree]) == [True, False]
-    unknown_with_volumes = {
-        "pn": "LMP-0004",
-        "state": "unknown",
-        "method": "unknown",
-        "reason": "budget",
-        **VOLUMES,
-    }
+    nested_report = {**_record(), "report": {"arm": {"length_mm": 1.0}}}
+    assert ajv_verdicts(VALIDATORS / "record/part-build.validate.js", [record, disagree, nested_report]) == [
+        True,
+        False,
+        False,
+    ]
     assert ajv_verdicts(
         VALIDATORS / "model/diff.validate.js",
         [
             _diff(EXACT, complete=True),
-            _diff(unknown_with_volumes, complete=False),
+            _diff(OFF_TABLE_ROWS["unknown with volumes"], complete=False),
+            _diff(OFF_TABLE_ROWS["added by hash"], complete=True),
+            _diff(TABLE_ROWS["added"], complete=True),
             _diff(EXACT, complete=False),
         ],
-    ) == [True, False, False]
+    ) == [True, False, False, True, False]
     assert ajv_verdicts(VALIDATORS / "kernel/settings.validate.js", [{}, {"build_workers": 0}]) == [
         True,
         False,

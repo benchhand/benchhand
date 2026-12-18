@@ -4,6 +4,14 @@ direction: right
 "aggregate__provider_protocol__KernelInspectInput": {
   class: aggregate
   label: "KernelInspectInput"
+  "provider_protocol__ExportTreeLeaf": {
+    class: owned
+    label: "ExportTreeLeaf  «type»"
+    shape: sql_table
+    "occurrence": "KernelSlug" { constraint: "req" }
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "placement": "number[16]" { constraint: "req" }
+  }
   "provider_protocol__KernelInspectInput": {
     class: union
     label: "KernelInspectInput  «abstract»"
@@ -16,9 +24,10 @@ direction: right
     shape: sql_table
     "operation": "const section" { constraint: "req" }
     "version": "KernelVersionRef" { constraint: "req" }
-    "geometry": "PartGeometry[1..*]" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
     "plane": "object" { constraint: "req" }
-    "parts": "KernelPartNumber[]"
+    "parts": "KernelPartNumber[0..5000]"
+    "svg": "KernelAbsPath"
   }
   "provider_protocol__KernelSectionInput__plane": {
     class: owned
@@ -33,9 +42,9 @@ direction: right
     shape: sql_table
     "operation": "const mass_props" { constraint: "req" }
     "version": "KernelVersionRef" { constraint: "req" }
-    "geometry": "PartGeometry[1..*]" { constraint: "req" }
-    "parts": "KernelPartNumber[]"
-    "densities": "object[]"
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "parts": "KernelPartNumber[0..5000]"
+    "densities": "object[0..5000]"
   }
   "provider_protocol__KernelMassPropsInput__densities": {
     class: owned
@@ -50,16 +59,16 @@ direction: right
     shape: sql_table
     "operation": "const interference" { constraint: "req" }
     "version": "KernelVersionRef" { constraint: "req" }
-    "geometry": "PartGeometry[1..*]" { constraint: "req" }
-    "occurrences": "ExportTreeLeaf[2..*]" { constraint: "req" }
-    "pairs": "object[]"
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "occurrences": "ExportTreeLeaf[2..5000]" { constraint: "req" }
+    "pairs": "object[0..10000]"
   }
   "provider_protocol__KernelInterferenceInput__pairs": {
     class: owned
     label: "KernelInterferenceInput.pairs  «type»"
     shape: sql_table
-    "a": "string" { constraint: "req" }
-    "b": "string" { constraint: "req" }
+    "a": "KernelSlug" { constraint: "req" }
+    "b": "KernelSlug" { constraint: "req" }
   }
   "provider_protocol__KernelInspectPartsInput": {
     class: owned
@@ -67,24 +76,8 @@ direction: right
     shape: sql_table
     "operation": "const inspect" { constraint: "req" }
     "version": "KernelVersionRef" { constraint: "req" }
-    "geometry": "PartGeometry[1..*]" { constraint: "req" }
-    "parts": "KernelPartNumber[]"
-  }
-  "provider_protocol__KernelStepQueryInput": {
-    class: owned
-    label: "KernelStepQueryInput  «type»"
-    shape: sql_table
-    "operation": "const step_query" { constraint: "req" }
-    "step": "AbsPath" { constraint: "req" }
-    "select": "enum faces|bounds|solids|volume|distances[1..*]" { constraint: "req" }
-    "distances": "object[]"
-  }
-  "provider_protocol__KernelStepQueryInput__distances": {
-    class: owned
-    label: "KernelStepQueryInput.distances  «type»"
-    shape: sql_table
-    "fromFace": "integer" { constraint: "req" }
-    "toFace": "integer" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "parts": "KernelPartNumber[0..5000]"
   }
   "provider_protocol__KernelDiffInput": {
     class: owned
@@ -94,41 +87,37 @@ direction: right
     "a": "KernelVersionLabel" { constraint: "req" }
     "b": "KernelVersionLabel" { constraint: "req" }
     "budget_s": "number" { constraint: "req" }
-    "pairs": "object[1..*]" { constraint: "req" }
+    "pairs": "KernelDiffPair[1..5000]" { constraint: "req" }
   }
-  "provider_protocol__KernelDiffInput__pairs": {
+  "provider_protocol__KernelDiffPair": {
     class: owned
-    label: "KernelDiffInput.pairs  «type»"
+    label: "KernelDiffPair  «type»"
     shape: sql_table
     "pn": "KernelPartNumber" { constraint: "req" }
-    "a": "KernelFileRef" { constraint: "req" }
-    "b": "KernelFileRef" { constraint: "req" }
+    "a": "PartGeometry"
+    "b": "PartGeometry"
   }
 }
-"stub__provider_protocol__ExportTreeLeaf": {
-  class: stub
-  label: "ExportTreeLeaf"
-  link: "./12-kernelexportinput.svg"
-}
-"stub__provider_protocol__KernelFileRef": {
-  class: stub
-  label: "KernelFileRef"
-  link: "./05-kernelbuildoutput.svg"
+"provider_protocol__KernelStagedVersion": {
+  class: owned
+  label: "KernelStagedVersion  «type»"
+  shape: sql_table
+  "staged": "string" { constraint: "req" }
 }
 "stub__provider_protocol__KernelMeasureInput": {
   class: stub
   label: "KernelMeasureInput"
-  link: "./07-kernelmeasureinput.svg"
+  link: "./06-kernelstepqueryinput.svg"
 }
-"stub__provider_protocol__KernelStagedVersion": {
+"stub__provider_protocol__KernelStepQueryInput": {
   class: stub
-  label: "KernelStagedVersion"
-  link: "./07-kernelmeasureinput.svg"
+  label: "KernelStepQueryInput"
+  link: "./06-kernelstepqueryinput.svg"
 }
 "stub__provider_protocol__PartGeometry": {
   class: stub
   label: "PartGeometry"
-  link: "./03-kernelbuildinput.svg"
+  link: "./04-kernelbuildassembleinput.svg"
 }
 
 "stub__provider_protocol__KernelMeasureInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
@@ -136,20 +125,19 @@ direction: right
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelStepQueryInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
+"stub__provider_protocol__KernelStepQueryInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSectionInput"."version" -> "stub__provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSectionInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..*]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSectionInput"."version" -> "provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSectionInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSectionInput"."plane" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSectionInput__plane": "plane [1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."version" -> "stub__provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..*]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."densities" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput__densities": "densities [0..*]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."version" -> "stub__provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..*]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "stub__provider_protocol__ExportTreeLeaf": "occurrences [2..*]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..*]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."version" -> "stub__provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..*]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelStepQueryInput"."distances" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelStepQueryInput__distances": "distances [0..*]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput__pairs" -> "stub__provider_protocol__KernelFileRef": "a, b [1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput__pairs": "pairs [1..*]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."version" -> "provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."densities" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput__densities": "densities [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."version" -> "provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__ExportTreeLeaf": "occurrences [2..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."version" -> "provider_protocol__KernelStagedVersion": "version [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair" -> "stub__provider_protocol__PartGeometry": "a, b [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair": "pairs [1..5000]" { class: composition }

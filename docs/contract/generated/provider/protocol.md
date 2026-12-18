@@ -652,17 +652,57 @@ A sealed version's label
 
 Type: string
 
-Constraints: `pattern: "^v[1-9][0-9]*$"`
+Constraints: `maxLength: 16`, `pattern: "^v[1-9][0-9]*$"`
+
+### `KernelAbsPath`
+
+An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+
+Type: string
+
+Constraints: `minLength: 2`, `maxLength: 4096`, `pattern: "^/"`
+
+### `KernelText`
+
+A message or a warning: 1 to 4,000 characters, as a $/log message
+
+Type: string
+
+Constraints: `minLength: 1`, `maxLength: 4000`
+
+### `KernelLabel`
+
+A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+
+Type: string
+
+Constraints: `minLength: 1`, `maxLength: 200`
+
+### `KernelSlug`
+
+A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+
+Type: string
+
+Constraints: `maxLength: 64`, `pattern: "^[a-z][a-z0-9_-]*$"`
+
+### `KernelCode`
+
+A finding or error code, such as kernel.glb_disagrees
+
+Type: string
+
+Constraints: `maxLength: 128`, `pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"`
 
 ### `KernelFileRef`
 
-A file with the sha256 the provider checks before it reads it
+A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `path` | [`AbsPath`](#abspath) | yes |  |
+| `path` | [`KernelAbsPath`](#kernelabspath) | yes |  |
 | `sha256` | [`Sha256`](#sha256) | yes |  |
 
 No other properties are allowed.
@@ -671,24 +711,21 @@ Example:
 
 ```json
 {
-  "path": "/work/lamp/out/LMP-0003.step",
+  "path": "/work/lamp/out/parts/LMP-0003/part.step",
   "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 }
 ```
 
-### `KernelRuntime`
+### `KernelIdentity`
 
-The kernel a result ran with: its name, its version and every pinned distribution, from the host's resolved environment inputs (FR-005, FR-072). Spec 011's provenance stamp carries them
+The kernel a provider ran, as it reports it: the kernel's name and version, and nothing more (FR-005). The pinned distributions never come from a provider's reply: the host takes them from the selected environment's resolved inputs, which spec 010's accessor gives, and the provenance stamp is checked against those (FR-072). A reply that names pins is refused, because the model is closed
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `name` | [`KernelName`](#kernelname) | yes |  |
-| `version` | string | yes | `minLength: 1` |
-| `pins` | array of object | yes | Every pinned distribution of the provider's environment, the kernel's included `minItems: 1` |
-| `pins[].name` | string | yes | `minLength: 1` |
-| `pins[].version` | string | yes | `minLength: 1` |
+| `version` | string | yes | `minLength: 1`, `maxLength: 64` |
 
 No other properties are allowed.
 
@@ -697,21 +734,7 @@ Example:
 ```json
 {
   "name": "build123d",
-  "version": "0.9.1",
-  "pins": [
-    {
-      "name": "build123d",
-      "version": "0.9.1"
-    },
-    {
-      "name": "bd_warehouse",
-      "version": "0.4.0"
-    },
-    {
-      "name": "bd_materials",
-      "version": "0.2.6"
-    }
-  ]
+  "version": "0.9.1"
 }
 ```
 
@@ -732,8 +755,9 @@ Example:
       "model": "/work/lamp/design/parts/LMP-0003/model.py",
       "kernel": "build123d",
       "outputs": {
-        "step": "/work/lamp/out/LMP-0003.step",
-        "glb": "/work/lamp/out/LMP-0003.glb"
+        "step": "/work/lamp/out/parts/LMP-0003/part.step",
+        "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+        "record": "/work/lamp/out/parts/LMP-0003/build.json"
       },
       "expectedSolids": 1
     }
@@ -754,8 +778,9 @@ Example:
         "key": "product",
         "label": "LMP-0003",
         "hidden": false,
-        "children": [
+        "descendants": [
           {
+            "depth": 1,
             "occurrence": "arm",
             "pn": "LMP-0003",
             "placement": [
@@ -783,8 +808,9 @@ Example:
         "key": "scene",
         "label": "LMP-0003",
         "hidden": false,
-        "children": [
+        "descendants": [
           {
+            "depth": 1,
             "occurrence": "arm",
             "pn": "LMP-0003",
             "placement": [
@@ -827,10 +853,10 @@ Example:
   "outputs": [
     {
       "model": "LMP-0003",
-      "productStep": "/work/lamp/out/LMP-0003/product.step",
-      "sceneStep": "/work/lamp/out/LMP-0003/scene.step",
-      "productGlb": "/work/lamp/out/LMP-0003/product.glb",
-      "sceneGlb": "/work/lamp/out/LMP-0003/scene.glb"
+      "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+      "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+      "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+      "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
     }
   ]
 }
@@ -838,16 +864,16 @@ Example:
 
 ### `KernelBuildPartsInput`
 
-The `parts` stage: the parts this provider builds. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
+The `parts` stage: the parts this provider builds, at most 5,000. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `stage` | `"parts"` | yes |  |
-| `parts` | array of [`KernelPartRequest`](#kernelpartrequest) | yes | `minItems: 1` |
-| `workers` | integer | yes | The host's kernel.build_workers, already capped by the CPU count and the number of parts (FR-018) `minimum: 1`, `maximum: 64` |
-| `font` | [`KernelFileRef`](#kernelfileref) | no | The pinned font, required when a part has text; no system font is used (FR-027) |
+| `parts` | array of [`KernelPartRequest`](#kernelpartrequest) | yes | `minItems: 1`, `maxItems: 5000` |
+| `workers` | integer | yes | The workers the host granted at dispatch: kernel.build_workers, capped by the parts and by the server-wide bound (FR-018, FR-067) `minimum: 1`, `maximum: 64` |
+| `font` | [`KernelFileRef`](#kernelfileref) | no | The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070) |
 
 No other properties are allowed.
 
@@ -864,8 +890,9 @@ Example:
       "modelFrame": "part_local",
       "kernel": "build123d",
       "outputs": {
-        "step": "/work/lamp/out/LMP-0003.step",
-        "glb": "/work/lamp/out/LMP-0003.glb"
+        "step": "/work/lamp/out/parts/LMP-0003/part.step",
+        "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+        "record": "/work/lamp/out/parts/LMP-0003/build.json"
       },
       "expectedSolids": 1
     },
@@ -874,9 +901,10 @@ Example:
       "model": "/work/lamp/design/parts/LMP-0007/model.py",
       "kernel": "build123d",
       "outputs": {
-        "step": "/work/lamp/out/LMP-0007.step",
-        "glb": "/work/lamp/out/LMP-0007.glb",
-        "manufactureStep": "/work/lamp/out/LMP-0007.manufacture.step"
+        "step": "/work/lamp/out/parts/LMP-0007/part.step",
+        "glb": "/work/lamp/out/parts/LMP-0007/part.glb",
+        "manufactureStep": "/work/lamp/out/parts/LMP-0007/manufacture.step",
+        "record": "/work/lamp/out/parts/LMP-0007/build.json"
       },
       "manufacture": {
         "state": "flat",
@@ -904,20 +932,21 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
-| `name` | string | no | Written as the STEP product name, encoded as data (FR-022, FR-029) `minLength: 1` |
-| `model` | [`AbsPath`](#abspath) | yes | The part's model.py |
+| `name` | [`KernelLabel`](#kernellabel) | no | Written as the STEP product name, encoded as data (FR-022, FR-029) |
+| `model` | [`KernelAbsPath`](#kernelabspath) | yes | The part's model.py |
 | `modelFrame` | one of `"assembly_zero"`, `"part_local"` | no | From the part record's model_frame |
 | `kernel` | [`KernelName`](#kernelname) | yes | From the model.py inline header; a different value fails the part (FR-008) |
-| `outputs` | object | yes | Where the part's files go, each under `outDir` |
-| `outputs.step` | [`AbsPath`](#abspath) | yes |  |
-| `outputs.glb` | [`AbsPath`](#abspath) | yes |  |
-| `outputs.manufactureStep` | [`AbsPath`](#abspath) | no |  |
+| `outputs` | object | yes | Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066) |
+| `outputs.step` | [`KernelAbsPath`](#kernelabspath) | yes |  |
+| `outputs.glb` | [`KernelAbsPath`](#kernelabspath) | yes |  |
+| `outputs.manufactureStep` | [`KernelAbsPath`](#kernelabspath) | no |  |
+| `outputs.record` | [`KernelAbsPath`](#kernelabspath) | yes | The part's PartBuildRecord |
 | `manufacture` | object | no | The part record's different manufacturing state and its volume tolerance (FR-026) |
-| `manufacture.state` | string | yes | `pattern: "^[a-z][a-z0-9_]*$"` |
+| `manufacture.state` | string | yes | `maxLength: 64`, `pattern: "^[a-z][a-z0-9_]*$"` |
 | `manufacture.tolerance` | object | yes | `minProperties: 1` |
 | `manufacture.tolerance.rel` | number | no | allowed \|V_manufactured - V_installed\| / V_installed `exclusiveMinimum: 0`, `maximum: 0.1` |
 | `manufacture.tolerance.absMm3` | number | no | the absolute floor of the allowed volume difference, in mm³ `exclusiveMinimum: 0`, `maximum: 1000` |
-| `expectedSolids` | integer | yes | The solid count the record declares, for the read-back (FR-025) `minimum: 1` |
+| `expectedSolids` | integer | yes | The solid count the record declares, for the read-back (FR-025) `minimum: 1`, `maximum: 10000` |
 
 No other properties are allowed.
 
@@ -929,8 +958,9 @@ Example:
   "model": "/work/lamp/design/parts/LMP-0004/model.py",
   "kernel": "cadquery",
   "outputs": {
-    "step": "/work/lamp/out/LMP-0004.step",
-    "glb": "/work/lamp/out/LMP-0004.glb"
+    "step": "/work/lamp/out/parts/LMP-0004/part.step",
+    "glb": "/work/lamp/out/parts/LMP-0004/part.glb",
+    "record": "/work/lamp/out/parts/LMP-0004/build.json"
   },
   "expectedSolids": 2
 }
@@ -945,14 +975,14 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `stage` | `"assemble"` | yes |  |
-| `trees` | array of [`ExportTree`](#exporttree) | yes | One per exported model, an assembly or a single part `minItems: 1` |
-| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1` |
-| `outputs` | array of object | yes | One per tree, each path under `outDir` `minItems: 1` |
-| `outputs[].model` | string | yes | An exported model: an assembly or subassembly id, or a part number `pattern: "^([a-z][a-z0-9_-]*\|[A-Z0-9][A-Z0-9-]{1,31})$"` |
-| `outputs[].productStep` | [`AbsPath`](#abspath) | yes |  |
-| `outputs[].sceneStep` | [`AbsPath`](#abspath) | yes |  |
-| `outputs[].productGlb` | [`AbsPath`](#abspath) | yes |  |
-| `outputs[].sceneGlb` | [`AbsPath`](#abspath) | yes |  |
+| `trees` | array of [`ExportTree`](#exporttree) | yes | One per exported model, an assembly or a single part `minItems: 1`, `maxItems: 8000` |
+| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
+| `outputs` | array of object | yes | One per tree, each path made by the host under `outDir/models/<model>/` before dispatch (FR-069) `minItems: 1`, `maxItems: 8000` |
+| `outputs[].model` | string | yes | An exported model: an assembly or subassembly id, or a part number `maxLength: 64`, `pattern: "^([a-z][a-z0-9_-]*\|[A-Z0-9][A-Z0-9-]{1,31})$"` |
+| `outputs[].productStep` | [`KernelAbsPath`](#kernelabspath) | yes |  |
+| `outputs[].sceneStep` | [`KernelAbsPath`](#kernelabspath) | yes |  |
+| `outputs[].productGlb` | [`KernelAbsPath`](#kernelabspath) | yes |  |
+| `outputs[].sceneGlb` | [`KernelAbsPath`](#kernelabspath) | yes |  |
 
 No other properties are allowed.
 
@@ -968,34 +998,34 @@ Example:
         "key": "product",
         "label": "Desk lamp",
         "hidden": false,
-        "children": [
+        "descendants": [
           {
+            "depth": 1,
             "key": "arm",
             "label": "Arm",
-            "hidden": false,
-            "children": [
-              {
-                "occurrence": "arm-lower",
-                "pn": "LMP-0003",
-                "placement": [
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  40,
-                  0,
-                  0,
-                  0,
-                  1
-                ]
-              }
+            "hidden": false
+          },
+          {
+            "depth": 2,
+            "occurrence": "arm-lower",
+            "pn": "LMP-0003",
+            "placement": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              40,
+              0,
+              0,
+              0,
+              1
             ]
           }
         ]
@@ -1004,8 +1034,9 @@ Example:
         "key": "scene",
         "label": "Desk lamp",
         "hidden": false,
-        "children": [
+        "descendants": [
           {
+            "depth": 1,
             "occurrence": "arm-lower",
             "pn": "LMP-0003",
             "placement": [
@@ -1028,32 +1059,32 @@ Example:
             ]
           },
           {
+            "depth": 1,
             "key": "context",
             "label": "Context",
-            "hidden": true,
-            "children": [
-              {
-                "occurrence": "desk",
-                "pn": "LMP-0009",
-                "placement": [
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  0,
-                  1
-                ]
-              }
+            "hidden": true
+          },
+          {
+            "depth": 2,
+            "occurrence": "desk",
+            "pn": "LMP-0009",
+            "placement": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
             ]
           }
         ]
@@ -1089,10 +1120,10 @@ Example:
   "outputs": [
     {
       "model": "lamp",
-      "productStep": "/work/lamp/out/lamp/product.step",
-      "sceneStep": "/work/lamp/out/lamp/scene.step",
-      "productGlb": "/work/lamp/out/lamp/product.glb",
-      "sceneGlb": "/work/lamp/out/lamp/scene.glb"
+      "productStep": "/work/lamp/out/models/lamp/product.step",
+      "sceneStep": "/work/lamp/out/models/lamp/scene.step",
+      "productGlb": "/work/lamp/out/models/lamp/product.glb",
+      "sceneGlb": "/work/lamp/out/models/lamp/scene.glb"
     }
   ]
 }
@@ -1100,7 +1131,7 @@ Example:
 
 ### `PartGeometry`
 
-A part's verified geometry: a host verified copy (spec 010 FR-015), or a stored output that passed the reuse check (FR-020). The provider hashes each file before it reads it, and fails the request with kernel.geometry_mismatch on a difference. source is for the log and the payload only
+A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only
 
 Type: object
 
@@ -1138,7 +1169,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `model` | string | yes | An exported model: an assembly or subassembly id, or a part number `pattern: "^([a-z][a-z0-9_-]*\|[A-Z0-9][A-Z0-9-]{1,31})$"` |
+| `model` | string | yes | An exported model: an assembly or subassembly id, or a part number `maxLength: 64`, `pattern: "^([a-z][a-z0-9_-]*\|[A-Z0-9][A-Z0-9-]{1,31})$"` |
 | `product` | [`ExportTreeNode`](#exporttreenode) | yes |  |
 | `scene` | [`ExportTreeNode`](#exporttreenode) | yes |  |
 
@@ -1153,29 +1184,77 @@ Example:
     "key": "product",
     "label": "LMP-0003",
     "hidden": false,
-    "children": []
+    "descendants": [
+      {
+        "depth": 1,
+        "occurrence": "arm",
+        "pn": "LMP-0003",
+        "placement": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      }
+    ]
   },
   "scene": {
     "key": "scene",
     "label": "LMP-0003",
     "hidden": false,
-    "children": []
+    "descendants": [
+      {
+        "depth": 1,
+        "occurrence": "arm",
+        "pn": "LMP-0003",
+        "placement": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      }
+    ]
   }
 }
 ```
 
 ### `ExportTreeNode`
 
-A group of the tree: a subassembly or a reserved group
+A tree's root node, with every node and leaf under it in depth-first order, so the message has a fixed nesting and a bounded size: at most 20,000 descendants, each at a depth of 1 to 288, spec 006's nesting ceiling of 256 plus the reserved groups. A descendant's parent is the nearest node before it whose depth is one less, and its siblings keep their order. The first descendant is at depth 1, each is at most one deeper than the one before it, and only a node is followed by a deeper one; the provider refuses a tree that breaks this with kernel.query_invalid
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `key` | string | yes | A subassembly id or a reserved group name `pattern: "^[a-z][a-z0-9_-]*$"` |
-| `label` | string | yes | `minLength: 1` |
+| `key` | [`KernelSlug`](#kernelslug) | yes | A subassembly id or a reserved group name |
+| `label` | [`KernelLabel`](#kernellabel) | yes |  |
 | `hidden` | boolean | yes |  |
-| `children` | array of [`ExportTreeChild`](#exporttreechild) | yes |  |
+| `descendants` | array of [`ExportTreeDescendant`](#exporttreedescendant) | yes | `maxItems: 20000` |
 
 No other properties are allowed.
 
@@ -1183,11 +1262,18 @@ Example:
 
 ```json
 {
-  "key": "tooling",
-  "label": "Tooling",
-  "hidden": true,
-  "children": [
+  "key": "scene",
+  "label": "Desk lamp",
+  "hidden": false,
+  "descendants": [
     {
+      "depth": 1,
+      "key": "tooling",
+      "label": "Tooling",
+      "hidden": true
+    },
+    {
+      "depth": 2,
       "occurrence": "jig",
       "pn": "LMP-0011",
       "placement": [
@@ -1213,9 +1299,78 @@ Example:
 }
 ```
 
-### `ExportTreeChild`
+### `ExportTreeDescendant`
 
-Type: [`ExportTreeNode`](#exporttreenode) or [`ExportTreeLeaf`](#exporttreeleaf)
+Type: [`ExportTreeGroup`](#exporttreegroup) or [`ExportTreeOccurrence`](#exporttreeoccurrence)
+
+### `ExportTreeGroup`
+
+A node under the root: a subassembly or a reserved group
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `depth` | integer | yes | `minimum: 1`, `maximum: 288` |
+| `key` | [`KernelSlug`](#kernelslug) | yes | A subassembly id or a reserved group name |
+| `label` | [`KernelLabel`](#kernellabel) | yes |  |
+| `hidden` | boolean | yes |  |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "depth": 2,
+  "key": "fasteners",
+  "label": "[Fasteners]",
+  "hidden": false
+}
+```
+
+### `ExportTreeOccurrence`
+
+A leaf of the tree: one occurrence of a part, at its depth
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `depth` | integer | yes | `minimum: 1`, `maximum: 288` |
+| `occurrence` | [`KernelSlug`](#kernelslug) | yes |  |
+| `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
+| `placement` | array of number | yes | A 4×4 row-major matrix, in mm `minItems: 16`, `maxItems: 16` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "depth": 3,
+  "occurrence": "screw-1",
+  "pn": "LMP-0012",
+  "placement": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1
+  ]
+}
+```
 
 ### `ExportTreeLeaf`
 
@@ -1225,7 +1380,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `occurrence` | string | yes | `pattern: "^[a-z][a-z0-9_-]*$"` |
+| `occurrence` | [`KernelSlug`](#kernelslug) | yes |  |
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `placement` | array of number | yes | A 4×4 row-major matrix, in mm `minItems: 16`, `maxItems: 16` |
 
@@ -1260,7 +1415,7 @@ Example:
 
 ### `KernelBuildOutput`
 
-What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran with
+What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
 
 Type: [`KernelBuildPartsOutput`](#kernelbuildpartsoutput) or [`KernelBuildAssembleOutput`](#kernelbuildassembleoutput)
 
@@ -1271,13 +1426,7 @@ Example:
   "stage": "parts",
   "kernel": {
     "name": "cadquery",
-    "version": "2.5.2",
-    "pins": [
-      {
-        "name": "cadquery",
-        "version": "2.5.2"
-      }
-    ]
+    "version": "2.5.2"
   },
   "parts": [
     {
@@ -1285,7 +1434,7 @@ Example:
       "status": "pass",
       "seconds": 1.8,
       "warnings": [],
-      "record": "LMP-0004.build.json"
+      "record": "parts/LMP-0004/build.json"
     }
   ]
 }
@@ -1298,8 +1447,8 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `stage` | `"parts"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
-| `parts` | array of [`KernelPartResult`](#kernelpartresult) | yes | One per requested part, in request order (FR-002) `minItems: 1` |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
+| `parts` | array of [`KernelPartResult`](#kernelpartresult) | yes | One per requested part, in request order (FR-002) `minItems: 1`, `maxItems: 5000` |
 
 No other properties are allowed.
 
@@ -1310,17 +1459,7 @@ Example:
   "stage": "parts",
   "kernel": {
     "name": "build123d",
-    "version": "0.9.1",
-    "pins": [
-      {
-        "name": "build123d",
-        "version": "0.9.1"
-      },
-      {
-        "name": "bd_warehouse",
-        "version": "0.4.0"
-      }
-    ]
+    "version": "0.9.1"
   },
   "parts": [
     {
@@ -1330,7 +1469,20 @@ Example:
       "warnings": [
         "fillet radius clamped to 0.4 mm on a cosmetic edge"
       ],
-      "record": "LMP-0003.build.json"
+      "record": "parts/LMP-0003/build.json"
+    },
+    {
+      "pn": "LMP-0006",
+      "status": "pass",
+      "seconds": 1.1,
+      "findings": [
+        {
+          "code": "kernel.agreement_unknown",
+          "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
+        }
+      ],
+      "warnings": [],
+      "record": "parts/LMP-0006/build.json"
     },
     {
       "pn": "LMP-0007",
@@ -1354,7 +1506,7 @@ Type: one of `"pass"`, `"fail"`
 
 ### `KernelPartResult`
 
-One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003)
+One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record and a kernel.agreement_unknown finding, and never an error: the record says agreement unknown, and no consumer credits it (FR-024)
 
 Type: object
 
@@ -1363,13 +1515,14 @@ Type: object
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `status` | [`KernelPartStatus`](#kernelpartstatus) | yes |  |
 | `seconds` | number | no | `minimum: 0` |
-| `error` | object | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died |
-| `error.code` | string | yes | `pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"` |
-| `error.message` | string | yes | `minLength: 1` |
-| `error.file` | string | no | The file, relative to the project root `minLength: 1`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
+| `error` | object | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown |
+| `error.code` | [`KernelCode`](#kernelcode) | yes | `not: {"const": "kernel.agreement_unknown"}` |
+| `error.message` | [`KernelText`](#kerneltext) | yes |  |
+| `error.file` | string | no | The file, relative to the project root `minLength: 1`, `maxLength: 4096`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
 | `error.line` | integer | no | `minimum: 1` |
-| `warnings` | array of string | yes | Kernel warnings, for diagnosis only (FR-046) |
-| `record` | string | no | The part's PartBuildRecord, relative to `outDir`, with / separators and no .. segment `minLength: 1`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
+| `findings` | array of [`KernelPartFinding`](#kernelpartfinding) | no | What the build measured but didn't fail on, such as kernel.agreement_unknown; each becomes a finding of the envelope `maxItems: 16` |
+| `warnings` | array of [`KernelText`](#kerneltext) | yes | Kernel warnings, for diagnosis only (FR-046) `maxItems: 64` |
+| `record` | string | no | The part's PartBuildRecord, the request's outputs.record relative to `outDir` `minLength: 1`, `maxLength: 4096`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
 
 No other properties are allowed.
 
@@ -1428,12 +1581,15 @@ Example:
 ```json
 {
   "pn": "LMP-0006",
-  "status": "fail",
-  "error": {
-    "code": "kernel.agreement_unknown",
-    "message": "the GLB agreement of LMP-0006 abstained"
-  },
-  "warnings": []
+  "status": "pass",
+  "findings": [
+    {
+      "code": "kernel.agreement_unknown",
+      "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
+    }
+  ],
+  "warnings": [],
+  "record": "parts/LMP-0006/build.json"
 }
 ```
 
@@ -1451,6 +1607,28 @@ Example:
 }
 ```
 
+### `KernelPartFinding`
+
+A finding a part's build gives without failing it
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `code` | [`KernelCode`](#kernelcode) | yes |  |
+| `message` | [`KernelText`](#kerneltext) | yes |  |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "code": "kernel.agreement_unknown",
+  "message": "the GLB agreement of LMP-0006 abstained, so it is unknown"
+}
+```
+
 ### `KernelBuildAssembleOutput`
 
 Type: object
@@ -1458,10 +1636,10 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `stage` | `"assemble"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
-| `models` | array of object | yes | One per tree, in request order; each file is also listed as an artifact `minItems: 1` |
-| `models[].model` | string | yes | An exported model: an assembly or subassembly id, or a part number `pattern: "^([a-z][a-z0-9_-]*\|[A-Z0-9][A-Z0-9-]{1,31})$"` |
-| `models[].files` | array of [`KernelFileRef`](#kernelfileref) | yes | `minItems: 1` |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
+| `models` | array of object | yes | One per tree, in request order; each file is the request's destination and is also listed as an artifact `minItems: 1`, `maxItems: 8000` |
+| `models[].model` | string | yes | An exported model: an assembly or subassembly id, or a part number `maxLength: 64`, `pattern: "^([a-z][a-z0-9_-]*\|[A-Z0-9][A-Z0-9-]{1,31})$"` |
+| `models[].files` | array of [`KernelFileRef`](#kernelfileref) | yes | `minItems: 1`, `maxItems: 4` |
 
 No other properties are allowed.
 
@@ -1472,24 +1650,18 @@ Example:
   "stage": "assemble",
   "kernel": {
     "name": "build123d",
-    "version": "0.9.1",
-    "pins": [
-      {
-        "name": "build123d",
-        "version": "0.9.1"
-      }
-    ]
+    "version": "0.9.1"
   },
   "models": [
     {
       "model": "lamp",
       "files": [
         {
-          "path": "/work/lamp/out/lamp/product.step",
+          "path": "/work/lamp/out/models/lamp/product.step",
           "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
         },
         {
-          "path": "/work/lamp/out/lamp/scene.step",
+          "path": "/work/lamp/out/models/lamp/scene.step",
           "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
         }
       ]
@@ -1524,21 +1696,31 @@ Example:
 }
 ```
 
+### `KernelExportFormat`
+
+An export format
+
+Type: one of `"stl"`, `"3mf"`
+
 ### `KernelExportInput`
 
-What a `kernel/export` request carries in `input` (FR-030 to FR-033): the version's geometry, which the host resolved, and each part's colour and material from its record. `geometry` holds exactly one entry per part of `parts`
+What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the version's geometry, which the host resolved, each part's colour and material from that version's record, and one destination per part and format. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
-| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1` |
-| `parts` | array of object | yes | `minItems: 1` |
+| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
+| `parts` | array of object | yes | `minItems: 1`, `maxItems: 5000` |
 | `parts[].pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `parts[].colour` | string | no | sRGB #RRGGBB `pattern: "^#[0-9A-F]{6}$"` |
-| `parts[].material` | string | no | `minLength: 1` |
-| `formats` | array of one of `"stl"`, `"3mf"` | yes | `minItems: 1`, `uniqueItems: true` |
+| `parts[].material` | string | no | `minLength: 1`, `maxLength: 128` |
+| `formats` | array of [`KernelExportFormat`](#kernelexportformat) | yes | `minItems: 1`, `maxItems: 2`, `uniqueItems: true` |
+| `outputs` | array of object | yes | Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069) `minItems: 1`, `maxItems: 10000` |
+| `outputs[].pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
+| `outputs[].format` | [`KernelExportFormat`](#kernelexportformat) | yes |  |
+| `outputs[].path` | [`KernelAbsPath`](#kernelabspath) | yes |  |
 
 No other properties are allowed.
 
@@ -1571,31 +1753,43 @@ Example:
   "formats": [
     "stl",
     "3mf"
+  ],
+  "outputs": [
+    {
+      "pn": "LMP-0003",
+      "format": "stl",
+      "path": "/work/lamp/out/exports/LMP-0003.stl"
+    },
+    {
+      "pn": "LMP-0003",
+      "format": "3mf",
+      "path": "/work/lamp/out/exports/LMP-0003.3mf"
+    }
   ]
 }
 ```
 
 ### `KernelExportOutput`
 
-What a `kernel/export` result carries in `output`: each file, also listed as an artifact, and each mesh check (FR-033)
+What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033)
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
-| `files` | array of object | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
+| `files` | array of object | yes | `maxItems: 10000` |
 | `files[].pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
-| `files[].format` | one of `"stl"`, `"3mf"` | yes |  |
-| `files[].path` | [`AbsPath`](#abspath) | yes |  |
+| `files[].format` | [`KernelExportFormat`](#kernelexportformat) | yes |  |
+| `files[].path` | [`KernelAbsPath`](#kernelabspath) | yes |  |
 | `files[].sha256` | [`Sha256`](#sha256) | yes |  |
 | `files[].bytes` | integer | yes | `minimum: 0` |
-| `checks` | array of object | yes |  |
+| `checks` | array of object | yes | `maxItems: 10000` |
 | `checks[].pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
-| `checks[].format` | one of `"stl"`, `"3mf"` | yes |  |
+| `checks[].format` | [`KernelExportFormat`](#kernelexportformat) | yes |  |
 | `checks[].closed` | boolean | yes |  |
 | `checks[].outward` | boolean | yes |  |
-| `checks[].crack` | string | no | The crack found, when the mesh has one `minLength: 1` |
+| `checks[].crack` | string | no | The crack found, when the mesh has one `minLength: 1`, `maxLength: 500` |
 
 No other properties are allowed.
 
@@ -1605,19 +1799,20 @@ Example:
 {
   "kernel": {
     "name": "build123d",
-    "version": "0.9.1",
-    "pins": [
-      {
-        "name": "build123d",
-        "version": "0.9.1"
-      }
-    ]
+    "version": "0.9.1"
   },
   "files": [
     {
       "pn": "LMP-0003",
+      "format": "stl",
+      "path": "/work/lamp/out/exports/LMP-0003.stl",
+      "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "bytes": 68484
+    },
+    {
+      "pn": "LMP-0003",
       "format": "3mf",
-      "path": "/work/lamp/out/LMP-0003.3mf",
+      "path": "/work/lamp/out/exports/LMP-0003.3mf",
       "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
       "bytes": 20480
     }
@@ -1642,7 +1837,7 @@ Example:
 
 ### `KernelInspectInput`
 
-What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file instead, and diff the two versions' pairs and the budget in force (FR-034 to FR-040)
+What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
 
 Type: [`KernelMeasureInput`](#kernelmeasureinput) or [`KernelSectionInput`](#kernelsectioninput) or [`KernelMassPropsInput`](#kernelmasspropsinput) or [`KernelInterferenceInput`](#kernelinterferenceinput) or [`KernelInspectPartsInput`](#kernelinspectpartsinput) or [`KernelStepQueryInput`](#kernelstepqueryinput) or [`KernelDiffInput`](#kerneldiffinput)
 
@@ -1651,11 +1846,13 @@ Example:
 ```json
 {
   "operation": "step_query",
-  "step": "/work/study/bracket.step",
-  "select": [
-    "faces",
-    "bounds"
-  ]
+  "step": {
+    "path": "/work/study/bracket.step",
+    "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+  },
+  "select": {
+    "kind": "bounds"
+  }
 }
 ```
 
@@ -1671,12 +1868,28 @@ Example:
     {
       "pn": "LMP-0003",
       "a": {
-        "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
-        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        "pn": "LMP-0003",
+        "step": {
+          "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "glb": {
+          "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+          "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+        },
+        "source": "reused"
       },
       "b": {
-        "path": "/work/lamp/.benchhand/objects/44/4444.step",
-        "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+        "pn": "LMP-0003",
+        "step": {
+          "path": "/work/lamp/.benchhand/objects/44/4444.step",
+          "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+        },
+        "glb": {
+          "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+          "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+        },
+        "source": "reused"
       }
     }
   ]
@@ -1729,6 +1942,8 @@ Example:
 
 ### `KernelPointRef`
 
+A point, in mm
+
 Type: object
 
 | Property | Type | Required | Description |
@@ -1757,7 +1972,7 @@ Type: object
 |---|---|---|---|
 | `operation` | `"measure"` | yes |  |
 | `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
-| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1` |
+| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `from` | [`KernelMeasureRef`](#kernelmeasureref) | yes |  |
 | `to` | [`KernelMeasureRef`](#kernelmeasureref) | yes |  |
 
@@ -1805,11 +2020,12 @@ Type: object
 |---|---|---|---|
 | `operation` | `"section"` | yes |  |
 | `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
-| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1` |
+| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `plane` | object | yes |  |
 | `plane.origin` | array of number | yes | `minItems: 3`, `maxItems: 3` |
 | `plane.normal` | array of number | yes | `minItems: 3`, `maxItems: 3` |
-| `parts` | array of [`KernelPartNumber`](#kernelpartnumber) | no |  |
+| `parts` | array of [`KernelPartNumber`](#kernelpartnumber) | no | At most 5,000 part numbers `maxItems: 5000` |
+| `svg` | [`KernelAbsPath`](#kernelabspath) | no | Where the provider writes the section drawing, made by the host under `outDir` before dispatch (FR-069). Without it, no drawing is made |
 
 No other properties are allowed.
 
@@ -1849,7 +2065,8 @@ Example:
   },
   "parts": [
     "LMP-0003"
-  ]
+  ],
+  "svg": "/work/lamp/out/section.svg"
 }
 ```
 
@@ -1861,9 +2078,9 @@ Type: object
 |---|---|---|---|
 | `operation` | `"mass_props"` | yes |  |
 | `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
-| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1` |
-| `parts` | array of [`KernelPartNumber`](#kernelpartnumber) | no |  |
-| `densities` | array of object | no | Each part's density from its record's material; a part without one gets no mass |
+| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
+| `parts` | array of [`KernelPartNumber`](#kernelpartnumber) | no | At most 5,000 part numbers `maxItems: 5000` |
+| `densities` | array of object | no | Each part's density from its record's material; a part without one gets no mass `maxItems: 5000` |
 | `densities[].pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `densities[].gPerCm3` | number | yes | `exclusiveMinimum: 0` |
 
@@ -1906,11 +2123,11 @@ Type: object
 |---|---|---|---|
 | `operation` | `"interference"` | yes |  |
 | `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
-| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1` |
-| `occurrences` | array of [`ExportTreeLeaf`](#exporttreeleaf) | yes | The placed occurrences to check `minItems: 2` |
-| `pairs` | array of object | no | The pairs to check, by occurrence; absent checks every pair |
-| `pairs[].a` | string | yes | `pattern: "^[a-z][a-z0-9_-]*$"` |
-| `pairs[].b` | string | yes | `pattern: "^[a-z][a-z0-9_-]*$"` |
+| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
+| `occurrences` | array of [`ExportTreeLeaf`](#exporttreeleaf) | yes | The placed occurrences to check `minItems: 2`, `maxItems: 5000` |
+| `pairs` | array of object | no | The pairs to check, by occurrence; absent checks every pair `maxItems: 10000` |
+| `pairs[].a` | [`KernelSlug`](#kernelslug) | yes |  |
+| `pairs[].b` | [`KernelSlug`](#kernelslug) | yes |  |
 
 No other properties are allowed.
 
@@ -1997,8 +2214,8 @@ Type: object
 |---|---|---|---|
 | `operation` | `"inspect"` | yes |  |
 | `version` | [`KernelVersionRef`](#kernelversionref) | yes |  |
-| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1` |
-| `parts` | array of [`KernelPartNumber`](#kernelpartnumber) | no |  |
+| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
+| `parts` | array of [`KernelPartNumber`](#kernelpartnumber) | no | At most 5,000 part numbers `maxItems: 5000` |
 
 No other properties are allowed.
 
@@ -2027,18 +2244,15 @@ Example:
 
 ### `KernelStepQueryInput`
 
-A read-only query of a STEP file outside the record (FR-035). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
+A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"step_query"` | yes |  |
-| `step` | [`AbsPath`](#abspath) | yes |  |
-| `select` | array of one of `"faces"`, `"bounds"`, `"solids"`, `"volume"`, `"distances"` | yes | `minItems: 1`, `uniqueItems: true` |
-| `distances` | array of object | no | The distances to measure when select names distances, between B-rep faces by index |
-| `distances[].fromFace` | integer | yes | `minimum: 0` |
-| `distances[].toFace` | integer | yes | `minimum: 0` |
+| `step` | [`KernelFileRef`](#kernelfileref) | yes |  |
+| `select` | [`KernelStepSelect`](#kernelstepselect) | yes |  |
 
 No other properties are allowed.
 
@@ -2047,23 +2261,136 @@ Example:
 ```json
 {
   "operation": "step_query",
-  "step": "/work/study/bracket.step",
-  "select": [
-    "distances",
-    "solids"
-  ],
-  "distances": [
-    {
-      "fromFace": 3,
-      "toFace": 8
+  "step": {
+    "path": "/work/study/bracket.step",
+    "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+  },
+  "select": {
+    "kind": "distance",
+    "from": {
+      "face": 3
+    },
+    "to": {
+      "point": [
+        0,
+        0,
+        12.5
+      ]
     }
-  ]
+  }
+}
+```
+
+Example:
+
+```json
+{
+  "operation": "step_query",
+  "step": {
+    "path": "/work/study/bracket.step",
+    "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+  },
+  "select": {
+    "kind": "faces"
+  }
+}
+```
+
+### `KernelStepSelect`
+
+What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
+
+Type: [`KernelStepFaces`](#kernelstepfaces) or [`KernelStepBounds`](#kernelstepbounds) or [`KernelStepDistance`](#kernelstepdistance)
+
+### `KernelStepFaces`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `"faces"` | yes |  |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "kind": "faces"
+}
+```
+
+### `KernelStepBounds`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `"bounds"` | yes |  |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "kind": "bounds"
+}
+```
+
+### `KernelStepDistance`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `"distance"` | yes |  |
+| `from` | [`KernelStepEndpoint`](#kernelstependpoint) | yes |  |
+| `to` | [`KernelStepEndpoint`](#kernelstependpoint) | yes |  |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "kind": "distance",
+  "from": {
+    "face": 3
+  },
+  "to": {
+    "face": 8
+  }
+}
+```
+
+### `KernelStepEndpoint`
+
+A distance's endpoint: a B-rep face of the file by its index, or a point
+
+Type: [`KernelStepFace`](#kernelstepface) or [`KernelPointRef`](#kernelpointref)
+
+### `KernelStepFace`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `face` | integer | yes | `minimum: 0` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "face": 3
 }
 ```
 
 ### `KernelDiffInput`
 
-The diff operation: the parts the host's fast path couldn't decide, each with its STEP in both versions, and the budget in force, above 0 (FR-039, FR-040; research R13)
+The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13)
 
 Type: object
 
@@ -2072,11 +2399,8 @@ Type: object
 | `operation` | `"diff"` | yes |  |
 | `a` | [`KernelVersionLabel`](#kernelversionlabel) | yes |  |
 | `b` | [`KernelVersionLabel`](#kernelversionlabel) | yes |  |
-| `budget_s` | number | yes | `exclusiveMinimum: 0` |
-| `pairs` | array of object | yes | `minItems: 1` |
-| `pairs[].pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
-| `pairs[].a` | [`KernelFileRef`](#kernelfileref) | yes |  |
-| `pairs[].b` | [`KernelFileRef`](#kernelfileref) | yes |  |
+| `budget_s` | number | yes | `exclusiveMinimum: 0`, `maximum: 480` |
+| `pairs` | array of [`KernelDiffPair`](#kerneldiffpair) | yes | `minItems: 1`, `maxItems: 5000` |
 
 No other properties are allowed.
 
@@ -2090,17 +2414,94 @@ Example:
   "budget_s": 3,
   "pairs": [
     {
-      "pn": "LMP-0004",
+      "pn": "LMP-0003",
       "a": {
-        "path": "/work/lamp/.benchhand/objects/44/4444.step",
-        "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+        "pn": "LMP-0003",
+        "step": {
+          "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "glb": {
+          "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+          "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+        },
+        "source": "reused"
       },
       "b": {
-        "path": "/work/lamp/.benchhand/objects/55/5555.step",
-        "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+        "pn": "LMP-0003",
+        "step": {
+          "path": "/work/lamp/.benchhand/objects/44/4444.step",
+          "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+        },
+        "glb": {
+          "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+          "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+        },
+        "source": "reused"
+      }
+    },
+    {
+      "pn": "LMP-0010",
+      "b": {
+        "pn": "LMP-0010",
+        "step": {
+          "path": "/work/lamp/out/verified/LMP-0010.step",
+          "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+        },
+        "glb": {
+          "path": "/work/lamp/out/verified/LMP-0010.glb",
+          "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+        },
+        "source": "built"
       }
     }
   ]
+}
+```
+
+### `KernelDiffPair`
+
+One part's two geometries, as the host resolved them: a in version a, b in version b, each absent where that version lacks the part, and at least one present (FR-065)
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
+| `a` | [`PartGeometry`](#partgeometry) | no |  |
+| `b` | [`PartGeometry`](#partgeometry) | no |  |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "pn": "LMP-0003",
+  "a": {
+    "pn": "LMP-0003",
+    "step": {
+      "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    },
+    "glb": {
+      "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+      "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+    },
+    "source": "reused"
+  },
+  "b": {
+    "pn": "LMP-0003",
+    "step": {
+      "path": "/work/lamp/.benchhand/objects/44/4444.step",
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    "glb": {
+      "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+    },
+    "source": "reused"
+  }
 }
 ```
 
@@ -2112,7 +2513,7 @@ Type: one of `"pass"`, `"fail"`, `"not_run"`
 
 ### `KernelInspectOutput`
 
-What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035)
+What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
 
 Type: [`KernelMeasureOutput`](#kernelmeasureoutput) or [`KernelSectionOutput`](#kernelsectionoutput) or [`KernelMassPropsOutput`](#kernelmasspropsoutput) or [`KernelInterferenceOutput`](#kernelinterferenceoutput) or [`KernelInspectPartsOutput`](#kernelinspectpartsoutput) or [`KernelStepQueryOutput`](#kernelstepqueryoutput) or [`KernelDiffOutput`](#kerneldiffoutput) or [`KernelQueryInvalidOutput`](#kernelqueryinvalidoutput)
 
@@ -2123,7 +2524,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"measure"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `values` | object | yes |  |
 | `values.distance_mm` | number | yes | `minimum: 0` |
 | `values.method` | `"exact"` | yes |  |
@@ -2137,13 +2538,7 @@ Example:
   "operation": "measure",
   "kernel": {
     "name": "build123d",
-    "version": "0.9.1",
-    "pins": [
-      {
-        "name": "build123d",
-        "version": "0.9.1"
-      }
-    ]
+    "version": "0.9.1"
   },
   "values": {
     "distance_mm": 12.5,
@@ -2159,11 +2554,11 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"section"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `values` | object | yes |  |
 | `values.area_mm2` | number | yes | `minimum: 0` |
 | `values.perimeter_mm` | number | yes | `minimum: 0` |
-| `values.svg` | [`AbsPath`](#abspath) | no | The section drawing, also listed as an artifact |
+| `values.svg` | [`KernelAbsPath`](#kernelabspath) | no | The section drawing at the request's svg, also listed as an artifact |
 
 No other properties are allowed.
 
@@ -2174,13 +2569,7 @@ Example:
   "operation": "section",
   "kernel": {
     "name": "build123d",
-    "version": "0.9.1",
-    "pins": [
-      {
-        "name": "build123d",
-        "version": "0.9.1"
-      }
-    ]
+    "version": "0.9.1"
   },
   "values": {
     "area_mm2": 480,
@@ -2197,9 +2586,9 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"mass_props"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `values` | object | yes |  |
-| `values.parts` | array of object | yes |  |
+| `values.parts` | array of object | yes | `maxItems: 5000` |
 | `values.parts[].pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `values.parts[].volume_mm3` | number | yes | `minimum: 0` |
 | `values.parts[].mass_g` | number | no | Absent when the part has no density `minimum: 0` |
@@ -2214,13 +2603,7 @@ Example:
   "operation": "mass_props",
   "kernel": {
     "name": "build123d",
-    "version": "0.9.1",
-    "pins": [
-      {
-        "name": "build123d",
-        "version": "0.9.1"
-      }
-    ]
+    "version": "0.9.1"
   },
   "values": {
     "parts": [
@@ -2255,11 +2638,11 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"interference"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `values` | object | yes |  |
-| `values.pairs` | array of object | yes |  |
-| `values.pairs[].a` | string | yes | `pattern: "^[a-z][a-z0-9_-]*$"` |
-| `values.pairs[].b` | string | yes | `pattern: "^[a-z][a-z0-9_-]*$"` |
+| `values.pairs` | array of object | yes | Each requested pair, or each overlapping pair when the request named none; at most 10,000 `maxItems: 10000` |
+| `values.pairs[].a` | [`KernelSlug`](#kernelslug) | yes |  |
+| `values.pairs[].b` | [`KernelSlug`](#kernelslug) | yes |  |
 | `values.pairs[].overlap_mm3` | number | yes | `minimum: 0` |
 
 No other properties are allowed.
@@ -2271,13 +2654,7 @@ Example:
   "operation": "interference",
   "kernel": {
     "name": "build123d",
-    "version": "0.9.1",
-    "pins": [
-      {
-        "name": "build123d",
-        "version": "0.9.1"
-      }
-    ]
+    "version": "0.9.1"
   },
   "values": {
     "pairs": [
@@ -2298,15 +2675,15 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"inspect"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `values` | object | yes |  |
-| `values.parts` | array of object | yes |  |
+| `values.parts` | array of object | yes | `maxItems: 5000` |
 | `values.parts[].pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `values.parts[].valid` | boolean | yes |  |
 | `values.parts[].solids` | integer | yes | `minimum: 0` |
 | `values.parts[].strict_boolean` | object | yes | OCCT's strict Boolean argument check, a report and never a gate (FR-036) |
 | `values.parts[].strict_boolean.status` | [`KernelStrictBooleanStatus`](#kernelstrictbooleanstatus) | yes |  |
-| `values.parts[].strict_boolean.failures` | array of string | yes |  |
+| `values.parts[].strict_boolean.failures` | array of [`KernelText`](#kerneltext) | yes | `maxItems: 64` |
 | `values.parts[].faces` | integer | yes | `minimum: 0` |
 | `values.parts[].bounds_mm` | object | yes | Axis-aligned bounds, in mm |
 | `values.parts[].bounds_mm.min` | array of number | yes | `minItems: 3`, `maxItems: 3` |
@@ -2321,13 +2698,7 @@ Example:
   "operation": "inspect",
   "kernel": {
     "name": "build123d",
-    "version": "0.9.1",
-    "pins": [
-      {
-        "name": "build123d",
-        "version": "0.9.1"
-      }
-    ]
+    "version": "0.9.1"
   },
   "values": {
     "parts": [
@@ -2367,18 +2738,8 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"step_query"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
-| `values` | object | yes | `minProperties: 1` |
-| `values.faces` | integer | no | `minimum: 0` |
-| `values.bounds_mm` | object | no | Axis-aligned bounds, in mm |
-| `values.bounds_mm.min` | array of number | yes | `minItems: 3`, `maxItems: 3` |
-| `values.bounds_mm.max` | array of number | yes | `minItems: 3`, `maxItems: 3` |
-| `values.solids` | integer | no | `minimum: 0` |
-| `values.volume_mm3` | number | no | `minimum: 0` |
-| `values.distances` | array of object | no |  |
-| `values.distances[].fromFace` | integer | yes | `minimum: 0` |
-| `values.distances[].toFace` | integer | yes | `minimum: 0` |
-| `values.distances[].distance_mm` | number | yes | `minimum: 0` |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
+| `values` | [`KernelStepQueryValues`](#kernelstepqueryvalues) | yes |  |
 
 No other properties are allowed.
 
@@ -2389,16 +2750,9 @@ Example:
   "operation": "step_query",
   "kernel": {
     "name": "cadquery",
-    "version": "2.5.2",
-    "pins": [
-      {
-        "name": "cadquery",
-        "version": "2.5.2"
-      }
-    ]
+    "version": "2.5.2"
   },
   "values": {
-    "faces": 18,
     "bounds_mm": {
       "min": [
         0,
@@ -2410,15 +2764,96 @@ Example:
         20,
         3
       ]
-    },
-    "distances": [
-      {
-        "fromFace": 3,
-        "toFace": 8,
-        "distance_mm": 17
-      }
+    }
+  }
+}
+```
+
+Example:
+
+```json
+{
+  "operation": "step_query",
+  "kernel": {
+    "name": "cadquery",
+    "version": "2.5.2"
+  },
+  "values": {
+    "distance_mm": 17
+  }
+}
+```
+
+### `KernelStepQueryValues`
+
+The answer to the query's select: the face count, the bounds, or the distance
+
+Type: [`KernelStepFacesValue`](#kernelstepfacesvalue) or [`KernelStepBoundsValue`](#kernelstepboundsvalue) or [`KernelStepDistanceValue`](#kernelstepdistancevalue)
+
+### `KernelStepFacesValue`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `faces` | integer | yes | `minimum: 0` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "faces": 18
+}
+```
+
+### `KernelStepBoundsValue`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `bounds_mm` | object | yes | Axis-aligned bounds, in mm |
+| `bounds_mm.min` | array of number | yes | `minItems: 3`, `maxItems: 3` |
+| `bounds_mm.max` | array of number | yes | `minItems: 3`, `maxItems: 3` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "bounds_mm": {
+    "min": [
+      0,
+      0,
+      0
+    ],
+    "max": [
+      40,
+      20,
+      3
     ]
   }
+}
+```
+
+### `KernelStepDistanceValue`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `distance_mm` | number | yes | `minimum: 0` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "distance_mm": 17
 }
 ```
 
@@ -2431,7 +2866,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `"diff"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `diff` | [`diff.schema.json`](../model/diff.md) | yes |  |
 
 No other properties are allowed.
@@ -2443,13 +2878,7 @@ Example:
   "operation": "diff",
   "kernel": {
     "name": "build123d",
-    "version": "0.9.1",
-    "pins": [
-      {
-        "name": "build123d",
-        "version": "0.9.1"
-      }
-    ]
+    "version": "0.9.1"
   },
   "diff": {
     "a": "v4",
@@ -2468,19 +2897,25 @@ Example:
 }
 ```
 
+### `KernelRefusalCode`
+
+The code of an inspection the provider refused
+
+Type: one of `"kernel.query_invalid"`, `"kernel.input_missing"`, `"kernel.input_unreadable"`, `"kernel.input_too_large"`, `"kernel.geometry_mismatch"`
+
 ### `KernelQueryInvalidOutput`
 
-A malformed query: one finding, and no value (FR-035)
+An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070)
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `operation` | one of `"measure"`, `"section"`, `"mass_props"`, `"interference"`, `"inspect"`, `"step_query"`, `"diff"` | yes |  |
-| `kernel` | [`KernelRuntime`](#kernelruntime) | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `invalid` | object | yes |  |
-| `invalid.code` | `"kernel.query_invalid"` | yes |  |
-| `invalid.message` | string | yes | `minLength: 1` |
+| `invalid.code` | [`KernelRefusalCode`](#kernelrefusalcode) | yes |  |
+| `invalid.message` | [`KernelText`](#kerneltext) | yes |  |
 
 No other properties are allowed.
 
@@ -2491,17 +2926,27 @@ Example:
   "operation": "step_query",
   "kernel": {
     "name": "cadquery",
-    "version": "2.5.2",
-    "pins": [
-      {
-        "name": "cadquery",
-        "version": "2.5.2"
-      }
-    ]
+    "version": "2.5.2"
   },
   "invalid": {
     "code": "kernel.query_invalid",
     "message": "face 40 is not in the file, which has 18 faces"
+  }
+}
+```
+
+Example:
+
+```json
+{
+  "operation": "diff",
+  "kernel": {
+    "name": "build123d",
+    "version": "0.9.1"
+  },
+  "invalid": {
+    "code": "kernel.geometry_mismatch",
+    "message": "the STEP of LMP-0003 in v4 does not hash to its sha256"
   }
 }
 ```

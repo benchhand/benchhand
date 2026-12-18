@@ -69,12 +69,32 @@ export type KernelName = "cadquery" | "build123d";
  */
 export type KernelVersionLabel = string;
 /**
+ * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+ */
+export type KernelAbsPath = string;
+/**
+ * A message or a warning: 1 to 4,000 characters, as a $/log message
+ */
+export type KernelText = string;
+/**
+ * A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+ */
+export type KernelLabel = string;
+/**
+ * A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+ */
+export type KernelSlug = string;
+/**
+ * A finding or error code, such as kernel.glb_disagrees
+ */
+export type KernelCode = string;
+/**
  * What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)
  */
 export type KernelBuildInput = KernelBuildPartsInput | KernelBuildAssembleInput;
-export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
+export type ExportTreeDescendant = ExportTreeGroup | ExportTreeOccurrence;
 /**
- * What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran with
+ * What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
  */
 export type KernelBuildOutput = KernelBuildPartsOutput | KernelBuildAssembleOutput;
 /**
@@ -86,7 +106,11 @@ export type KernelPartStatus = "pass" | "fail";
  */
 export type KernelVersionRef = KernelVersionLabel | KernelStagedVersion;
 /**
- * What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file instead, and diff the two versions' pairs and the budget in force (FR-034 to FR-040)
+ * An export format
+ */
+export type KernelExportFormat = "stl" | "3mf";
+/**
+ * What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
  */
 export type KernelInspectInput =
   | KernelMeasureInput
@@ -101,11 +125,30 @@ export type KernelInspectInput =
  */
 export type KernelMeasureRef = KernelPartRef | KernelFaceRef | KernelPointRef;
 /**
+ * What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
+ */
+export type KernelStepSelect = KernelStepFaces | KernelStepBounds | KernelStepDistance;
+/**
+ * A distance's endpoint: a B-rep face of the file by its index, or a point
+ */
+export type KernelStepEndpoint = KernelStepFace | KernelPointRef;
+/**
+ * One part's two geometries, as the host resolved them: a in version a, b in version b, each absent where that version lacks the part, and at least one present (FR-065)
+ */
+export type KernelDiffPair = KernelDiffPair1 & {
+  pn: KernelPartNumber;
+  a?: PartGeometry;
+  b?: PartGeometry;
+};
+export type KernelDiffPair1 = {
+  [k: string]: unknown;
+};
+/**
  * OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check
  */
 export type KernelStrictBooleanStatus = "pass" | "fail" | "not_run";
 /**
- * What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035)
+ * What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
  */
 export type KernelInspectOutput =
   | KernelMeasureOutput
@@ -116,6 +159,19 @@ export type KernelInspectOutput =
   | KernelStepQueryOutput
   | KernelDiffOutput
   | KernelQueryInvalidOutput;
+/**
+ * The answer to the query's select: the face count, the bounds, or the distance
+ */
+export type KernelStepQueryValues = KernelStepFacesValue | KernelStepBoundsValue | KernelStepDistanceValue;
+/**
+ * The code of an inspection the provider refused
+ */
+export type KernelRefusalCode =
+  | "kernel.query_invalid"
+  | "kernel.input_missing"
+  | "kernel.input_unreadable"
+  | "kernel.input_too_large"
+  | "kernel.geometry_mismatch";
 /**
  * Numeric code for each data.code.
  */
@@ -279,45 +335,31 @@ export interface KernelBuildPartResult {
   seconds?: number;
 }
 /**
- * A file with the sha256 the provider checks before it reads it
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
 export interface KernelFileRef {
-  path: AbsPath;
+  path: KernelAbsPath;
   sha256: Sha256;
 }
 /**
- * The kernel a result ran with: its name, its version and every pinned distribution, from the host's resolved environment inputs (FR-005, FR-072). Spec 011's provenance stamp carries them
+ * The kernel a provider ran, as it reports it: the kernel's name and version, and nothing more (FR-005). The pinned distributions never come from a provider's reply: the host takes them from the selected environment's resolved inputs, which spec 010's accessor gives, and the provenance stamp is checked against those (FR-072). A reply that names pins is refused, because the model is closed
  */
-export interface KernelRuntime {
+export interface KernelIdentity {
   name: KernelName;
   version: string;
-  /**
-   * Every pinned distribution of the provider's environment, the kernel's included
-   *
-   * @minItems 1
-   */
-  pins: [
-    {
-      name: string;
-      version: string;
-    },
-    ...{
-      name: string;
-      version: string;
-    }[]
-  ];
 }
 /**
- * The `parts` stage: the parts this provider builds. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
+ * The `parts` stage: the parts this provider builds, at most 5,000. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
  */
 export interface KernelBuildPartsInput {
   stage: "parts";
   /**
    * @minItems 1
+   * @maxItems 5000
    */
   parts: [KernelPartRequest, ...KernelPartRequest[]];
   /**
-   * The host's kernel.build_workers, already capped by the CPU count and the number of parts (FR-018)
+   * The workers the host granted at dispatch: kernel.build_workers, capped by the parts and by the server-wide bound (FR-018, FR-067)
    */
   workers: number;
   font?: KernelFileRef1;
@@ -332,7 +374,7 @@ export interface KernelPartRequest {
    */
   name?: string;
   /**
-   * Absolute POSIX path.
+   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
    */
   model: string;
   /**
@@ -344,12 +386,16 @@ export interface KernelPartRequest {
    */
   kernel: "cadquery" | "build123d";
   /**
-   * Where the part's files go, each under `outDir`
+   * Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066)
    */
   outputs: {
-    step: AbsPath;
-    glb: AbsPath;
-    manufactureStep?: AbsPath;
+    step: KernelAbsPath;
+    glb: KernelAbsPath;
+    manufactureStep?: KernelAbsPath;
+    /**
+     * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+     */
+    record: string;
   };
   /**
    * The part record's different manufacturing state and its volume tolerance (FR-026)
@@ -373,10 +419,10 @@ export interface KernelPartRequest {
   expectedSolids: number;
 }
 /**
- * The pinned font, required when a part has text; no system font is used (FR-027)
+ * The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070)
  */
 export interface KernelFileRef1 {
-  path: AbsPath;
+  path: KernelAbsPath;
   sha256: Sha256;
 }
 /**
@@ -388,16 +434,19 @@ export interface KernelBuildAssembleInput {
    * One per exported model, an assembly or a single part
    *
    * @minItems 1
+   * @maxItems 8000
    */
   trees: [ExportTree, ...ExportTree[]];
   /**
    * @minItems 1
+   * @maxItems 5000
    */
   geometry: [PartGeometry, ...PartGeometry[]];
   /**
-   * One per tree, each path under `outDir`
+   * One per tree, each path made by the host under `outDir/models/<model>/` before dispatch (FR-069)
    *
    * @minItems 1
+   * @maxItems 8000
    */
   outputs: [
     {
@@ -405,20 +454,20 @@ export interface KernelBuildAssembleInput {
        * An exported model: an assembly or subassembly id, or a part number
        */
       model: string;
-      productStep: AbsPath;
-      sceneStep: AbsPath;
-      productGlb: AbsPath;
-      sceneGlb: AbsPath;
+      productStep: KernelAbsPath;
+      sceneStep: KernelAbsPath;
+      productGlb: KernelAbsPath;
+      sceneGlb: KernelAbsPath;
     },
     ...{
       /**
        * An exported model: an assembly or subassembly id, or a part number
        */
       model: string;
-      productStep: AbsPath;
-      sceneStep: AbsPath;
-      productGlb: AbsPath;
-      sceneGlb: AbsPath;
+      productStep: KernelAbsPath;
+      sceneStep: KernelAbsPath;
+      productGlb: KernelAbsPath;
+      sceneGlb: KernelAbsPath;
     }[]
   ];
 }
@@ -434,22 +483,38 @@ export interface ExportTree {
   scene: ExportTreeNode;
 }
 /**
- * A group of the tree: a subassembly or a reserved group
+ * A tree's root node, with every node and leaf under it in depth-first order, so the message has a fixed nesting and a bounded size: at most 20,000 descendants, each at a depth of 1 to 288, spec 006's nesting ceiling of 256 plus the reserved groups. A descendant's parent is the nearest node before it whose depth is one less, and its siblings keep their order. The first descendant is at depth 1, each is at most one deeper than the one before it, and only a node is followed by a deeper one; the provider refuses a tree that breaks this with kernel.query_invalid
  */
 export interface ExportTreeNode {
   /**
    * A subassembly id or a reserved group name
    */
   key: string;
-  label: string;
+  label: KernelLabel;
   hidden: boolean;
-  children: ExportTreeChild[];
+  /**
+   * @maxItems 20000
+   */
+  descendants: ExportTreeDescendant[];
 }
 /**
- * One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
+ * A node under the root: a subassembly or a reserved group
  */
-export interface ExportTreeLeaf {
-  occurrence: string;
+export interface ExportTreeGroup {
+  depth: number;
+  /**
+   * A subassembly id or a reserved group name
+   */
+  key: string;
+  label: KernelLabel;
+  hidden: boolean;
+}
+/**
+ * A leaf of the tree: one occurrence of a part, at its depth
+ */
+export interface ExportTreeOccurrence {
+  depth: number;
+  occurrence: KernelSlug;
   pn: KernelPartNumber;
   /**
    * A 4×4 row-major matrix, in mm
@@ -477,7 +542,7 @@ export interface ExportTreeLeaf {
   ];
 }
 /**
- * A part's verified geometry: a host verified copy (spec 010 FR-015), or a stored output that passed the reuse check (FR-020). The provider hashes each file before it reads it, and fails the request with kernel.geometry_mismatch on a difference. source is for the log and the payload only
+ * A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only
  */
 export interface PartGeometry {
   pn: KernelPartNumber;
@@ -485,29 +550,64 @@ export interface PartGeometry {
   glb: KernelFileRef;
   source: "built" | "reused";
 }
+/**
+ * One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
+ */
+export interface ExportTreeLeaf {
+  occurrence: KernelSlug;
+  pn: KernelPartNumber;
+  /**
+   * A 4×4 row-major matrix, in mm
+   *
+   * @minItems 16
+   * @maxItems 16
+   */
+  placement: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number
+  ];
+}
 export interface KernelBuildPartsOutput {
   stage: "parts";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   /**
    * One per requested part, in request order (FR-002)
    *
    * @minItems 1
+   * @maxItems 5000
    */
   parts: [KernelPartResult, ...KernelPartResult[]];
 }
 /**
- * One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003)
+ * One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record and a kernel.agreement_unknown finding, and never an error: the record says agreement unknown, and no consumer credits it (FR-024)
  */
 export interface KernelPartResult {
   pn: KernelPartNumber;
   status: KernelPartStatus;
   seconds?: number;
   /**
-   * The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died
+   * The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown
    */
   error?: {
+    /**
+     * A finding or error code, such as kernel.glb_disagrees
+     */
     code: string;
-    message: string;
+    message: KernelText;
     /**
      * The file, relative to the project root
      */
@@ -515,21 +615,179 @@ export interface KernelPartResult {
     line?: number;
   };
   /**
-   * Kernel warnings, for diagnosis only (FR-046)
+   * What the build measured but didn't fail on, such as kernel.agreement_unknown; each becomes a finding of the envelope
+   *
+   * @maxItems 16
    */
-  warnings: string[];
+  findings?:
+    | []
+    | [KernelPartFinding]
+    | [KernelPartFinding, KernelPartFinding]
+    | [KernelPartFinding, KernelPartFinding, KernelPartFinding]
+    | [KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding]
+    | [KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding]
+    | [KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding, KernelPartFinding]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ]
+    | [
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding,
+        KernelPartFinding
+      ];
   /**
-   * The part's PartBuildRecord, relative to `outDir`, with / separators and no .. segment
+   * Kernel warnings, for diagnosis only (FR-046)
+   *
+   * @maxItems 64
+   */
+  warnings: KernelText[];
+  /**
+   * The part's PartBuildRecord, the request's outputs.record relative to `outDir`
    */
   record?: string;
 }
+/**
+ * A finding a part's build gives without failing it
+ */
+export interface KernelPartFinding {
+  code: KernelCode;
+  message: KernelText;
+}
 export interface KernelBuildAssembleOutput {
   stage: "assemble";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   /**
-   * One per tree, in request order; each file is also listed as an artifact
+   * One per tree, in request order; each file is the request's destination and is also listed as an artifact
    *
    * @minItems 1
+   * @maxItems 8000
    */
   models: [
     {
@@ -539,8 +797,13 @@ export interface KernelBuildAssembleOutput {
       model: string;
       /**
        * @minItems 1
+       * @maxItems 4
        */
-      files: [KernelFileRef, ...KernelFileRef[]];
+      files:
+        | [KernelFileRef]
+        | [KernelFileRef, KernelFileRef]
+        | [KernelFileRef, KernelFileRef, KernelFileRef]
+        | [KernelFileRef, KernelFileRef, KernelFileRef, KernelFileRef];
     },
     ...{
       /**
@@ -549,8 +812,13 @@ export interface KernelBuildAssembleOutput {
       model: string;
       /**
        * @minItems 1
+       * @maxItems 4
        */
-      files: [KernelFileRef, ...KernelFileRef[]];
+      files:
+        | [KernelFileRef]
+        | [KernelFileRef, KernelFileRef]
+        | [KernelFileRef, KernelFileRef, KernelFileRef]
+        | [KernelFileRef, KernelFileRef, KernelFileRef, KernelFileRef];
     }[]
   ];
 }
@@ -561,16 +829,18 @@ export interface KernelStagedVersion {
   staged: string;
 }
 /**
- * What a `kernel/export` request carries in `input` (FR-030 to FR-033): the version's geometry, which the host resolved, and each part's colour and material from its record. `geometry` holds exactly one entry per part of `parts`
+ * What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the version's geometry, which the host resolved, each part's colour and material from that version's record, and one destination per part and format. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
  */
 export interface KernelExportInput {
   version: KernelVersionRef;
   /**
    * @minItems 1
+   * @maxItems 5000
    */
   geometry: [PartGeometry, ...PartGeometry[]];
   /**
    * @minItems 1
+   * @maxItems 5000
    */
   parts: [
     {
@@ -592,24 +862,49 @@ export interface KernelExportInput {
   ];
   /**
    * @minItems 1
+   * @maxItems 2
    */
-  formats: ["stl" | "3mf", ...("stl" | "3mf")[]];
+  formats: [KernelExportFormat] | [KernelExportFormat, KernelExportFormat];
+  /**
+   * Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
+   *
+   * @minItems 1
+   * @maxItems 10000
+   */
+  outputs: [
+    {
+      pn: KernelPartNumber;
+      format: KernelExportFormat;
+      path: KernelAbsPath;
+    },
+    ...{
+      pn: KernelPartNumber;
+      format: KernelExportFormat;
+      path: KernelAbsPath;
+    }[]
+  ];
 }
 /**
- * What a `kernel/export` result carries in `output`: each file, also listed as an artifact, and each mesh check (FR-033)
+ * What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033)
  */
 export interface KernelExportOutput {
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
+  /**
+   * @maxItems 10000
+   */
   files: {
     pn: KernelPartNumber;
-    format: "stl" | "3mf";
-    path: AbsPath;
+    format: KernelExportFormat;
+    path: KernelAbsPath;
     sha256: Sha256;
     bytes: number;
   }[];
+  /**
+   * @maxItems 10000
+   */
   checks: {
     pn: KernelPartNumber;
-    format: "stl" | "3mf";
+    format: KernelExportFormat;
     closed: boolean;
     outward: boolean;
     /**
@@ -623,6 +918,7 @@ export interface KernelMeasureInput {
   version: KernelVersionRef;
   /**
    * @minItems 1
+   * @maxItems 5000
    */
   geometry: [PartGeometry, ...PartGeometry[]];
   from: KernelMeasureRef;
@@ -635,6 +931,9 @@ export interface KernelFaceRef {
   pn: KernelPartNumber;
   face: number;
 }
+/**
+ * A point, in mm
+ */
 export interface KernelPointRef {
   /**
    * @minItems 3
@@ -647,6 +946,7 @@ export interface KernelSectionInput {
   version: KernelVersionRef;
   /**
    * @minItems 1
+   * @maxItems 5000
    */
   geometry: [PartGeometry, ...PartGeometry[]];
   plane: {
@@ -661,18 +961,35 @@ export interface KernelSectionInput {
      */
     normal: [number, number, number];
   };
+  /**
+   * At most 5,000 part numbers
+   *
+   * @maxItems 5000
+   */
   parts?: KernelPartNumber[];
+  /**
+   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+   */
+  svg?: string;
 }
 export interface KernelMassPropsInput {
   operation: "mass_props";
   version: KernelVersionRef;
   /**
    * @minItems 1
+   * @maxItems 5000
    */
   geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * At most 5,000 part numbers
+   *
+   * @maxItems 5000
+   */
   parts?: KernelPartNumber[];
   /**
    * Each part's density from its record's material; a part without one gets no mass
+   *
+   * @maxItems 5000
    */
   densities?: {
     pn: KernelPartNumber;
@@ -684,20 +1001,24 @@ export interface KernelInterferenceInput {
   version: KernelVersionRef;
   /**
    * @minItems 1
+   * @maxItems 5000
    */
   geometry: [PartGeometry, ...PartGeometry[]];
   /**
    * The placed occurrences to check
    *
    * @minItems 2
+   * @maxItems 5000
    */
   occurrences: [ExportTreeLeaf, ExportTreeLeaf, ...ExportTreeLeaf[]];
   /**
    * The pairs to check, by occurrence; absent checks every pair
+   *
+   * @maxItems 10000
    */
   pairs?: {
-    a: string;
-    b: string;
+    a: KernelSlug;
+    b: KernelSlug;
   }[];
 }
 export interface KernelInspectPartsInput {
@@ -705,33 +1026,40 @@ export interface KernelInspectPartsInput {
   version: KernelVersionRef;
   /**
    * @minItems 1
+   * @maxItems 5000
    */
   geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * At most 5,000 part numbers
+   *
+   * @maxItems 5000
+   */
   parts?: KernelPartNumber[];
 }
 /**
- * A read-only query of a STEP file outside the record (FR-035). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
+ * A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
  */
 export interface KernelStepQueryInput {
   operation: "step_query";
-  step: AbsPath;
-  /**
-   * @minItems 1
-   */
-  select: [
-    "faces" | "bounds" | "solids" | "volume" | "distances",
-    ...("faces" | "bounds" | "solids" | "volume" | "distances")[]
-  ];
-  /**
-   * The distances to measure when select names distances, between B-rep faces by index
-   */
-  distances?: {
-    fromFace: number;
-    toFace: number;
-  }[];
+  step: KernelFileRef;
+  select: KernelStepSelect;
+}
+export interface KernelStepFaces {
+  kind: "faces";
+}
+export interface KernelStepBounds {
+  kind: "bounds";
+}
+export interface KernelStepDistance {
+  kind: "distance";
+  from: KernelStepEndpoint;
+  to: KernelStepEndpoint;
+}
+export interface KernelStepFace {
+  face: number;
 }
 /**
- * The diff operation: the parts the host's fast path couldn't decide, each with its STEP in both versions, and the budget in force, above 0 (FR-039, FR-040; research R13)
+ * The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13)
  */
 export interface KernelDiffInput {
   operation: "diff";
@@ -740,23 +1068,13 @@ export interface KernelDiffInput {
   budget_s: number;
   /**
    * @minItems 1
+   * @maxItems 5000
    */
-  pairs: [
-    {
-      pn: KernelPartNumber;
-      a: KernelFileRef;
-      b: KernelFileRef;
-    },
-    ...{
-      pn: KernelPartNumber;
-      a: KernelFileRef;
-      b: KernelFileRef;
-    }[]
-  ];
+  pairs: [KernelDiffPair, ...KernelDiffPair[]];
 }
 export interface KernelMeasureOutput {
   operation: "measure";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
     distance_mm: number;
     method: "exact";
@@ -764,20 +1082,23 @@ export interface KernelMeasureOutput {
 }
 export interface KernelSectionOutput {
   operation: "section";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
     area_mm2: number;
     perimeter_mm: number;
     /**
-     * Absolute POSIX path.
+     * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
      */
     svg?: string;
   };
 }
 export interface KernelMassPropsOutput {
   operation: "mass_props";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
+    /**
+     * @maxItems 5000
+     */
     parts: {
       pn: KernelPartNumber;
       volume_mm3: number;
@@ -795,19 +1116,27 @@ export interface KernelMassPropsOutput {
 }
 export interface KernelInterferenceOutput {
   operation: "interference";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
+    /**
+     * Each requested pair, or each overlapping pair when the request named none; at most 10,000
+     *
+     * @maxItems 10000
+     */
     pairs: {
-      a: string;
-      b: string;
+      a: KernelSlug;
+      b: KernelSlug;
       overlap_mm3: number;
     }[];
   };
 }
 export interface KernelInspectPartsOutput {
   operation: "inspect";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
+    /**
+     * @maxItems 5000
+     */
     parts: {
       pn: KernelPartNumber;
       valid: boolean;
@@ -817,7 +1146,10 @@ export interface KernelInspectPartsOutput {
        */
       strict_boolean: {
         status: KernelStrictBooleanStatus;
-        failures: string[];
+        /**
+         * @maxItems 64
+         */
+        failures: KernelText[];
       };
       faces: number;
       /**
@@ -840,43 +1172,42 @@ export interface KernelInspectPartsOutput {
 }
 export interface KernelStepQueryOutput {
   operation: "step_query";
-  kernel: KernelRuntime;
-  values: {
-    faces?: number;
+  kernel: KernelIdentity;
+  values: KernelStepQueryValues;
+}
+export interface KernelStepFacesValue {
+  faces: number;
+}
+export interface KernelStepBoundsValue {
+  /**
+   * Axis-aligned bounds, in mm
+   */
+  bounds_mm: {
     /**
-     * Axis-aligned bounds, in mm
+     * @minItems 3
+     * @maxItems 3
      */
-    bounds_mm?: {
-      /**
-       * @minItems 3
-       * @maxItems 3
-       */
-      min: [number, number, number];
-      /**
-       * @minItems 3
-       * @maxItems 3
-       */
-      max: [number, number, number];
-    };
-    solids?: number;
-    volume_mm3?: number;
-    distances?: {
-      fromFace: number;
-      toFace: number;
-      distance_mm: number;
-    }[];
+    min: [number, number, number];
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    max: [number, number, number];
   };
+}
+export interface KernelStepDistanceValue {
+  distance_mm: number;
 }
 /**
  * The diff's rows for the pairs the host sent; the host merges them with its fast-path rows into model.diff's payload
  */
 export interface KernelDiffOutput {
   operation: "diff";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   diff: VersionDiffResult;
 }
 /**
- * Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)
+ * Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison, and one the exact partition finds equal is unchanged by exact; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part only one version has is added or removed, with no method. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)
  */
 export interface VersionDiffResult {
   /**
@@ -888,16 +1219,18 @@ export interface VersionDiffResult {
    */
   b: string;
   /**
-   * One row per part in either version, ordered by part number
+   * One row per part in either version, ordered by part number: at most 10,000, twice spec 006's budget of 5,000 occurrences
    *
-   * Items: One part's row. Each state takes only its methods and fields: unchanged, added and removed by hash carry no volumes; unchanged or changed by exact or approximate carry the three volumes, and approximate its pitch too; unknown carries its reason and no volume; error carries its message
+   * @maxItems 10000
+   *
+   * Items: One part's row: one of the combinations data-model.md's table lists, and no other (FR-041). unchanged by hash or exact, with no field; changed by exact, with the three volumes; changed by approximate, with the three volumes and the pitch; added or removed, with no method and no field; unknown by unknown, with its reason; error by the method that failed, with its message
    *
    * This interface was referenced by `VersionDiffResult`'s JSON-Schema
    * via the `definition` "DiffRow".
    */
-  parts: (DiffHashRow | DiffExactRow | DiffApproximateRow | DiffUnknownRow | DiffErrorRow)[];
+  parts: (DiffUnchangedRow | DiffExactRow | DiffApproximateRow | DiffPresenceRow | DiffUnknownRow | DiffErrorRow)[];
   /**
-   * The budget in force for the exact partition, in seconds
+   * The budget in force for the exact partition, in seconds, at most kernel.diff_time_budget_s's ceiling of 480
    */
   budget_s: number;
   /**
@@ -906,21 +1239,27 @@ export interface VersionDiffResult {
   complete: boolean;
 }
 /**
- * A part decided without a geometry comparison: unchanged when its STEP data sections hash equal, added when only version b has it, removed when only version a has it
+ * A part that didn't change: by hash when its STEP data sections hash equal, or by exact when the partition found no A-only and no B-only volume
  *
  * This interface was referenced by `VersionDiffResult`'s JSON-Schema
- * via the `definition` "DiffHashRow".
+ * via the `definition` "DiffUnchangedRow".
  */
-export interface DiffHashRow {
+export interface DiffUnchangedRow {
   /**
    * A part number
    */
   pn: string;
-  state: "unchanged" | "added" | "removed";
-  method: "hash";
+  state: "unchanged";
+  /**
+   * How an unchanged part was decided
+   *
+   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+   * via the `definition` "DiffUnchangedMethod".
+   */
+  method: "hash" | "exact";
 }
 /**
- * A part compared by the exact partition, a common and two cuts
+ * A changed part, compared by the exact partition, a common and two cuts
  *
  * This interface was referenced by `VersionDiffResult`'s JSON-Schema
  * via the `definition` "DiffExactRow".
@@ -930,7 +1269,7 @@ export interface DiffExactRow {
    * A part number
    */
   pn: string;
-  state: "unchanged" | "changed";
+  state: "changed";
   method: "exact";
   /**
    * The volume both versions hold, in mm³
@@ -946,7 +1285,7 @@ export interface DiffExactRow {
   b_only_mm3: number;
 }
 /**
- * A part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
+ * A changed part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
  *
  * This interface was referenced by `VersionDiffResult`'s JSON-Schema
  * via the `definition` "DiffApproximateRow".
@@ -956,7 +1295,7 @@ export interface DiffApproximateRow {
    * A part number
    */
   pn: string;
-  state: "unchanged" | "changed";
+  state: "changed";
   method: "approximate";
   /**
    * The volume both versions hold, in mm³
@@ -976,7 +1315,26 @@ export interface DiffApproximateRow {
   pitch_mm: number;
 }
 /**
- * A part with no comparison: budget when the budget ran out before or during its exact operation, provider_failed when the provider died or missed its deadline
+ * A part only one version has: added when only version b has it, removed when only version a has it. No comparison runs, so the row has no method
+ *
+ * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+ * via the `definition` "DiffPresenceRow".
+ */
+export interface DiffPresenceRow {
+  /**
+   * A part number
+   */
+  pn: string;
+  /**
+   * Which version alone has the part
+   *
+   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+   * via the `definition` "DiffPresenceState".
+   */
+  state: "added" | "removed";
+}
+/**
+ * A part with no comparison: budget when the budget ran out before or during its exact operation or its fallback didn't fit, provider_failed when the provider died or missed its deadline
  *
  * This interface was referenced by `VersionDiffResult`'s JSON-Schema
  * via the `definition` "DiffUnknownRow".
@@ -988,6 +1346,12 @@ export interface DiffUnknownRow {
   pn: string;
   state: "unknown";
   method: "unknown";
+  /**
+   * Why a part has no comparison
+   *
+   * This interface was referenced by `VersionDiffResult`'s JSON-Schema
+   * via the `definition` "DiffUnknownReason".
+   */
   reason: "budget" | "provider_failed";
 }
 /**
@@ -1003,26 +1367,26 @@ export interface DiffErrorRow {
   pn: string;
   state: "error";
   /**
-   * The comparison that failed: the exact partition or the voxel count
+   * The comparison that failed: the hash, the exact partition or the voxel count
    *
    * This interface was referenced by `VersionDiffResult`'s JSON-Schema
    * via the `definition` "DiffErrorMethod".
    */
-  method: "exact" | "approximate";
+  method: "hash" | "exact" | "approximate";
   /**
-   * The failure, as text
+   * The failure, as text, of 1 to 4,000 characters
    */
   message: string;
 }
 /**
- * A malformed query: one finding, and no value (FR-035)
+ * An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070)
  */
 export interface KernelQueryInvalidOutput {
   operation: "measure" | "section" | "mass_props" | "interference" | "inspect" | "step_query" | "diff";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   invalid: {
-    code: "kernel.query_invalid";
-    message: string;
+    code: KernelRefusalCode;
+    message: KernelText;
   };
 }
 /**

@@ -14,6 +14,11 @@
               "method": "hash"
             },
             {
+              "pn": "LMP-0002",
+              "state": "unchanged",
+              "method": "exact"
+            },
+            {
               "pn": "LMP-0003",
               "state": "changed",
               "method": "exact",
@@ -23,8 +28,7 @@
             },
             {
               "pn": "LMP-0007",
-              "state": "added",
-              "method": "hash"
+              "state": "added"
             }
           ],
           "budget_s": 25,
@@ -74,6 +78,11 @@
                 "method": "hash"
               },
               {
+                "pn": "LMP-0002",
+                "state": "unchanged",
+                "method": "exact"
+              },
+              {
                 "pn": "LMP-0003",
                 "state": "changed",
                 "method": "exact",
@@ -83,8 +92,7 @@
               },
               {
                 "pn": "LMP-0007",
-                "state": "added",
-                "method": "hash"
+                "state": "added"
               }
             ],
             "budget_s": 25,
@@ -105,6 +113,11 @@
                 "method": "hash"
               },
               {
+                "pn": "LMP-0002",
+                "state": "unchanged",
+                "method": "exact"
+              },
+              {
                 "pn": "LMP-0003",
                 "state": "changed",
                 "method": "exact",
@@ -114,8 +127,7 @@
               },
               {
                 "pn": "LMP-0007",
-                "state": "added",
-                "method": "hash"
+                "state": "added"
               }
             ],
             "budget_s": 25,
@@ -137,6 +149,11 @@
                 "method": "hash"
               },
               {
+                "pn": "LMP-0002",
+                "state": "unchanged",
+                "method": "exact"
+              },
+              {
                 "pn": "LMP-0003",
                 "state": "changed",
                 "method": "exact",
@@ -146,8 +163,7 @@
               },
               {
                 "pn": "LMP-0007",
-                "state": "added",
-                "method": "hash"
+                "state": "added"
               }
             ],
             "budget_s": 25,
@@ -259,11 +275,11 @@
       ]
     },
     {
-      "schema_id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json#/$defs/DiffHashRow",
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json#/$defs/DiffUnchangedRow",
       "valid": [
         {
-          "pn": "LMP-0002",
-          "state": "removed",
+          "pn": "LMP-0001",
+          "state": "unchanged",
           "method": "hash"
         }
       ],
@@ -273,7 +289,7 @@
           "mutation": "remove-property",
           "pointer": "/pn",
           "instance": {
-            "state": "removed",
+            "state": "unchanged",
             "method": "hash"
           }
         },
@@ -282,8 +298,8 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "pn": "LMP-0002",
-            "state": "removed",
+            "pn": "LMP-0001",
+            "state": "unchanged",
             "method": "hash",
             "x-conformance-unknown": true
           }
@@ -294,7 +310,7 @@
           "pointer": "/pn",
           "instance": {
             "pn": 12345,
-            "state": "removed",
+            "state": "unchanged",
             "method": "hash"
           }
         }
@@ -305,11 +321,11 @@
       "valid": [
         {
           "pn": "LMP-0003",
-          "state": "unchanged",
+          "state": "changed",
           "method": "exact",
           "shared_mm3": 41250.5,
           "a_only_mm3": 0,
-          "b_only_mm3": 0
+          "b_only_mm3": 1820.25
         }
       ],
       "invalid": [
@@ -318,11 +334,11 @@
           "mutation": "remove-property",
           "pointer": "/pn",
           "instance": {
-            "state": "unchanged",
+            "state": "changed",
             "method": "exact",
             "shared_mm3": 41250.5,
             "a_only_mm3": 0,
-            "b_only_mm3": 0
+            "b_only_mm3": 1820.25
           }
         },
         {
@@ -331,11 +347,11 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "pn": "LMP-0003",
-            "state": "unchanged",
+            "state": "changed",
             "method": "exact",
             "shared_mm3": 41250.5,
             "a_only_mm3": 0,
-            "b_only_mm3": 0,
+            "b_only_mm3": 1820.25,
             "x-conformance-unknown": true
           }
         },
@@ -345,11 +361,11 @@
           "pointer": "/pn",
           "instance": {
             "pn": 12345,
-            "state": "unchanged",
+            "state": "changed",
             "method": "exact",
             "shared_mm3": 41250.5,
             "a_only_mm3": 0,
-            "b_only_mm3": 0
+            "b_only_mm3": 1820.25
           }
         }
       ]
@@ -408,6 +424,44 @@
             "a_only_mm3": 250,
             "b_only_mm3": 1750,
             "pitch_mm": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json#/$defs/DiffPresenceRow",
+      "valid": [
+        {
+          "pn": "LMP-0002",
+          "state": "removed"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "state": "removed"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0002",
+            "state": "removed",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "state": "removed"
           }
         }
       ]

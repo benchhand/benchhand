@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated, Any
-from pydantic import ConfigDict, Field
+from typing import Annotated
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 
 
@@ -24,7 +24,7 @@ class Kernel(ContractModel):
         populate_by_name=True,
     )
     name: Name
-    version: Annotated[str, Field(min_length=1)]
+    version: Annotated[str, Field(max_length=64, min_length=1)]
 
 
 class Agreement(Enum):
@@ -59,21 +59,8 @@ class Readback(ContractModel):
     """
 
 
-class PartBuildOutput(ContractModel):
-    """
-    One output file. step_data_sha256 is the sha256 of a STEP file's data section, from the line after DATA; to the first ENDSEC; after it (research R5): a .step output requires it, and any other output refuses it
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    path: Annotated[str, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
-    """
-    A path relative to build/, with / separators and no .. anywhere, as a segment or inside a name. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step
-    """
-    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
-    step_data_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+class Report1(RootModel[list[float]]):
+    root: Annotated[list[float], Field(max_length=64)]
 
 
 class BoundsMm(ContractModel):
@@ -137,9 +124,26 @@ class PartBuildGlbLayout(ContractModel):
     """
 
 
+class PartBuildOutput(ContractModel):
+    """
+    One output file. step_data_sha256 is the sha256 of a STEP file's data section, from the line after DATA; to the first ENDSEC; after it (research R5): a .step output requires it, and any other output refuses it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    path: Annotated[str, Field(max_length=1024, min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
+    """
+    A path relative to build/ of at most 1,024 characters: Records.BundleManifest.build_output_path, bounded
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    step_data_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+
+
 class PartBuildRecord(ContractModel):
     """
-    Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the per-face GLB layout the viewer reads, the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is open, and the writer bounds its bytes
+    Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the per-face GLB layout the viewer reads, the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map with a bounded size and depth
     """
 
     model_config = ConfigDict(
@@ -159,7 +163,7 @@ class PartBuildRecord(ContractModel):
     """
     The part key from benchhand_core.kernel.keys, which the host fills in. Absent when the provider's code isn't covered by its environment key; the record then never stands in for a build (FR-059)
     """
-    outputs: Annotated[list[PartBuildOutput], Field(min_length=1)]
+    outputs: Annotated[list[PartBuildOutput], Field(max_length=8, min_length=1)]
     """
     Each output the part's build wrote, by its path relative to build/
     """
@@ -169,11 +173,20 @@ class PartBuildRecord(ContractModel):
     The build-time read-back (FR-024, FR-025). It measures the build and judges nothing in the record
     """
     glb: PartBuildGlbLayout
-    report: dict[str, Any] | None = None
+    report: Annotated[
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=64)],
+            float | bool | Report1 | Annotated[str, StringConstraints(max_length=1000)],
+        ]
+        | None,
+        Field(max_length=64),
+    ] = None
     """
-    The SDK report hook's values (FR-013); open, with a byte bound the writer holds
+    The SDK report hook's values (FR-013). Open, but bounded: at most 64 keys, each a lower-case name of at most 64 characters, and each value a number, a boolean, a string of at most 1,000 characters or a list of at most 64 numbers. So a report nests at most two deep and stays under about 100 KiB
     """
-    warnings: list[str]
+    warnings: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1, max_length=4000)]], Field(max_length=64)
+    ]
     """
-    The kernel warnings, for diagnosis only (FR-046)
+    The kernel warnings, for diagnosis only (FR-046): at most 64, each of 1 to 4,000 characters
     """

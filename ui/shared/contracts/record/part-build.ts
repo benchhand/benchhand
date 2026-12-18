@@ -2,7 +2,12 @@
 // Source: contracts/record/part-build.tsp
 
 /**
- * Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the per-face GLB layout the viewer reads, the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is open, and the writer bounds its bytes
+ * A path relative to build/ of at most 1,024 characters: Records.BundleManifest.build_output_path, bounded
+ */
+export type PartBuildOutputPath = string;
+
+/**
+ * Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the per-face GLB layout the viewer reads, the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map with a bounded size and depth
  */
 export interface PartBuildRecord {
   /**
@@ -24,8 +29,34 @@ export interface PartBuildRecord {
    * Each output the part's build wrote, by its path relative to build/
    *
    * @minItems 1
+   * @maxItems 8
    */
-  outputs: [PartBuildOutput, ...PartBuildOutput[]];
+  outputs:
+    | [PartBuildOutput]
+    | [PartBuildOutput, PartBuildOutput]
+    | [PartBuildOutput, PartBuildOutput, PartBuildOutput]
+    | [PartBuildOutput, PartBuildOutput, PartBuildOutput, PartBuildOutput]
+    | [PartBuildOutput, PartBuildOutput, PartBuildOutput, PartBuildOutput, PartBuildOutput]
+    | [PartBuildOutput, PartBuildOutput, PartBuildOutput, PartBuildOutput, PartBuildOutput, PartBuildOutput]
+    | [
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput
+      ]
+    | [
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput,
+        PartBuildOutput
+      ];
   metrics: PartBuildMetrics;
   /**
    * The build-time read-back (FR-024, FR-025). It measures the build and judges nothing in the record
@@ -46,13 +77,15 @@ export interface PartBuildRecord {
   };
   glb: PartBuildGlbLayout;
   /**
-   * The SDK report hook's values (FR-013); open, with a byte bound the writer holds
+   * The SDK report hook's values (FR-013). Open, but bounded: at most 64 keys, each a lower-case name of at most 64 characters, and each value a number, a boolean, a string of at most 1,000 characters or a list of at most 64 numbers. So a report nests at most two deep and stays under about 100 KiB
    */
   report?: {
-    [k: string]: unknown;
+    [k: string]: number | boolean | string | number[];
   };
   /**
-   * The kernel warnings, for diagnosis only (FR-046)
+   * The kernel warnings, for diagnosis only (FR-046): at most 64, each of 1 to 4,000 characters
+   *
+   * @maxItems 64
    */
   warnings: string[];
 }
@@ -60,10 +93,7 @@ export interface PartBuildRecord {
  * One output file. step_data_sha256 is the sha256 of a STEP file's data section, from the line after DATA; to the first ENDSEC; after it (research R5): a .step output requires it, and any other output refuses it
  */
 export interface PartBuildOutput {
-  /**
-   * A path relative to build/, with / separators and no .. anywhere, as a segment or inside a name. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step
-   */
-  path: string;
+  path: PartBuildOutputPath;
   sha256: string;
   step_data_sha256?: string;
 }

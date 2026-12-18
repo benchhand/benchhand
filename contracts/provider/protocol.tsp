@@ -285,6 +285,20 @@ union KernelInspectResult {
 // fields: protocol 1.2.1 is in a release tag, and closing them would be a major change during the rc series
 // (the lead's ruling for cad-app/unfold, 2026-12-16). The definitions below are what each request carries in
 // `input` and each result in `output`, so the change is additive.
+//
+// Every string, array and map below has a maximum. A shared scalar such as AbsPath keeps its released
+// definition, and a bounded variant of it (KernelAbsPath) is new. The counts follow spec 006 FR-055's record
+// budget: at most 5,000 occurrences and 1,000 subassemblies, and a nesting ceiling of 256. The whole message
+// stays inside the protocol's maxMessageBytes, at most 16 MiB.
+//
+// Destinations (FR-066, FR-069): the host makes every output path before dispatch, under a fresh request root,
+// `outDir`, and refuses one outside it or one two outputs share. It names them by this rule, keyed by part or
+// model and by role: a part's files are `outDir/parts/<pn>/part.step`, `part.glb`, `manufacture.step` and
+// `build.json`, and its scratch folder, the worker's working directory, is `outDir/scratch/<pn>/`; a model's
+// are `outDir/models/<model>/product.step`, `scene.step`, `product.glb` and `scene.glb`; an export's are
+// `outDir/exports/<pn>.stl` and `<pn>.3mf`; a section's drawing is `outDir/section.svg`. The server moves an
+// export's verified files to `.benchhand/exports/<version>/` after spec 010's artifact check, never into the
+// record, staging or `.benchhand/sealed/` (FR-065).
 
 /** A part number, as `KernelBuildPart` has it */
 @pattern("^[A-Z0-9][A-Z0-9-]{1,31}$")
@@ -297,38 +311,55 @@ union KernelName {
 }
 
 /** A sealed version's label */
+@maxLength(16)
 @pattern("^v[1-9][0-9]*$")
 scalar KernelVersionLabel extends string;
+
+/** An absolute POSIX path of at most 4,096 characters: AbsPath, bounded */
+@maxLength(4096)
+scalar KernelAbsPath extends AbsPath;
 
 // A path relative to the request's `outDir`, with / separators and no .. segment
 @extension("x-inline", true)
 @minLength(1)
+@maxLength(4096)
 @pattern("^[^/\\\\][^\\\\]*$")
 @extension("not", #{ pattern: "(^|/)\\.\\.(/|$)" })
 scalar KernelOutDirPath extends string;
 
-/** A file with the sha256 the provider checks before it reads it */
+/** A message or a warning: 1 to 4,000 characters, as a $/log message */
+@minLength(1)
+@maxLength(4000)
+scalar KernelText extends string;
+
+/** A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029) */
+@minLength(1)
+@maxLength(200)
+scalar KernelLabel extends string;
+
+/** A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters */
+@maxLength(64)
+@pattern("^[a-z][a-z0-9_-]*$")
+scalar KernelSlug extends string;
+
+/** A finding or error code, such as kernel.glb_disagrees */
+@maxLength(128)
+@pattern("^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")
+scalar KernelCode extends string;
+
+/** A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070) */
 model KernelFileRef {
-  path: AbsPath;
+  path: KernelAbsPath;
   sha256: Sha256;
 }
 
-/** The kernel a result ran with: its name, its version and every pinned distribution, from the host's resolved environment inputs (FR-005, FR-072). Spec 011's provenance stamp carries them */
-model KernelRuntime {
+/** The kernel a provider ran, as it reports it: the kernel's name and version, and nothing more (FR-005). The pinned distributions never come from a provider's reply: the host takes them from the selected environment's resolved inputs, which spec 010's accessor gives, and the provenance stamp is checked against those (FR-072). A reply that names pins is refused, because the model is closed */
+model KernelIdentity {
   name: KernelName;
 
   @minLength(1)
+  @maxLength(64)
   version: string;
-
-  /** Every pinned distribution of the provider's environment, the kernel's included */
-  @minItems(1)
-  pins: {
-    @minLength(1)
-    name: string;
-
-    @minLength(1)
-    version: string;
-  }[];
 }
 
 /** What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058) */
@@ -338,19 +369,20 @@ union KernelBuildInput {
   KernelBuildAssembleInput,
 }
 
-/** The `parts` stage: the parts this provider builds. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002) */
+/** The `parts` stage: the parts this provider builds, at most 5,000. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002) */
 model KernelBuildPartsInput {
   stage: "parts";
 
   @minItems(1)
+  @maxItems(5000)
   parts: KernelPartRequest[];
 
-  /** The host's kernel.build_workers, already capped by the CPU count and the number of parts (FR-018) */
+  /** The workers the host granted at dispatch: kernel.build_workers, capped by the parts and by the server-wide bound (FR-018, FR-067) */
   @minValue(1)
   @maxValue(64)
   workers: integer;
 
-  /** The pinned font, required when a part has text; no system font is used (FR-027) */
+  /** The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070) */
   font?: KernelFileRef;
 }
 
@@ -359,11 +391,10 @@ model KernelPartRequest {
   pn: KernelPartNumber;
 
   /** Written as the STEP product name, encoded as data (FR-022, FR-029) */
-  @minLength(1)
-  name?: string;
+  name?: KernelLabel;
 
   /** The part's model.py */
-  `model`: AbsPath;
+  `model`: KernelAbsPath;
 
   /** From the part record's model_frame */
   modelFrame?: "assembly_zero" | "part_local";
@@ -371,15 +402,19 @@ model KernelPartRequest {
   /** From the model.py inline header; a different value fails the part (FR-008) */
   kernel: KernelName;
 
-  /** Where the part's files go, each under `outDir` */
+  /** Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066) */
   outputs: {
-    step: AbsPath;
-    glb: AbsPath;
-    manufactureStep?: AbsPath;
+    step: KernelAbsPath;
+    glb: KernelAbsPath;
+    manufactureStep?: KernelAbsPath;
+
+    /** The part's PartBuildRecord */
+    record: KernelAbsPath;
   };
 
   /** The part record's different manufacturing state and its volume tolerance (FR-026) */
   manufacture?: {
+    @maxLength(64)
     @pattern("^[a-z][a-z0-9_]*$")
     state: string;
 
@@ -399,6 +434,7 @@ model KernelPartRequest {
 
   /** The solid count the record declares, for the read-back (FR-025) */
   @minValue(1)
+  @maxValue(10000)
   expectedSolids: integer;
 }
 
@@ -408,28 +444,32 @@ model KernelBuildAssembleInput {
 
   /** One per exported model, an assembly or a single part */
   @minItems(1)
+  @maxItems(8000)
   trees: ExportTree[];
 
   @minItems(1)
+  @maxItems(5000)
   geometry: PartGeometry[];
 
-  /** One per tree, each path under `outDir` */
+  /** One per tree, each path made by the host under `outDir/models/<model>/` before dispatch (FR-069) */
   @minItems(1)
+  @maxItems(8000)
   outputs: {
     `model`: KernelModelName;
-    productStep: AbsPath;
-    sceneStep: AbsPath;
-    productGlb: AbsPath;
-    sceneGlb: AbsPath;
+    productStep: KernelAbsPath;
+    sceneStep: KernelAbsPath;
+    productGlb: KernelAbsPath;
+    sceneGlb: KernelAbsPath;
   }[];
 }
 
 /** An exported model: an assembly or subassembly id, or a part number */
 @extension("x-inline", true)
+@maxLength(64)
 @pattern("^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")
 scalar KernelModelName extends string;
 
-/** A part's verified geometry: a host verified copy (spec 010 FR-015), or a stored output that passed the reuse check (FR-020). The provider hashes each file before it reads it, and fails the request with kernel.geometry_mismatch on a difference. source is for the log and the payload only */
+/** A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only */
 model PartGeometry {
   pn: KernelPartNumber;
   step: KernelFileRef;
@@ -444,30 +484,49 @@ model ExportTree {
   scene: ExportTreeNode;
 }
 
-/** A group of the tree: a subassembly or a reserved group */
+/** A tree's root node, with every node and leaf under it in depth-first order, so the message has a fixed nesting and a bounded size: at most 20,000 descendants, each at a depth of 1 to 288, spec 006's nesting ceiling of 256 plus the reserved groups. A descendant's parent is the nearest node before it whose depth is one less, and its siblings keep their order. The first descendant is at depth 1, each is at most one deeper than the one before it, and only a node is followed by a deeper one; the provider refuses a tree that breaks this with kernel.query_invalid */
 model ExportTreeNode {
   /** A subassembly id or a reserved group name */
-  @pattern("^[a-z][a-z0-9_-]*$")
-  key: string;
+  key: KernelSlug;
 
-  @minLength(1)
-  label: string;
-
+  label: KernelLabel;
   hidden: boolean;
-  children: ExportTreeChild[];
+
+  @maxItems(20000)
+  descendants: ExportTreeDescendant[];
 }
 
 @oneOf
-union ExportTreeChild {
-  ExportTreeNode,
-  ExportTreeLeaf,
+union ExportTreeDescendant {
+  ExportTreeGroup,
+  ExportTreeOccurrence,
+}
+
+/** A node under the root: a subassembly or a reserved group */
+model ExportTreeGroup {
+  @minValue(1)
+  @maxValue(288)
+  depth: integer;
+
+  /** A subassembly id or a reserved group name */
+  key: KernelSlug;
+
+  label: KernelLabel;
+  hidden: boolean;
+}
+
+/** A leaf of the tree: one occurrence of a part, at its depth */
+model ExportTreeOccurrence {
+  @minValue(1)
+  @maxValue(288)
+  depth: integer;
+
+  ...ExportTreeLeaf;
 }
 
 /** One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path */
 model ExportTreeLeaf {
-  @pattern("^[a-z][a-z0-9_-]*$")
-  occurrence: string;
-
+  occurrence: KernelSlug;
   pn: KernelPartNumber;
 
   /** A 4×4 row-major matrix, in mm */
@@ -476,7 +535,7 @@ model ExportTreeLeaf {
   placement: float64[];
 }
 
-/** What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran with */
+/** What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran */
 @oneOf
 union KernelBuildOutput {
   KernelBuildPartsOutput,
@@ -485,10 +544,11 @@ union KernelBuildOutput {
 
 model KernelBuildPartsOutput {
   stage: "parts";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
 
   /** One per requested part, in request order (FR-002) */
   @minItems(1)
+  @maxItems(5000)
   parts: KernelPartResult[];
 }
 
@@ -498,7 +558,7 @@ union KernelPartStatus {
   "fail",
 }
 
-/** One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003) */
+/** One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record and a kernel.agreement_unknown finding, and never an error: the record says agreement unknown, and no consumer credits it (FR-024) */
 @extension("if", #{ properties: #{ status: #{ `const`: "fail" } } })
 @extension("then", #{ required: #["error"], not: #{ required: #["record"] } })
 @extension("else", #{ required: #["record"], not: #{ required: #["error"] } })
@@ -509,16 +569,16 @@ model KernelPartResult {
   @minValue(0)
   seconds?: float64;
 
-  /** The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees, kernel.agreement_unknown or kernel.worker_died */
+  /** The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown */
   error?: {
-    @pattern("^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")
-    code: string;
+    @extension("not", #{ `const`: "kernel.agreement_unknown" })
+    code: KernelCode;
 
-    @minLength(1)
-    message: string;
+    message: KernelText;
 
     /** The file, relative to the project root */
     @minLength(1)
+    @maxLength(4096)
     @pattern("^[^/\\\\][^\\\\]*$")
     @extension("not", #{ pattern: "(^|/)\\.\\.(/|$)" })
     file?: string;
@@ -527,23 +587,36 @@ model KernelPartResult {
     line?: integer;
   };
 
-  /** Kernel warnings, for diagnosis only (FR-046) */
-  warnings: string[];
+  /** What the build measured but didn't fail on, such as kernel.agreement_unknown; each becomes a finding of the envelope */
+  @maxItems(16)
+  findings?: KernelPartFinding[];
 
-  /** The part's PartBuildRecord, relative to `outDir`, with / separators and no .. segment */
+  /** Kernel warnings, for diagnosis only (FR-046) */
+  @maxItems(64)
+  warnings: KernelText[];
+
+  /** The part's PartBuildRecord, the request's outputs.record relative to `outDir` */
   record?: KernelOutDirPath;
+}
+
+/** A finding a part's build gives without failing it */
+model KernelPartFinding {
+  code: KernelCode;
+  message: KernelText;
 }
 
 model KernelBuildAssembleOutput {
   stage: "assemble";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
 
-  /** One per tree, in request order; each file is also listed as an artifact */
+  /** One per tree, in request order; each file is the request's destination and is also listed as an artifact */
   @minItems(1)
+  @maxItems(8000)
   models: {
     `model`: KernelModelName;
 
     @minItems(1)
+    @maxItems(4)
     files: KernelFileRef[];
   }[];
 }
@@ -561,14 +634,22 @@ model KernelStagedVersion {
   staged: string;
 }
 
-/** What a `kernel/export` request carries in `input` (FR-030 to FR-033): the version's geometry, which the host resolved, and each part's colour and material from its record. `geometry` holds exactly one entry per part of `parts` */
+/** An export format */
+union KernelExportFormat {
+  "stl",
+  "3mf",
+}
+
+/** What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the version's geometry, which the host resolved, each part's colour and material from that version's record, and one destination per part and format. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format */
 model KernelExportInput {
   version: KernelVersionRef;
 
   @minItems(1)
+  @maxItems(5000)
   geometry: PartGeometry[];
 
   @minItems(1)
+  @maxItems(5000)
   parts: {
     pn: KernelPartNumber;
 
@@ -577,39 +658,55 @@ model KernelExportInput {
     colour?: string;
 
     @minLength(1)
+    @maxLength(128)
     material?: string;
   }[];
 
   @minItems(1)
+  @maxItems(2)
   @uniqueItems
-  formats: ("stl" | "3mf")[];
+  formats: KernelExportFormat[];
+
+  /** Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069) */
+  @minItems(1)
+  @maxItems(10000)
+  outputs: {
+    pn: KernelPartNumber;
+    format: KernelExportFormat;
+    path: KernelAbsPath;
+  }[];
 }
 
-/** What a `kernel/export` result carries in `output`: each file, also listed as an artifact, and each mesh check (FR-033) */
+/** What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033) */
 model KernelExportOutput {
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
+
+  @maxItems(10000)
   files: {
     pn: KernelPartNumber;
-    format: "stl" | "3mf";
-    path: AbsPath;
+    format: KernelExportFormat;
+    path: KernelAbsPath;
     sha256: Sha256;
 
     @minValue(0)
     bytes: integer;
   }[];
+
+  @maxItems(10000)
   checks: {
     pn: KernelPartNumber;
-    format: "stl" | "3mf";
+    format: KernelExportFormat;
     closed: boolean;
     outward: boolean;
 
     /** The crack found, when the mesh has one */
     @minLength(1)
+    @maxLength(500)
     crack?: string;
   }[];
 }
 
-/** What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file instead, and diff the two versions' pairs and the budget in force (FR-034 to FR-040) */
+/** What a `kernel/inspect` request carries in `input`: one operation. Each takes a version and its geometry, which the host resolved; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065) */
 @oneOf
 union KernelInspectInput {
   KernelMeasureInput,
@@ -625,8 +722,14 @@ alias KernelVersionGeometry = {
   version: KernelVersionRef;
 
   @minItems(1)
+  @maxItems(5000)
   geometry: PartGeometry[];
 };
+
+/** At most 5,000 part numbers */
+@extension("x-inline", true)
+@maxItems(5000)
+model KernelPartNumbers is KernelPartNumber[];
 
 /** What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point */
 @oneOf
@@ -647,6 +750,7 @@ model KernelFaceRef {
   face: integer;
 }
 
+/** A point, in mm */
 model KernelPointRef {
   @minItems(3)
   @maxItems(3)
@@ -672,15 +776,19 @@ model KernelSectionInput {
     @maxItems(3)
     normal: float64[];
   };
-  parts?: KernelPartNumber[];
+  parts?: KernelPartNumbers;
+
+  /** Where the provider writes the section drawing, made by the host under `outDir` before dispatch (FR-069). Without it, no drawing is made */
+  svg?: KernelAbsPath;
 }
 
 model KernelMassPropsInput {
   operation: "mass_props";
   ...KernelVersionGeometry;
-  parts?: KernelPartNumber[];
+  parts?: KernelPartNumbers;
 
   /** Each part's density from its record's material; a part without one gets no mass */
+  @maxItems(5000)
   densities?: {
     pn: KernelPartNumber;
 
@@ -695,58 +803,85 @@ model KernelInterferenceInput {
 
   /** The placed occurrences to check */
   @minItems(2)
+  @maxItems(5000)
   occurrences: ExportTreeLeaf[];
 
   /** The pairs to check, by occurrence; absent checks every pair */
+  @maxItems(10000)
   pairs?: {
-    @pattern("^[a-z][a-z0-9_-]*$")
-    a: string;
-
-    @pattern("^[a-z][a-z0-9_-]*$")
-    b: string;
+    a: KernelSlug;
+    b: KernelSlug;
   }[];
 }
 
 model KernelInspectPartsInput {
   operation: "inspect";
   ...KernelVersionGeometry;
-  parts?: KernelPartNumber[];
+  parts?: KernelPartNumbers;
 }
 
-/** A read-only query of a STEP file outside the record (FR-035). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid */
+/** A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid */
 model KernelStepQueryInput {
   operation: "step_query";
-  step: AbsPath;
-
-  @minItems(1)
-  @uniqueItems
-  select: ("faces" | "bounds" | "solids" | "volume" | "distances")[];
-
-  /** The distances to measure when select names distances, between B-rep faces by index */
-  distances?: {
-    @minValue(0)
-    fromFace: integer;
-
-    @minValue(0)
-    toFace: integer;
-  }[];
+  step: KernelFileRef;
+  select: KernelStepSelect;
 }
 
-/** The diff operation: the parts the host's fast path couldn't decide, each with its STEP in both versions, and the budget in force, above 0 (FR-039, FR-040; research R13) */
+/** What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints */
+@oneOf
+union KernelStepSelect {
+  KernelStepFaces,
+  KernelStepBounds,
+  KernelStepDistance,
+}
+
+model KernelStepFaces {
+  kind: "faces";
+}
+
+model KernelStepBounds {
+  kind: "bounds";
+}
+
+model KernelStepDistance {
+  kind: "distance";
+  from: KernelStepEndpoint;
+  to: KernelStepEndpoint;
+}
+
+/** A distance's endpoint: a B-rep face of the file by its index, or a point */
+@oneOf
+union KernelStepEndpoint {
+  KernelStepFace,
+  KernelPointRef,
+}
+
+model KernelStepFace {
+  @minValue(0)
+  face: integer;
+}
+
+/** The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13) */
 model KernelDiffInput {
   operation: "diff";
   a: KernelVersionLabel;
   b: KernelVersionLabel;
 
   @minValueExclusive(0)
+  @maxValue(480)
   budget_s: float64;
 
   @minItems(1)
-  pairs: {
-    pn: KernelPartNumber;
-    a: KernelFileRef;
-    b: KernelFileRef;
-  }[];
+  @maxItems(5000)
+  pairs: KernelDiffPair[];
+}
+
+/** One part's two geometries, as the host resolved them: a in version a, b in version b, each absent where that version lacks the part, and at least one present (FR-065) */
+@extension("anyOf", #[#{ required: #["a"] }, #{ required: #["b"] }])
+model KernelDiffPair {
+  pn: KernelPartNumber;
+  a?: PartGeometry;
+  b?: PartGeometry;
 }
 
 /** OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check */
@@ -756,7 +891,7 @@ union KernelStrictBooleanStatus {
   "not_run",
 }
 
-/** What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one kernel.query_invalid for a malformed query. No output holds a verdict over the record (FR-034, FR-035) */
+/** What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035) */
 @oneOf
 union KernelInspectOutput {
   KernelMeasureOutput,
@@ -783,7 +918,7 @@ model KernelBounds {
 
 model KernelMeasureOutput {
   operation: "measure";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
     @minValue(0)
     distance_mm: float64;
@@ -794,7 +929,7 @@ model KernelMeasureOutput {
 
 model KernelSectionOutput {
   operation: "section";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
     @minValue(0)
     area_mm2: float64;
@@ -802,15 +937,16 @@ model KernelSectionOutput {
     @minValue(0)
     perimeter_mm: float64;
 
-    /** The section drawing, also listed as an artifact */
-    svg?: AbsPath;
+    /** The section drawing at the request's svg, also listed as an artifact */
+    svg?: KernelAbsPath;
   };
 }
 
 model KernelMassPropsOutput {
   operation: "mass_props";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
+    @maxItems(5000)
     parts: {
       pn: KernelPartNumber;
 
@@ -830,14 +966,13 @@ model KernelMassPropsOutput {
 
 model KernelInterferenceOutput {
   operation: "interference";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
+    /** Each requested pair, or each overlapping pair when the request named none; at most 10,000 */
+    @maxItems(10000)
     pairs: {
-      @pattern("^[a-z][a-z0-9_-]*$")
-      a: string;
-
-      @pattern("^[a-z][a-z0-9_-]*$")
-      b: string;
+      a: KernelSlug;
+      b: KernelSlug;
 
       @minValue(0)
       overlap_mm3: float64;
@@ -847,8 +982,9 @@ model KernelInterferenceOutput {
 
 model KernelInspectPartsOutput {
   operation: "inspect";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   values: {
+    @maxItems(5000)
     parts: {
       pn: KernelPartNumber;
       valid: boolean;
@@ -859,7 +995,9 @@ model KernelInspectPartsOutput {
       /** OCCT's strict Boolean argument check, a report and never a gate (FR-036) */
       strict_boolean: {
         status: KernelStrictBooleanStatus;
-        failures: string[];
+
+        @maxItems(64)
+        failures: KernelText[];
       };
 
       @minValue(0)
@@ -872,42 +1010,49 @@ model KernelInspectPartsOutput {
 
 model KernelStepQueryOutput {
   operation: "step_query";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
+  values: KernelStepQueryValues;
+}
 
-  @minProperties(1)
-  values: {
-    @minValue(0)
-    faces?: integer;
+/** The answer to the query's select: the face count, the bounds, or the distance */
+@oneOf
+union KernelStepQueryValues {
+  KernelStepFacesValue,
+  KernelStepBoundsValue,
+  KernelStepDistanceValue,
+}
 
-    bounds_mm?: KernelBounds;
+model KernelStepFacesValue {
+  @minValue(0)
+  faces: integer;
+}
 
-    @minValue(0)
-    solids?: integer;
+model KernelStepBoundsValue {
+  bounds_mm: KernelBounds;
+}
 
-    @minValue(0)
-    volume_mm3?: float64;
-
-    distances?: {
-      @minValue(0)
-      fromFace: integer;
-
-      @minValue(0)
-      toFace: integer;
-
-      @minValue(0)
-      distance_mm: float64;
-    }[];
-  };
+model KernelStepDistanceValue {
+  @minValue(0)
+  distance_mm: float64;
 }
 
 /** The diff's rows for the pairs the host sent; the host merges them with its fast-path rows into model.diff's payload */
 model KernelDiffOutput {
   operation: "diff";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   diff: Models.Diff.VersionDiffResult;
 }
 
-/** A malformed query: one finding, and no value (FR-035) */
+/** The code of an inspection the provider refused */
+union KernelRefusalCode {
+  "kernel.query_invalid",
+  "kernel.input_missing",
+  "kernel.input_unreadable",
+  "kernel.input_too_large",
+  "kernel.geometry_mismatch",
+}
+
+/** An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070) */
 model KernelQueryInvalidOutput {
   operation:
     | "measure"
@@ -917,12 +1062,10 @@ model KernelQueryInvalidOutput {
     | "inspect"
     | "step_query"
     | "diff";
-  kernel: KernelRuntime;
+  kernel: KernelIdentity;
   invalid: {
-    code: "kernel.query_invalid";
-
-    @minLength(1)
-    message: string;
+    code: KernelRefusalCode;
+    message: KernelText;
   };
 }
 
@@ -1429,23 +1572,12 @@ union ErrorCodes {
 @@example(
   KernelFileRef,
   #{
-    path: "/work/lamp/out/LMP-0003.step",
+    path: "/work/lamp/out/parts/LMP-0003/part.step",
     sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
   }
 );
 
-@@example(
-  KernelRuntime,
-  #{
-    name: "build123d",
-    version: "0.9.1",
-    pins: #[
-      #{ name: "build123d", version: "0.9.1" },
-      #{ name: "bd_warehouse", version: "0.4.0" },
-      #{ name: "bd_materials", version: "0.2.6" }
-    ],
-  }
-);
+@@example(KernelIdentity, #{ name: "build123d", version: "0.9.1" });
 
 @@example(
   KernelBuildInput,
@@ -1457,8 +1589,9 @@ union ErrorCodes {
         `model`: "/work/lamp/design/parts/LMP-0003/model.py",
         kernel: "build123d",
         outputs: #{
-          step: "/work/lamp/out/LMP-0003.step",
-          glb: "/work/lamp/out/LMP-0003.glb",
+          step: "/work/lamp/out/parts/LMP-0003/part.step",
+          glb: "/work/lamp/out/parts/LMP-0003/part.glb",
+          record: "/work/lamp/out/parts/LMP-0003/build.json",
         },
         expectedSolids: 1,
       }
@@ -1466,6 +1599,7 @@ union ErrorCodes {
     workers: 1,
   }
 );
+
 @@example(
   KernelBuildInput,
   #{
@@ -1477,8 +1611,9 @@ union ErrorCodes {
           key: "product",
           label: "LMP-0003",
           hidden: false,
-          children: #[
+          descendants: #[
             #{
+              depth: 1,
               occurrence: "arm",
               pn: "LMP-0003",
               placement: #[
@@ -1506,8 +1641,9 @@ union ErrorCodes {
           key: "scene",
           label: "LMP-0003",
           hidden: false,
-          children: #[
+          descendants: #[
             #{
+              depth: 1,
               occurrence: "arm",
               pn: "LMP-0003",
               placement: #[
@@ -1550,10 +1686,10 @@ union ErrorCodes {
     outputs: #[
       #{
         `model`: "LMP-0003",
-        productStep: "/work/lamp/out/LMP-0003/product.step",
-        sceneStep: "/work/lamp/out/LMP-0003/scene.step",
-        productGlb: "/work/lamp/out/LMP-0003/product.glb",
-        sceneGlb: "/work/lamp/out/LMP-0003/scene.glb",
+        productStep: "/work/lamp/out/models/LMP-0003/product.step",
+        sceneStep: "/work/lamp/out/models/LMP-0003/scene.step",
+        productGlb: "/work/lamp/out/models/LMP-0003/product.glb",
+        sceneGlb: "/work/lamp/out/models/LMP-0003/scene.glb",
       }
     ],
   }
@@ -1571,8 +1707,9 @@ union ErrorCodes {
         modelFrame: "part_local",
         kernel: "build123d",
         outputs: #{
-          step: "/work/lamp/out/LMP-0003.step",
-          glb: "/work/lamp/out/LMP-0003.glb",
+          step: "/work/lamp/out/parts/LMP-0003/part.step",
+          glb: "/work/lamp/out/parts/LMP-0003/part.glb",
+          record: "/work/lamp/out/parts/LMP-0003/build.json",
         },
         expectedSolids: 1,
       },
@@ -1581,9 +1718,10 @@ union ErrorCodes {
         `model`: "/work/lamp/design/parts/LMP-0007/model.py",
         kernel: "build123d",
         outputs: #{
-          step: "/work/lamp/out/LMP-0007.step",
-          glb: "/work/lamp/out/LMP-0007.glb",
-          manufactureStep: "/work/lamp/out/LMP-0007.manufacture.step",
+          step: "/work/lamp/out/parts/LMP-0007/part.step",
+          glb: "/work/lamp/out/parts/LMP-0007/part.glb",
+          manufactureStep: "/work/lamp/out/parts/LMP-0007/manufacture.step",
+          record: "/work/lamp/out/parts/LMP-0007/build.json",
         },
         manufacture: #{ state: "flat", tolerance: #{ rel: 0.005 } },
         expectedSolids: 1,
@@ -1604,8 +1742,9 @@ union ErrorCodes {
     `model`: "/work/lamp/design/parts/LMP-0004/model.py",
     kernel: "cadquery",
     outputs: #{
-      step: "/work/lamp/out/LMP-0004.step",
-      glb: "/work/lamp/out/LMP-0004.glb",
+      step: "/work/lamp/out/parts/LMP-0004/part.step",
+      glb: "/work/lamp/out/parts/LMP-0004/part.glb",
+      record: "/work/lamp/out/parts/LMP-0004/build.json",
     },
     expectedSolids: 2,
   }
@@ -1622,34 +1761,29 @@ union ErrorCodes {
           key: "product",
           label: "Desk lamp",
           hidden: false,
-          children: #[
+          descendants: #[
+            #{ depth: 1, key: "arm", label: "Arm", hidden: false },
             #{
-              key: "arm",
-              label: "Arm",
-              hidden: false,
-              children: #[
-                #{
-                  occurrence: "arm-lower",
-                  pn: "LMP-0003",
-                  placement: #[
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0,
-                    40.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                  ],
-                }
+              depth: 2,
+              occurrence: "arm-lower",
+              pn: "LMP-0003",
+              placement: #[
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                40.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
               ],
             }
           ],
@@ -1658,8 +1792,9 @@ union ErrorCodes {
           key: "scene",
           label: "Desk lamp",
           hidden: false,
-          children: #[
+          descendants: #[
             #{
+              depth: 1,
               occurrence: "arm-lower",
               pn: "LMP-0003",
               placement: #[
@@ -1681,33 +1816,28 @@ union ErrorCodes {
                 1.0
               ],
             },
+            #{ depth: 1, key: "context", label: "Context", hidden: true },
             #{
-              key: "context",
-              label: "Context",
-              hidden: true,
-              children: #[
-                #{
-                  occurrence: "desk",
-                  pn: "LMP-0009",
-                  placement: #[
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                  ],
-                }
+              depth: 2,
+              occurrence: "desk",
+              pn: "LMP-0009",
+              placement: #[
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
               ],
             }
           ],
@@ -1743,10 +1873,10 @@ union ErrorCodes {
     outputs: #[
       #{
         `model`: "lamp",
-        productStep: "/work/lamp/out/lamp/product.step",
-        sceneStep: "/work/lamp/out/lamp/scene.step",
-        productGlb: "/work/lamp/out/lamp/product.glb",
-        sceneGlb: "/work/lamp/out/lamp/scene.glb",
+        productStep: "/work/lamp/out/models/lamp/product.step",
+        sceneStep: "/work/lamp/out/models/lamp/scene.step",
+        productGlb: "/work/lamp/out/models/lamp/product.glb",
+        sceneGlb: "/work/lamp/out/models/lamp/scene.glb",
       }
     ],
   }
@@ -1776,20 +1906,75 @@ union ErrorCodes {
       key: "product",
       label: "LMP-0003",
       hidden: false,
-      children: #[],
+      descendants: #[
+        #{
+          depth: 1,
+          occurrence: "arm",
+          pn: "LMP-0003",
+          placement: #[
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+        }
+      ],
     },
-    scene: #{ key: "scene", label: "LMP-0003", hidden: false, children: #[] },
+    scene: #{
+      key: "scene",
+      label: "LMP-0003",
+      hidden: false,
+      descendants: #[
+        #{
+          depth: 1,
+          occurrence: "arm",
+          pn: "LMP-0003",
+          placement: #[
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+        }
+      ],
+    },
   }
 );
 
 @@example(
   ExportTreeNode,
   #{
-    key: "tooling",
-    label: "Tooling",
-    hidden: true,
-    children: #[
+    key: "scene",
+    label: "Desk lamp",
+    hidden: false,
+    descendants: #[
+      #{ depth: 1, key: "tooling", label: "Tooling", hidden: true },
       #{
+        depth: 2,
         occurrence: "jig",
         pn: "LMP-0011",
         placement: #[
@@ -1811,6 +1996,38 @@ union ErrorCodes {
           1.0
         ],
       }
+    ],
+  }
+);
+
+@@example(
+  ExportTreeGroup,
+  #{ depth: 2, key: "fasteners", label: "[Fasteners]", hidden: false }
+);
+
+@@example(
+  ExportTreeOccurrence,
+  #{
+    depth: 3,
+    occurrence: "screw-1",
+    pn: "LMP-0012",
+    placement: #[
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
     ],
   }
 );
@@ -1845,18 +2062,14 @@ union ErrorCodes {
   KernelBuildOutput,
   #{
     stage: "parts",
-    kernel: #{
-      name: "cadquery",
-      version: "2.5.2",
-      pins: #[#{ name: "cadquery", version: "2.5.2" }],
-    },
+    kernel: #{ name: "cadquery", version: "2.5.2" },
     parts: #[
       #{
         pn: "LMP-0004",
         status: "pass",
         seconds: 1.8,
         warnings: #[],
-        record: "LMP-0004.build.json",
+        record: "parts/LMP-0004/build.json",
       }
     ],
   }
@@ -1866,21 +2079,27 @@ union ErrorCodes {
   KernelBuildPartsOutput,
   #{
     stage: "parts",
-    kernel: #{
-      name: "build123d",
-      version: "0.9.1",
-      pins: #[
-        #{ name: "build123d", version: "0.9.1" },
-        #{ name: "bd_warehouse", version: "0.4.0" }
-      ],
-    },
+    kernel: #{ name: "build123d", version: "0.9.1" },
     parts: #[
       #{
         pn: "LMP-0003",
         status: "pass",
         seconds: 2.4,
         warnings: #["fillet radius clamped to 0.4 mm on a cosmetic edge"],
-        record: "LMP-0003.build.json",
+        record: "parts/LMP-0003/build.json",
+      },
+      #{
+        pn: "LMP-0006",
+        status: "pass",
+        seconds: 1.1,
+        findings: #[
+          #{
+            code: "kernel.agreement_unknown",
+            message: "the GLB agreement of LMP-0006 abstained, so it is unknown",
+          }
+        ],
+        warnings: #[],
+        record: "parts/LMP-0006/build.json",
       },
       #{
         pn: "LMP-0007",
@@ -1910,18 +2129,23 @@ union ErrorCodes {
     warnings: #[],
   }
 );
+
 @@example(
   KernelPartResult,
   #{
     pn: "LMP-0006",
-    status: "fail",
-    error: #{
-      code: "kernel.agreement_unknown",
-      message: "the GLB agreement of LMP-0006 abstained",
-    },
+    status: "pass",
+    findings: #[
+      #{
+        code: "kernel.agreement_unknown",
+        message: "the GLB agreement of LMP-0006 abstained, so it is unknown",
+      }
+    ],
     warnings: #[],
+    record: "parts/LMP-0006/build.json",
   }
 );
+
 @@example(
   KernelPartResult,
   #{
@@ -1936,24 +2160,28 @@ union ErrorCodes {
 );
 
 @@example(
+  KernelPartFinding,
+  #{
+    code: "kernel.agreement_unknown",
+    message: "the GLB agreement of LMP-0006 abstained, so it is unknown",
+  }
+);
+
+@@example(
   KernelBuildAssembleOutput,
   #{
     stage: "assemble",
-    kernel: #{
-      name: "build123d",
-      version: "0.9.1",
-      pins: #[#{ name: "build123d", version: "0.9.1" }],
-    },
+    kernel: #{ name: "build123d", version: "0.9.1" },
     models: #[
       #{
         `model`: "lamp",
         files: #[
           #{
-            path: "/work/lamp/out/lamp/product.step",
+            path: "/work/lamp/out/models/lamp/product.step",
             sha256: "1111111111111111111111111111111111111111111111111111111111111111",
           },
           #{
-            path: "/work/lamp/out/lamp/scene.step",
+            path: "/work/lamp/out/models/lamp/scene.step",
             sha256: "2222222222222222222222222222222222222222222222222222222222222222",
           }
         ],
@@ -1984,22 +2212,37 @@ union ErrorCodes {
     ],
     parts: #[#{ pn: "LMP-0003", colour: "#FF8000", material: "PETG" }],
     formats: #["stl", "3mf"],
+    outputs: #[
+      #{
+        pn: "LMP-0003",
+        format: "stl",
+        path: "/work/lamp/out/exports/LMP-0003.stl",
+      },
+      #{
+        pn: "LMP-0003",
+        format: "3mf",
+        path: "/work/lamp/out/exports/LMP-0003.3mf",
+      }
+    ],
   }
 );
 
 @@example(
   KernelExportOutput,
   #{
-    kernel: #{
-      name: "build123d",
-      version: "0.9.1",
-      pins: #[#{ name: "build123d", version: "0.9.1" }],
-    },
+    kernel: #{ name: "build123d", version: "0.9.1" },
     files: #[
       #{
         pn: "LMP-0003",
+        format: "stl",
+        path: "/work/lamp/out/exports/LMP-0003.stl",
+        sha256: "6666666666666666666666666666666666666666666666666666666666666666",
+        bytes: 68484,
+      },
+      #{
+        pn: "LMP-0003",
         format: "3mf",
-        path: "/work/lamp/out/LMP-0003.3mf",
+        path: "/work/lamp/out/exports/LMP-0003.3mf",
         sha256: "3333333333333333333333333333333333333333333333333333333333333333",
         bytes: 20480,
       }
@@ -2021,10 +2264,14 @@ union ErrorCodes {
   KernelInspectInput,
   #{
     operation: "step_query",
-    step: "/work/study/bracket.step",
-    select: #["faces", "bounds"],
+    step: #{
+      path: "/work/study/bracket.step",
+      sha256: "7777777777777777777777777777777777777777777777777777777777777777",
+    },
+    select: #{ kind: "bounds" },
   }
 );
+
 @@example(
   KernelInspectInput,
   #{
@@ -2036,12 +2283,28 @@ union ErrorCodes {
       #{
         pn: "LMP-0003",
         a: #{
-          path: "/work/lamp/.benchhand/objects/9f/9f86.step",
-          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          pn: "LMP-0003",
+          step: #{
+            path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+            sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          },
+          glb: #{
+            path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+            sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+          },
+          source: "reused",
         },
         b: #{
-          path: "/work/lamp/.benchhand/objects/44/4444.step",
-          sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+          pn: "LMP-0003",
+          step: #{
+            path: "/work/lamp/.benchhand/objects/44/4444.step",
+            sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+          },
+          glb: #{
+            path: "/work/lamp/.benchhand/objects/55/5555.glb",
+            sha256: "5555555555555555555555555555555555555555555555555555555555555555",
+          },
+          source: "reused",
         },
       }
     ],
@@ -2049,7 +2312,9 @@ union ErrorCodes {
 );
 
 @@example(KernelPartRef, #{ pn: "LMP-0003" });
+
 @@example(KernelFaceRef, #{ pn: "LMP-0003", face: 12 });
+
 @@example(KernelPointRef, #{ point: #[0.0, 0.0, 12.5] });
 
 @@example(
@@ -2097,6 +2362,7 @@ union ErrorCodes {
     ],
     plane: #{ origin: #[0.0, 0.0, 6.0], normal: #[0.0, 0.0, 1.0] },
     parts: #["LMP-0003"],
+    svg: "/work/lamp/out/section.svg",
   }
 );
 
@@ -2218,11 +2484,44 @@ union ErrorCodes {
   KernelStepQueryInput,
   #{
     operation: "step_query",
-    step: "/work/study/bracket.step",
-    select: #["distances", "solids"],
-    distances: #[#{ fromFace: 3, toFace: 8 }],
+    step: #{
+      path: "/work/study/bracket.step",
+      sha256: "7777777777777777777777777777777777777777777777777777777777777777",
+    },
+    select: #{
+      kind: "distance",
+      from: #{ face: 3 },
+      to: #{ point: #[0.0, 0.0, 12.5] },
+    },
   }
 );
+
+@@example(
+  KernelStepQueryInput,
+  #{
+    operation: "step_query",
+    step: #{
+      path: "/work/study/bracket.step",
+      sha256: "7777777777777777777777777777777777777777777777777777777777777777",
+    },
+    select: #{ kind: "faces" },
+  }
+);
+
+@@example(
+  KernelStepDistance,
+  #{ kind: "distance", from: #{ face: 3 }, to: #{ face: 8 } }
+);
+
+@@example(KernelStepFace, #{ face: 3 });
+@@example(KernelStepFaces, #{ kind: "faces" });
+@@example(KernelStepBounds, #{ kind: "bounds" });
+@@example(KernelStepFacesValue, #{ faces: 18 });
+@@example(
+  KernelStepBoundsValue,
+  #{ bounds_mm: #{ min: #[0.0, 0.0, 0.0], max: #[40.0, 20.0, 3.0] } }
+);
+@@example(KernelStepDistanceValue, #{ distance_mm: 17.0 });
 
 @@example(
   KernelDiffInput,
@@ -2233,14 +2532,45 @@ union ErrorCodes {
     budget_s: 3.0,
     pairs: #[
       #{
-        pn: "LMP-0004",
+        pn: "LMP-0003",
         a: #{
-          path: "/work/lamp/.benchhand/objects/44/4444.step",
-          sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+          pn: "LMP-0003",
+          step: #{
+            path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+            sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          },
+          glb: #{
+            path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+            sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+          },
+          source: "reused",
         },
         b: #{
-          path: "/work/lamp/.benchhand/objects/55/5555.step",
-          sha256: "5555555555555555555555555555555555555555555555555555555555555555",
+          pn: "LMP-0003",
+          step: #{
+            path: "/work/lamp/.benchhand/objects/44/4444.step",
+            sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+          },
+          glb: #{
+            path: "/work/lamp/.benchhand/objects/55/5555.glb",
+            sha256: "5555555555555555555555555555555555555555555555555555555555555555",
+          },
+          source: "reused",
+        },
+      },
+      #{
+        pn: "LMP-0010",
+        b: #{
+          pn: "LMP-0010",
+          step: #{
+            path: "/work/lamp/out/verified/LMP-0010.step",
+            sha256: "8888888888888888888888888888888888888888888888888888888888888888",
+          },
+          glb: #{
+            path: "/work/lamp/out/verified/LMP-0010.glb",
+            sha256: "9999999999999999999999999999999999999999999999999999999999999999",
+          },
+          source: "built",
         },
       }
     ],
@@ -2248,14 +2578,41 @@ union ErrorCodes {
 );
 
 @@example(
+  KernelDiffPair,
+  #{
+    pn: "LMP-0003",
+    a: #{
+      pn: "LMP-0003",
+      step: #{
+        path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+        sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      },
+      glb: #{
+        path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+        sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+      },
+      source: "reused",
+    },
+    b: #{
+      pn: "LMP-0003",
+      step: #{
+        path: "/work/lamp/.benchhand/objects/44/4444.step",
+        sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+      },
+      glb: #{
+        path: "/work/lamp/.benchhand/objects/55/5555.glb",
+        sha256: "5555555555555555555555555555555555555555555555555555555555555555",
+      },
+      source: "reused",
+    },
+  }
+);
+
+@@example(
   KernelMeasureOutput,
   #{
     operation: "measure",
-    kernel: #{
-      name: "build123d",
-      version: "0.9.1",
-      pins: #[#{ name: "build123d", version: "0.9.1" }],
-    },
+    kernel: #{ name: "build123d", version: "0.9.1" },
     values: #{ distance_mm: 12.5, method: "exact" },
   }
 );
@@ -2264,11 +2621,7 @@ union ErrorCodes {
   KernelSectionOutput,
   #{
     operation: "section",
-    kernel: #{
-      name: "build123d",
-      version: "0.9.1",
-      pins: #[#{ name: "build123d", version: "0.9.1" }],
-    },
+    kernel: #{ name: "build123d", version: "0.9.1" },
     values: #{
       area_mm2: 480.0,
       perimeter_mm: 104.0,
@@ -2281,11 +2634,7 @@ union ErrorCodes {
   KernelMassPropsOutput,
   #{
     operation: "mass_props",
-    kernel: #{
-      name: "build123d",
-      version: "0.9.1",
-      pins: #[#{ name: "build123d", version: "0.9.1" }],
-    },
+    kernel: #{ name: "build123d", version: "0.9.1" },
     values: #{
       parts: #[
         #{
@@ -2304,11 +2653,7 @@ union ErrorCodes {
   KernelInterferenceOutput,
   #{
     operation: "interference",
-    kernel: #{
-      name: "build123d",
-      version: "0.9.1",
-      pins: #[#{ name: "build123d", version: "0.9.1" }],
-    },
+    kernel: #{ name: "build123d", version: "0.9.1" },
     values: #{
       pairs: #[#{ a: "arm-lower", b: "arm-upper", overlap_mm3: 3.75 }],
     },
@@ -2319,11 +2664,7 @@ union ErrorCodes {
   KernelInspectPartsOutput,
   #{
     operation: "inspect",
-    kernel: #{
-      name: "build123d",
-      version: "0.9.1",
-      pins: #[#{ name: "build123d", version: "0.9.1" }],
-    },
+    kernel: #{ name: "build123d", version: "0.9.1" },
     values: #{
       parts: #[
         #{
@@ -2346,16 +2687,17 @@ union ErrorCodes {
   KernelStepQueryOutput,
   #{
     operation: "step_query",
-    kernel: #{
-      name: "cadquery",
-      version: "2.5.2",
-      pins: #[#{ name: "cadquery", version: "2.5.2" }],
-    },
-    values: #{
-      faces: 18,
-      bounds_mm: #{ min: #[0.0, 0.0, 0.0], max: #[40.0, 20.0, 3.0] },
-      distances: #[#{ fromFace: 3, toFace: 8, distance_mm: 17.0 }],
-    },
+    kernel: #{ name: "cadquery", version: "2.5.2" },
+    values: #{ bounds_mm: #{ min: #[0.0, 0.0, 0.0], max: #[40.0, 20.0, 3.0] } },
+  }
+);
+
+@@example(
+  KernelStepQueryOutput,
+  #{
+    operation: "step_query",
+    kernel: #{ name: "cadquery", version: "2.5.2" },
+    values: #{ distance_mm: 17.0 },
   }
 );
 
@@ -2363,11 +2705,7 @@ union ErrorCodes {
   KernelDiffOutput,
   #{
     operation: "diff",
-    kernel: #{
-      name: "build123d",
-      version: "0.9.1",
-      pins: #[#{ name: "build123d", version: "0.9.1" }],
-    },
+    kernel: #{ name: "build123d", version: "0.9.1" },
     diff: #{
       a: "v4",
       b: "v5",
@@ -2389,14 +2727,22 @@ union ErrorCodes {
   KernelQueryInvalidOutput,
   #{
     operation: "step_query",
-    kernel: #{
-      name: "cadquery",
-      version: "2.5.2",
-      pins: #[#{ name: "cadquery", version: "2.5.2" }],
-    },
+    kernel: #{ name: "cadquery", version: "2.5.2" },
     invalid: #{
       code: "kernel.query_invalid",
       message: "face 40 is not in the file, which has 18 faces",
+    },
+  }
+);
+
+@@example(
+  KernelQueryInvalidOutput,
+  #{
+    operation: "diff",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    invalid: #{
+      code: "kernel.geometry_mismatch",
+      message: "the STEP of LMP-0003 in v4 does not hash to its sha256",
     },
   }
 );

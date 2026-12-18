@@ -3,43 +3,24 @@
 
 from __future__ import annotations
 
-from enum import Enum
 from typing import Annotated, Literal
-from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field
+from enum import Enum
+from benchhand_contracts.base import ContractModel
 
 
-class State(Enum):
-    unchanged = "unchanged"
-    added = "added"
-    removed = "removed"
-
-
-class DiffHashRow(ContractModel):
+class DiffUnchangedMethod(Enum):
     """
-    A part decided without a geometry comparison: unchanged when its STEP data sections hash equal, added when only version b has it, removed when only version a has it
+    How an unchanged part was decided
     """
 
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
-    """
-    A part number
-    """
-    state: State
-    method: Literal["hash"]
-
-
-class State1(Enum):
-    unchanged = "unchanged"
-    changed = "changed"
+    hash = "hash"
+    exact = "exact"
 
 
 class DiffExactRow(ContractModel):
     """
-    A part compared by the exact partition, a common and two cuts
+    A changed part, compared by the exact partition, a common and two cuts
     """
 
     model_config = ConfigDict(
@@ -50,7 +31,7 @@ class DiffExactRow(ContractModel):
     """
     A part number
     """
-    state: State1
+    state: Literal["changed"]
     method: Literal["exact"]
     shared_mm3: Annotated[float, Field(ge=0.0)]
     """
@@ -68,7 +49,7 @@ class DiffExactRow(ContractModel):
 
 class DiffApproximateRow(ContractModel):
     """
-    A part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
+    A changed part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
     """
 
     model_config = ConfigDict(
@@ -79,7 +60,7 @@ class DiffApproximateRow(ContractModel):
     """
     A part number
     """
-    state: State1
+    state: Literal["changed"]
     method: Literal["approximate"]
     shared_mm3: Annotated[float, Field(ge=0.0)]
     """
@@ -99,14 +80,70 @@ class DiffApproximateRow(ContractModel):
     """
 
 
-class Reason(Enum):
+class DiffPresenceState(Enum):
+    """
+    Which version alone has the part
+    """
+
+    added = "added"
+    removed = "removed"
+
+
+class DiffUnknownReason(Enum):
+    """
+    Why a part has no comparison
+    """
+
     budget = "budget"
     provider_failed = "provider_failed"
 
 
+class DiffErrorMethod(Enum):
+    """
+    The comparison that failed: the hash, the exact partition or the voxel count
+    """
+
+    hash = "hash"
+    exact = "exact"
+    approximate = "approximate"
+
+
+class DiffUnchangedRow(ContractModel):
+    """
+    A part that didn't change: by hash when its STEP data sections hash equal, or by exact when the partition found no A-only and no B-only volume
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number
+    """
+    state: Literal["unchanged"]
+    method: DiffUnchangedMethod
+
+
+class DiffPresenceRow(ContractModel):
+    """
+    A part only one version has: added when only version b has it, removed when only version a has it. No comparison runs, so the row has no method
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number
+    """
+    state: DiffPresenceState
+
+
 class DiffUnknownRow(ContractModel):
     """
-    A part with no comparison: budget when the budget ran out before or during its exact operation, provider_failed when the provider died or missed its deadline
+    A part with no comparison: budget when the budget ran out before or during its exact operation or its fallback didn't fit, provider_failed when the provider died or missed its deadline
     """
 
     model_config = ConfigDict(
@@ -119,16 +156,7 @@ class DiffUnknownRow(ContractModel):
     """
     state: Literal["unknown"]
     method: Literal["unknown"]
-    reason: Reason
-
-
-class DiffErrorMethod(Enum):
-    """
-    The comparison that failed: the exact partition or the voxel count
-    """
-
-    exact = "exact"
-    approximate = "approximate"
+    reason: DiffUnknownReason
 
 
 class DiffErrorRow(ContractModel):
@@ -146,15 +174,15 @@ class DiffErrorRow(ContractModel):
     """
     state: Literal["error"]
     method: DiffErrorMethod
-    message: Annotated[str, Field(min_length=1)]
+    message: Annotated[str, Field(max_length=4000, min_length=1)]
     """
-    The failure, as text
+    The failure, as text, of 1 to 4,000 characters
     """
 
 
 class VersionDiffResult(ContractModel):
     """
-    Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)
+    Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the output of the kernel/inspect hook's diff operation and the payload of model.diff, and list item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison, and one the exact partition finds equal is unchanged by exact; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part only one version has is added or removed, with no method. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201)
     """
 
     model_config = ConfigDict(
@@ -162,21 +190,31 @@ class VersionDiffResult(ContractModel):
         title="benchhand version diff result, provisional",
         populate_by_name=True,
     )
-    a: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    a: Annotated[str, Field(max_length=16, pattern="^v[1-9][0-9]*$")]
     """
     The earlier version
     """
-    b: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    b: Annotated[str, Field(max_length=16, pattern="^v[1-9][0-9]*$")]
     """
     The later version
     """
-    parts: list[DiffHashRow | DiffExactRow | DiffApproximateRow | DiffUnknownRow | DiffErrorRow]
+    parts: Annotated[
+        list[
+            DiffUnchangedRow
+            | DiffExactRow
+            | DiffApproximateRow
+            | DiffPresenceRow
+            | DiffUnknownRow
+            | DiffErrorRow
+        ],
+        Field(max_length=10000),
+    ]
     """
-    One row per part in either version, ordered by part number
+    One row per part in either version, ordered by part number: at most 10,000, twice spec 006's budget of 5,000 occurrences
     """
-    budget_s: Annotated[float, Field(ge=0.0)]
+    budget_s: Annotated[float, Field(ge=0.0, le=480.0)]
     """
-    The budget in force for the exact partition, in seconds
+    The budget in force for the exact partition, in seconds, at most kernel.diff_time_budget_s's ceiling of 480
     """
     complete: bool
     """
