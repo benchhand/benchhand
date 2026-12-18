@@ -13,7 +13,7 @@ namespace Records.Decision;
 /** The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted */
 @summary("benchhand decision record front matter (design/decisions/DR-###-<slug>.md)")
 @id("https://benchhand.github.io/benchhand/contracts/record/decision.schema.json")
-@extension("x-version", "2.1.0")
+@extension("x-version", "2.2.0")
 @extension(
   "oneOf",
   #[#{ $ref: "#/$defs/gate_decision" }, #{ $ref: "#/$defs/design_decision" }]
@@ -214,6 +214,14 @@ model design_decision {
 
   /** The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052) */
   policy?: policy_scope;
+
+  /** The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051) */
+  accepts_unproved_intervals?: interval_acceptance;
+}
+
+/** The version whose unproved between-sample intervals a decision accepts */
+model interval_acceptance {
+  version: Common.version;
 }
 
 /** The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once */
@@ -391,6 +399,18 @@ model migrated_gate {
     status: "accepted",
     decision_makers: #["A. Owner"],
     confirms: #["DR-002"],
+  }
+);
+@@example(
+  DecisionFrontMatter,
+  #{
+    id: "DR-022",
+    kind: "design",
+    title: "The unproved sweep intervals of v4 accepted",
+    date: "2026-11-27",
+    status: "accepted",
+    decision_makers: #["A. Owner"],
+    accepts_unproved_intervals: #{ version: "v4" },
   }
 );
 @@example(

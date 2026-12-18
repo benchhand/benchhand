@@ -236,6 +236,7 @@ export interface DesignDecision {
   chosen_options?: [string, ...string[]];
   carry_forward?: CarryForward;
   policy?: PolicyScope;
+  accepts_unproved_intervals?: IntervalAcceptance;
 }
 /**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result
@@ -315,6 +316,15 @@ export interface PolicyScope {
   before: string;
   after: string;
 }
+/**
+ * The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051)
+ */
+export interface IntervalAcceptance {
+  /**
+   * A built version label
+   */
+  version: string;
+}
 export interface DecisionFrontMatter2 {
   /**
    * A decision record id; design/decisions/DR-###-<slug>.md holds it
@@ -352,6 +362,15 @@ export interface AcceptanceScope1 {
    */
   bundle: string;
   result: string;
+}
+/**
+ * The version whose unproved between-sample intervals a decision accepts
+ */
+export interface IntervalAcceptance1 {
+  /**
+   * A built version label
+   */
+  version: string;
 }
 /**
  * The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once

@@ -273,6 +273,9 @@ DESIGN_FIELDS = [
     ),
     ("carry_forward", {"version": "v4", "evidence": ["EV-002"]}, {"version": "v4", "evidence": []}),
     ("policy", {"before": BASIS, "after": BASIS[::-1]}, {"before": BASIS}),
+    # record/decision 2.2.0 (spec 012, FR-011; bead bhn-px53.2)
+    ("accepts_unproved_intervals", {"version": "v4"}, {"version": "4"}),
+    ("accepts_unproved_intervals", {"version": "v4"}, {"version": "v4", "intervals": []}),
 ]
 
 
@@ -295,6 +298,7 @@ def test_the_gate_decision_fields_stay_off_a_design_decision_and_the_design_fiel
 ):
     assert violations(DECISION_ID, _design(scope={"items": []})) != []
     assert violations(DECISION_ID, _gate(chosen_options=["Screw clamp"])) != []
+    assert violations(DECISION_ID, _gate(accepts_unproved_intervals={"version": "v1"})) != []
 
 
 def test_a_gate_decision_in_the_2_0_0_shape_still_validates() -> None:

@@ -16,7 +16,12 @@ from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_contracts.models.record.decision_schema import AcceptanceScope, Channel, GateDecision
+from benchhand_contracts.models.record.decision_schema import (
+    AcceptanceScope,
+    Channel,
+    GateDecision,
+    IntervalAcceptance,
+)
 
 from benchhand_core.flow.decision_writer import DeclaredEdges, edge_of, on_no_edge
 from benchhand_core.flow.policy import GateMode, effective_gate_mode, undeclared_gates
@@ -156,12 +161,16 @@ NOT_A_SCOPE = object()  # the version of a design decision whose `accepts` is no
 
 
 def _version_of(decision: Decision) -> object:
-    """The version a decision is on, as stored: a gate decision's `version`, a design decision's `accepts.version`.
-    A record read through the schema holds a version string or None; a value built around it may hold anything, and
-    an `accepts` that is not the generated acceptance scope names no version, whatever it holds."""
+    """The version a decision is on, as stored: a gate decision's `version`, a design decision's
+    `accepts_unproved_intervals.version` (FR-011), else its `accepts.version`. A record read through the schema holds
+    a version string or None; a value built around it may hold anything, and an `accepts` that is not the generated
+    acceptance scope names no version, whatever it holds."""
     front = decision.front
     if isinstance(front, GateDecision):
         return front.version
+    intervals = getattr(front, "accepts_unproved_intervals", None)
+    if isinstance(intervals, IntervalAcceptance):
+        return intervals.version
     accepts = front.accepts
     if accepts is None:
         return None

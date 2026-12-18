@@ -225,6 +225,37 @@ decision_makers: [someone]
 """
 
 
+# --- the decisions that accept a sweep's unproved intervals (FR-011, FR-051) -------------------------------------
+
+
+def _intervals_accepted(number: int, version: str, status: str) -> str:
+    return (
+        f"---\nid: DR-{number:03d}\nkind: design\ntitle: The unproved intervals of {version} accepted\n"
+        f"date: 2026-12-01\nstatus: {status}\ndecision_makers: [owner]\n"
+        f"accepts_unproved_intervals: {{version: {version}}}\n---\n\n# The unproved intervals accepted\n"
+    )
+
+
+def test_each_decision_reads_whether_it_accepts_unproved_intervals_from_the_record(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    _put(lamp_arm, "DR-052-accepted.md", _intervals_accepted(52, "v3", "accepted"))
+    _put(lamp_arm, "DR-053-proposed.md", _intervals_accepted(53, "v1", "proposed"))
+
+    found = _activation(lamp_arm, flow)["decisions"]["items"]
+
+    assert found == [
+        {"id": "DR-001", "accepts_unproved_intervals": False},
+        {"id": "DR-002", "accepts_unproved_intervals": False},
+        {"id": "DR-003", "accepts_unproved_intervals": False},
+        {"id": "DR-004", "accepts_unproved_intervals": False},
+        {"id": "DR-005", "accepts_unproved_intervals": False},
+        {"id": "DR-010", "accepts_unproved_intervals": False},
+        {"id": "DR-052", "version": "v3", "accepts_unproved_intervals": True},
+        {"id": "DR-053", "accepts_unproved_intervals": False},
+    ]
+
+
 # --- the commitment states (FR-068, FR-069) ----------------------------------------------------------------------
 
 

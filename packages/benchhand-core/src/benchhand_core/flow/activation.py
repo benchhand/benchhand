@@ -49,11 +49,13 @@ from benchhand_contracts.models.flow.activation_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import FlowPhase, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Outcome
-from benchhand_contracts.models.record.decision_schema import Status
+from benchhand_contracts.models.record.decision_schema import DesignDecision, Status
+from benchhand_contracts.models.record.decision_schema import IntervalAcceptance as IntervalScope
 from pydantic import ValidationError
 
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.commitment_facts import NO_HISTORY, BasisHistory, commitment_facts
+from benchhand_core.flow.decision_request import IntervalAcceptance, IntervalFacts, accepting_decision
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.flow.findings import PROFILE_CHECK_UNAVAILABLE
@@ -94,6 +96,8 @@ __all__ = [
     "gate_activation",
     "gate_context",
     "gate_phase",
+    "interval_acceptances",
+    "interval_facts",
     "read_sealed_version",
     "record_facts",
     "refused_sealed_version",
@@ -124,15 +128,20 @@ def bindings(activation: ContractModel) -> dict[str, object]:
     return activation.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-def answer_facts(request: TransitionRequest, provisional: ProvisionalFacts | None) -> AnswerFacts:
+def answer_facts(
+    request: TransitionRequest, provisional: ProvisionalFacts | None, accepts_intervals: str | None = None
+) -> AnswerFacts:
     """The approval in a human step's request. Only an approval with the user's quoted words approves: no
     approval, a blank quote or a VOID reads `approved: false` (FR-012). The request contract already refuses a
     blank quote; the strip keeps that true here too. The request names no provisional decision: it cites the one
     the activation resolves by gate and version (spec 012, FR-010), and none when none resolves, so a human
-    requirement that needs it fails closed."""
+    requirement that needs it fails closed. Nor does it name the decision that accepts the full sweep's unproved
+    intervals: it cites `accepts_intervals`, the one the engine supplies from the record (FR-011), when one does."""
     quote = request.approval.quote.strip() if request.approval is not None else ""
     approved = request.decision != "void" and quote != ""
     cites = [provisional.id] if provisional is not None else []
+    if accepts_intervals is not None:
+        cites.append(accepts_intervals)
     return AnswerFacts(present=True, approved=approved, cites=cites)
 
 
@@ -307,11 +316,39 @@ def read_sealed_version(
     return sealed_version(built.label, built.manifest_sha256, built.packets, stale)
 
 
+def interval_acceptances(record: Record) -> tuple[IntervalAcceptance, ...]:
+    """Each decision of `record` that accepts the unproved between-sample intervals of a version's full sweep, with
+    that version, in id order (spec 012, FR-011, FR-051): an accepted design decision with an
+    `accepts_unproved_intervals` scope. A proposed, rejected or superseded one accepts nothing."""
+    found = []
+    for decision in sorted(record.decisions.values(), key=lambda d: d.id):
+        front = decision.front
+        scope = front.accepts_unproved_intervals if isinstance(front, DesignDecision) else None
+        if isinstance(scope, IntervalScope) and decision.approves:
+            found.append(IntervalAcceptance(id=decision.id, version=scope.version))
+    return tuple(found)
+
+
+def interval_facts(record: Record, full: FullCheckFacts | None) -> IntervalFacts | None:
+    """What the full check `full` left of the between-sample intervals, with the record's acceptances of them; None
+    when there is no full check or sweep, and while the sweep isn't assessed: an acceptance never stands in for a
+    sweep that wasn't run (fail closed)."""
+    sweep = None if full is None else full.sweep
+    if sweep is None or _SWEEP_NOT_ASSESSED in sweep.unproved_intervals:
+        return None
+    return IntervalFacts(left=bool(sweep.unproved_intervals), acceptances=interval_acceptances(record))
+
+
 def _decision_facts(record: Record) -> DecisionRecords:
-    # STUB(bhn-bdbzh): no decision field says it accepts a sweep's unproved intervals yet; false fails
-    # closed.
+    """Each decision of the record, on its version: a gate decision's `version`, and the version an accepted
+    decision accepts the unproved intervals of, which it marks `accepts_unproved_intervals` (FR-011)."""
+    accepted = {found.id: found.version for found in interval_acceptances(record)}
     items = [
-        DecisionFacts(id=d.id, version=getattr(d.front, "version", None), accepts_unproved_intervals=False)
+        DecisionFacts(
+            id=d.id,
+            version=accepted.get(d.id, getattr(d.front, "version", None)),
+            accepts_unproved_intervals=d.id in accepted,
+        )
         for d in sorted(record.decisions.values(), key=lambda d: d.id)
     ]
     return DecisionRecords(items=items)
@@ -383,14 +420,16 @@ def gate_activation(
     label = sealed.version.label if sealed is not None else None
     light = context.facts.light_reviews(label) if label is not None else None
     provisional = _provisional(context.flow, context.record, gate_id, label)
+    full = sealed.full_check if sealed is not None else None
+    cited = accepting_decision(interval_facts(context.record, full), label)
     return GateActivation(
         gate=GateFacts(id=derived.id, kind=derived.kind, stage=derived.stage),
         version=sealed.version if sealed is not None else None,
-        full_check=sealed.full_check if sealed is not None else None,
+        full_check=full,
         light_review=light if light is not None else LightReviewFacts(),
         prev_human_gate=previous_human_gate(context.gates, gate_id),
         policy=context.policy.facts(gate_id),
-        answer=answer_facts(request, provisional) if request is not None else None,
+        answer=answer_facts(request, provisional, cited) if request is not None else None,
         provisional=provisional,
         decisions=_decision_facts(context.record),
         gates=gate_states(judged),
