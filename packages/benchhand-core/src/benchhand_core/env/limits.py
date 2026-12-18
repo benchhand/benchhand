@@ -8,8 +8,8 @@ each is now a constant at its old default (security cut S24). The ``rules.*`` wa
 constant: the walk of ``rules compile`` has no entry, depth or list-count bound (FR-069; ADR-0024, amendment).
 ``benchhand.toml`` holds no ``doctor``, ``setup`` or ``rules`` table.
 
-Only the probe bounds are read today. The download and extraction bounds are for code that isn't built yet: the
-managed FreeCAD download (spec 009 FR-068; spec 015)."""
+The probe bounds and the extraction caps are read today. The download bounds are for code that isn't built yet:
+the managed FreeCAD download (spec 009 FR-068; spec 015)."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ built yet."""
 DOWNLOAD_MAX_BYTES = 2_147_483_648
 """The most bytes the managed download may fetch: 2 GiB. Bound for the managed download (FR-068), not built yet."""
 EXTRACT_MAX_BYTES = 8_589_934_592
-"""The most bytes the extraction of a download may write: 8 GiB. Bound for the extraction (FR-068), not built yet."""
+"""The most bytes the extraction of a download may write: 8 GiB (FR-068). ``freecad/unpack.py`` reads it."""
 EXTRACT_MAX_ENTRIES = 200_000
-"""The most archive entries the extraction of a download may write. Bound for the extraction (FR-068), not built
-yet."""
+"""The most archive entries the extraction of a download may write (FR-068). ``freecad/unpack.py`` reads it."""
