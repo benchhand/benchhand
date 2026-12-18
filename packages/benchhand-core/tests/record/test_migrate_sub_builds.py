@@ -342,25 +342,30 @@ def test_a_member_from_a_sibling_subassembly_that_gives_it_more_is_refused_and_t
     assert findings == [("migrate.sub_build_move", "/operations/1")]
 
 
-def test_a_member_from_a_sibling_that_gives_it_the_same_moves() -> None:
-    side = "- id: side\n  title: The side\n  parent: kit\n  parts:\n  - PN-0003\n  - PN-0006\n"
-    text = steps(*BODY).replace("  - PN-0003\n", "", 1).replace("occurrences:\n", side + "occurrences:\n", 1)
+def test_a_member_from_a_sibling_that_gives_it_the_same_moves_under_either_spelling() -> None:
+    side = "- id: side\n  title: The side\n  parent: kit\n  parts:\n  - PN-0006\n  occurrences:\n  - '@nut'\n"
+    text = (
+        steps(*BODY[:2], "- {id: body-look, kind: inspect, part: '@nut'}", BODY[2])
+        .replace("  - PN-0003\n", "", 1)
+        .replace("occurrences:\n- id: lug", side + "occurrences:\n- id: nut\n  PN: PN-0003\n- id: lug", 1)
+    )
     converted, findings = migrate(text)
     assert findings == []
     subs = _subassemblies(converted)
     assert subs["side"]["parts"] == ["PN-0006"]
-    assert subs["body-unit"]["parts"] == ["PN-0001", "PN-0003"]
+    assert "occurrences" not in subs["side"]
+    assert (subs["body-unit"]["parts"], subs["body-unit"]["occurrences"]) == (["PN-0001"], ["@nut"])
+    operations = {step["id"]: step for step in yaml.safe_load(converted)["operations"]}
+    assert operations["body-look"]["sub_build"] == "body-unit"
 
 
 def test_a_move_out_of_an_anchored_sequence_that_a_closure_aliases_is_refused_unchanged() -> None:
     text = steps(*BODY, "- {id: body-close, kind: close, closes: *inside}").replace(
         "  parts:\n  - PN-0001\n", "  parts: &inside\n  - PN-0001\n", 1
     )
-    rewritten = rewrite(PATH, text)
-    assert rewritten.text == text
-    assert [(finding.code, finding.pointer) for finding in rewritten.findings] == [
-        ("migrate.unsupported_layout", "/subassemblies/0/parts")
-    ]
+    converted, findings = migrate(text)
+    assert converted == text
+    assert findings == [("migrate.sub_build_alias", None)]
 
 
 def test_a_pn_and_an_at_reference_that_name_one_occurrence_are_one_member() -> None:
@@ -405,3 +410,55 @@ def test_a_subassembly_id_that_yaml_reads_as_a_boolean_is_written_quoted() -> No
     )
     operations = yaml.safe_load(converted)["operations"]
     assert [step.get("sub_build", step["part"]) for step in operations] == ["on", "on", "on"]
+
+
+# --- what a conversion must keep (round 2 of the review) -----------------------------------------------------
+
+
+def test_an_alias_in_a_field_the_row_never_edits_refuses_the_whole_conversion_unchanged() -> None:
+    other = "- id: other\n  title: *label\n  parts:\n  - PN-0006\n"
+    text = (
+        steps(*BODY)
+        .replace(
+            "  title: The kit\n", "  title: &label The kit\n  placement:\n    translation_mm: [0, 0, 5]\n", 1
+        )
+        .replace("occurrences:\n- id: lug", other + "occurrences:\n- id: lug", 1)
+    )
+    rewritten = rewrite(PATH, text)
+    assert rewritten.text == text
+    [refusal] = rewritten.findings
+    assert refusal.code == "migrate.sub_build_alias"
+    assert "line 3" in refusal.message
+    assert refusal.action and "aliases" in refusal.action
+
+
+def test_a_move_out_of_a_final_assembly_subassembly_is_refused_unchanged() -> None:
+    final = (
+        "- id: final\n  title: Final\n  parent: kit\n  final_assembly: true\n  parts:\n  - PN-0006\n"
+        "  occurrences:\n  - '@nut'\n"
+    )
+    text = (
+        steps(*BODY)
+        .replace("  - PN-0003\n", "", 1)
+        .replace("occurrences:\n- id: lug", final + "occurrences:\n- id: nut\n  PN: PN-0003\n- id: lug", 1)
+    )
+    rewritten = rewrite(PATH, text)
+    assert rewritten.text == text
+    [refusal] = rewritten.findings
+    assert (refusal.code, refusal.pointer) == ("migrate.sub_build_final_assembly", "/operations/1")
+    assert refusal.action and "@nut" in refusal.action
+
+
+def test_a_close_that_would_install_the_unit_refuses_the_whole_conversion_unchanged() -> None:
+    text = (
+        "subassemblies:\n- id: kit\n  title: The kit\n  parts:\n  - PN-0002\n  - PN-0003\n  - PN-0004\n"
+        "  occurrences:\n  - '@cover'\noccurrences:\n- id: cover\n  PN: PN-0006\noperations:\n"
+        "- {id: cover-bench, kind: bench, part: '@cover'}\n"
+        "- {id: cover-nut, kind: fasten, part: PN-0003, into: '@cover'}\n"
+        "- {id: cover-shut, kind: close, part: PN-0006, into: PN-0002}\n"
+    )
+    rewritten = rewrite(PATH, text)
+    assert rewritten.text == text
+    [refusal] = rewritten.findings
+    assert (refusal.code, refusal.pointer) == ("migrate.sub_build_installer", "/operations/2")
+    assert refusal.action

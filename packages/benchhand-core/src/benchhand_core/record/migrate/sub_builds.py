@@ -20,10 +20,19 @@ Each unit then gets a key, `sub_build`, that names a record subassembly: one tha
 else a child subassembly written for it (parent: the subassembly that holds the base), which takes the members from
 the subassemblies that list them. A member moves only when the subassembly it leaves gives it what the child's
 parent gives it (placements, role and context group), so its composed placement, role and context stay as they
-were; else the file is refused. Every step of the unit gets `sub_build`, and the step that installs the unit takes
+were; else the file is refused. A member never moves out of a subassembly with `final_assembly: true` (FR-013
+makes its direct members meaningful): that refuses the file too, though a subassembly that holds exactly the
+unit's members, marked or not, is keyed as it is. Every step of the unit gets `sub_build`, and the step that installs the unit takes
 the key as its `part`. The joints stay as they are: a joining install's joint has the base at its part end, which
 is what FR-024 asks. A bench step that already has a `sub_build` is a unit converted before, and the walk skips it,
 so the row changes nothing on its own output.
+
+The row converts only what it can prove keeps the record, and refuses the rest, leaving the file as it was:
+
+- a file with any YAML anchor (&) or alias (*): an alias's marks are those of the node it names, so a splice
+  located through one can land in another entry;
+- an installer that is not a `place` or a joining kind (`rules/assembly_steps.py`, UNIT_INSTALLING): a `close`
+  can install an occurrence, never a sub-build.
 """
 
 from __future__ import annotations
@@ -38,12 +47,17 @@ from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.migrate.rule import Rewrite
 from benchhand_core.record.migrate.sub_build_record import UnitRecord
 from benchhand_core.record.migrate.yaml_edit import ANY, Document, LayoutError, Target, value_of, yaml_string
+from benchhand_core.record.rules.assembly_steps import UNIT_INSTALLING
 
 KEY = re.compile(r"^[a-z][a-z0-9_-]*$")
 BENCH_SUFFIX = "-bench"
 STR_TAG = "tag:yaml.org,2002:str"
 SUB_BUILD = "sub_build"
 BLOCK_FIX = "Move the unit's members into their own subassembly by hand, then migrate again."
+ALIAS_FIX = (
+    "Expand the YAML anchors (&) and aliases (*) of this file by hand, writing each shared value out in full "
+    "where it is used, then migrate again."
+)
 
 
 # --- reading ----------------------------------------------------------------------------------------------
@@ -310,19 +324,69 @@ def _moved_change(record: UnitRecord, member: str, parent: str | None) -> str | 
     return " and ".join(changed) or None
 
 
+def _move_refusal(path: str, plan: _Planned, member: str, step: _Step, record: UnitRecord) -> Finding | None:
+    """The refusal of moving `member` into the new child of `plan`, or None when the move keeps the record."""
+    source = record.subassembly_of(member)
+    if source is not None and record.definitions[source].get("final_assembly") is True:
+        message = (
+            f"moving {member} into the new subassembly {plan.key} would take it out of {source}, which has "
+            "final_assembly: true"
+        )
+        fix = (
+            f"Keep {member} in {source}: move the unit's other members into a subassembly by hand, or build "
+            "the unit in the main build, then migrate again."
+        )
+        return _refusal(path, "migrate.sub_build_final_assembly", step, message, fix)
+    change = _moved_change(record, member, plan.parent)
+    if change is None:
+        return None
+    message = (
+        f"moving {member} into the new subassembly {plan.key} under {plan.parent} would change its {change}"
+    )
+    return _refusal(path, "migrate.sub_build_move", step, message, BLOCK_FIX)
+
+
 def _moves(path: str, planned: list[_Planned], record: UnitRecord) -> list[Finding]:
-    """A refusal for each member a new child would take whose placement, role or context would change."""
+    """A refusal for each member a new child would take out of a `final_assembly` subassembly, or whose
+    placement, role or context would change."""
+    return [
+        refusal
+        for plan in planned
+        if plan.child
+        for member, step in plan.unit.members.items()
+        if (refusal := _move_refusal(path, plan, member, step, record)) is not None
+    ]
+
+
+def _installers(path: str, walk: _Walk) -> list[Finding]:
+    """A refusal for each unit whose inferred install is a kind that can't install a sub-build (FR-024)."""
     findings: list[Finding] = []
-    for plan in (plan for plan in planned if plan.child):
-        for member, step in plan.unit.members.items():
-            change = _moved_change(record, member, plan.parent)
-            if change is not None:
-                message = (
-                    f"moving {member} into the new subassembly {plan.key} under {plan.parent} would change its "
-                    f"{change}"
-                )
-                findings.append(_refusal(path, "migrate.sub_build_move", step, message, BLOCK_FIX))
+    for unit in walk.units:
+        step = unit.installer
+        if step is None or step.kind in UNIT_INSTALLING:
+            continue
+        message = (
+            f"this {step.kind} step would install the unit of {unit.bench.id}, but only a place or a joining "
+            "step can install a sub-build"
+        )
+        fix = (
+            f"Install the unit of {unit.bench.id} with a place or joining step before this one, or build it in "
+            "the main build, then migrate again."
+        )
+        findings.append(_refusal(path, "migrate.sub_build_installer", step, message, fix))
     return findings
+
+
+def _aliases(path: str, document: Document, text: str) -> list[Finding]:
+    """The refusal of a file with any YAML anchor (and so any alias): the row edits no such file."""
+    if not document.anchored:
+        return []
+    line = text.count("\n", 0, document.anchored[0]) + 1
+    message = (
+        f"the file has a YAML anchor (&) at line {line}, and the row converts no file with anchors or "
+        "aliases (*): a splice located through an alias can land in another entry"
+    )
+    return [error("migrate.sub_build_alias", path, message, action=ALIAS_FIX)]
 
 
 def _nested(path: str, walk: _Walk) -> list[Finding]:
@@ -341,7 +405,7 @@ def _nested(path: str, walk: _Walk) -> list[Finding]:
 
 def _plan(path: str, walk: _Walk, names: _Names) -> tuple[list[_Planned], list[Finding]]:
     planned: list[_Planned] = []
-    findings = _unresolved(path, walk) + _nested(path, walk)
+    findings = _unresolved(path, walk) + _nested(path, walk) + _installers(path, walk)
     for unit in walk.units:
         plan, refusal = _plan_unit(path, unit, names)
         if plan is not None:
@@ -424,6 +488,9 @@ def bench_sub_build(path: str, text: str) -> Rewrite:
     walk = _walk(read)
     if not walk.units and not walk.nested and not walk.unresolved:
         return Rewrite(text)
+    aliases = _aliases(path, document, text)
+    if aliases:
+        return Rewrite(text, tuple(aliases))
     steps = {step.id for step in read if step.id is not None}
     subassemblies = _read_subassemblies(document)
     by_id = {sub.id: sub for sub in subassemblies if sub.id}
