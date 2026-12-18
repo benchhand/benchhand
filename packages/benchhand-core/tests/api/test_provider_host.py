@@ -1434,7 +1434,7 @@ class WireLog:
         self.on_frame: Callable[[bytes], None] = lambda frame: None
         write_all = connection_module._write_all
 
-        def traced(stream: Any, data: bytes, start: Callable[[memoryview], int] | None = None) -> None:
+        def traced(stream: Any, data: bytes, start: Callable[[memoryview], memoryview] | None = None) -> None:
             frame = bytes(data)
             self.on_frame(frame)
             if start is None:  # a notification or an answer: nothing gates it
@@ -1442,10 +1442,10 @@ class WireLog:
                 write_all(stream, data)
                 return
 
-            def logged(view: memoryview) -> int:
-                written = start(view)
+            def logged(view: memoryview) -> memoryview:
+                rest = start(view)
                 self.frames.append(frame)
-                return written
+                return rest
 
             write_all(stream, data, logged)
 
@@ -1722,7 +1722,7 @@ def test_a_queued_write_that_fails_as_the_provider_exits_has_one_completer_and_t
     write_all = connection_module._write_all
 
     def broken_pipe_once_the_end_runs(
-        stream: Any, data: bytes, start: Callable[[memoryview], int] | None = None
+        stream: Any, data: bytes, start: Callable[[memoryview], memoryview] | None = None
     ) -> None:
         if start is None or b'"/project/out/1"' not in data:
             write_all(stream, data, start)
