@@ -6,22 +6,23 @@ What the repo runs to keep code, config and workflows clean, where each check ru
 
 - `mise.toml` pins every tool by exact version, and `mise.lock` holds the checksum of each release asset. `mise install` installs them. A tool is on `PATH` only after `mise activate` (or run it as `mise x -- <command>`). The recipes that call one check for it first and fail with that hint instead of "command not found". CI installs the same set with `MISE_LOCKED=1`, so an install fails if a checksum is missing.
 - The Python tools (pyright, vulture, pytest-cov, pytest-xdist) are exact pins in the `dev` group of `pyproject.toml`, locked in `uv.lock`.
-- Every check is a `just` recipe. The git hooks in `.pre-commit-config.yaml` and the CI jobs call the same recipes, so they can't drift apart. `just hooks-install` installs the hooks. `just hooks` runs all of them on every file except three, which is what the CI `hooks` job does. CI skips `reuse` (its own step, `fsfe/reuse-action` in the `check` job), `gitleaks` (it scans the staged diff, and a CI checkout stages nothing; the `secrets` workflow scans the history nightly instead) and `tests` (the `check` job runs the whole suite with coverage).
+- Every check is a `just` recipe. The git hooks in `.pre-commit-config.yaml` and the CI jobs call the same recipes, so they can't drift apart. `just hooks-install` installs the hooks. `just hooks` runs all of them on every file except four, which is what the hooks step of the CI `lint` job does. CI skips `reuse` (its own step, `just reuse`, in the `lint` job), `gitleaks` (it scans the staged diff, and a CI checkout stages nothing; the `lint` job scans the commits of a pull request or merge group, and the `secrets` workflow scans the history nightly), `contracts` (`contracts-check` covers it) and `tests` (the `tests` jobs run the whole suite).
 - `just check` runs every check that works offline, the tests included, side by side. The section on layers below maps each check to where it runs.
 
 | Where | What runs | Time on a laptop (14 cores) |
 |---|---|---|
 | pre-commit | On every commit: merge-conflict, private-key, large-file, YAML/TOML/JSON syntax, trailing whitespace and end-of-file (on the staged files), `reuse lint` and typos (whole project), and gitleaks on the staged diff. When the staged files match: ruff (a `.py` file or the root `pyproject.toml`), taplo (a `.toml` file), workflow lint (a file under `.github/`), and the contract checks (a file under `contracts/`, `tools/gen/`, or one of the generated directories) | About 1.2 s for a commit that touches one Python file. About 11 s when a `contracts/` file is staged, because `tsp compile` runs. |
 | pre-push | By the files in the push: pyright (a `.py` file, the root `pyproject.toml` or `uv.lock`), vulture (a `.py` file or the root `pyproject.toml`), and the unit and API tests (`packages/`, in parallel; a change under `packages/`, to the root `pyproject.toml` or to `uv.lock`). A Python file outside `packages/` triggers pyright and vulture but not the tests | About 77 s: pyright 12 s, vulture 1 s, tests about 60 s. |
-| CI `hooks` job | Every hook on every file except `reuse`, `gitleaks`, `contracts` and `tests` (see above; the `contracts` and `tests` jobs run `contracts-check` and the tests), then gitleaks over the pull request's own commits (`just secrets-range`, pull requests only), then the online workflow checks (pin comments match their SHAs, zizmor's online audits) | Not measured; the same recipes, plus setup. |
-| CI `tests` jobs | The full test suite, dealt out to eight shards by recorded durations (`tests/.test_durations`, refreshed with `just test-durations`). Each shard runs its tests in parallel with line coverage | See "CI run time" below. |
-| CI `reuse`, `shards`, `wheels`, `typescript`, `contracts`, `prose` and `pins` jobs | One check each: the shards collect exactly the tests a full run collects (`just test-shards-complete`), REUSE compliance, the wheel tests, TypeScript types, the contract checks (format, lint, drift, breaking changes), and the prose gate on changed Markdown (pull requests only) | See "CI run time" below. |
-| CI `check` job | Needs `reuse`, `tests`, `shards`, `wheels`, `typescript`, `contracts`, `prose` and `pins`, not `hooks`: it merges the shard coverage into the job summary and fails unless all of those passed, and fails if a shard's coverage file is missing. It is the job that was called `check` when CI was a single job, so requiring `check` keeps what it gated. `hooks` is not required | See "CI run time" below. |
-| CI `security` workflow | osv-scanner on the three lockfiles | On pull requests that change a lockfile or `mise.toml`, and weekly. The audit covers `uv.lock`, `ui/pnpm-lock.yaml` and `contracts/pnpm-lock.yaml` only. The tools pinned in `mise.toml` and the `reuse` install are not audited: nothing here reads their advisories. |
-| CI `secrets` workflow | gitleaks over the whole history (`just secrets-history`) | Nightly on `main` and on demand. On a pull request, the `hooks` job scans only that pull request's commits instead. The CLI needs no licence key or secret. |
+| CI `lint` job | One step per check, so a failure names its check: REUSE compliance (`just reuse`), the pins, the prose gate on changed Markdown (pull requests only), TypeScript types, the contract checks (`contracts-check`: format, lint, drift, breaking changes), the CEL compile tool (`test-go`, `cel-tool`, `cel-crosscheck`, `cel-spec`, `cel-bundles-recompile`, `cel-bundles-check`), every hook on every file except `reuse`, `gitleaks`, `contracts` and `tests` (`just hooks`), gitleaks over the commits of the pull request or merge group (`just secrets-range`), and on the other runs the online workflow checks (`lint-workflows-online`: pin comments match their SHAs, zizmor's online audits) | See "CI run time" below. |
+| CI `tests` jobs | The full test suite, dealt out by recorded durations (`tests/.test_durations`, refreshed with `just test-durations`). A pull request runs six shards without coverage (`test-shard-no-cov`); every other run runs eight with line coverage (`test-shard`). Each shard runs its tests in parallel | See "CI run time" below. |
+| CI `fuzz` job | The fuzz targets, serially. A pull request runs the fixed cases only (`just test-fuzz-matrix`: the seeds, the matrices, the corpus replay and the harness checks); every other run runs them all (`just test-fuzz`) | See "CI run time" below. |
+| CI `shards`, `wheels` and `provider-conformance` jobs | Outside pull requests only: the eight shards and the six of a pull request each collect exactly the tests a full run collects (`just test-shards-complete`), the wheel tests, and the provider conformance kit | See "CI run time" below. |
+| CI `check` job | Needs `lint`, `tests`, `shards`, `wheels`, `provider-conformance` and `fuzz`. Outside pull requests it merges the shard coverage into the job summary, and fails if a shard's coverage file is missing. It fails unless every job the event runs passed: on a pull request it accepts `shards`, `wheels` and `provider-conformance` as skipped, and on any other event every job must pass. It is the job that was called `check` when CI was a single job, so requiring `check` keeps what it gated | See "CI run time" below. |
+| CI `security` workflow | osv-scanner on the three lockfiles | Nightly and on demand, never on a pull request: a pull request that adds a vulnerable dependency is caught the next night, on `main`. The audit covers `uv.lock`, `ui/pnpm-lock.yaml` and `contracts/pnpm-lock.yaml` only. The tools pinned in `mise.toml` and the `reuse` install are not audited: nothing here reads their advisories. |
+| CI `secrets` workflow | gitleaks over the whole history (`just secrets-history`) | Nightly on `main` and on demand. On a pull request and a merge group, the `lint` job scans only their own commits instead. The CLI needs no licence key or secret. |
 | CI `codeql` workflow | CodeQL's default query suite (`build-mode: none`, Go `autobuild`) | Weekly (Wednesday) and on demand (`workflow_dispatch`): actions, Go, JavaScript/TypeScript, Python and Rust. Never on a push to `main`. It replaces GitHub's default setup, which can't skip push events. |
 | `license/cla` status check | Hosted cla-assistant.io, linked to the benchhand organisation: a pull request needs a signed CLA (`CLA.md`). No workflow in this repository | Not a CI job. cla-assistant.io sets the status when a pull request opens or changes. |
-| `just check`, pre-commit and the CI `check` job | `reuse lint`: every file has an SPDX licence and copyright, or a `REUSE.toml` entry | Seconds. The hook is the REUSE project's own, at a pinned rev. |
+| `just check`, pre-commit and the CI `lint` job | `reuse lint`: every file has an SPDX licence and copyright, or a `REUSE.toml` entry | Seconds. The hook is the REUSE project's own, at a pinned rev. |
 
 The pre-push hook runs `packages/` only. `tests/` (contract generation, diagram rendering, function map) is left to `just check` and CI.
 
@@ -33,35 +34,35 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 
 | Check | Recipe | pre-commit | pre-push | `just check` | CI |
 |---|---|---|---|---|---|
-| Generic file checks: merge conflicts, private keys, large files, YAML, TOML and JSON syntax, trailing whitespace, end of file | prek built-ins | Staged files | Large files, trailing whitespace and end of file, on the pushed files | | `hooks` job, every file |
-| ruff lint and format | `lint` | A `.py` file or `pyproject.toml` | | Yes | `hooks` job |
-| Go lint of `tools/celcheck/`: gofmt, go vet, gocyclo at 10 (golangci-lint) | `lint-go` (in `lint`) | A `.py` file or `pyproject.toml` (the `lint` hook) | | Yes | `hooks` job |
-| Go tests and build of the CEL compile tool | `test-go`, `cel-tool` | | | `test-go` | `go` job |
-| The supported-profile case sets on both CEL engines: accept, reject (SC-001 in every scope), profile, presence, explanations and stale bundles (FR-035) | `cel-conformance` | | | Yes | the `go` job and the tests, which run its two halves (`test-go`, `test`) |
-| Extension proofs on both CEL engines (FR-042) | `cel-extensions` | | | Yes | the `go` job and the tests, which run its two halves (`test-go`, `test`) |
-| Both checkers of record on every standalone expression of the flow (FR-036) | `cel-crosscheck` | | | Yes | `go` job |
-| The CEL specification's simple tests on cel-go and cel-expr-python, against the baselines in `tests/fixtures/cel/spec-simple/` | `cel-spec` | | | Yes | `check` job |
-| Each shipped rule list's `<stem>.celbundle.json` is current (spec 002, FR-021); `cel-bundles` rewrites them | `cel-bundles-check` | | | Yes | `go` job |
-| Each shipped rule list compiles, from a temporary copy, to its committed bundle byte for byte (spec 002, FR-021, FR-041) | `cel-bundles-recompile` | | | | `go` job |
-| Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `reuse` job (`fsfe/reuse-action`) |
-| Spelling | `spell` | Yes | | Yes | `hooks` job |
-| TOML format | `lint-toml` | A `.toml` file | | Yes | `hooks` job |
-| Workflow lint, offline | `lint-workflows` | A file under `.github/` | | Yes | `hooks` job |
-| Workflow pins and zizmor, online | `lint-workflows-online` | | | | `hooks` job |
+| Generic file checks: merge conflicts, private keys, large files, YAML, TOML and JSON syntax, trailing whitespace, end of file | prek built-ins | Staged files | Large files, trailing whitespace and end of file, on the pushed files | | `lint` job, every file |
+| ruff lint and format | `lint` | A `.py` file or `pyproject.toml` | | Yes | `lint` job |
+| Go lint of `tools/celcheck/`: gofmt, go vet, gocyclo at 10 (golangci-lint) | `lint-go` (in `lint`) | A `.py` file or `pyproject.toml` (the `lint` hook) | | Yes | `lint` job |
+| Go tests and build of the CEL compile tool | `test-go`, `cel-tool` | | | `test-go` | `lint` job |
+| The supported-profile case sets on both CEL engines: accept, reject (SC-001 in every scope), profile, presence, explanations and stale bundles (FR-035) | `cel-conformance` | | | Yes | the `lint` job and the tests, which run its two halves (`test-go`, `test`) |
+| Extension proofs on both CEL engines (FR-042) | `cel-extensions` | | | Yes | the `lint` job and the tests, which run its two halves (`test-go`, `test`) |
+| Both checkers of record on every standalone expression of the flow (FR-036) | `cel-crosscheck` | | | Yes | `lint` job |
+| The CEL specification's simple tests on cel-go and cel-expr-python, against the baselines in `tests/fixtures/cel/spec-simple/` | `cel-spec` | | | Yes | `lint` job |
+| Each shipped rule list's `<stem>.celbundle.json` is current (spec 002, FR-021); `cel-bundles` rewrites them | `cel-bundles-check` | | | Yes | `lint` job |
+| Each shipped rule list compiles, from a temporary copy, to its committed bundle byte for byte (spec 002, FR-021, FR-041) | `cel-bundles-recompile` | | | | `lint` job |
+| Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `lint` job |
+| Spelling | `spell` | Yes | | Yes | `lint` job |
+| TOML format | `lint-toml` | A `.toml` file | | Yes | `lint` job |
+| Workflow lint, offline | `lint-workflows` | A file under `.github/` | | Yes | `lint` job |
+| Workflow pins and zizmor, online | `lint-workflows-online` | | | | `lint` job |
 | Secrets in the staged diff | `secrets` | Yes | | | |
 | Secrets in the history | `secrets-history` | | | | `secrets` workflow |
-| Secrets in a pull request's commits | `secrets-range` | | | | `hooks` job |
-| Python types | `typecheck-python` (in `typecheck`) | | A `.py` file, `pyproject.toml` or `uv.lock` | Yes | `hooks` job, pre-push stage |
-| Dead code | `dead-code` | | A `.py` file or `pyproject.toml` | Yes | `hooks` job, pre-push stage |
-| TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `typescript` job |
-| Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `contracts` job, in `contracts-check` |
-| Contract drift and breaking changes | `contracts-check` | | | Yes | `contracts` job |
-| Unit and API tests (`packages/`) | `test-fast` | | A change under `packages/`, `pyproject.toml` or `uv.lock` | In `test` | `tests` job, in `test-shard` |
+| Secrets in a pull request's commits | `secrets-range` | | | | `lint` job |
+| Python types | `typecheck-python` (in `typecheck`) | | A `.py` file, `pyproject.toml` or `uv.lock` | Yes | `lint` job, pre-push stage |
+| Dead code | `dead-code` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage |
+| TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `lint` job |
+| Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `lint` job, in `contracts-check` |
+| Contract drift and breaking changes | `contracts-check` | | | Yes | `lint` job |
+| Unit and API tests (`packages/`) | `test-fast` | | A change under `packages/`, `pyproject.toml` or `uv.lock` | In `test` | `tests` job, in `test-shard` and `test-shard-no-cov` |
 | Every test, the committed function map, inventory, issue register, catalogue and specs included | `test`, or `test-shard` in CI | | | Yes | `tests` job |
-| Wheel tests | `test-wheel` | | | Yes | `wheels` job |
-| Conformance kit against every built-in provider and the reference provider | `provider-conformance` | | | Yes | `provider-conformance` job |
+| Wheel tests | `test-wheel` | | | Yes | `wheels` job, outside pull requests |
+| Conformance kit against every built-in provider and the reference provider | `provider-conformance` | | | Yes | `provider-conformance` job, outside pull requests |
 | Dependency vulnerabilities | `audit` | | | | `security` workflow |
-| Prose on changed Markdown | none (`uvx slopvac`) | | | | `prose` job, pull requests only |
+| Prose on changed Markdown | none (`uvx slopvac`) | | | | `lint` job, pull requests only |
 | Release gate, command items ([docs/release/readiness-gate.md](release/readiness-gate.md)) | `release-gate-ci` | | | | `release-gate` workflow: pull requests that change the gate, and every release tag (`release-candidate`) |
 | Pull request title is a Conventional Commit | none (a script step) | | | | `pr-title` workflow: each pull request, again when its title is edited |
 
@@ -70,14 +71,14 @@ The duplicates removed:
 - `just check` ran `reference-map`, `inventory`, `issues`, `capabilities` and `specs`. Tests in `tests/` call the same functions on the committed files, so `test` covers them. The recipes stay for `--write` and for running one check on its own.
 - CI ran `reference-map` and `inventory` as their own steps. CI sets `BENCHHAND_REFERENCE_DIR` before the tests, and with `CI=true` the tests that check the map's coverage and the inventory against the prototype fail instead of skipping. The steps ran the same check a second time.
 - CI ran `contracts-drift` after `contracts-check`. On a clean checkout, the drift half of `contracts-check` compares a fresh generation with the same tree, so CI now runs it once.
-- The CI `hooks` job ran the contracts hook (`contracts-validate`), which `contracts-check` in the `contracts` job runs too. `just hooks` now skips it, so the `hooks` job doesn't install Node, pnpm, the contract tools or D2.
+- The CI `hooks` job ran the contracts hook (`contracts-validate`), which `contracts-check` in the `contracts` job runs too. `just hooks` now skips it.
 - CI ran the wheel tests with its own `pytest -m wheel` line. It now calls `just test-wheel`.
 
 The overlaps kept, and why:
 
 - Pre-commit and pre-push run part of what `just check` runs, through the same recipe, to report a failure before a push.
 - `test-fast` is the `packages/` part of `test`: the pre-push hook can't wait for `tests/`.
-- `reuse` runs three ways: the REUSE project's hook, `just reuse` with the `mise.toml` pin, and `fsfe/reuse-action` in CI. The hook and the action install their own copy of reuse, so the `mise.toml` pin, the hook's `rev` and the action pin have to move together. CI doesn't install reuse through mise: the `hooks` job installs only the tools it names, and that install path has not been tried for reuse.
+- `reuse` runs two ways: the REUSE project's hook, and `just reuse` with the `mise.toml` pin, which CI's `lint` job installs through mise. The hook installs its own copy of reuse, so the `mise.toml` pin and the hook's `rev` have to move together. CI doesn't use `fsfe/reuse-action`: it is a Docker action, and the `lint` job can run on the self-hosted runner.
 - `docs-site` and `release-docs` run `contracts-drift` before they build the site from the generated files. They run on a manual dispatch and on a release tag, where `ci.yml` may not have run.
 
 ## How `just check` runs
@@ -148,7 +149,7 @@ The tests set the length of a run. Inside `just check` they take 73 to 82 s, and
 
 ## What CI runs, and what it doesn't
 
-`ci.yml` runs on every pull request, on every merge queue entry (`merge_group`), nightly on `main`, and on demand (`workflow_dispatch`); a push to `main` runs no CI, because it lands a squash commit of the merge queue, which CI already ran on that tree (see "Merge queue"). Its jobs run every test with coverage (eight `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
+`ci.yml` runs on every pull request, on every merge queue entry (`merge_group`), nightly on `main`, and on demand (`workflow_dispatch`); a push to `main` runs no CI, because it lands a squash commit of the merge queue, which CI already ran on that tree (see "Merge queue"). Its jobs run every test with coverage (eight `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. A pull request runs a subset, for a quick answer: six `tests` shards without coverage, the fixed fuzz cases and the `lint` job, with no `shards`, `wheels` or `provider-conformance` job. The merge queue runs everything before a change lands. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
 
 ### CI run time
 
@@ -175,7 +176,7 @@ What CI doesn't run:
 - The site build and its link and `$id` checks, outside `docs-site.yml` and `release-docs.yml`.
 - A UI build: no package under `ui/` has a `build` script, so the type check is all there is.
 - End-to-end tests: there are none yet (`docs/testing.md`).
-- The vulnerability audit, except on a lockfile or `mise.toml` change and weekly (`security.yml`).
+- The vulnerability audit, except nightly and on demand (`security.yml`).
 - `issues-sync`, `contracts-equivalence` and `reference-changes`: these are on demand, and need private files, half an hour, or the network.
 - Any workflow for a branch other than `main` until it has a pull request.
 
