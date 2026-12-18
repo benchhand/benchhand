@@ -51,7 +51,7 @@ The first table lists every `.benchhand/` path that `ProjectLayout` names. `pack
 | `.benchhand/work/<unit>/` | A scratch workspace (FR-025). Phase 4, spec 48; nothing writes it yet. | No |
 | `.benchhand/logs/` | Log files that `tail` can read while they grow (FR-044). | No |
 | `.benchhand/logs/audit/` | Spec 011's audit: `<YYYY-MM-DD>.jsonl`, then `<YYYY-MM-DD>.<n>.jsonl`, by UTC day (`middleware/audit.py`). | No |
-| `.benchhand/logs/jobs/` | Spec 004's job logs, `<job-id>.log`, and result files, `<job-id>.result.json` (`jobs/service.py`). The journal holds the path of each result file (FR-043). | No |
+| `.benchhand/logs/jobs/` | Spec 004's job logs, `<job-id>.log`, each job's worker output, `<job-id>.output.json` by default, and its kept result, `<job-id>.result.json` (`jobs/service.py`). A job kind that its own tool starts may choose another worker-output path. The journal holds the path of each result file (FR-043). | No |
 | `.benchhand/rules/` | The host's compiled project rule bundles, `<stem>.celbundle.json` (spec 002, `cel/bundle.py`). | No |
 | `.benchhand/flow/` | Flow state of an older release. rc/v0.3.0-rc.3 was the last release that settled it, and no code reads or writes it now (security cut S26, FR-070). | No |
 | `.benchhand/jobs/` | Spec 004's fence folder. | No |
@@ -77,7 +77,7 @@ Temporary files: `storage/atomic.py` writes `.<name>.<16 hex>.tmp` beside its ta
 
 ### The staging rule
 
-This is the one statement of the staging layout and its complete mark that spec 004 cites (spec 003, FR-022; ledger 004-M6).
+This is the one statement of the staging layout and its complete mark. Spec 004 and [the job contract](jobs.md) cite it, and keep only the job service's own removal policy (spec 003, FR-022; ledger 004-M6).
 
 - A build that runs as job `<job-id>` assembles its outputs in `.benchhand/staging/<job-id>/`. The job id is the caller's argument, and the writer makes none.
 - Only a folder whose name matches `JobId` (`contracts/jobs/job.tsp`) is a staged build. A `JobId` can't start with a dot, so a `.removing-*`, `.bundle-*` or `.seal-*` folder is never a build.
@@ -113,7 +113,7 @@ A version and a staged build each have their own digest. The two are different v
   - `manifest_sha256` in a seal intent and in both tool payloads;
   - the frozen marker, and `approval.manifest_sha256`.
 
-The version folder holds a byte-for-byte copy of `build.json`. The seal copies it only while its canonical sha256 is still the build digest. That copy keeps the build digest checkable after the staging folder is gone. The raw sha256 of that copy is neither digest.
+The version folder holds a byte-for-byte copy of `build.json`. The seal copies it only while its canonical sha256 is still the build digest. That copy keeps the build digest checkable after the staging folder is gone. `BuildWriter.complete` writes `build.json` as RFC 8785 canonical bytes, so the raw sha256 of the copy normally equals the build digest. Canonicalization defines the build digest, though: a copy whose bytes aren't canonical has the same build digest and another raw hash. The raw hash is never the version digest.
 
 ## The seal
 
@@ -123,26 +123,26 @@ The version folder holds a byte-for-byte copy of `build.json`. The seal copies i
 
 0. **Policy**, before any write. The product record reads, the project is on its main line (FR-023) and no label collides (FR-024). A refusal here changes nothing: not `sealed/`, not staging, not the managed files, and not an interrupted earlier seal. The stage check isn't here: spec 011's chain applies spec 001's stage rules to class `seal` (FR-053).
 1. **Recovery** completes or undoes every interrupted seal ([Recovery](#recovery)).
-2. **The build and the label.** The build is the latest completed staged build in the order `(completed_at, job_id)` whose build digest no label claim names. With none, a seal that completed a recovery answers with that version and `version.recovered`, so a retry needs no new build. Any other seal answers `version.no_staged_build`. The label is one more than the highest label taken ([Labels and claims](#labels-and-their-claims)). Still before any write, git is asked about every file the version will hold: one that git ignores is `ignores.shadowed`, and one that git would convert at checkout is `ignores.converted` (FR-071).
+2. **The build and the label.** The build is the latest completed staged build in the order `(completed_at, job_id)` whose build digest no label claim names. With none, a seal that completed a recovery answers with that version and `version.recovered`, so a retry needs no new build. Any other seal answers `version.no_staged_build`. The label is one more than the highest label taken ([Labels and claims](#labels-and-their-claims)). Before the seal writes the version or takes the results, git is asked about every file the version will hold (recovery in step 1 may already have written): one that git ignores is `ignores.shadowed`, and one that git would convert at checkout is `ignores.converted` (FR-071).
 3. **The take.** The build's `results/` is renamed to `results.taken/`. That rename is the cutoff of FR-061: a result writer that comes after it gets `staging.build_taken`.
 4. **The record.** The seal reads `design/`, skipping OS and tool junk by the fixed rule set of `record.ignore` (FR-017), and hashes the bytes it read. A difference from `build.json`'s `inputs` is `version.record_changed`, which names each path and `design/`, with a rebuild as the next action.
 5. **The outputs.** Each text output is read and hashed, and each staged binary is hashed as a stream. An output whose sha256 differs from `build.json`, or that isn't a regular file below `build/`, is `version.build_changed` (FR-062). Binaries then come from the object store by the sha256 that `build.json` records.
-6. **Carry-forward.** Each result in `results.taken/` is judged: carried, or listed as not carried with its reason, `manifest_unverified`, `other_build`, `writer_unverified` or `changed_input` (FR-056, FR-057; `storage/carry.py`). No check is rerun. The results of every other staged build are `other_build`. Git is asked about the carried files, as in step 2.
+6. **Carry-forward.** Each result in `results.taken/` that has a subject folder with a readable `manifest.json` is judged: carried, or listed as not carried with its reason, `manifest_unverified`, `other_build`, `writer_unverified` or `changed_input` (FR-056, FR-057; `storage/carry.py`). A folder with no readable manifest gets no verdict, and the list holds one entry per kind and subject. No check is rerun. The results of every other staged build are `other_build`. After the take, git is asked about the carried files, and a refusal hands the results back ([The tracking check](#the-managed-files)).
 7. **Assembly.** The version is assembled in `staging/.seal-assembly-<16 hex>/`, each file hashed as written and `manifest.json` last. The manifest lists the check bundles step 6 carried, in `carried` (FR-072). Then the record is hashed again, and any change since step 4 refuses the seal (FR-019).
 8. **The intent.** The seal writes `staging/<job-id>/seal.json` (`Records.SealIntent`): the label, the version digest, the build digest and each carried check by kind, subject and staged manifest sha256. It writes a temporary file, syncs it, links it into place and syncs the folder, so the intent is on disk before the commit point.
 9. **The commit point.** `publish_bundle` renames the assembly to `sealed/versions/<V>/` by a no-replace rename. Once that rename succeeds, the version is published and stands. A failed sync of the folders after it is the warning `storage.durability_unconfirmed`, and the seal goes on.
 10. **The claim.** `write_label_claim` writes `sealed/versions/<V>.<sha12>.claim.json`.
-11. **The carried checks.** Each carried result is published as `sealed/<kind>/<V>/<S>/`, one bundle at a time. Its files are copied byte for byte and hashed as written. Its manifest keeps the staged one's fields and adds `path`, `kind`, `version` and `version_manifest_sha256`.
+11. **The carried checks.** Each carried result is published as `sealed/<kind>/<V>/<S>/`, one bundle at a time. Each text file is read under `RESULT_FILE_CAP`, hashed against the staged manifest and written. Each binary comes from the object store by the sha256 that the manifest names, and isn't read from the staged folder. Its manifest keeps the staged one's other fields. The bundle writer sets `files`, `binaries`, `path` and `kind` again for the sealed place, and the seal adds `version` and `version_manifest_sha256`.
 12. **The managed files** are restored for the record's storage choice, and each restore is reported (FR-030).
 13. **The cleanup**, then garbage collection (FR-058, FR-068; `storage/cleanup.py`). See [The publish order](#the-publish-order-fr-060).
 
-Before the commit point, every failure removes the intent and the assembly folder and renames `results.taken/` back to `results/`, so staging is as it was (FR-058, FR-064). A refusal keeps its finding. A full disk is `storage.disk_full`, a cancellation is `storage.cancelled`, and any other `OSError` is `storage.write_failed`, which names only its errno. A hand-back that fails adds `version.hand_back_failed`. From the commit point on, the seal doesn't check for a cancellation. A failure of steps 10 to 12 answers `version.seal_incomplete`, which names the version, which stands, and the steps left. A failure in step 13 is a warning.
+Before the commit point, every failure of this attempt removes its intent and its assembly folder and renames its `results.taken/` back to `results/` (FR-058, FR-064). That undoes the attempt only: what step 1 completed or undid for an earlier seal stays done. A refusal keeps its finding. A full disk is `storage.disk_full`, a cancellation is `storage.cancelled`, and any other `OSError` is `storage.write_failed`, which names only its errno. A hand-back that fails adds `version.hand_back_failed`. From the commit point on, the seal doesn't check for a cancellation. A failure of steps 10 to 12 answers `version.seal_incomplete`, which names the version, which stands, and the steps left. A failure in step 13 is a warning, and so is a failed sync after the commit point, a full disk included.
 
 Two seals that race over one eligible build give one version. The first to get the lock publishes. The other gets `storage.busy` when its wait runs out, or `version.no_staged_build` when it gets the lock after the first one's cleanup. `version.label_taken` is only for a label that a folder or claim already holds.
 
 ### The publish order (FR-060)
 
-The seal publishes in this order, and each step is atomic:
+The seal publishes in this order. Each unit is published atomically on its own, and the sequence as a whole is not one transaction:
 
 1. its seal intent, `staging/<job-id>/seal.json`, synced with its folder before the commit point;
 2. the version folder, `sealed/versions/<V>/`: the commit point. Before it, no reader sees the version. After it, the version stands and is immutable;
@@ -152,6 +152,8 @@ The seal publishes in this order, and each step is atomic:
 6. the cleanup of staging, then garbage collection.
 
 The cleanup removes the sealed build and every completed staged build before it in the order, with their results, and every completed build that a label claim names. It keeps a later build and every folder without `build.json`, which is a running job's. It also keeps another build that holds a `seal.json` or a `results.taken/`, because that is an interrupted seal's, and names it in the info finding `storage.build_kept`. The sealed build goes last. Its intent is removed first, once the claim and each carried bundle are on disk with their folders, and then its folder. Each folder is renamed to `.removing-<job-id>/` before its files go.
+
+The managed files are replaced one at a time, and the cleanup removes builds one at a time, so a kill or failure part way leaves some done and some not. A kill after a build's rename to `.removing-<job-id>/` can leave that folder. It is never a build, no recovery or cleanup sweeps it, and it is safe to delete by hand when no seal runs.
 
 A staging cleanup failure is the warning `storage.cleanup_failed`, and a collection failure is the warning `objects.collection_failed`. Neither fails the seal. While a running job's folder has no `build.json` yet, the seal doesn't collect at all and reports the info finding `objects.collection_deferred`, because that job may hold an object no manifest names. The seal asks spec 004's journal whether each such job has ended, never the folder's age.
 
@@ -172,11 +174,11 @@ A reader may use a version once its folder is published. A missing claim or carr
 
 `storage.recovery.recover` is step 1. It runs inside the seal's hold of the project lock. A live seal holds that lock from its policy check to its cleanup, so any intent that recovery finds is a dead seal's, and recovery reads no state database. It doesn't judge carry-forward again: the intent records what the dead seal chose to carry.
 
-Recovery plans first and acts after. Every read of the plan goes through `storage/strict_read.py`: a read is the file's bytes, absent, or indeterminate (any other `OSError`, such as `EACCES` or `EIO`). An indeterminate read anywhere refuses the seal with `version.seal_incomplete`, naming the path and the errno, before anything is written.
+Recovery plans first and acts after. Every read of the plan goes through `storage/strict_read.py`: a read is the file's bytes, absent, or indeterminate (any other `OSError`, such as `EACCES` or `EIO`). An indeterminate read anywhere refuses the seal with `version.seal_incomplete`, naming the path and the errno, before anything is written. A file over its read cap is indeterminate too, so an oversized `seal.json` stops recovery and isn't taken as absent. Only a confirmed absence lets recovery treat a build as having no intent, and so reach the orphan paths, which hand `results.taken/` back or, when a claim names the build and its version stands, finish the cleanup and delete `results.taken/` before the carried checks are published.
 
 The plan judges:
 
-- **A committed intent**, whose `sealed/versions/<V>/manifest.json` stands. The sha256 of that manifest must be the version digest the intent records, else `version.check_conflict` names the version and nothing changes. The version's files must hash to the manifest, else its verification findings refuse the seal. Each listed check is carried when every file of its result in `results.taken/` hashes to its staged manifest and that manifest has the listed sha256. Any other is `version.carry_lost`, a warning: that check is not assessed. A listed check whose target already stands is accepted when the target holds the bytes the seal would write, and refuses the seal with `version.check_conflict`, naming the path, when it holds other bytes.
+- **A committed intent**, whose `sealed/versions/<V>/manifest.json` stands. The sha256 of that manifest must be the version digest the intent records, else `version.check_conflict` names the version and nothing changes. The version's files must hash to the manifest, else its verification findings refuse the seal. Each listed check is carried when every file of its result in `results.taken/` hashes to its staged manifest and that manifest has the listed sha256. Any other listed check whose target is absent is `version.carry_lost`, a warning: that check is not assessed. A listed check whose target already stands is accepted when the target holds the bytes the seal would write. It refuses the seal with `version.check_conflict`, naming the path, when the target holds other bytes, and also when the staged source can no longer establish the bytes the target should hold, because the comparison can't be made. Only an absent target gives `version.carry_lost`.
 - **An intent that isn't committed**: by its build, which is complete or confirmed gone.
 - **A `results.taken/` that no intent stands beside**: a dead seal's take, unless a claim names its build and that version stands and verifies. Then the seal was killed in its cleanup, after the intent's removal.
 - **A version folder that no claim and no intent name**: claimed once its files hash to its manifest.
@@ -201,13 +203,13 @@ A version whose staging was deleted keeps its missing checks not assessed until 
 - **A label claim** is `sealed/versions/<V>.<sha12>.claim.json` (`Records.LabelClaim`): the label, the version digest and the build digest. `<sha12>` is the first 12 hex digits of the version digest. Two seals of one label have claims with different names, so a git merge keeps both without a conflict on them. A claim is sealed text, so git tracks it.
 - **The claimed builds**: the seal never seals a staged build whose build digest a claim names. It removes such a build in its cleanup.
 - **A collision** is two different seals of one label. `check_label_collisions` reports `version.label_collision` for each, naming each seal's version digest, build digest and claim path. A version folder without a claim still counts as a seal, with the claim computed from its manifest. The seal and the freeze are refused while a collision stands.
-- **The resolution**: the user deletes the losing claim in git, and the other seal stands. The collision is resolved once `<V>/` verifies against the one claim left, that is, once the sha256 of the raw bytes of `<V>/manifest.json` is the `manifest_sha256` of that claim. With one claim left and a manifest that is missing, unreadable, mid-merge or of another digest, the check still reports the collision. A claim that is malformed, or whose name doesn't match its content, is no seal, but its name still holds its label.
+- **The resolution**: the user deletes the losing claim in git, and the other seal stands. The collision is resolved once the sha256 of the raw bytes of `<V>/manifest.json` is the `manifest_sha256` of the one claim left. That check compares the manifest digest only: it doesn't hash the other files the manifest names (`storage/labels.py`). Keep the winning bundle and verify it, every file its manifest names, not just the manifest, before you delete the other claim. With one claim left and a manifest that is missing, unreadable, mid-merge or of another digest, the check still reports the collision. A claim that is malformed, or whose name doesn't match its content, is no seal, but its name still holds its label.
 
 **The main line** (FR-023; `storage/git.py`): a seal happens only on the branch recorded in `design/product.yaml` as `storage.main_line`. Storage setup records the current branch when none is recorded, and never overwrites one (FR-066; `storage/project_setup.py`). A confirmed non-repository is on the main line: no `.git` entry in the project folder or any ancestor, and neither `GIT_DIR` nor `GIT_WORK_TREE` set. Otherwise the seal runs `git symbolic-ref -q HEAD` with a 5 s timeout and strips `refs/heads/`. Another branch or a detached `HEAD` refuses the seal, naming the recorded branch. A git that is missing, fails or times out is `version.git_unavailable`, and the project is never treated as outside git then.
 
 ## The managed files
 
-Benchhand writes and keeps `.benchhand/.gitignore` and `.benchhand/.gitattributes`, and no other git ignore or attributes file (FR-026; `storage/ignores.py`). A `.gitignore` in `.benchhand/` governs only the paths below it, so the user's top-level `.gitignore` stays byte for byte as it was, and nothing in `design/` or `releases/` can be ignored (FR-031).
+Benchhand writes and keeps `.benchhand/.gitignore` and `.benchhand/.gitattributes`, and no other git ignore or attributes file (FR-026; `storage/ignores.py`). A `.gitignore` in `.benchhand/` governs only the paths below it, so the user's top-level `.gitignore` stays byte for byte as it was, and the managed files don't apply to `design/` or `releases/`. The user's own git rules still can (FR-031).
 
 The storage choice is `storage.sealed_binaries` in `design/product.yaml`: `ignored`, `lfs` or `git`. An absent value means `ignored` (FR-028). The generated binaries are the extensions `step`, `stl`, `3mf`, `glb`, `png`, `pdf`, `svg` and `FCStd` (FR-032). A record snapshot file is never one of them: every file of `sealed/versions/*/record/` is tracked under every choice (FR-027).
 
@@ -223,7 +225,7 @@ The common `.gitattributes` line is `sealed/** linguist-generated -diff -text -e
 
 **Restore** (FR-030): storage setup and every seal render both files from the storage choice, compare them byte for byte with the files on disk, and rewrite each one that differs atomically. Each restore is an `ignores.restored` finding. A managed file that resolves outside the project folder, as when `.benchhand` is a link to another folder, is `storage.path_refused`, and neither file is written (FR-063).
 
-**The tracking check** (FR-071): before the seal writes, it asks git (`git check-ignore` and `git check-attr`, 10 s, at most 8 MiB of output) about every file it plans to write, under the managed files it will restore. A parent rule that ignores `.benchhand/` itself, or `$GIT_DIR/info/attributes`, outranks the managed files, and the check reports what they hide. Setup doesn't run this check yet.
+**The tracking check** (FR-071): before the seal writes the version, it asks git (`git check-ignore` and `git check-attr`, 10 s, at most 8 MiB of output) about the files it plans to write, under the managed files it will restore. It asks about the text files, and about the binaries only when the storage choice tracks them, `lfs` or `git`. Recovery in step 1 may already have written, and the files of carried results are asked after the take of step 3, which a refusal rolls back. A parent rule that ignores `.benchhand/` itself, or `$GIT_DIR/info/attributes`, outranks the managed files, and the check reports what they hide. Setup doesn't run this check yet.
 
 ## The object store and garbage collection
 
@@ -244,7 +246,7 @@ The common `.gitattributes` line is `sealed/** linguist-generated -diff -text -e
 
 `storage/state.py` (FR-039 to FR-043; research R11, partly history).
 
-**Location.** The database is `.benchhand/state.sqlite` in WAL mode, unless the edge passes a state directory, read from `BENCHHAND_STATE_DIR`. With one, benchhand writes no database inside the project (FR-042). Only the edge reads the variable, and the core takes the folder as a value.
+**Location.** The database is `.benchhand/state.sqlite` in WAL mode. The registry's `open` takes an optional state directory, which the edge reads from `BENCHHAND_STATE_DIR` and passes as a value. An open with one writes no database inside the project (FR-042). Only some callers pass it today: the envelope's handle rows (`envelope/handle_rows.py`) do. `JobService` (through `JobsStateDatabase`), the staged-result writer, the seal's carry-forward and the garbage collection open `.benchhand/state.sqlite` and pass none.
 
 **The state folder** is the user state folder. `user_folders` names it: the folder the edge passes, else `platformdirs.user_state_path("benchhand")`. The same helper names the user cache folder, `platformdirs.user_cache_path("benchhand")`, which holds spec 010's provider environments. The state folder holds one subfolder per project, and spec 011's audit of calls with no project (ledger 003-M11; spec 011, FR-045):
 
@@ -263,7 +265,7 @@ A subfolder name is 32 hex digits, so it can't clash with `logs/`. The layout na
 
 **Tables.** Each owner registers its table through one `TableRegistry`, as disposable or kept, and learns from it whether the database is open, with the reason when it isn't (FR-043). Phase 2 has `jobs` (spec 004, kept), `objects_index`, `object_uses` and `staged_results`. The registry has no `leases` table, and `TableSchema` refuses an audit table. A table's version is the statements that create it. A disposable table whose statements differ is dropped and created again on its own. A kept one is never dropped: the open refuses with `state.kept_table_changed`, and the work runs without the database (FR-041).
 
-**Damage and unavailability.** Only confirmed corruption moves the file aside, to `state.sqlite.corrupt-<UTC stamp>` with its sidecars: `SQLITE_CORRUPT` or `SQLITE_NOTADB`, or a `quick_check` that fails twice. The move runs under the project lock, and only when no other connection holds the file. A reset deletes nothing. A file that is locked, read-only, can't be opened or checks too slowly stays in place, and the work runs without it. Either way the open returns a state and findings, never an exception. Deleting the file loses no sealed bundle, record file, decision or log, and costs only the jobs it held (FR-040).
+**Damage and unavailability.** Only confirmed corruption moves the file aside, to `state.sqlite.corrupt-<UTC stamp>` with its sidecars: `SQLITE_CORRUPT` or `SQLITE_NOTADB`, or a `quick_check` that fails twice. The move runs under the project lock, and only when no other connection holds the file. A reset deletes nothing. A file that is locked, read-only, can't be opened or checks too slowly stays in place, and the work runs without it. Either way the open returns a state and findings, never an exception. Deleting the file loses no sealed bundle, record file, decision or log (FR-040). It costs the jobs it held. It also costs the `staged_results` rows of staged checks that no seal has carried yet. Without a row the seal marks a staged result `writer_unverified` and doesn't carry it, and the seal's cleanup then removes the staging folder with it (`storage/carry.py`, `storage/cleanup.py`). A reset gives the same loss: the new database has none of the rows, and nothing reads the file it moved aside. Before you delete or reset the database, seal the staged builds, or be ready to rerun their checks. Evidence already carried into `sealed/` is not affected.
 
 ## Budgets, a full disk and cancellation
 
@@ -285,25 +287,32 @@ ADR-0026 supersedes R17 and R18. `storage/bounds.py` and `storage/limits.py` are
 
 ### The fixed bounds in the code
 
+This table lists the bounds that this page relies on. It isn't every constant of the storage modules. `tests/storage/test_storage_doc.py` pins each row's value.
+
 | Bound | Value | Where | What it bounds |
 | --- | --- | --- | --- |
 | `MANIFEST_CAP` | 16 MiB | `storage/bundles.py` | A bundle manifest or `build.json` that a reader takes. A larger one written by `assemble_bundle` is `storage.budget_exceeded`. |
 | `FILE_CAP` | 256 MiB | `storage/seal.py` | A record file or text output the seal reads into a version. |
-| `RESULT_FILE_CAP` | 256 MiB | `storage/carry.py` | A file of a staged result read into its sealed copy. |
-| `INTENT_CAP` | 4 MiB | `storage/recovery.py` | A seal intent. A larger one is no intent. |
+| `RESULT_FILE_CAP` | 256 MiB | `storage/carry.py` | A text file of a staged result read into its sealed copy. A binary comes from the object store and has no cap here. |
+| `INTENT_CAP` | 4 MiB | `storage/recovery.py` | A seal intent. A larger `seal.json` is unreadable, not absent: the read is indeterminate, recovery stops with `version.seal_incomplete` and changes nothing. Only a confirmed absence lets recovery treat a build as having no intent. |
 | `LFS_POINTER_CAP` | 1 KiB | `storage/verify.py` | An LFS pointer. A larger file is no pointer. Git LFS fixes this size. |
 | `_MARKER_MAX_BYTES` | 4,097 bytes | `storage/state.py` | A state subfolder's `project` file: one byte past Linux's `PATH_MAX`. |
 | `LOCK_WAIT_SECONDS` | 10 s | `storage/lock.py` | The wait for the project lock, after which a step is `storage.busy`. |
 | `MIN_AGE_SECONDS` | 24 hours | `storage/collection.py` | The age under which collection keeps an unreferenced object. |
-| `GIT_TIMEOUT_SECONDS` | 5 s | `storage/git.py` | The main-line check's `git symbolic-ref`, with at most 4 KiB of output. |
+| `GIT_TIMEOUT_SECONDS` | 5 s | `storage/git.py` | The main-line check's `git symbolic-ref`. |
+| `_MAX_OUTPUT_BYTES` | 4 KiB | `storage/git.py` | The output of that `git symbolic-ref`, stdout and stderr together. |
+| `_TRACKING_TIMEOUT_SECONDS` | 10 s | `storage/ignores.py` | Each git call of the tracking check. |
+| `_TRACKING_OUTPUT_BYTES` | 8 MiB | `storage/ignores.py` | The output of one tracking-check call. |
 | `StateLimits.busy_timeout_s` | 5 s | `storage/state.py` | SQLite's `busy_timeout`. |
 | `StateLimits.quick_check_s` | 10 s | `storage/state.py` | The integrity check's deadline. A check past it leaves the database unavailable, never reset. |
+| `StateLimits.quick_check_max_pages` | 65,536 pages | `storage/state.py` | The integrity check's size limit, 256 MiB at SQLite's default page size. A larger file skips the check, with a note. |
+| `_CONFIRM_READ_MAX_BYTES` | 64 MiB | `storage/state.py` | The most that a damage confirmation reads. A longer file stays in place and unavailable. |
 
 Text bundles are read whole, so a record file over its cap is `storage.write_failed` and a text output over its cap is `version.build_changed`, both before the commit point. A cited binary is hashed as a stream and has no cap.
 
 ### A full disk and cancellation
 
-A full disk (`ENOSPC` or `EDQUOT`) or a cancellation during a publish, a `put` or a seal before its commit point leaves the target unpublished, removes its temporary files and gives a named refusal: `storage.disk_full` or `storage.cancelled` (FR-064). The seal asks for a cancellation before the commit point only, and `publish_bundle` asks once more just before its rename. After the commit point, FR-060 applies: the version stands, the seal ignores a cancellation, and a full disk answers `version.seal_incomplete`.
+A full disk (`ENOSPC` or `EDQUOT`) during a publish, a `put` or a seal before its commit point leaves the target unpublished, removes its temporary files and gives `storage.disk_full` (FR-064). A cancellation does the same with `storage.cancelled`, for the bundle assembly and publish and for the seal. `FilesystemObjectStore.put` has no cancellation callback, so a `put` alone can't be cancelled. The seal asks for a cancellation before the commit point only, and `publish_bundle` asks once more just before its rename. After the commit point, FR-060 applies: the version stands and the seal ignores a cancellation. A full disk in steps 10 to 12 answers `version.seal_incomplete`. A full disk in a post-commit folder sync or in step 13 is a warning (`storage.durability_unconfirmed`, `storage.cleanup_failed` or `objects.collection_failed`), and the seal still answers with the version.
 
 ## Migrate is deprecated
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -510,10 +511,32 @@ _PLACEHOLDERS = (
 def _with_placeholders(name: str, path: Path, root: Path) -> str:
     shown = path.relative_to(root).as_posix()
     if name == "sealed":
-        return f"{path.parent.relative_to(root).as_posix()}/<kind>"
+        # The basename is a bundle kind, directly under the sealed root: a wrong folder under the right parent fails.
+        assert path == root / ".benchhand" / "sealed" / BundleKind(path.name).value, path
+        return ".benchhand/sealed/<kind>"
     for sample, placeholder in _PLACEHOLDERS:
         shown = shown.replace(sample, placeholder)
     return shown
+
+
+_PATH_TABLE_HEADING = "## Every path under `.benchhand/`"
+_PATH_ROW = re.compile(r"\| `([^`]+)` \| (.*) \|")
+
+
+def _path_table_rows(doc: str) -> dict[str, str]:
+    """The first table under the path heading of the page: each row's path, without a trailing slash, and the rest of
+    the row."""
+    lines = doc.split(_PATH_TABLE_HEADING, 1)[1].splitlines()
+    rows: dict[str, str] = {}
+    started = False
+    for line in lines:
+        if line.startswith("|"):
+            started = True
+            if match := _PATH_ROW.fullmatch(line):
+                rows[match[1].rstrip("/")] = match[2]
+        elif started:
+            break
+    return rows
 
 
 def test_the_storage_doc_lists_every_machine_path_of_the_layout() -> None:
@@ -529,14 +552,14 @@ def test_the_storage_doc_lists_every_machine_path_of_the_layout() -> None:
         for name, paths in _every_path(layout).items()
     }
     assert {name: shown for name, shown in named.items() if shown} == _DOCUMENTED_MACHINE_PATHS
-    doc = _STORAGE_DOC.read_text(encoding="utf-8")
-    missing = sorted(
-        path
-        for paths in _DOCUMENTED_MACHINE_PATHS.values()
-        for path in paths
-        if f"`{path}`" not in doc and f"`{path}/`" not in doc
+    rows = _path_table_rows(_STORAGE_DOC.read_text(encoding="utf-8"))
+    documented = {path for paths in _DOCUMENTED_MACHINE_PATHS.values() for path in paths}
+    assert set(rows) - documented == set(), (
+        "the path table of docs/contract/storage.md lists a path that no member names"
     )
-    assert not missing, f"docs/contract/storage.md doesn't list {missing}"
+    assert documented - set(rows) == set(), (
+        "the path table of docs/contract/storage.md lacks a path of the layout"
+    )
     kinds = [
         "versions",
         "checks",
@@ -549,4 +572,4 @@ def test_the_storage_doc_lists_every_machine_path_of_the_layout() -> None:
         "docsets",
     ]
     assert sorted(BundleKind.__members__) == sorted(kinds)
-    assert [kind for kind in kinds if f"`{kind}`" not in doc] == []
+    assert [kind for kind in kinds if f"`{kind}`" not in rows[".benchhand/sealed/<kind>"]] == []

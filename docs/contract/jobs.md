@@ -272,7 +272,7 @@ The failure rules:
 
 ### Staging cleanup and garbage collection (`bhn-mol-zg6.1`)
 
-Spec 003 states the staging folder, its complete mark and what a seal removes, once. See [spec 003 FR-022](../../specs/003-project-storage/spec.md#functional-requirements) for the folder `.benchhand/staging/<job-id>/` and `build.json`, and spec 003 FR-058 for the seal's removal. This page cites them and states no second rule.
+[The storage contract](storage.md#the-staging-rule) states the staging path `.benchhand/staging/<job-id>/` and its complete mark, `build.json`, once. Spec 003 FR-022 is its source, and spec 003 FR-058 states what a seal removes. This page cites them and states no second rule for the path or the mark. It keeps the job service's own removal policy.
 
 #### How a folder's job is told
 
@@ -288,9 +288,9 @@ Only a direct child of `.benchhand/staging/` whose name matches `JobId` is judge
 
 #### Coordination with the staging writer
 
-Spec 004 FR-052 states this rule, and spec 003 cites it in FR-022 (also spec 003 FR-061, FR-069):
+The writer's side of this rule, the path, the single creation of the folder, `build.json` written last and the project lock, is [the staging rule](storage.md#the-staging-rule) (spec 003 FR-022, FR-061, FR-069). Spec 004 FR-052 adds the removal side below:
 
-- The writer works only inside a running job. It creates its folder once, when the build starts, and writes `build.json` last, by atomic rename, while it holds the project lock, the exclusive `fcntl.flock` on `.benchhand/lock` (spec 003 FR-069). A later write finds the folder by name. A folder that is gone fails the build with `staging.build_gone` and no `build.json`.
+- The writer works only inside a running job, and a folder that is gone fails its build with `staging.build_gone` and no `build.json` (see the staging rule).
 - The service removes a folder under the same project lock. A judged-gone owner authorises the removal. Under the lock it checks again that the folder holds no `build.json`, then removes it with `shutil.rmtree`, which doesn't follow links.
 - A lock wait that times out keeps the folder and names it in the start report with `storage.busy`. The removal skips a staging folder or a candidate that is a link, and an error from `shutil.rmtree` is reported with `staging.remove_failed`, never raised: the start goes on. The removal takes the lock only when a folder is stale.
 - The removal takes the project lock only. The job fence (`.benchhand/jobs/<jobId>.fence`) belongs to the job lifecycle and the idempotency claim.
