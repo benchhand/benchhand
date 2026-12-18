@@ -434,7 +434,8 @@ def _claim_unclaimed(
     layout: ProjectLayout, choice: SealedBinaries | None, intended: set[str]
 ) -> list[RecoveredVersion]:
     """The claim of each version folder that neither a claim nor an intent names, once its files hash to its
-    manifest."""
+    manifest. A folder whose manifest gives no claim (no build digest, or another label) stays unclaimed, and
+    verification reports it."""
     recovered: list[RecoveredVersion] = []
     for label in sorted(unclaimed_versions(layout) - intended, key=lambda label: int(label[1:])):
         version = _relative(layout, layout.sealed_version(label))
@@ -442,16 +443,21 @@ def _claim_unclaimed(
             continue
         try:
             raw = read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
+        except (OSError, ValueError):
+            continue
+        manifest = parse_manifest(raw)
+        if manifest is None or manifest.version != label or manifest.build_digest is None:
+            continue
+        try:
             write_label_claim(layout, label)
         except (OSError, LabelClaimUnavailableError):
             raise RecoveryRefusedError(_seal_incomplete(label, _STEPS[:1])) from None
-        manifest = parse_manifest(raw)
         recovered.append(
             RecoveredVersion(
                 version=label,
                 path=version,
                 manifest_sha256=hashlib.sha256(raw).hexdigest(),
-                build_digest=(manifest.build_digest if manifest is not None else None) or "",
+                build_digest=manifest.build_digest,
                 completed=(RecoveryStep.claim,),
                 carried=(),
                 managed_files=(),
