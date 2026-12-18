@@ -15,6 +15,7 @@ from types import MappingProxyType
 import pytest
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.flow.migration_surface import PROFILE_UNAVAILABLE
 from benchhand_core.middleware import (
@@ -46,6 +47,11 @@ class Inputs:
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    home: Path | None = None
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
@@ -151,9 +157,6 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
 @pytest.mark.parametrize(
     ("tool", "bead"),
     [
-        ("config.get", "bhn-4fhw"),
-        ("config.list", "bhn-4fhw"),
-        ("config.set", "bhn-4fhw"),
         ("env.doctor", "bhn-95yf"),
         ("env.setup", "bhn-wqqi"),
         ("evidence.assess", "bhn-f9nh"),
@@ -182,8 +185,6 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
 
 
 STUB_ARGUMENTS = {
-    "config.get": {"name": "jobs.log_max_bytes"},
-    "config.set": {"name": "jobs.log_max_bytes", "value": 1, "target": "user"},
     "flow.impact": {"since_version": "v2"},
 }
 """The arguments a tool needs beyond an empty object, to pass its input schema."""
