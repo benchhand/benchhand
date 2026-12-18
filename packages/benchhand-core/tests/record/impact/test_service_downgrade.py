@@ -15,7 +15,7 @@ from benchhand_core.record.impact.compare import Impact, compare, payload
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
 from benchhand_core.record.impact.sides import NoSide
 
-from ..evidence.conftest import build
+from ..evidence.conftest import build_legacy as build
 from ..evidence.test_evidence import ROUTE, waived_entry, write_ledger
 from ..evidence.test_service_downgrade import COVERED, _known
 from .test_compare import NOTHING_REOPENED, current_record, document, since_v1
