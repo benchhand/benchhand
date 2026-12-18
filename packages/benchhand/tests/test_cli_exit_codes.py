@@ -186,7 +186,12 @@ SWEEP = [
     (["debug", "call"], ["no.such.tool", "{}"], USAGE, "It offers:"),
     (["debug", "call"], ["env.setup", "{}"], USAGE, "It offers:"),
     (["debug", "call"], ["env.doctor", "{"], REFUSED, "error cli.debug.json_invalid"),
-    (["debug", "call"], ["env.doctor", '{"allow_unsupported": 1}'], REFUSED, "chain.validation.argument_invalid"),
+    (
+        ["debug", "call"],
+        ["env.doctor", '{"allow_unsupported": 1}'],
+        REFUSED,
+        "chain.validation.argument_invalid",
+    ),
     (["doctor"], ["--no-such-option"], USAGE, "No such option"),
     (["doctor"], ["\x00"], USAGE, "unexpected extra argument"),
     (["config", "list"], [], OK, "chain.max_arguments_bytes = 1048576 (default)"),

@@ -27,7 +27,6 @@ MakeEdge = Callable[..., Edge]
 
 UV_FIX = "Install uv, then run benchhand setup."
 UV_SCRIPT = '#!/bin/sh\necho "uv 0.9.7 (0adb44480 2025-10-30)"\n'
-RECORD_SCHEMA = "record.schema"
 
 
 @pytest.fixture
