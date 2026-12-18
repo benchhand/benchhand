@@ -552,6 +552,47 @@ It may also name a `decision`. The two sha256 values bind the revision and the s
 
 The schema only checks that `revision.id` is a well-formed revision. Trials are due before freeze as well as before issue. A trial due before issue must name the revision being issued, `flow.release_purpose.revision`, and the release step checks that (bead `bhn-9fbb`). No sealed manifest records a specimen id, so the specimen is bound by its bundle only. Validation also refuses a trial whose seals it can't read, a cited decision with no readable record, and a trial id that the file repeats. The schema sets no maximum. Validation refuses more than 1,000 trials, and a `conditions` or `observed` longer than 4,000 characters. Spec 009's limit registry will hold both limits (bead `bhn-ektj`). Until a seal reader serves those checks (bead `bhn-sqtk`), validation refuses every trial as unverified. The release step decides which trials count (bead `bhn-9fbb`). Spec 001 owns the contract. Migration note: none, because no file of this shape existed before.
 
+`record/annotations.schema.json` (version `0.1.0`) is provisional. Its root, `AnnotationEdits`, is `design/annotations.yaml`, the user's annotation edits (spec 005, FR-034 to FR-042 and FR-084; critique C7). The file is optional, and a record without it is valid (FR-042). The root requires `record_version` and `sets`, a map from a subject to that subject's edits. A subject is a part number or a subassembly id. An edit set holds at least one entry kind, and each kind is a list of edits:
+
+- `groups`
+- `callouts`
+- `materials`
+- `finishes`
+- `notes`
+- `welds`
+- `assembly_steps`
+
+Every edit requires `id`, a `record/common` `semantic_id`, and `op`:
+
+- `add` requires `entry` and refuses `key`.
+- `replace` requires `key` and `entry`.
+- `remove` requires `key` and refuses `entry`.
+
+Each kind has its own key:
+
+- a group's `id`
+- a callout's `target`
+- a material's `body`
+- a finish's `target`
+- a weld's `joint`
+- an assembly step's `step`
+
+A note takes `op` `add` only. The entries:
+
+- A `group` holds `id`, `kind`, and `members`, each a `record/assembly` `part_ref`. The kind is `subassembly`, `sourcing`, `reference` or `construction`.
+- A sourcing group requires `sourcing`, and any other group refuses it. `sourcing.make_buy` refers to `record/part`'s `make_buy`. `sourcing.purchased_class` refers to `record/part`'s `purchased_class`, and needs `make_buy` `buy`. The contract copies neither.
+- A `callout` holds `target` and `label`. The target is a `PN` with an optional `feature`, a `record/common` `target`. A feature comes with its `feature_kind`: `hole`, `thread`, `slot`, `fit` or `sealing_face`.
+- A callout's `label` requires `PN`, `name`, `material` and `finish`.
+- A `material` holds `body`, a `PN` with an optional `component`, and `material`.
+- A `finish` holds `target`, a `PN` with an optional `feature`. It holds either a `roughness` or a named `process`. The roughness is a `common/quantity` `quantity` with `x-dimension` `length`.
+- A `note` holds `scope`, `set` or one `group`, and `text`.
+- A `weld` holds `joint`, an interface id or a `record/assembly` joint id, and its `callout` text.
+- An `assembly_step` holds `number`, from 1, and `step`, a `record/common` `assembly_operation_id`. It also holds `adds` and `fasteners`. Each fastener is an occurrence with an optional `torque` with `x-dimension` `torque`.
+
+The `$defs` entry `AnnotationSet` is the derived set of one subject. Phase 4's tools build it, and the record never stores it (FR-041). It requires `subject` and all seven lists, which may be empty. Each entry requires `origin`, `derived` or `edited`, and its `entry`. An edited entry requires `edit`, the id of the edit that made it, and a derived entry refuses one. The set leaves out an entry that an edit removed.
+
+The schema can't state that an edit id appears once in its set. Validation refuses a repeat as `annotations.duplicate_id`. The reference, material and torque rules come with spec 005's annotation rules task. Spec 005 owns the contract. Migration note: none, because no file of this shape existed before.
+
 `record/selection-assessment.schema.json` (version `0.1.0`) is provisional. It is the payload of `selection.assess`, which the tool computes from the record and never stores (spec 013, FR-007, FR-008 and FR-050). It requires `input_sha256`, `report_sha256`, `recorded`, `use_case`, `decisions` and `findings`, and refuses any other key. The parts:
 
 - `recorded` is the recorded selection's status (`absent`, `not_assessed`, `assessed` or `confirmed`), its digest and decision when it has them, and `current`.

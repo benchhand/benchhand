@@ -15,6 +15,14 @@ direction: right
   "coverage": "text" { constraint: "req" }
   "findings": "semantic_ids"
 }
+"record_common__target": {
+  class: owned
+  label: "target  «type»"
+  shape: sql_table
+  "feature": "semantic_id" { constraint: "req" }
+  "region": "semantic_id"
+  "component": "semantic_id"
+}
 "record_common__texts_fact": {
   class: union
   label: "texts_fact  «abstract»"
@@ -26,14 +34,6 @@ direction: right
   label: "boolean_fact  «abstract»"
   shape: sql_table
   "status": "discriminator" { constraint: "req" }
-}
-"record_common__target": {
-  class: owned
-  label: "target  «type»"
-  shape: sql_table
-  "feature": "semantic_id" { constraint: "req" }
-  "region": "semantic_id"
-  "component": "semantic_id"
 }
 "record_common__waiver": {
   class: owned

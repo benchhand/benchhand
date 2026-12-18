@@ -68,6 +68,7 @@ import "./provider/protocol.tsp";
 import "./provider/settings.tsp";
 import "./recheck/stamp.tsp";
 import "./recheck/verify.tsp";
+import "./record/annotations.tsp";
 import "./record/assembly.tsp";
 import "./record/bom-row.tsp";
 import "./record/bundle-manifest.tsp";

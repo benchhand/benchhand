@@ -1,6 +1,11 @@
 ...@classes
 direction: right
 
+"record/annotations": {
+  class: overview_document
+  label: "annotations"
+  link: "./record/annotations/01-annotations.svg"
+}
 "record/assembly": {
   class: overview_document
   label: "assembly"
@@ -147,6 +152,9 @@ direction: right
   link: "./record/drawing/01-part-drawing.svg"
 }
 
+"record/annotations" -> "record/assembly": "5 refs" { class: reference }
+"record/annotations" -> "record/common": "36 refs" { class: reference }
+"record/annotations" -> "record/part": "2 refs" { class: reference }
 "record/assembly" -> "record/common": "42 refs" { class: reference }
 "record/bom-row" -> "record/common": "2 refs" { class: reference }
 "record/bundle-manifest" -> "record/common": "7 refs" { class: reference }

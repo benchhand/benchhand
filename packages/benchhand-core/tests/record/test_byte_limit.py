@@ -18,6 +18,7 @@ _PARSED = [
     documents.ASSEMBLY.path,
     documents.POLICY.path,
     documents.TRIALS.path,
+    documents.ANNOTATIONS.path,
     documents.part("PRT-0001").path,
     documents.manufacturing("evidence").path,
     documents.manufacturing("findings").path,

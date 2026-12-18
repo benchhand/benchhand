@@ -1,0 +1,176 @@
+...@../../classes
+direction: right
+
+"aggregate__record_annotations": {
+  class: aggregate
+  label: "annotations"
+  "record_annotations": {
+    class: document
+    label: "annotations  «document»"
+    shape: sql_table
+    "record_version": "record_version" { constraint: "req" }
+    "sets": "edit_set by key" { constraint: "req" }
+  }
+  "record_annotations__edit_set": {
+    class: owned
+    label: "edit_set  «type»"
+    shape: sql_table
+    "groups": "group_edit[1..*]"
+    "callouts": "callout_edit[1..*]"
+    "materials": "material_edit[1..*]"
+    "finishes": "finish_edit[1..*]"
+    "notes": "note_edit[1..*]"
+    "welds": "weld_edit[1..*]"
+    "assembly_steps": "assembly_step_edit[1..*]"
+  }
+  "record_annotations__group_edit": {
+    class: owned
+    label: "group_edit  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "op": "edit_op = add|replace|remove" { constraint: "req" }
+    "key": "semantic_id"
+    "entry": "group"
+  }
+  "record_annotations__callout_edit": {
+    class: owned
+    label: "callout_edit  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "op": "edit_op = add|replace|remove" { constraint: "req" }
+    "key": "callout_target"
+    "entry": "callout"
+  }
+  "record_annotations__material_edit": {
+    class: owned
+    label: "material_edit  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "op": "edit_op = add|replace|remove" { constraint: "req" }
+    "key": "material_body"
+    "entry": "material"
+  }
+  "record_annotations__finish_edit": {
+    class: owned
+    label: "finish_edit  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "op": "edit_op = add|replace|remove" { constraint: "req" }
+    "key": "finish_target"
+    "entry": "finish"
+  }
+  "record_annotations__note_edit": {
+    class: owned
+    label: "note_edit  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "op": "const add" { constraint: "req" }
+    "entry": "note" { constraint: "req" }
+  }
+  "record_annotations__weld_edit": {
+    class: owned
+    label: "weld_edit  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "op": "edit_op = add|replace|remove" { constraint: "req" }
+    "key": "weld_joint"
+    "entry": "weld"
+  }
+  "record_annotations__assembly_step_edit": {
+    class: owned
+    label: "assembly_step_edit  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "op": "edit_op = add|replace|remove" { constraint: "req" }
+    "key": "assembly_operation_id"
+    "entry": "assembly_step"
+  }
+}
+"aggregate__record_annotations__group": {
+  class: aggregate
+  label: "group"
+  "record_annotations__group": {
+    class: owned
+    label: "group  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "kind": "group_kind = subassembly|sourcing|reference|construction" { constraint: "req" }
+    "sourcing": "group_sourcing"
+    "members": "part_ref[1..*]" { constraint: "req" }
+  }
+  "record_annotations__group_sourcing": {
+    class: owned
+    label: "group_sourcing  «type»"
+    shape: sql_table
+    "make_buy": "make_buy = make|buy|existing" { constraint: "req" }
+    "purchased_class": "purchased_class"
+  }
+}
+"record_annotations__material": {
+  class: owned
+  label: "material  «type»"
+  shape: sql_table
+  "body": "material_body" { constraint: "req" }
+  "material": "nonblank_text" { constraint: "req" }
+}
+"stub__record_annotations__assembly_step": {
+  class: stub
+  label: "assembly_step"
+  link: "./03-assembly-step.svg"
+}
+"stub__record_annotations__callout": {
+  class: stub
+  label: "callout"
+  link: "./02-annotationset.svg"
+}
+"stub__record_annotations__callout_target": {
+  class: stub
+  label: "callout_target"
+  link: "./03-assembly-step.svg"
+}
+"stub__record_annotations__finish": {
+  class: stub
+  label: "finish"
+  link: "./03-assembly-step.svg"
+}
+"stub__record_annotations__finish_target": {
+  class: stub
+  label: "finish_target"
+  link: "./03-assembly-step.svg"
+}
+"stub__record_annotations__material_body": {
+  class: stub
+  label: "material_body"
+  link: "./03-assembly-step.svg"
+}
+"stub__record_annotations__note": {
+  class: stub
+  label: "note"
+  link: "./02-annotationset.svg"
+}
+"stub__record_annotations__weld": {
+  class: stub
+  label: "weld"
+  link: "./03-assembly-step.svg"
+}
+
+"aggregate__record_annotations__group"."record_annotations__group"."sourcing" -> "aggregate__record_annotations__group"."record_annotations__group_sourcing": "sourcing [0..1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__group_edit"."entry" -> "aggregate__record_annotations__group"."record_annotations__group": "entry [0..1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__edit_set"."groups" -> "aggregate__record_annotations"."record_annotations__group_edit": "groups [0..*]" { class: composition }
+"aggregate__record_annotations"."record_annotations__callout_edit"."key" -> "stub__record_annotations__callout_target": "key [0..1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__callout_edit"."entry" -> "stub__record_annotations__callout": "entry [0..1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__edit_set"."callouts" -> "aggregate__record_annotations"."record_annotations__callout_edit": "callouts [0..*]" { class: composition }
+"aggregate__record_annotations"."record_annotations__material_edit"."key" -> "stub__record_annotations__material_body": "key [0..1]" { class: composition }
+"record_annotations__material"."body" -> "stub__record_annotations__material_body": "body [1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__material_edit"."entry" -> "record_annotations__material": "entry [0..1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__edit_set"."materials" -> "aggregate__record_annotations"."record_annotations__material_edit": "materials [0..*]" { class: composition }
+"aggregate__record_annotations"."record_annotations__finish_edit"."key" -> "stub__record_annotations__finish_target": "key [0..1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__finish_edit"."entry" -> "stub__record_annotations__finish": "entry [0..1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__edit_set"."finishes" -> "aggregate__record_annotations"."record_annotations__finish_edit": "finishes [0..*]" { class: composition }
+"aggregate__record_annotations"."record_annotations__note_edit"."entry" -> "stub__record_annotations__note": "entry [1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__edit_set"."notes" -> "aggregate__record_annotations"."record_annotations__note_edit": "notes [0..*]" { class: composition }
+"aggregate__record_annotations"."record_annotations__weld_edit"."entry" -> "stub__record_annotations__weld": "entry [0..1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__edit_set"."welds" -> "aggregate__record_annotations"."record_annotations__weld_edit": "welds [0..*]" { class: composition }
+"aggregate__record_annotations"."record_annotations__assembly_step_edit"."entry" -> "stub__record_annotations__assembly_step": "entry [0..1]" { class: composition }
+"aggregate__record_annotations"."record_annotations__edit_set"."assembly_steps" -> "aggregate__record_annotations"."record_annotations__assembly_step_edit": "assembly_steps [0..*]" { class: composition }
+"aggregate__record_annotations"."record_annotations"."sets" -> "aggregate__record_annotations"."record_annotations__edit_set": "sets [1..*]" { class: composition }

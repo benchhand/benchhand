@@ -123,6 +123,7 @@ from benchhand_core.record.ignore import is_junk
 from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import (
     MANUFACTURING_DOCUMENTS,
+    AnnotationEdits,
     Assembly,
     BomRow,
     Decision,
@@ -245,6 +246,8 @@ class RecordRead:
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
     trials: Trials | None = None
+    # design/annotations.yaml, optional and only read for validation: no save writes it (spec 005, FR-042)
+    annotations: AnnotationEdits | None = None
     # the part folders whose part.yaml is past a work bound; each keeps its record.too_large, and no rule reports
     # its part number as unknown (FR-026)
     refused_parts: set[str] = field(default_factory=set)
@@ -815,6 +818,7 @@ def _read_once(root: Path, *, from_legacy: bool) -> RecordRead:
     reader.verification()
     read.policy = reader.optional(documents.POLICY)
     read.trials = reader.optional(documents.TRIALS)
+    read.annotations = reader.optional(documents.ANNOTATIONS)
     reader.parts()
     reader.decisions()
     reader.manufacturing()

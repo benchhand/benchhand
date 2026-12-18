@@ -24,6 +24,7 @@ from benchhand_core.record.errors import RecordMissingError, RecordTransactionEr
 from benchhand_core.record.finding import Finding, info
 from benchhand_core.record.model import Requirements, as_json
 from benchhand_core.record.rules import (
+    annotations,
     assembly_steps,
     bom,
     commitments,
@@ -203,5 +204,7 @@ def _validated(
         # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
         known = read.decisions.keys() | read.refused_decisions
         findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, known))
+    if read.annotations is not None:
+        findings.extend(annotations.check(read.annotations))
     findings.extend(check_label_collisions(ProjectLayout(root, legacy_record=legacy_record)))
     return findings

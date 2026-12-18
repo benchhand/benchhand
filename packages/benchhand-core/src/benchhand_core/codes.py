@@ -264,7 +264,8 @@ _OWN: Mapping[str, str] = {
     "version.symlink": "a bundle holds a link, which is never followed",
     # cache: the user cache folder of provider environments (spec 010, A-3)
     "cache.dir_not_absolute": "BENCHHAND_CACHE_DIR isn't an absolute path, so it names no cache folder",
-    # calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
+    # annotations, calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
+    "annotations.duplicate_id": "an annotation edit repeats the id of an earlier edit in its set",
     "calibration.ambiguous": "calibrations of one tier and one date tie, so none is selected",
     "calibration.not_measured": "a calibration is estimated or calculated, so it is not a measured figure and isn't selected",
     "drawing.datum": "a drawing refers to a datum that drawing/datum_features doesn't declare",

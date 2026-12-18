@@ -16,6 +16,7 @@ from benchhand_contracts.base import ContractModel
 from benchhand_core.record.model import (
     MANUFACTURING_DOCUMENTS,
     MANUFACTURING_MODELS,
+    AnnotationEdits,
     Assembly,
     BomRow,
     Guideline,
@@ -65,6 +66,8 @@ BOM = DocumentSpec(f"{DESIGN}/bom.csv", "bom-row", "csv", BomRow)
 VERIFICATION = DocumentSpec(f"{DESIGN}/verification.csv", "verification-row", "csv", VerificationRow)
 POLICY = DocumentSpec(f"{DESIGN}/policy.yaml", "policy", "yaml", Policy)
 TRIALS = DocumentSpec(f"{DESIGN}/trials.yaml", "trial", "yaml", Trials)
+# Optional: the user's annotation edits (spec 005, FR-034, FR-041, FR-042); the derived set is never stored
+ANNOTATIONS = DocumentSpec(f"{DESIGN}/annotations.yaml", "annotations", "yaml", AnnotationEdits)
 
 PARTS_DIR = f"{DESIGN}/parts"
 DECISIONS_DIR = f"{DESIGN}/decisions"
@@ -99,7 +102,8 @@ def decision_path(file_name: str) -> str:
 
 
 _DOCUMENT_NAMES = "|".join(
-    re.escape(Path(spec.path).name) for spec in (PRODUCT, REQUIREMENTS, INTERFACES, ASSEMBLY, POLICY, TRIALS)
+    re.escape(Path(spec.path).name)
+    for spec in (PRODUCT, REQUIREMENTS, INTERFACES, ASSEMBLY, POLICY, TRIALS, ANNOTATIONS)
 )
 _PARSED_YAML = re.compile(
     rf"(?:{_DOCUMENT_NAMES}|parts/[^/]+/part\.yaml"
