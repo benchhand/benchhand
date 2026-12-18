@@ -65,6 +65,7 @@ from api.chain_jobs import (
     call_audit,
     completion_entry,
     start_job,
+    waiting_call,
 )
 
 Pids = Any  # tests/conftest.py's Pids fixture, which tests/api can't import by name
@@ -636,6 +637,100 @@ def test_a_result_over_the_cap_when_finalised_is_too_large_before_and_after_a_re
     monkeypatch.undo()
     with JobService(project, grace_seconds=0.5) as fresh:
         refused(job_result(fresh, job_id), "jobs.result_too_large")
+
+
+# -- a failed job's failure report -------------------------------------------------------------------------------
+
+REPORTED_FINDING = {
+    "code": "kernel.part.failed",
+    "severity": "error",
+    "path": "design/parts/LMP-0001/part.py",
+    "line": 12,
+    "message": "LMP-0001 failed at line 12: the sketch isn't closed.",
+}
+REPORTED_DETAIL = {"parts": [{"part": "LMP-0001", "built": False}, {"part": "LMP-0002", "built": True}]}
+FAILS_WITH_A_REPORT = python(
+    "import json, os, sys\n"
+    f"report = {{'findings': [{REPORTED_FINDING!r}], 'payload': {REPORTED_DETAIL!r}}}\n"
+    "open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write(json.dumps(report))\n"
+    "sys.exit(3)"
+)
+
+
+def test_a_failed_jobs_report_reaches_jobs_result_while_the_job_stays_failed(
+    project: Path, services: ExitStack
+) -> None:
+    """Spec 011 FR-062 (bhn-rv7g0): a failed worker's findings and detail are in the kept envelope, which a fresh
+    service's jobs.result serves unchanged, with the job's own finding first and the job's status still failed."""
+    service = open_service(project, services)
+    counted = Counted()
+    failed = run_to_end(service, start_of(FAILS_WITH_A_REPORT), counted)
+
+    wire = kept_envelope(counted, failed)
+    assert wire["status"] == "error"
+    assert [finding["code"] for finding in wire["findings"]] == [
+        "kernel.part.failed",
+        "chain.job.not_succeeded",
+    ]
+    assert wire["findings"][0] == REPORTED_FINDING
+    assert wire["payload"] == REPORTED_DETAIL
+    assert service.status(failed).status is JobStatus.failed
+    with JobService(project, grace_seconds=0.5) as fresh:
+        outcome = job_result(fresh, failed)
+        assert delivered(outcome) == counted.returned[failed]
+        assert outcome.payload.job.status is JobStatus.failed  # type: ignore[union-attr]
+
+
+def test_a_waiting_call_returns_the_failed_jobs_report_as_jobs_result_keeps_it(
+    project: Path, services: ExitStack
+) -> None:
+    """Spec 011 FR-062, spec 016 FR-016: the call that waits for a failed job returns the job's finalised result,
+    so what it sends is what jobs.result serves for the same job. The report's findings are in severity order, the
+    chain's ``chain.job.not_succeeded`` among its errors, and the worker's own ``after_cut`` is gone from both."""
+    service = open_service(project, services)
+    counted = Counted()
+    warning = {**REPORTED_FINDING, "code": "kernel.part.slow", "severity": "warning", "after_cut": True}
+    report = {"findings": [warning, {**REPORTED_FINDING, "after_cut": True}], "payload": REPORTED_DETAIL}
+    worker = python(
+        "import json, os, sys\n"
+        f"open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write(json.dumps({report!r}))\n"
+        "sys.exit(3)"
+    )
+
+    answered, failed = waiting_call(service, start_of(worker), wrap=counted)
+
+    served = json.loads(delivered(job_result(service, failed)))
+    sent = answered.to_wire()
+    assert service.status(failed).status is JobStatus.failed
+    assert [finding["code"] for finding in served["findings"]] == [
+        "kernel.part.failed",
+        "chain.job.not_succeeded",
+        "kernel.part.slow",
+        "chain.provenance.not_stamped",  # the job ended before the waiting call's body returned
+    ]
+    assert all("after_cut" not in finding for finding in served["findings"])
+    assert {key: sent[key] for key in ("status", "findings", "payload", "guidance")} == {
+        key: served[key] for key in ("status", "findings", "payload", "guidance")
+    }
+    assert served["payload"] == REPORTED_DETAIL
+
+
+def test_a_keyed_retry_of_a_job_that_failed_with_a_report_starts_fresh(
+    project: Path, services: ExitStack
+) -> None:
+    """Spec 004 FR-024, FR-028 with spec 011 FR-062: keeping the report leaves the job failed, so its key starts a
+    fresh run with a new job id, and the old job keeps its report."""
+    service = open_service(project, services)
+    counted = Counted()
+    old = run_to_end(service, start_of(FAILS_WITH_A_REPORT, arguments=dict(CALL)), counted)
+
+    retry = run_to_end(service, start_of(python(WRITES_OUTPUT), arguments=dict(CALL)), counted)
+
+    assert retry != old
+    assert service.status(retry).status is JobStatus.succeeded
+    assert json.loads(counted.returned[retry])["payload"] == {"answer": 42}
+    assert json.loads(delivered(job_result(service, old)))["payload"] == REPORTED_DETAIL
+    assert service.status(old).status is JobStatus.failed
 
 
 # -- a fresh run under the key -------------------------------------------------------------------------------------

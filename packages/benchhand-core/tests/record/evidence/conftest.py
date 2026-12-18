@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_core.record.evidence.paths import LEGACY_ROOT, SEALED_ROOT
 
 SNAPSHOT_DOCUMENTS = (
     "product.yaml",
@@ -47,8 +48,8 @@ def seal(directory: Path, **fields: Any) -> str:
 def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = None) -> Path:
     """Copy the record documents of the authored folder `source` to `sealed`/versions/<V>/record/, as a build
     does: the project's guideline sets as they are, and each shipped set in `shipped` the project does not
-    override as shipped--<file name> (guidelines.py:343 snapshot_files). `sealed` is the prototype's hw/, where
-    the evidence reader finds sealed history until bhn-9rr9 (FR-005)."""
+    override as shipped--<file name> (guidelines.py:343 snapshot_files). `sealed` is `.benchhand/sealed/`, or the
+    prototype's hw/ for a legacy fixture (FR-005, FR-012)."""
     record = sealed / "versions" / version / "record"
     for rel in SNAPSHOT_DOCUMENTS:
         if (source / rel).is_file():
@@ -71,14 +72,21 @@ def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = No
     return record
 
 
-def build(root: Path, version: str = "v1", shipped: Path | None = None) -> str:
+def build(
+    root: Path, version: str = "v1", shipped: Path | None = None, *, sealed_root: str = SEALED_ROOT
+) -> str:
     """Snapshot and seal `version` of the project at `root`; returns the version manifest's sha256. The
-    snapshot is of design/, sealed at hw/versions/<V>/, where the prototype seals one."""
-    design, sealed = root / "design", root / "hw"
+    snapshot is of design/, sealed at .benchhand/sealed/versions/<V>/ (FR-012), or below `sealed_root`."""
+    design, sealed = root / "design", root / sealed_root
     snapshot(design, sealed, version, shipped)
     models = sorted((design / "parts").glob("*/model.py"))
     parts = {path.parent.name: {"source_sha256": sha256(path)} for path in models}
     return seal(sealed / "versions" / version, version=version, parts=parts)
+
+
+def build_legacy(root: Path, version: str = "v1", shipped: Path | None = None) -> str:
+    """`build`, sealed at the prototype's hw/versions/<V>/, where a legacy read finds it (FR-005)."""
+    return build(root, version, shipped, sealed_root=LEGACY_ROOT)
 
 
 def write_yaml(path: Path, data: Any) -> None:
@@ -92,13 +100,19 @@ def built(lamp_arm: Path) -> tuple[Path, str]:
     return lamp_arm, build(lamp_arm)
 
 
+def sealed_root_of(root: Path) -> str:
+    """The sealed root the project at `root` built v1 under: the prototype's hw/ for `build_legacy`, else
+    `.benchhand/sealed/`. A check bundle written for the build is sealed beside it."""
+    return LEGACY_ROOT if (root / LEGACY_ROOT / "versions/v1").is_dir() else SEALED_ROOT
+
+
 WritePacket = Callable[..., Path]
 
 
 @pytest.fixture
 def write_packet() -> WritePacket:
     def write(root: Path, name: str, data: dict[str, Any], version_sha: str, version: str = "v1") -> Path:
-        bundle = root / "hw" / "checks" / version / name
+        bundle = root / sealed_root_of(root) / "checks" / version / name
         bundle.mkdir(parents=True, exist_ok=True)
         (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
         seal(bundle, version_manifest_sha256=version_sha)

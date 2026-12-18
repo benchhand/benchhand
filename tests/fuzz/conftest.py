@@ -30,7 +30,7 @@ from benchhand.flags import FLAGS_FILE
 from hypothesis import settings
 from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, load_profile, register_profiles
-from release_eval.fuzz import MEMORY_CAP_BYTES, ROUND_DIR_VARIABLE, DebugWorker, schema_examples
+from release_eval.fuzz import MEMORY_CAP_BYTES, DebugWorker, named_round_dir, schema_examples
 from release_eval.guard import installed_run_failure
 from release_eval.job_fuzz import HostPlace, flags_with_jobs_start
 from release_eval.oracles import volatile_fields
@@ -85,12 +85,9 @@ def fuzz_seed() -> int:
 
 @pytest.fixture(scope="session")
 def round_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The round's scratch folder that the runner names, else one of this session (FR-005, FR-030)."""
-    named = os.environ.get(ROUND_DIR_VARIABLE)
-    if named:
-        Path(named).mkdir(parents=True, exist_ok=True)
-        return Path(named)
-    return tmp_path_factory.mktemp("round")
+    """The round's scratch folder that the runner names, refused before it is made when it overlaps the committed
+    corpus, else one of this session (FR-005, FR-030)."""
+    return named_round_dir(os.environ) or tmp_path_factory.mktemp("round")
 
 
 def fallback_strategy(schema: Mapping[str, Any]) -> st.SearchStrategy[Any] | None:

@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 import shutil
 import time
@@ -129,9 +130,10 @@ from benchhand_core.record.impact.sides import (
 from benchhand_core.record.selection.digest import input_digest, is_current
 from benchhand_core.record.store import load_record, read_record
 
-from ..evidence.conftest import build
+from ..evidence.conftest import build_legacy as build
+from ..evidence.conftest import seal
 from ..evidence.test_evidence import ROUTE, cite_in_the_print_profile, edit_with_no_record_edit
-from .test_sides import RING, SNAPSHOT, edit_yaml, tree
+from .test_sides import RING, SEALED, SNAPSHOT, edit_yaml, tree
 
 Change = Callable[[Path], None]
 
@@ -1408,8 +1410,14 @@ def test_an_unresolved_reference_fixed_since_a_built_version_is_named_on_the_ear
 # --- an unread side (FR-031, FR-070, FR-076) ------------------------------------------------------------------
 
 
-def unreadable_snapshot_selection(root: Path) -> None:
+def unreadable_snapshot_selection(root: Path) -> str:
+    """A sealed selection that doesn't read, sealed as it is, so the seal re-hash passes and the read names it;
+    the version manifest's new sha256."""
     (root / SNAPSHOT / SELECTION).write_text("status: [not, a, status\n", encoding="utf-8")
+    manifest = root / SEALED / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    del fields["files"]
+    return seal(root / SEALED, **fields)
 
 
 def test_an_unreadable_earlier_selection_side_with_a_matching_current_digest_is_incomplete(
@@ -1418,7 +1426,7 @@ def test_an_unreadable_earlier_selection_side_with_a_matching_current_digest_is_
     record_assessment(lamp_arm)
     built_with_ledger(lamp_arm)
     readable = since_v1(lamp_arm)
-    unreadable_snapshot_selection(lamp_arm)
+    resealed = unreadable_snapshot_selection(lamp_arm)
     assert is_current(load_record(lamp_arm)) is True, "the current digest still matches"
     earlier = sealed_v1(lamp_arm, load_record(lamp_arm))
     assert isinstance(earlier, NoSide)
@@ -1429,7 +1437,7 @@ def test_an_unreadable_earlier_selection_side_with_a_matching_current_digest_is_
     assert result.carry_forward == readable.carry_forward != ()
     assert result.stale_evidence == readable.stale_evidence
     assert (result.changed, result.additions, result.removals, result.stale_obligations) == ({}, (), (), {})
-    assert result.since == readable.since
+    assert result.since == Since("v1", resealed)
     assert {found.path for found in result.findings} == {f"{SNAPSHOT}/{SELECTION}"}
 
 

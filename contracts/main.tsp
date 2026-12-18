@@ -66,6 +66,7 @@ import "./provider/cli.tsp";
 import "./provider/manifest.tsp";
 import "./provider/protocol.tsp";
 import "./provider/settings.tsp";
+import "./provider/warm-state.tsp";
 import "./recheck/stamp.tsp";
 import "./recheck/verify.tsp";
 import "./record/assembly.tsp";

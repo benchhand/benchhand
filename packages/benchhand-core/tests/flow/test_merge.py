@@ -5,24 +5,29 @@
 """The merge of a kind's rule lists and of a gate step's requirements (spec 001, US8; FR-022, FR-031, FR-035,
 FR-036; spec 002, FR-030).
 
-The flow's lists are the prototype's own, and the contributions are lists written for these tests. Every
-contributed condition reads the activation, as the policy compiler refuses a literal false and a literally true
-choice before the last one. Each list is evaluated by `_evaluate`, a first-match stand-in for spec 002's
-`evaluate_rule_list` (bead `bhn-jyf5`) that gives the host's `Evaluation`; the tests assert on the merge only.
+The flow's lists are benchhand's shipped lists, loaded from their bundles, and the contributions are lists
+written for these tests and compiled by the real compile tool, as a project's list is. Every contributed condition
+reads the activation, as the policy compiler refuses a literal false and a literally true choice before the last
+one. Each list is evaluated by spec 002's `evaluate_rule_list` on the typed activation of its scope, with no
+variable `dyn` (FR-034), and gives the host's `Evaluation`; the tests assert on the merge only.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
 import yaml
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.cel_schema import CelExpression
-from benchhand_core.cel import Evaluation
+from benchhand_core.cel import CelHost, Evaluation
+from benchhand_core.cel.bundle import LoadedBundle, Origin, RuleListSource
+from benchhand_core.cel.compile import ENVIRONMENT_VARIABLE, compile_rule_list
 from benchhand_core.cel.findings import EVAL_UNKNOWN, eval_finding
+from benchhand_core.cel.rule_lists import evaluate_rule_list, load_rule_lists
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.definition import ContributionSource, LoadedFlow, RuleListKind
 from benchhand_core.flow.loader import load_flow
@@ -42,9 +47,11 @@ from benchhand_core.flow.merge import (
     merge_rule_lists,
 )
 from benchhand_core.record.finding import Severity
-from cel_expr_python import cel
 
-from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
+from .conftest import PROTOTYPE_FLOW, REPOSITORY, SyntaxOnlyCel, flow_source, verified_bundles
+
+SHIPPED = REPOSITORY / "packages" / "benchhand-core" / "src" / "benchhand_core" / "flow" / "data"
+STEMS = {kind: kind.value.replace("_", "-") for kind in RuleListKind}
 
 
 def _value(value: object) -> bool | str | tuple[str, ...]:
@@ -54,41 +61,69 @@ def _value(value: object) -> bool | str | tuple[str, ...]:
     return value
 
 
-def _evaluate(rule_list: dict[str, Any], data: dict[str, Any]) -> Evaluation:
-    """The first choice whose condition holds, evaluated with every variable dyn, as the host's `Evaluation`: a
-    failed condition or output gives no value and `cel.eval.unknown`, and a dispatch "unknown" carries its own
-    finding."""
-    env = cel.NewEnv(variables=dict.fromkeys(data, cel.Type.DYN))
-    for choice in rule_list["rule"]["match"]:
-        if "condition" in choice:
-            condition = env.compile(choice["condition"]).eval(data=data)
-            if condition.type() != cel.Type.BOOL:
-                return Evaluation(None, eval_finding(EVAL_UNKNOWN, "test", "the evaluation failed"))
-            if not condition.value():
-                continue
-        output = env.compile(choice["output"]).eval(data=data)
-        if output.type() == cel.Type.ERROR:
-            return Evaluation(None, eval_finding(EVAL_UNKNOWN, "test", "the evaluation failed"))
-        value = _value(output.plain_value())
-        if rule_list["name"].endswith("dispatch") and value == "unknown":
-            return Evaluation(value, eval_finding(HOST_DISPATCH_UNKNOWN, "rules.dispatch", "no handler"))
-        return Evaluation(value, None)
-    raise AssertionError("no choice matched: the last choice of a rule list must be unconditional")
+class Lab:
+    """Compiles and loads the lists of a merge, and evaluates each on its typed activation. A contributed list is
+    written to the project's `design/rules/` and compiled once by the real tool; the flow's own list is the
+    shipped list's bundle unless the test gives another."""
+
+    def __init__(self, project: Path) -> None:
+        self.project = project
+        self.host = CelHost({ScopeSlot(kind.value): f"rule_list.{kind.value}" for kind in RuleListKind})
+        self.count = 0
+
+    def _source(self, kind: RuleListKind, rule_list: dict[str, Any] | None) -> RuleListSource:
+        if rule_list is None:
+            return RuleListSource(Origin.benchhand, kind, f"{STEMS[kind]}.celpolicy", SHIPPED)
+        self.count += 1
+        file = f"{STEMS[kind]}-{self.count}.celpolicy"
+        folder = self.project / "design" / "rules"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / file).write_text(yaml.safe_dump(rule_list), encoding="utf-8")
+        return RuleListSource(Origin.project, kind, file, self.project)
+
+    def _loaded(self, kind: RuleListKind, rule_list: dict[str, Any] | None) -> LoadedBundle:
+        report = load_rule_lists(self.host, [self._source(kind, rule_list)], compiler=compile_rule_list)
+        assert report.findings == (), [finding.message for finding in report.findings]
+        (loaded,) = report.lists
+        return loaded
+
+    def evaluator(
+        self, kind: RuleListKind, rule_list: dict[str, Any] | None, data: dict[str, Any]
+    ) -> Evaluate:
+        """The list's evaluation on `data`, which runs only when the merge reaches it."""
+        loaded = self._loaded(kind, rule_list)
+
+        def evaluate() -> Evaluation:
+            result = evaluate_rule_list(self.host, loaded, data)
+            return Evaluation(result.value, result.unknown)
+
+        return evaluate
 
 
-def _flow_list(kind: str) -> dict[str, Any]:
-    flow = yaml.safe_load((PROTOTYPE_FLOW / "flow.yaml").read_text())
-    return yaml.safe_load((PROTOTYPE_FLOW / flow["rules"][kind]["file"]).read_text())
+_LAB: list[Lab] = []
+
+
+@pytest.fixture(autouse=True)
+def _lab(tmp_path: Path, celcheck: Path, monkeypatch: pytest.MonkeyPatch) -> Iterable[None]:
+    """The real compile tool, selected, and a fresh project for the test's contributed lists."""
+    monkeypatch.setenv(ENVIRONMENT_VARIABLE, str(celcheck))
+    _LAB.append(Lab(tmp_path / "project"))
+    yield
+    _LAB.pop()
+
+
+NO_MATCH_TEXT = {"checks_by_iteration": "[]", "dispatch": '"unknown"', "fidelity": '"none"', "rigor": "[]"}
+# The no-match value as a first choice's output: a bare `[]` is a `list(dyn)`, which the slot refuses unless a
+# typed output stands in the same list.
+EMPTY_LIST = '["x"].filter(item, false)'
+TYPED_NO_MATCH = {**NO_MATCH_TEXT, "checks_by_iteration": EMPTY_LIST, "rigor": EMPTY_LIST}
 
 
 def _contributed(kind: str, condition: str, output: str) -> dict[str, Any]:
     """A contributed list: one conditional choice, then its kind's no-match value."""
-    no_match = {"checks_by_iteration": "[]", "dispatch": '"unknown"', "fidelity": '"none"', "rigor": "[]"}[
-        kind
-    ]
     return {
         "name": f"welding.{kind}",
-        "rule": {"match": [{"condition": condition, "output": output}, {"output": no_match}]},
+        "rule": {"match": [{"condition": condition, "output": output}, {"output": NO_MATCH_TEXT[kind]}]},
     }
 
 
@@ -102,13 +137,25 @@ def _merge(
 ) -> Merged:
     """The engine's merge of `kind` on `data`, over the contributed lists by provider name and the flow's list,
     each evaluated only when the merge runs it."""
-    flow = _flow_list(kind) if flow_list is None else flow_list
-    evaluators = {provider: _lazy(rule_list, data) for provider, rule_list in contributed.items()}
-    return merge_rule_lists(RuleListKind(kind), evaluators, _lazy(flow, data), handlers=handlers)
+    lab = _LAB[-1]
+    evaluators = {
+        provider: lab.evaluator(RuleListKind(kind), rule_list, data)
+        for provider, rule_list in contributed.items()
+    }
+    flow = lab.evaluator(RuleListKind(kind), flow_list, data)
+    return merge_rule_lists(RuleListKind(kind), evaluators, flow, handlers=handlers)
 
 
-def _lazy(rule_list: dict[str, Any], data: dict[str, Any]) -> Evaluate:
-    return lambda: _evaluate(rule_list, data)
+def _failing_flow_list(kind: str) -> dict[str, Any]:
+    """A list of `kind` whose condition fails to evaluate on every activation below, and whose result is `kind`'s
+    no-match value either way."""
+    no_match = NO_MATCH_TEXT[kind]
+    return {
+        "name": kind,
+        "rule": {
+            "match": [{"condition": FAILING[kind], "output": TYPED_NO_MATCH[kind]}, {"output": no_match}]
+        },
+    }
 
 
 def _given(result: Evaluation) -> Evaluate:
@@ -116,12 +163,70 @@ def _given(result: Evaluation) -> Evaluate:
     return lambda: result
 
 
-WELDED = "record.welded_parts.size() > 0"
+# A contribution's condition reads a made part, which the checks and rigor scopes' record holds.
+WELDED = "record.made_parts.size() > 0"
 # The dispatch handler ids that exist in these tests: one of the prototype's, and the welding provider's.
 HANDLERS = frozenset({"route.operation_plan", "process.welding.bead"})
-STAGE_ORDER = {"entries": {"layout": 4, "detail": 6}}
-# A condition that fails to evaluate on every activation below: the map `broken` has no key `absent`.
-FAILING = "broken.absent == 1"
+STAGES = ("ground", "intent", "specify", "concept", "layout", "parts", "detail")
+STAGES += ("bom", "analysis", "critique", "reconcile", "design_freeze", "release")
+STAGE_ORDER = {"entries": {name: index for index, name in enumerate(STAGES)}}
+# A condition that fails to evaluate on every activation below, one for each kind: it indexes a one-item list
+# past its end by a size the activation holds, which is never 0.
+FAILING = {
+    "checks_by_iteration": "[1][record.made_parts.size() + 5] == 1",
+    "dispatch": "[1][obligation.family.size()] == 1",
+    "fidelity": "[1][stage.size()] == 1",
+    "rigor": "[1][policy.rigor.size()] == 1",
+}
+MADE_PART = {"pn": "LMP-0101", "manufacturing_outputs": {"complete": True}}
+
+
+def _record(*, welded: bool = False, turns_check_off: bool = False) -> dict[str, Any]:
+    return {
+        "use_case": {"present": True},
+        "requirements": [],
+        "interfaces": {"present": True},
+        "selection": {"decision": {"present": True}},
+        "concept": {},
+        "bom": {"reconciled": True},
+        "made_parts": [MADE_PART] if welded else [],
+        "frozen": {"present": False},
+        "flow": {"profile": [{"turns_check_off": True}] if turns_check_off else []},
+        "profile": {"findings": []},
+    }
+
+
+def _checks(*, welded: bool, approved: bool = True) -> dict[str, Any]:
+    """A release iteration: with the release gate approved the flow's list gives its four release checks, and
+    before the approval none."""
+    return {
+        "iteration": "release",
+        "stage": "release",
+        "stage_order": STAGE_ORDER,
+        "unit": {"moving_pairs_changed": False, "role": "cad-part-designer"},
+        "record": _record(welded=welded),
+        "stale": {"items": []},
+        "version": {"has_independent_joint": False, "git_commit": False},
+        "gates": {"entries": {"release": {"approved": approved}}},
+    }
+
+
+def _dispatch(family: str) -> dict[str, Any]:
+    """A dispatch activation for a part's obligation of `family` and no operation."""
+    subject = {"PN": "LMP-0002"}
+    obligation = {
+        "id": f"{family}@LMP-0002",
+        "family": family,
+        "subject": subject,
+        "level": "process_planned",
+        "stage": "parts",
+        "basis": "the route operation print",
+    }
+    return {"obligation": obligation, "operation": {}}
+
+
+def _fidelity(stage: str) -> dict[str, Any]:
+    return {"stage": stage, "stage_order": STAGE_ORDER}
 
 
 class FallThrough(NamedTuple):
@@ -137,30 +242,29 @@ class FallThrough(NamedTuple):
     flow_value: Any
 
 
-RELEASE_APPROVED = {"iteration": "release", "gates": {"entries": {"release": {"approved": True}}}}
 FALL_THROUGH = {
     "checks_by_iteration": FallThrough(
         WELDED,
         '["weld.bead"]',
         ("weld.bead",),
-        {**RELEASE_APPROVED, "record": {"welded_parts": ["PN-0101"]}},
-        {**RELEASE_APPROVED, "record": {"welded_parts": []}},
+        _checks(welded=True),
+        _checks(welded=False),
         ("validate", "bom.reconcile", "build_guide", "release.seal"),
     ),
     "dispatch": FallThrough(
         'obligation.family.startsWith("process.welding.")',
         "obligation.family",
         "process.welding.bead",
-        {"obligation": {"family": "process.welding.bead"}, "operation": {}},
-        {"obligation": {"family": "route.operation_plan"}, "operation": {}},
+        _dispatch("process.welding.bead"),
+        _dispatch("route.operation_plan"),
         "route.operation_plan",
     ),
     "fidelity": FallThrough(
-        WELDED,
+        'stage == "parts"',
         '"F3"',
         "F3",
-        {"stage": "layout", "stage_order": STAGE_ORDER, "record": {"welded_parts": ["PN-0101"]}},
-        {"stage": "layout", "stage_order": STAGE_ORDER, "record": {"welded_parts": []}},
+        _fidelity("parts"),
+        _fidelity("layout"),
         "F1",
     ),
 }
@@ -208,8 +312,8 @@ def test_contributions_run_in_ascending_provider_name_before_the_flow(kind: str)
 def test_a_failed_contributed_evaluation_never_falls_through_and_is_unknown(kind: str) -> None:
     # Spec 002 FR-030: a failed evaluation is never a no-match, even when the flow's own list would give a value.
     case = FALL_THROUGH[kind]
-    contributed = {"welding": _contributed(kind, FAILING, case.output)}
-    merged = _merge(kind, contributed, {**case.missing, "broken": {}}, handlers=HANDLERS)
+    contributed = {"welding": _contributed(kind, FAILING[kind], case.output)}
+    merged = _merge(kind, contributed, case.missing, handlers=HANDLERS)
     assert (merged.value, merged.origin) == (None, "welding")
     assert merged.unknown is not None
     assert merged.unknown.code == EVAL_UNKNOWN
@@ -217,16 +321,14 @@ def test_a_failed_contributed_evaluation_never_falls_through_and_is_unknown(kind
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_failed_evaluation_of_the_flows_own_list_is_unknown(kind: str) -> None:
-    flow_list = {"name": kind, "rule": {"match": [{"condition": FAILING, "output": "[]"}, {"output": "[]"}]}}
-    merged = _merge(kind, {}, {**FALL_THROUGH[kind].missing, "broken": {}}, flow_list=flow_list)
+    merged = _merge(kind, {}, FALL_THROUGH[kind].missing, flow_list=_failing_flow_list(kind))
     assert merged.value is None
     assert merged.unknown is not None
     assert merged.unknown.code == EVAL_UNKNOWN
 
 
 def test_the_flows_unknown_dispatch_is_final_and_means_unknown_coverage() -> None:
-    data = {"obligation": {"family": "process.welding.bead"}, "operation": {}}
-    merged = _merge("dispatch", {}, data, handlers=HANDLERS)
+    merged = _merge("dispatch", {}, FALL_THROUGH["dispatch"].matching, handlers=HANDLERS)
     assert (merged.value, merged.origin) == ("unknown", None)
     assert merged.unknown is not None
     assert merged.unknown.code == HOST_DISPATCH_UNKNOWN
@@ -243,7 +345,7 @@ def test_an_unknown_dispatch_without_its_own_finding_is_still_unknown() -> None:
 
 
 def test_the_flows_empty_checks_list_is_final_and_runs_no_check() -> None:
-    data = {"iteration": "release", "gates": {"entries": {"release": {"approved": False}}}}
+    data = _checks(welded=False, approved=False)
     assert _merge("checks_by_iteration", {}, data) == Merged(RuleListKind.checks_by_iteration, (), None, None)
 
 
@@ -476,15 +578,14 @@ def test_a_merged_finding_is_a_copy_of_the_input_finding(kind: RuleListKind, val
     assert merged.unknown.message == "the original message"
 
 
-def _rigor_activation(rigor: str, *, turns_check_off: bool, welded_parts: list[str]) -> dict[str, Any]:
-    profile = [{"turns_check_off": True}] if turns_check_off else []
+def _rigor_activation(rigor: str, *, turns_check_off: bool, welded: bool) -> dict[str, Any]:
     return {
         "policy": {"rigor": rigor},
-        "record": {"flow": {"profile": profile}, "welded_parts": welded_parts},
+        "record": _record(welded=welded, turns_check_off=turns_check_off),
     }
 
 
-REGULATED_OFF_WELDED = _rigor_activation("regulated", turns_check_off=True, welded_parts=["PN-0101"])
+REGULATED_OFF_WELDED = _rigor_activation("regulated", turns_check_off=True, welded=True)
 FLOW_RIGOR_MESSAGE = "regulated rigor refuses a flow profile that turns a check off"
 
 
@@ -507,21 +608,21 @@ def test_rigor_gives_the_union_of_every_lists_messages_each_once_in_evaluation_o
 
 
 def test_a_contribution_cannot_waive_the_flows_rigor_requirements() -> None:
-    contributed = {"welding": _contributed("rigor", WELDED, "[]")}
+    contributed = {"welding": _contributed("rigor", WELDED, EMPTY_LIST)}
     assert _merge("rigor", contributed, REGULATED_OFF_WELDED).value == (FLOW_RIGOR_MESSAGE,)
 
 
 def test_rigor_holds_only_when_no_list_gives_a_message() -> None:
     contributed = {"welding": _contributed("rigor", WELDED, '["a weld map is reviewed"]')}
-    unwelded = _rigor_activation("standard", turns_check_off=False, welded_parts=[])
-    welded = _rigor_activation("standard", turns_check_off=False, welded_parts=["PN-0101"])
+    unwelded = _rigor_activation("standard", turns_check_off=False, welded=False)
+    welded = _rigor_activation("standard", turns_check_off=False, welded=True)
     assert _merge("rigor", contributed, unwelded) == Merged(RuleListKind.rigor, (), None, None)
     assert _merge("rigor", contributed, welded).value == ("a weld map is reviewed",)
 
 
 def test_a_failed_rigor_list_is_unknown_and_keeps_every_other_lists_messages() -> None:
-    contributed = {"welding": _contributed("rigor", FAILING, '["a weld map is reviewed"]')}
-    merged = _merge("rigor", contributed, {**REGULATED_OFF_WELDED, "broken": {}})
+    contributed = {"welding": _contributed("rigor", FAILING["rigor"], '["a weld map is reviewed"]')}
+    merged = _merge("rigor", contributed, REGULATED_OFF_WELDED)
     assert merged.value == (FLOW_RIGOR_MESSAGE,)
     assert merged.unknown is not None
     assert merged.unknown.code == EVAL_UNKNOWN

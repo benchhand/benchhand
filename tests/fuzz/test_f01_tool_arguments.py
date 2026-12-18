@@ -82,9 +82,6 @@ SCHEMAS = {
 STRATEGIES = {name: argument_strategies(schema, fallback_strategy) for name, schema in SCHEMAS.items()}
 NOT_BUILT = "tool.not_built"
 STUB_BEADS = {
-    "config.get": "bhn-4fhw",
-    "config.list": "bhn-4fhw",
-    "config.set": "bhn-4fhw",
     "env.doctor": "bhn-95yf",
     "env.setup": "bhn-wqqi",
     "evidence.assess": "bhn-f9nh",
@@ -98,22 +95,25 @@ STUB_BEADS = {
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",
     "record.validate": "bhn-f9nh",
-    "result.retrieve": "spec 008 T036, which binds its body",
     "selection.assess": "bhn-299p8",
     "version.parts": "bhn-90es",
     "version.seal": "bhn-mol-9jv.4",
 }
 """The bead that builds each tool body still stubbed in ``benchhand_core.tools.wiring``, for the skip reason."""
+HIDDEN_PLACEHOLDERS = frozenset({"provider.cli", "provider.cli_admin"})
+"""The tools whose descriptor ships but whose chain registration doesn't, until their body is built (spec 014
+FR-062, bhn-st9hf): the chain refuses them as ``chain.dispatch.unknown_tool`` on every surface, admin or not."""
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
 BUILT_SEED_RESULTS = {
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.write_decision": ("ok", []),
+    "result.retrieve": ("refused", ["envelope.handle_unknown"]),
     "version.verify": ("error", ["version.not_sealed"]),
 }
 """The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,
-no staged decision and no sealed version. The built tool ``flow.migrate`` is behind the release flag
+no staged decision, no saved result and no sealed version. The built tool ``flow.migrate`` is behind the release flag
 ``flow-migration``."""
 SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
 SURFACES = ("debug", "stdio") if SPEC_014 else ("debug",)
@@ -141,8 +141,10 @@ CASE_IDS = frozenset(case_id(tool, kind, surface) for tool in TOOLS for kind in 
 
 
 def require_offered(tool: str, debug_view: list[str]) -> None:
-    """Pass when ``debug`` offers the tool or refuses it as admin; skip a tool behind an off release flag or a
-    stub-list tool whose descriptor alone ships; fail any other missing tool."""
+    """Pass when ``debug`` offers the tool or refuses it as admin; skip a hidden placeholder, a tool behind an off
+    release flag or a stub-list tool whose descriptor alone ships; fail any other missing tool."""
+    if tool in HIDDEN_PLACEHOLDERS:
+        pytest.skip(f"{tool} is a hidden placeholder, unknown to the chain until {STUB_BEADS[tool]}")
     if is_admin(tool) or tool in debug_view:
         return
     flag = ENTRIES[tool]["descriptor"].get("flag")
@@ -367,6 +369,7 @@ def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: 
     assert cell.budget.spent, cell.budget.report()
 
 
+@pytest.mark.fuzz_generation
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("tool", TOOLS)
 def test_f01_in_process_cell(
@@ -375,6 +378,7 @@ def test_f01_in_process_cell(
     spend(f01_run, tool, case_id(tool, kind), debug_view, cell_context.round_dir)
 
 
+@pytest.mark.fuzz_generation
 @pytest.mark.skipif(
     not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
 )

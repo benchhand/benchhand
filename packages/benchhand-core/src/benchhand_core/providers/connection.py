@@ -9,19 +9,27 @@
 `maxMessageBytes`. A framing error, an unparsable body, a message past the transport limits of section 1 (read
 or not), a message that can't be attributed to a request and breaks the schema, and any byte outside a frame
 are fatal: the host kills the provider's process group and fails every pending request with
-`provider-protocol-violation` (FR-003). Every message's envelope is validated before it is routed or ignored. A
+`provider-protocol-violation` (FR-003). An output that ends inside a frame is one too; the host first waits a
+moment for the process to end, and when it has, the kill only cleans up and the end is the provider's own, a
+crash (FR-027). Every message's envelope is validated before it is routed or ignored. A
 message of a known request that breaks the schema fails that request alone, with the schema path (FR-009). Two
 messages are ignored once their envelope validates: a response to an id nobody waits for (FR-010), and a
 notification of a method the schema doesn't name (protocol section 5).
 
 The reader dispatches on the message kind through a table of handlers. It starts once `initialize` is written,
 so nothing it answers can go out first (FR-005). `start()` runs the handshake and returns when `initialize` and `initialized` have completed; `call()` refuses before that, and refuses a hook the
-provider didn't declare before anything is sent (FR-005, FR-008).
+provider didn't declare before anything is sent (FR-005, FR-008). The `initialize` timer bounds the whole handshake,
+its writes included: when it runs out first the group is killed, which also ends a write that blocks on a provider
+that stopped reading.
 
 A hook request holds one of the provider's `maxInFlight` slots (at most 16) from the moment it is sent until its
 answer. A request that finds none waits in a queue of `providers.request_queue_length`; one that would wait past
 it fails at once with `provider-busy`, and a waiter whose caller cancels its future leaves the queue at once, with
-nothing sent (FR-010, FR-075; `admission.py`). Ids are assigned under the write lock, when a request is encoded
+nothing sent (FR-010, FR-075; `admission.py`). A freed slot goes to the next waiter, which joins the handoffs: one
+sender thread at a time sends them in the order they queued, so the reader never blocks on a write. The sender
+completes no future: before a handoff that failed is settled, its slot goes on and another thread takes over
+the handoffs. A handoff whose deadline passes or whose caller cancels retires at once, without waiting for the
+ones before it. Ids are assigned under the write lock, when a request is encoded
 and written, so they reach the wire in increasing order and a waiter that is cancelled or refused uses none. A
 request's params are copied when it is called, so a caller that changes them later changes nothing that is sent.
 `$/progress` goes to the callback of the request's caller, on a delivery thread of its own with a bounded queue
@@ -49,7 +57,11 @@ A hook request has a deadline (`deadlines.py`; FR-019). It starts when `call()` 
 provider's environment is ready, and before the request waits for a slot, so the wait counts against it. When it
 passes before the request is sent, the request fails with `provider-timeout` and nothing is sent. Every wait before
 the first byte, for a slot, for the write lock or for room in the pipe, ends with the deadline, and the first byte
-goes out only while the deadline, read off the clock, is still ahead. After it was sent, the host
+goes out only while the deadline, read off the clock, is still ahead. A caller's `reply_headroom` is the dispatch
+seam (FR-019): the host, under the write lock just before the first byte, reads the seconds left on the deadline and
+writes them, less the headroom and at most `budget_cap`, into the request as `input.budget_s` (spec 016). Once less
+than the headroom is left, the request fails with `provider-timeout` and nothing is sent, as at its deadline; no
+caller code runs on the way. After it was sent, the host
 sends `$/cancelRequest` and waits the cancel grace of 5 s; a reply that comes meanwhile, a result or an error, ends the
 request. Without one, the host kills the provider's group and fails the request with its own outcome:
 `provider-timeout`, or `request-cancelled` for `cancel()`. Every other request in flight on the provider fails
@@ -60,8 +72,9 @@ The timer thread only fires; the cancel's write and the kill each run on a threa
 neither the write lock nor the reader, so a blocked write or a slow progress callback can't hold it off (security
 review S6).
 
-Deferred: the byte caps of T013's sinks beyond what the schema already bounds (`$/log` text at 4000 characters,
-`$/progress` messages at 500).
+Provider-supplied text is cut at the byte limit of its sink before it gets there and is otherwise shown as
+written (`sinks.py`; FR-073): `$/log` text, `$/progress` messages and a provider's error message here, and the
+stderr tail of a failure, which the host log holds as a record with its byte count.
 """
 
 from __future__ import annotations
@@ -70,11 +83,13 @@ import copy
 import dataclasses
 import functools
 import logging
+import math
 import os
 import select
 import subprocess
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -83,16 +98,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
+from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_provider import contract, framing
 from benchhand_provider.errors import ProtocolError
 
 from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import deadlines as timers
-from benchhand_core.providers import negotiation, wire
+from benchhand_core.providers import negotiation, sinks, wire
 from benchhand_core.providers.admission import Admission, busy_out_dir, out_dir_key
 from benchhand_core.providers.deadlines import EXIT_SECONDS, Deadlines, Timer
-from benchhand_core.providers.delivery import Delivery
+from benchhand_core.providers.delivery import Delivery, callbacks_run, run_callback
 from benchhand_core.providers.diagnostics import (
     HOOK_MISSING,
     INTERNAL_ERROR,
@@ -104,13 +120,17 @@ from benchhand_core.providers.diagnostics import (
     provider_failure,
     qualified_hook,
 )
+from benchhand_core.providers.environments.freecad import FreeCADInterpreter
 from benchhand_core.providers.process import ProviderProcess
 
 log = logging.getLogger("benchhand.providers")
 
 READER_JOIN_SECONDS = 2.0  # for the reader to see its pipe close
 STDERR_SETTLE_SECONDS = 0.5  # for the stderr reader to deliver what the provider wrote before it ended
+EXIT_OBSERVE_SECONDS = 1.0  # for a provider whose output ended inside a frame to be seen to end
 SHUTDOWN_SECONDS = float(ENTRIES["providers.shutdown_timeout_s"].default)  # FR-022, the registry's entry
+DROPPED_NAME_BYTES = 80  # the longest unknown method name kept, and logged
+DROPPED_NAMES = 64  # how many unknown method names are kept
 WRITABLE_POLL_SECONDS = 0.05  # how often a request whose first bytes don't fit the pipe checks it again
 REQUEST_QUEUE_LENGTH = ENTRIES["providers.request_queue_length"].default  # FR-075, the registry's entry
 LOG_LEVELS = {
@@ -122,6 +142,8 @@ LOG_LEVELS = {
 # The levels of MCP logging, lowest first. The four of `$/log` are among them.
 MCP_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
 HOST_VERSION = "0"  # STUB(bhn-mol-psm3.1): the host's version string, for `initialize`'s host.version
+CRASHED = "crashed"  # `Connection.ending`: the provider's process ended on its own
+ENDED_BY_HOST = "ended-by-host"  # `Connection.ending`: the host closed it or killed its group
 
 
 @dataclass(frozen=True)
@@ -151,11 +173,14 @@ class _Waiter:
     due: float = 0.0  # when it passes, on the clock of the deadlines
     timer: Timer | None = None  # the deadline's
     grace: Timer | None = None  # the cancel grace's, once a cancel went out
+    cutoff: Timer | None = None  # with a reply headroom: when only the headroom is left
     stop: ProviderFailure | None = (
         None  # how the request ends when it is stopped: nothing is sent after it is set
     )
     pending: _Pending | None = None  # set once it is registered, as its first bytes go out
     on_result: Callable[[Any], Any] | None = None
+    headroom: float | None = None  # the reply headroom: with it, the send budget goes in `input.budget_s`
+    cap: float | None = None  # the most the send budget may be
 
 
 @dataclass
@@ -169,6 +194,7 @@ class _Pending:
     fraction: float | None = None
     request_id: int | None = None  # set once it is registered, as its first bytes go out
     waiter: _Waiter | None = None  # the hook request that this entry sends
+    deferred: list[Callable[[], None]] | None = None  # a sender's: where its failure goes, to run later
 
 
 def message_kind(value: Any) -> str | None:
@@ -209,14 +235,16 @@ def _wait_writable(stream: IO[bytes], seconds: float) -> None:
 
 
 def _fail(future: Future[Any], failure: ProviderFailure) -> None:
-    """Fail `future` unless it is complete already: a path that comes second gives way and doesn't raise."""
-    with suppress(InvalidStateError):
+    """Fail `future` unless it is complete already: a path that comes second gives way and doesn't raise. Its done
+    callbacks, the caller's, run here, marked as such."""
+    with suppress(InvalidStateError), callbacks_run():
         future.set_exception(failure)
 
 
-def _snapshot(params: dict[str, Any]) -> dict[str, Any]:
+def snapshot_params(params: dict[str, Any]) -> dict[str, Any]:
     """A copy of a request's params, so that a change the caller makes after `call()` changes nothing that is
-    sent. A value that can't be copied isn't JSON either: the original is kept, and the schema check refuses it."""
+    sent or checked. A value that can't be copied isn't JSON either: the original is kept, and the schema check
+    refuses it."""
     try:
         return copy.deepcopy(params)
     except Exception:
@@ -225,6 +253,10 @@ def _snapshot(params: dict[str, Any]) -> dict[str, Any]:
 
 def _closed_failure() -> ProviderFailure:
     return host_failure(PROVIDER_EXITED, "the connection was closed")
+
+
+def _handshake_timeout() -> ProviderFailure:
+    return host_failure(PROVIDER_TIMEOUT, "the provider didn't complete initialize in time")
 
 
 class Connection:
@@ -239,17 +271,23 @@ class Connection:
         initialize_seconds: float | None = None,
         mcp_log: McpLogSink | None = None,
         deadlines: Deadlines | None = None,
+        selection: FreeCADInterpreter | None = None,
     ) -> None:
         self._process = process
         self._manifest = manifest
+        self._selection = selection
         self._project_root = project_root
         self._initialize_seconds = initialize_seconds
-        self._deadlines = deadlines or Deadlines.shared()
+        self._owns_deadlines = deadlines is None  # one of its own, closed at the end of close()
+        self._deadlines = deadlines or Deadlines()
         self._live: dict[Future[Any], _Waiter] = {}  # the hook requests that have a deadline running
         self._lock = threading.Lock()
         self._slot_freed = threading.Condition(self._lock)  # a slot freed, or the connection ended
         self._write_lock = threading.Lock()  # held from a request's id to the end of its write
         self._close_lock = threading.Lock()  # one close at a time: a second waits for the first
+        self._handoffs: deque[_Waiter] = deque()  # given a slot and not yet sent, in the order they queued
+        self._sending = False  # a sender thread drains the handoffs
+        self._in_hand: _Waiter | None = None  # the handoff the sender is sending, until it is registered
         self._next_id = 1
         self._closed = False
         self._admission: Admission[_Waiter] | None = None
@@ -262,11 +300,16 @@ class Connection:
         self._client_log_level: str | None = None
         self._pending: dict[int, _Pending] = {}
         self._terminal: ProviderFailure | None = None
+        self._host_killed = False  # the host killed the group: a deadline, a cancel or a protocol violation
+        self._kill_settled = threading.Event()  # no host kill is under way: one that is may find it too late
+        self._kill_settled.set()
         self._closing = False
         self._ready = False
+        self._overdue = False  # the `initialize` timer ran out before the handshake completed
         self._limit = framing.PRE_INITIALIZE_LIMIT
         self._negotiated: negotiation.Negotiated | None = None
         self._dropped: set[str] = set()
+        self._dropped_full = False
         self._handlers: dict[str, Callable[[Any, bytes], None]] = {
             "request": self._on_request,
             "notification": self._on_notification,
@@ -276,11 +319,59 @@ class Connection:
         self._reader = threading.Thread(target=self._read_loop, name="provider-reader", daemon=True)
 
     @property
+    def identity(self) -> ProcessIdentity:
+        """The provider supervisor's process identity."""
+        return self._process.identity
+
+    @property
+    def selection(self) -> FreeCADInterpreter | None:
+        """The FreeCAD selection this process was started under, or None. Whether the process is a FreeCAD one is
+        `environment_kind`'s to say: a `freecad` process without a selection is unlisted (FR-077)."""
+        return self._selection
+
+    @property
+    def environment_kind(self) -> str:
+        """The `environment.kind` of the provider's manifest: `uv`, `freecad` or `system`."""
+        return self._manifest.environment.kind
+
+    @property
     def negotiated(self) -> negotiation.Negotiated:
         """What `start()` negotiated. Raises RuntimeError before it."""
         if self._negotiated is None:
             raise RuntimeError("the connection has not completed initialize")
         return self._negotiated
+
+    @property
+    def ending(self) -> str | None:
+        """How the provider's process ended: None while it is up, `ENDED_BY_HOST` when the host ended it and
+        `CRASHED` when it ended on its own (FR-027, FR-028). The host ends it with `close()`, and with a group kill
+        it starts itself: for a request that passed its deadline or was cancelled and didn't stop, or for a
+        protocol violation. Only an exit the host neither asked for nor caused is a crash. A child of the provider
+        that ends doesn't count."""
+        with self._lock:
+            known = self._known_ending()
+        # accepted gap (P3): a helper slow enough to outlast this wait loses the crash count of an exit that was its own
+        if known == ENDED_BY_HOST and self._kill_settled.wait(EXIT_OBSERVE_SECONDS):
+            with self._lock:  # the supervisor may have found that the provider had ended before the kill
+                known = self._known_ending()
+        if known is not None:
+            return known
+        if not self._exited():
+            return None
+        with self._lock:  # a kill the host started sets its flag before the signal, so it is seen here
+            return self._known_ending() or CRASHED
+
+    def _exited(self) -> bool:
+        """Whether the provider itself has ended, without waiting. Its helpers may still be ending: the group's
+        cleanup is not the provider's exit."""
+        return self._process.command_exited(0)
+
+    def _known_ending(self) -> str | None:
+        """The ending the connection's state tells already, without asking the process. The caller holds the
+        lock."""
+        if self._closing or self._host_killed:
+            return ENDED_BY_HOST
+        return CRASHED if self._terminal is not None else None
 
     # ---- the handshake and the calls
 
@@ -288,29 +379,49 @@ class Connection:
         """`initialize`, its reply checked against the host's offer and the manifest, then `initialized`. Raises the
         `ProviderFailure` that stops the load; the provider is stopped then (FR-005 to FR-007). The reader starts
         only once `initialize` is written, so no answer of the host's to a provider that writes first can precede
-        it."""
+        it. The `initialize` timer bounds the whole handshake, the writes too: a provider that stops reading
+        mid-handshake blocks a write, and when the timer runs out its group is killed, which ends the write."""
+        overdue: Timer | None = None
         try:
             seconds = self._initialize_seconds
             if seconds is None:
                 seconds = self._deadlines.policy.initialize_seconds()
-            future = self._send(
-                "initialize",
-                negotiation.initialize_params(
-                    self._manifest, self._project_root, HOST_VERSION, framing.DEFAULT_MAX_MESSAGE_BYTES
-                ),
-                on_result=self._accept_initialize,
-            )
-            self._reader.start()
-            negotiated = future.result(timeout=seconds)
-            self._notify("initialized")
+            overdue = self._deadlines.schedule(seconds, self._handshake_overdue)
+            negotiated = self._handshake(seconds)
         except FutureTimeout:
-            raise self._stop(
-                host_failure(PROVIDER_TIMEOUT, "the provider didn't answer initialize in time")
-            ) from None
+            raise self._stop(_handshake_timeout()) from None
         except ProviderFailure as failure:
             raise self._stop(failure) from None
-        self._ready = True
+        finally:
+            if overdue is not None:
+                overdue.cancel()
         return negotiated
+
+    def _handshake(self, seconds: float) -> negotiation.Negotiated:
+        """`initialize`, its reply within `seconds`, then `initialized`; ready unless the timer ran out first."""
+        future = self._send(
+            "initialize",
+            negotiation.initialize_params(
+                self._manifest, self._project_root, HOST_VERSION, framing.DEFAULT_MAX_MESSAGE_BYTES
+            ),
+            on_result=self._accept_initialize,
+        )
+        self._reader.start()
+        negotiated = future.result(timeout=seconds)
+        self._notify("initialized")
+        with self._lock:
+            self._ready = not self._overdue
+        if not self._ready:
+            raise _handshake_timeout()
+        return negotiated
+
+    def _handshake_overdue(self) -> None:
+        """The `initialize` timer ran out. A handshake that hasn't completed is stopped: the group is killed."""
+        with self._lock:
+            if self._ready:
+                return
+            self._overdue = True
+        self._stop(_handshake_timeout())
 
     def call(
         self,
@@ -318,6 +429,8 @@ class Connection:
         *,
         progress: ProgressCallback | None = None,
         on_result: Callable[[Any], Any] | None = None,
+        reply_headroom: float | None = None,
+        budget_cap: float | None = None,
     ) -> Future[Any]:
         """Send a hook request and return its future: the validated result, or a `ProviderFailure`. Raises one,
         before anything is sent, when the connection isn't ready or has ended, the provider didn't declare the
@@ -329,7 +442,14 @@ class Connection:
         connection's delivery thread, never the reader's; one may come after the future completes (FR-011).
         `on_result` turns the validated result into what the future holds, on the reader's thread as the reply
         arrives, so it sees the provider's files as they were when it answered (FR-015); a `ProviderFailure` it
-        raises fails the request. A reply accepted during the cancel grace goes through it too."""
+        raises fails the request. A reply accepted during the cancel grace goes through it too.
+
+        `reply_headroom` is the dispatch seam (FR-019), in seconds, above 0, with the params' `input` an object.
+        Once the request holds the write lock, just before its first byte, the host reads the seconds left on the
+        deadline, which started at this call, and sends the send budget, those seconds less the headroom and at
+        most `budget_cap`, as `input.budget_s`. A request with no more than the headroom left is sent at no point:
+        it fails with `provider-timeout` and gives its slot on, whether it waits for a slot, for the write lock or
+        for room in the pipe. No caller code runs as the request is sent."""
         if not self._ready:
             raise RuntimeError("no hook request before initialize and initialized have completed")
         if (request.kind, request.hook_id) not in self.negotiated.hooks:
@@ -339,7 +459,8 @@ class Connection:
         seconds = self._deadlines.policy.hook_seconds(
             self._manifest.name, request.kind, request.hook_id, self._manifest.timeouts
         )
-        params = _snapshot(request.params)
+        params = snapshot_params(request.params)
+        _check_budget_ask(params, reply_headroom, budget_cap)
         waiter = _Waiter(
             dataclasses.replace(request, params=params),
             Future(),
@@ -348,6 +469,8 @@ class Connection:
             name,
             seconds,
             on_result=on_result,
+            headroom=reply_headroom,
+            cap=budget_cap,
         )
         waiter.due = self._deadlines.now() + seconds  # before the wait for a slot, which counts against it
         admitted = self._admit(waiter)
@@ -388,12 +511,16 @@ class Connection:
         for the first. A provider that is up gets protocol section 2: `shutdown` with a reply timer once a
         `maxInFlight` slot is free, then `exit`, and its group is killed when it is still there 2 s later
         (FR-022). From the first call on no hook request is admitted or sent, and the requests that wait for a
-        slot fail at once, with nothing sent. The timers run whether or not a write to the provider blocks.
+        slot, or hold one and weren't sent, fail at once, with nothing sent. The timers run whether or not a write
+        to the provider blocks.
 
         No future is completed under the close lock, so a callback of one may call `close()` again: from the
         waiters that fail at once it runs the handshake itself, and later it returns at once."""
         closed = _closed_failure()
-        _fail_unsent(self._begin_close(), closed)
+        unsent, held = self._begin_close(closed)
+        if held is not None:
+            _fail(held.future, closed)
+        _fail_unsent(unsent, closed)
         owed: list[Callable[[], None]] = []
         try:
             with self._close_lock:
@@ -403,6 +530,8 @@ class Connection:
                     self._close_now(closed, owed)
                 finally:
                     self._closed = True
+                    if self._owns_deadlines:
+                        self._deadlines.close()
         finally:
             for settle in owed:
                 settle()
@@ -420,12 +549,15 @@ class Connection:
         if self._reader.is_alive() and threading.current_thread() is not self._reader:
             self._reader.join(READER_JOIN_SECONDS)
 
-    def _begin_close(self) -> list[_Waiter]:
+    def _begin_close(self, closed: ProviderFailure) -> tuple[list[_Waiter], _Waiter | None]:
         """The close transition, in one step under the lock that also gates the first bytes of every request: no
-        hook is admitted or sent from here. The waiters that leave the queue, for the caller to fail."""
+        hook is admitted or sent from here. The waiters that leave the queue and the handoffs that weren't sent,
+        then the one the sender holds unsent, for the caller to fail."""
         with self._lock:
             self._closing = True
-            return self._drain_waiters()
+            waiting = self._drain_waiters()
+            handed, held = self._take_handoffs(closed)
+            return handed + waiting, held
 
     def _shutdown(self) -> None:
         """`shutdown` once a slot is free, its reply awaited for what is left of the timer, then `exit`, then the
@@ -501,7 +633,7 @@ class Connection:
         """A request that waits is judged now, so that its failure is its caller's at once and not a surprise
         when a slot frees. The id is a stand-in: the real one is assigned when it is sent."""
         try:
-            self._encode(self._request_message(1, waiter))
+            self._encode(self._request_message(1, waiter, waiter.seconds))
         except ProviderFailure:
             self._withdraw(waiter, None)
             self._disarm(waiter)
@@ -514,11 +646,15 @@ class Connection:
             self._live[waiter.future] = waiter
         remaining = waiter.due - self._deadlines.now()
         waiter.timer = self._deadlines.schedule(remaining, lambda: self._deadline_passed(waiter))
+        if waiter.headroom is not None:
+            waiter.cutoff = self._deadlines.schedule(
+                remaining - waiter.headroom, lambda: self._cutoff_passed(waiter)
+            )
         waiter.future.add_done_callback(lambda _: self._disarm(waiter))
 
     def _disarm(self, waiter: _Waiter) -> None:
         """The request is over: its timers have nothing left to do."""
-        for timer in (waiter.timer, waiter.grace):
+        for timer in (waiter.timer, waiter.grace, waiter.cutoff):
             if timer is not None:
                 timer.cancel()
         with self._lock:
@@ -528,27 +664,40 @@ class Connection:
         """The deadline of a request passed. It fails unsent when it hasn't been sent, and is cancelled when it has."""
         self._stop_request(waiter, _timeout_of(waiter))
 
+    def _cutoff_passed(self, waiter: _Waiter) -> None:
+        """No more than the reply headroom is left on a request's deadline. It fails unsent when it hasn't been
+        sent; one on the wire runs on to its deadline."""
+        self._stop_request(waiter, _headroom_timeout(waiter, waiter.headroom or 0.0), unsent_only=True)
+
     def _stopped(self, waiter: _Waiter) -> ProviderFailure | None:
         """How a request that mustn't be sent ends, or None while it may be: it was stopped, or its deadline is
-        behind on the clock though its timer's action hasn't run yet, which stops it now. The caller holds the
+        behind on the clock though its timer's action hasn't run yet, which stops it now, or no more than its reply
+        headroom is left, which leaves no send budget. It is asked only before the first byte. The caller holds the
         lock."""
-        if waiter.stop is None and self._deadlines.now() >= waiter.due:
-            waiter.stop = _timeout_of(waiter)
+        if waiter.stop is None:
+            left = waiter.due - self._deadlines.now()
+            if left <= 0:
+                waiter.stop = _timeout_of(waiter)
+            elif waiter.headroom is not None and left <= waiter.headroom:
+                waiter.stop = _headroom_timeout(waiter, left)
         return waiter.stop
 
-    def _stop_request(self, waiter: _Waiter, outcome: ProviderFailure) -> None:
-        """End a request with `outcome`: at once and unsent while it waits for a slot or hasn't gone out, else
-        after `$/cancelRequest` and the cancel grace, unless the provider answers first (FR-020)."""
+    def _stop_request(self, waiter: _Waiter, outcome: ProviderFailure, *, unsent_only: bool = False) -> None:
+        """End a request with `outcome`: at once and unsent while it waits for a slot or hasn't gone out, else,
+        unless `unsent_only`, after `$/cancelRequest` and the cancel grace, unless the provider answers first
+        (FR-020)."""
         with self._lock:
             if waiter.future.done() or waiter.stop is not None:
                 return
+            if unsent_only and waiter.pending is not None:
+                return  # its first bytes went out
             waiter.stop = outcome
-            queued = self._admission is not None and self._admission.withdraw(waiter)
-            if queued:
-                self._out_dirs.discard(waiter.out_dir)
+            unsent, launch = self._unqueue(waiter)
             entry = waiter.pending
             sent = entry is not None and self._pending.get(entry.request_id or 0) is entry
-        if queued:
+        if launch:
+            self._launch_sender()
+        if unsent:
             _fail_unsent([waiter], outcome)
         elif sent:
             assert entry is not None and entry.request_id is not None
@@ -586,39 +735,128 @@ class Connection:
             "of its cancel",
         )
         _, settles = self._end_owing(displaced, kill=True, settle=True)
-        outcome.stderr_tail = self._process.stderr.tail()
+        outcome.stderr_tail = self._stderr_tail()
         _each_on_its_own_thread([lambda: _fail(waiter.future, outcome), *settles])
 
+    def _stderr_tail(self) -> bytes:
+        """The ring's tail as displayed: valid UTF-8 within the configured `providers.stderr_tail_bytes`."""
+        ring = self._process.stderr
+        return sinks.stderr_tail(ring.tail(), ring.tail_bytes)
+
+    def _log_stderr_tail(self, tail: bytes) -> None:
+        """The stderr tail of a failure in the host log, as a record of the text and its byte count (FR-073)."""
+        if tail:
+            text = tail.decode("utf-8", "replace")
+            log.warning(
+                "provider %s: the end of its standard error (%d bytes): %s",
+                self._manifest.name,
+                len(tail),
+                text,
+                extra={"provider_stderr_bytes": len(tail)},
+            )
+
     def _withdraw(self, waiter: _Waiter, done: Future[Any] | None) -> None:
-        """A waiter leaves the queue: its caller cancelled it (`done` is its cancelled future), or it was judged
-        unfit. Nothing was sent for it."""
+        """A waiter leaves the queue, or the handoffs with its slot given on: its caller cancelled it (`done` is
+        its cancelled future), or it was judged unfit. Nothing was sent for it."""
         if done is not None and not done.cancelled():
             return
         with self._lock:
-            assert self._admission is not None
-            if self._admission.withdraw(waiter):
-                self._out_dirs.discard(waiter.out_dir)
+            _, launch = self._unqueue(waiter)
+        if launch:
+            self._launch_sender()
+
+    def _unqueue(self, waiter: _Waiter) -> tuple[bool, bool]:
+        """Take `waiter` out of the queue, or out of the handoffs with its slot given on, so that it retires at
+        once without waiting for the requests before it. Whether it was there, and whether a sender must start for
+        the waiter that took its slot. The caller holds the lock."""
+        if self._admission is not None and self._admission.withdraw(waiter):
+            self._out_dirs.discard(waiter.out_dir)
+            return True, False
+        if waiter in self._handoffs:
+            self._handoffs.remove(waiter)
+            return True, self._free_slot(waiter.out_dir)
+        return False, False
 
     def _release(self, out_dir: str | None) -> None:
         """A request that held a slot is over: give its `outDir` back and hand the slot to the next waiter, or
         tell a close that waits for one."""
         with self._lock:
-            self._out_dirs.discard(out_dir)
-            successor = None
-            if self._admission is not None and self._terminal is None:
-                successor = self._admission.leave()
-                self._slot_freed.notify_all()
-        if successor is not None:
-            threading.Thread(
-                target=self._send_queued, args=(successor,), name="provider-send", daemon=True
-            ).start()
+            launch = self._free_slot(out_dir)
+        if launch:
+            self._launch_sender()
 
-    def _send_queued(self, waiter: _Waiter) -> None:
-        """Send a waiter that was given a slot, on a thread of its own: the reader mustn't block on a write while
-        the provider blocks on writing to it. A failure has completed the future already, through the path that
-        owns it."""
-        with suppress(ProviderFailure):
-            self._send_admitted(waiter)
+    def _free_slot(self, out_dir: str | None) -> bool:
+        """Give `out_dir` and its slot back. The next waiter takes the slot and joins the handoffs, which one
+        sender thread sends in the order they queued: the reader, which frees most slots, mustn't block on a write
+        while the provider blocks on writing to it. Whether a sender must start, which the caller does once it
+        holds no lock. The caller holds the lock."""
+        self._out_dirs.discard(out_dir)
+        if self._admission is None or self._terminal is not None:
+            return False
+        successor = self._admission.leave()
+        self._slot_freed.notify_all()
+        if successor is None:
+            return False
+        self._handoffs.append(successor)
+        if self._sending:
+            return False
+        self._sending = True
+        return True
+
+    def _launch_sender(self) -> None:
+        """Start a sender for the handoffs; the caller has set `_sending`. When no thread can start, each handoff
+        gives its slot on and fails with `internal-error`, and a sender starts for the waiters that took the
+        slots, until one starts or none is left. The failures come last, once the queue has moved on."""
+        stranded: list[_Waiter] = []
+        while not _started(self._run_sender):
+            with self._lock:
+                self._sending = False
+                batch = list(self._handoffs)
+                self._handoffs.clear()
+                launch = [self._free_slot(waiter.out_dir) for waiter in batch]
+            stranded += batch
+            if not any(launch):
+                break
+        _fail_unsent(
+            stranded, provider_failure(INTERNAL_ERROR, "the host couldn't start a thread to send the request")
+        )
+
+    def _run_sender(self) -> None:
+        """The sender: the handoffs, one at a time in the order they queued, each written whole before the next
+        takes the write lock. It completes no future while it is the sender: a handoff that fails is settled only
+        once its slot went on and another thread took over the handoffs, so a callback that waits for a later
+        request can't hold that request back."""
+        while (waiter := self._next_handoff()) is not None:
+            owed: list[Callable[[], None]] = []
+            with suppress(ProviderFailure):
+                self._send_request(waiter, owed)
+            if owed:
+                self._pass_sending_on()
+                _in_turn(owed)()
+                return
+
+    def _next_handoff(self) -> _Waiter | None:
+        """The next handoff to send, its future set running; None, with the sender done, when none is left or the
+        connection ended. A handoff cancelled in the instant before gives its slot on."""
+        with self._lock:
+            self._in_hand = None
+            while self._handoffs and self._terminal is None:
+                waiter = self._handoffs.popleft()
+                if waiter.future.set_running_or_notify_cancel():
+                    self._in_hand = waiter
+                    return waiter
+                self._free_slot(waiter.out_dir)  # this thread is the sender, so none starts
+            self._sending = False
+            return None
+
+    def _pass_sending_on(self) -> None:
+        """This thread stops being the sender, before it completes a future: a new one takes the handoffs."""
+        with self._lock:
+            self._in_hand = None
+            self._sending = bool(self._handoffs) and self._terminal is None
+            launch = self._sending
+        if launch:
+            self._launch_sender()
 
     def _send_admitted(self, waiter: _Waiter) -> None:
         """Send a request that holds a slot. A waiter cancelled in the instant before gives its slot on; a
@@ -635,13 +873,44 @@ class Connection:
             self._out_dirs.discard(waiter.out_dir)
         return waiting
 
+    def _take_handoffs(self, failure: ProviderFailure) -> tuple[list[_Waiter], _Waiter | None]:
+        """For a connection that ends: every handoff that wasn't sent, out of the handoffs with its slot and
+        `outDir` given back, and the one the sender holds unsent, stopped with `failure`. That one gives its slot
+        back as the sender gives it up. The caller holds the lock and drained the queue first, so the slots stay
+        free, for `shutdown`."""
+        handed = list(self._handoffs)
+        self._handoffs.clear()
+        for waiter in handed:
+            self._out_dirs.discard(waiter.out_dir)
+            if self._admission is not None:
+                self._admission.leave()
+        self._slot_freed.notify_all()
+        held = self._in_hand
+        if held is None or held.pending is not None:
+            return handed, None  # none, or registered: it is on the wire, and pending
+        held.stop = held.stop or failure
+        return handed, held
+
     # ---- sending
 
-    def _request_message(self, request_id: int, waiter: _Waiter) -> dict[str, Any]:
+    def _request_message(self, request_id: int, waiter: _Waiter, left: float) -> dict[str, Any]:
+        """The request's message, with the send budget of `left` seconds when it has a reply headroom."""
         method = contract.hook_method(waiter.request.kind, waiter.request.hook_id)
-        return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": waiter.request.params}
+        return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": _budgeted(waiter, left)}
 
-    def _send_request(self, waiter: _Waiter) -> None:
+    def _seconds_left(self, waiter: _Waiter) -> float:
+        """The seconds left on a request's deadline, read off the clock now, under the write lock. Raises how the
+        request ends unsent when it was stopped or has no more than its reply headroom left."""
+        with self._lock:
+            left = waiter.due - self._deadlines.now()  # read first: the check after it sees no more time left
+            stop = self._stopped(waiter)
+            if stop is not None:
+                raise stop
+            return left
+
+    def _send_request(self, waiter: _Waiter, deferred: list[Callable[[], None]] | None = None) -> None:
+        """Send a hook request that holds a slot. With `deferred`, a failure that this send owns goes there, for
+        the caller to run, and isn't completed here."""
         method = contract.hook_method(waiter.request.kind, waiter.request.hook_id)
         entry = _Pending(
             method,
@@ -651,8 +920,11 @@ class Connection:
             out_dir=waiter.out_dir,
             progress=waiter.progress,
             waiter=waiter,
+            deferred=deferred,
         )
-        self._transmit(lambda request_id: self._request_message(request_id, waiter), entry)
+        self._transmit(
+            lambda request_id: self._request_message(request_id, waiter, self._seconds_left(waiter)), entry
+        )
 
     def _send(self, method: str, params: Any, on_result: Callable[[Any], Any] | None = None) -> Future[Any]:
         entry = _Pending(method, Future(), on_result)
@@ -719,14 +991,16 @@ class Connection:
     def _give_up(self, entry: _Pending, failure: ProviderFailure) -> None:
         """A request that didn't go out whole. A hook gives its slot and `outDir` back first, so a close that
         waits for a slot gets it, then the future fails, unless the connection's end took the request out of
-        the table first and owns it."""
+        the table first and owns it. A sender's failure is deferred to it, through `entry.deferred`."""
         owned = True
         if entry.request_id is not None:
             with self._lock:
                 owned = self._pending.pop(entry.request_id, None) is not None
         if entry.hook:
             self._release(entry.out_dir)
-        if owned:
+        if owned and entry.deferred is not None:
+            entry.deferred.append(functools.partial(_fail, entry.future, failure))
+        elif owned:
             _fail(entry.future, failure)
 
     def _notify(self, method: str) -> None:
@@ -773,12 +1047,34 @@ class Connection:
                     return
                 self._dispatch(framing.loads_strict(body), body)
         except (framing.FramingError, framing.ParseError) as exc:
-            self._stop(host_failure(PROVIDER_PROTOCOL_VIOLATION, f"framing error on standard output: {exc}"))
+            if isinstance(exc, framing.StreamEnded):
+                self._await_exit()
+            shown = sinks.cap(str(exc), sinks.EXCERPT_BYTES)
+            self._stop(
+                host_failure(PROVIDER_PROTOCOL_VIOLATION, f"framing error on standard output: {shown}")
+            )
         except (OSError, ValueError):
             self._ended("the provider's output failed")  # closed under us, or the process ended
         except Exception:
             log.exception("the host failed to read a message of the provider")
             self._stop(provider_failure(INTERNAL_ERROR, "the host failed to read a message of the provider"))
+
+    def _kill_group(self) -> None:
+        """Kill the provider's group. The supervisor tells whether the provider had ended before it acted on the
+        kill: an exit it saw first is the provider's own, a crash, though this thread had not seen it yet."""
+        try:
+            self._process.kill()
+            if self._process.ended_on_its_own():
+                with self._lock:
+                    self._host_killed = False
+        finally:
+            self._kill_settled.set()
+
+    def _await_exit(self) -> None:
+        """The provider's output ended inside a frame, which it does when it ends part way through one: wait a
+        moment for the provider to end, so that its exit is seen before the kill that cleans up (FR-027). Only the
+        provider's own exit is awaited, not the end of its group's cleanup, which a slow helper can hold up."""
+        self._process.command_exited(EXIT_OBSERVE_SECONDS)
 
     def _dispatch(self, value: Any, body: bytes) -> None:
         """Route one message, after the transport limits that bind every message, read or not (FR-003). A
@@ -836,15 +1132,17 @@ class Connection:
             if fraction is not None:
                 pending.fraction = fraction
             callback = pending.progress
+        if "message" in params:  # the sink's byte limit, before the caller sees it (FR-073)
+            params = {**params, "message": sinks.cap(params["message"], sinks.PROGRESS_MESSAGE_BYTES)}
         if callback is not None and not self._progress.put(callback, params):
             log.warning("progress of request %s is dropped: its callback is behind", params["id"])
 
     def _on_log(self, params: dict[str, Any]) -> None:
         """`$/log` goes to the host log as a structured record of the text and its byte count, and to the MCP
-        sink only when the client set a logging level the message reaches (FR-012). The schema bounds the text
-        (FR-073); the host neither scans nor changes it."""
-        level, text = params["level"], params["message"]
-        size = len(text.encode("utf-8", "surrogatepass"))
+        sink only when the client set a logging level the message reaches (FR-012). The text is cut at
+        `sinks.LOG_BYTES` for both (FR-073); the host neither scans nor changes it otherwise."""
+        level, text = params["level"], sinks.cap(params["message"], sinks.LOG_BYTES)
+        size = sinks.byte_count(text)
         log.log(
             LOG_LEVELS[level],
             "provider %s: %s",
@@ -864,14 +1162,26 @@ class Connection:
     def _call_out(what: str, callback: Callable[..., None], *args: Any) -> None:
         """Run a callback of the caller's on the reader's thread; what it raises is logged and goes no further."""
         try:
-            callback(*args)
+            run_callback(callback, *args)
         except Exception:
             log.exception("the %s raised", what)
 
     def _drop_once(self, method: str) -> None:
-        if method not in self._dropped:
-            self._dropped.add(method)
-            log.warning("a notification of an unknown method from the provider is dropped: %r", method[:80])
+        """Log a notification of an unknown method once per method. The names kept are cut at
+        `DROPPED_NAME_BYTES` and at most `DROPPED_NAMES` of them are held: once the set is full, that is logged
+        once and nothing more is remembered."""
+        name = sinks.cap(method, DROPPED_NAME_BYTES)
+        if name in self._dropped:
+            return
+        if len(self._dropped) >= DROPPED_NAMES:
+            if not self._dropped_full:
+                self._dropped_full = True
+                log.warning(
+                    "%d unknown notification methods are dropped: no more are remembered", DROPPED_NAMES
+                )
+            return
+        self._dropped.add(name)
+        log.warning("a notification of an unknown method from the provider is dropped: %r", name)
 
     def _on_response(self, value: Any, body: bytes) -> None:
         self._settle(value, body, "SuccessResponse", self._result_of)
@@ -909,15 +1219,17 @@ class Connection:
     def _result_of(self, pending: _Pending, message: dict[str, Any], body: bytes) -> None:
         accepted = wire.accept_payload(message, body, "SuccessResponse", wire.result_payload(pending.method))
         result = accepted["result"]
-        pending.future.set_result(pending.on_result(result) if pending.on_result else result)
+        with callbacks_run():  # `on_result` and the future's done callbacks are the caller's
+            pending.future.set_result(pending.on_result(result) if pending.on_result else result)
 
     def _error_of(self, pending: _Pending, message: dict[str, Any], body: bytes) -> None:
         error = message["error"]
-        pending.future.set_exception(
-            negotiation.refusal_of_error(self._manifest, error)
-            if pending.method == "initialize"
-            else provider_error_failure(error)
-        )
+        with callbacks_run():
+            pending.future.set_exception(
+                negotiation.refusal_of_error(self._manifest, error)
+                if pending.method == "initialize"
+                else provider_error_failure(error)
+            )
 
     def _take(self, request_id: int) -> _Pending | None:
         """The pending request `request_id` names, taken out of the table; None when nobody waits for it."""
@@ -966,25 +1278,33 @@ class Connection:
     ) -> tuple[ProviderFailure, list[Callable[[], None]]]:
         """End the connection with `failure` unless it ended before. The one that ends it kills the group when
         asked, adds the stderr tail (after the provider's end, `settle` waits a moment for the reader to deliver
-        what it wrote last) and takes the pending requests and the waiters. The first reason, and what fails
-        each of them, for the caller to run once it holds no lock."""
+        what it wrote last) and takes the pending requests and the waiters. A kill of a process that had ended
+        already only cleans up: the end stays the provider's own, a crash. The first reason, and what fails each
+        of them, for the caller to run once it holds no lock."""
+        exited = kill and self._exited()
         with self._lock:
             existing = self._terminal
             if existing is None:
                 self._terminal = failure
+                self._host_killed = kill and not self._closing and not exited
+                if self._host_killed:
+                    self._kill_settled.clear()
                 self._slot_freed.notify_all()
         if existing is not None:
             return existing, []
         if kill and not self._closing:
-            self._process.kill()
+            self._kill_group()
         if settle:
             self._process.stderr.wait_closed(STDERR_SETTLE_SECONDS)
-        failure.stderr_tail = self._process.stderr.tail()
+        failure.stderr_tail = self._stderr_tail()
+        self._log_stderr_tail(failure.stderr_tail)
         with self._lock:
             pending, self._pending = self._pending, {}
             waiting = self._drain_waiters()
+            handed, held = self._take_handoffs(failure)
 
-        settles = [functools.partial(_fail_unsent, [waiter], failure) for waiter in waiting]
+        settles = [functools.partial(_fail, held.future, failure)] if held is not None else []
+        settles += [functools.partial(_fail_unsent, [waiter], failure) for waiter in handed + waiting]
         settles += [functools.partial(_fail, item.future, failure) for item in pending.values()]
         return failure, settles
 
@@ -1009,6 +1329,16 @@ def _in_turn(settles: list[Callable[[], None]]) -> Callable[[], None]:
     return run
 
 
+def _started(target: Callable[[], None]) -> bool:
+    """Whether a sender thread running `target` started."""
+    try:
+        threading.Thread(target=target, name="provider-send", daemon=True).start()
+    except RuntimeError:
+        log.exception("the host couldn't start a thread to send the queued requests")
+        return False
+    return True
+
+
 def _each_on_its_own_thread(settles: list[Callable[[], None]]) -> None:
     """Run each of `settles` on a thread of its own, so a callback that one of them runs, and that waits for
     another future, can't hold that future back."""
@@ -1020,6 +1350,44 @@ def _timeout_of(waiter: _Waiter) -> ProviderFailure:
     return host_failure(
         PROVIDER_TIMEOUT, f"the hook {waiter.method} passed its deadline of {waiter.seconds:g} s"
     )
+
+
+def _headroom_timeout(waiter: _Waiter, left: float) -> ProviderFailure:
+    return host_failure(
+        PROVIDER_TIMEOUT,
+        f"the hook {waiter.method} had {max(left, 0.0):.3g} s left of its deadline of {waiter.seconds:g} s, no more "
+        f"than its reply headroom of {waiter.headroom:g} s: nothing was sent",
+    )
+
+
+BUDGET_FIELD = (
+    "budget_s"  # where a request with a reply headroom carries its send budget, in `input` (spec 016)
+)
+
+
+def _check_budget_ask(params: dict[str, Any], headroom: float | None, cap: float | None) -> None:
+    """Refuse, with nothing sent, a reply headroom or a budget cap that isn't a number above 0, a cap without a
+    headroom, or a headroom for params whose `input` isn't an object that can carry the budget."""
+    for name, value in (("reply_headroom", headroom), ("budget_cap", cap)):
+        if value is not None and not (isinstance(value, int | float) and math.isfinite(value) and value > 0):
+            raise provider_failure(INTERNAL_ERROR, f"{name} must be a finite number of seconds above 0")
+    if cap is not None and headroom is None:
+        raise provider_failure(
+            INTERNAL_ERROR, "a budget_cap caps the send budget, which only a reply_headroom asks for"
+        )
+    if headroom is not None and not isinstance(params.get("input"), dict):
+        raise provider_failure("invalid-params", "a request with a reply headroom needs an input object")
+
+
+def _budgeted(waiter: _Waiter, left: float) -> dict[str, Any]:
+    """The params to send: the request's, and, when it has a reply headroom, the send budget in `input`."""
+    params = waiter.request.params
+    if waiter.headroom is None:
+        return params
+    budget = left - waiter.headroom
+    if waiter.cap is not None:
+        budget = min(budget, waiter.cap)
+    return {**params, "input": {**params["input"], BUDGET_FIELD: budget}}
 
 
 def _fail_unsent(waiting: list[_Waiter], failure: ProviderFailure) -> None:
@@ -1049,6 +1417,6 @@ def provider_error_failure(error: dict[str, Any]) -> ProviderFailure:
     data = error["data"]
     return provider_failure(
         data["code"],
-        error["message"],
-        detail={key: data[key] for key in ("supported", "fix", "detail") if key in data} or None,
+        sinks.cap(error["message"], sinks.ERROR_MESSAGE_BYTES),
+        detail=sinks.error_extras(data),
     )

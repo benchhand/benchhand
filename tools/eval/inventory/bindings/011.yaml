@@ -862,7 +862,7 @@
 - id: S011-FR-062
   kind: cited
   test: packages/benchhand-core/tests/api/test_job_result.py::test_each_finished_job_is_finalised_once_under_the_starting_tools_descriptor_and_audited_once
-  bound_sha256: 265f557566fbe0c2152b0d6a69f4158a64b314a1f245479ce467134b00fe1c98
+  bound_sha256: 1ba214c54d01b80243afa4c79d8b6e1a8453ebaec857f4e1fce42413196179f3
 
 - id: S011-FR-063
   kind: cited

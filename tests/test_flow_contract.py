@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts import violations
-from rule_lists import NO_MATCH, explanation, first_match, holds
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 FLOW_ID = f"{CONTRACTS}flow/flow.schema.json"
@@ -170,29 +169,25 @@ def test_the_schema_leaves_the_position_of_the_unconditional_choice_to_the_compi
     assert violations(RULES_ID, {"name": "fidelity", "rule": {"match": first}}) == []
 
 
-def _constant(output: str) -> Any:
-    """The value of an output that reads no variable."""
-    return first_match({"rule": {"match": [{"output": output}]}}, {})
-
-
-@pytest.mark.parametrize("kind", ["dispatch", "checks_by_iteration"])
-def test_the_flow_list_may_end_in_its_kinds_no_match_value(kind: str) -> None:
+@pytest.mark.parametrize(
+    ("kind", "no_match"),
+    [("dispatch", '"unknown"'), ("checks_by_iteration", "[]")],
+    ids=["dispatch", "checks"],
+)
+def test_the_flow_list_may_end_in_its_kinds_no_match_value(kind: str, no_match: str) -> None:
     # The flow's result is final: a dispatch that ends in "unknown" is UNKNOWN coverage, a [] runs no check.
     *_, last = _prototype_rules(kind)["rule"]["match"]
-    assert _constant(last["output"]) == NO_MATCH[kind]
+    assert last["output"] == no_match
 
 
-def test_the_prototype_fidelity_list_ends_in_f0_and_no_output_is_none() -> None:
-    # Only the fixture: no schema can refuse "none" in a flow's fidelity list, since the file doesn't say its kind.
-    # The Phase 2 loader refuses a literal "none"; test_policy_contract shows a computed one is UNKNOWN.
-    outputs = [_constant(choice["output"]) for choice in _prototype_rules("fidelity")["rule"]["match"]]
-    assert outputs[-1] == "F0"
-    assert NO_MATCH["fidelity"] not in outputs
+# The values the fixture's fidelity outputs give (F1, F2, F3 and the final F0, and no "none") are asserted on the
+# typed path, by `flow/test_prototype_expressions.py::test_the_prototype_fidelity_list_gives_the_value_of_each_output`.
+# Only the fixture: no schema can refuse "none" in a flow's fidelity list, since the file doesn't say its kind.
 
 
 def test_the_flow_rigor_list_ends_in_no_unmet_requirement() -> None:
     *_, last = _prototype_rules("rigor")["rule"]["match"]
-    assert _constant(last["output"]) == []
+    assert last["output"] == "[]"
 
 
 @pytest.mark.parametrize("key", ["kind", "rules_version", "rules"])
@@ -269,50 +264,6 @@ def test_every_prototype_human_gate_needs_explicit_approval() -> None:
     for gate in _prototype_flow()["gates"]:
         assert "answer.approved" in gate["requires"]["human"]
         assert not any("policy.mode" in requirement for requirement in gate["requires"]["human"])
-
-
-STAGED_GATES = ("layout_freeze", "parts", "detail", "analysis")
-
-
-def _staged_human_activation(*, unproved: bool, cites: list[str], approved: bool = True) -> dict[str, Any]:
-    """A staged gate's human step on v3: DR-012 is its provisional decision, DR-013 accepts v3's intervals."""
-    return {
-        "full_check": {
-            "status": "pass",
-            "sweep": {"unproved_intervals": [{"pair": "lid/base"}] if unproved else []},
-        },
-        "prev_human_gate": {"approved": True},
-        "version": {"label": "v3"},
-        "provisional": {"id": "DR-012"},
-        "decisions": {
-            "items": [
-                {"id": "DR-012", "accepts_unproved_intervals": False, "version": "v3"},
-                {"id": "DR-013", "accepts_unproved_intervals": True, "version": "v3"},
-            ]
-        },
-        "answer": {"approved": approved, "cites": cites},
-    }
-
-
-@pytest.mark.parametrize("gate_id", STAGED_GATES)
-@pytest.mark.parametrize(
-    ("unproved", "cites", "approved", "passes"),
-    [
-        pytest.param(False, ["DR-012"], True, True, id="no-intervals-cites-the-provisional"),
-        pytest.param(True, ["DR-012", "DR-013"], True, True, id="cites-the-interval-acceptance"),
-        pytest.param(True, ["DR-012"], True, False, id="uncited-interval-acceptance"),
-        pytest.param(False, ["DR-013"], True, False, id="uncited-provisional"),
-        pytest.param(False, ["DR-012"], False, False, id="not-approved"),
-    ],
-)
-def test_a_prototype_staged_human_gate_passes_only_on_an_approval_that_cites_its_decisions(
-    gate_id: str, unproved: bool, cites: list[str], approved: bool, passes: bool
-) -> None:
-    # flow.md "Gate control" 3: the approval cites the provisional decision and, when the sweep left unproved
-    # between-sample intervals, the DR that accepts them. The full sweep runs at L1 to L4, so each gate can.
-    gate = next(gate for gate in _prototype_flow()["gates"] if gate["id"] == gate_id)
-    data = _staged_human_activation(unproved=unproved, cites=cites, approved=approved)
-    assert all(holds(requirement, data) for requirement in gate["requires"]["human"]) is passes
 
 
 def test_a_single_human_gate_has_no_provisional_step() -> None:
@@ -471,9 +422,6 @@ def test_a_rule_list_with_an_explanation_on_every_choice_validates() -> None:
     for choice in fidelity["rule"]["match"]:
         choice["explanation"] = '"the fidelity of " + stage'
     assert violations(RULES_ID, fidelity) == []
-    assert (
-        explanation(fidelity, {"stage": "parts", "stage_order": {"entries": {}}}) == "the fidelity of parts"
-    )
 
 
 SCOPE_ID = f"{FLOW_ID}#/$defs/ApprovalScope"

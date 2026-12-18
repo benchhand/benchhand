@@ -8,6 +8,11 @@ Both sides use this module: the provider runtime reads the host's frames with it
 reads the provider's frames with it (research R4). It imports nothing else of the runtime, so the core can
 import it on its own.
 
+Incoming bodies are decoded with msgspec, which is faster than ``json``; whatever it refuses, and every body
+whose duplicate keys it can't rule out, goes to ``json`` with the strict hooks, which decides. Outgoing bodies
+stay on ``json.dumps``: msgspec writes non-ASCII text, exponents (``1e22``) and non-finite numbers differently,
+and ``maxMessageBytes`` is measured on the bytes.
+
 Every number here is fixed by protocol section 1. None is a setting: the runtime runs in the provider's
 process and can't read the core's limit registry.
 """
@@ -15,8 +20,11 @@ process and can't read the core's limit registry.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterable
 from typing import IO, Any
+
+import msgspec
 
 MAX_SAFE_INT = 2**53 - 1
 """The largest integer a message may carry, either sign (section 1, Integers)."""
@@ -36,18 +44,32 @@ class FramingError(Exception):
     """A fatal framing violation: the reader can't trust the stream any more."""
 
 
+class StreamEnded(FramingError):
+    """The stream ended inside a frame: the writer closed its end, or ended, part way through one."""
+
+
 class ParseError(Exception):
     """The body isn't valid JSON. The stream stays usable."""
 
 
+_NAME_BYTES = frozenset(b"!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+"""The bytes a header name is made of (RFC 9110 token). A header line starts with one, or with the CR that
+ends the block."""
+
+
 def _read_line(stream: IO[bytes]) -> bytes | None:
-    line = stream.readline(MAX_HEADER_LINE + 3)
-    if not line:
+    first = stream.read(1)
+    if not first:
         return None
+    if first != b"\r" and first[0] not in _NAME_BYTES:
+        # Classified as it arrives: a provider that writes this one byte and keeps stdout open must not
+        # wait for a newline that never comes.
+        raise FramingError(f"byte 0x{first[0]:02x} can't begin a header line")
+    line = first + stream.readline(MAX_HEADER_LINE + 2)
     if not line.endswith(b"\n"):
         if len(line) > MAX_HEADER_LINE + 2:
             raise FramingError(f"header line longer than {MAX_HEADER_LINE} bytes")
-        raise FramingError("stream ended inside a header line")
+        raise StreamEnded("stream ended inside a header line")
     if not line.endswith(b"\r\n") or b"\r" in line[:-2]:
         raise FramingError("header lines must end in CRLF")
     if len(line) - 2 > MAX_HEADER_LINE:
@@ -74,7 +96,7 @@ def _read_headers(stream: IO[bytes]) -> int | None:
         if line is None:
             if lines == 0:
                 return None
-            raise FramingError("stream ended inside a header block")
+            raise StreamEnded("stream ended inside a header block")
         if not line:
             break
         lines += 1
@@ -115,7 +137,7 @@ def _read_exactly(stream: IO[bytes], length: int) -> bytes:
     while remaining:
         chunk = stream.read(remaining)
         if not chunk:
-            raise FramingError("stream ended inside a body")
+            raise StreamEnded("stream ended inside a body")
         chunks.append(chunk)
         remaining -= len(chunk)
     return b"".join(chunks)
@@ -158,8 +180,59 @@ def depth_of(value: Any) -> int:
     return deepest
 
 
+_STRING_LITERALS = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"')
+_BRACKETS = bytes.maketrans(b"{}", b"[]")
+_NOT_BRACKETS = bytes(b for b in range(256) if b not in b"[]{}")
+
+
+def _outside_strings(body: bytes) -> bytes:
+    """The valid JSON ``body`` with everything inside its strings cut out."""
+    if b"\\" not in body:
+        return b"".join(body.split(b'"')[::2])  # no escaped quote: the strings are the odd pieces
+    return _STRING_LITERALS.sub(b"", body)
+
+
+def _nests_deeper_than_limit(outside: bytes) -> bool:
+    """Whether the brackets of ``outside``, the JSON with its strings cut out, nest deeper than MAX_DEPTH. Each
+    round cuts every empty container, so the rounds it takes are the depth."""
+    brackets = outside.translate(_BRACKETS, _NOT_BRACKETS)
+    for _ in range(MAX_DEPTH):
+        brackets = brackets.replace(b"[]", b"")
+    return bool(brackets)
+
+
+_UNDECIDED = object()
+"""What ``_decoded_by_msgspec`` returns when only ``json`` can say what the body is."""
+
+
+def _decoded_by_msgspec(body: bytes) -> Any:
+    """The value of ``body``, or ``_UNDECIDED``. Raises FramingError for too deep a nesting.
+
+    Nesting and duplicate keys are judged on the body with its strings cut out, in C rather than in a walk of
+    the result: msgspec keeps the last of two equal keys, so a body whose objects have more members than the
+    parsed value has a duplicate. A body that is the parsed value written back has none."""
+    try:
+        value = msgspec.json.decode(body)
+    except (msgspec.MsgspecError, RecursionError):
+        return _UNDECIDED
+    outside = _outside_strings(body)
+    if _nests_deeper_than_limit(outside):
+        raise FramingError(f"nesting deeper than {MAX_DEPTH}")
+    written = msgspec.json.encode(value)
+    if written != body and outside.count(b":") != _outside_strings(written).count(b":"):
+        return _UNDECIDED
+    return value
+
+
 def loads_strict(body: bytes) -> Any:
-    """Parse one body. Raises ParseError, or FramingError for a duplicate key or too deep a nesting."""
+    """Parse one body. Raises ParseError, or FramingError for a duplicate key or too deep a nesting.
+
+    msgspec parses it. Whatever msgspec refuses, or the check can't clear, goes to ``json`` with the strict
+    hooks, which raises the exact error. ``json.loads`` is called from this frame, as it was before msgspec,
+    so the recursion limit cuts a deep body at the same place: a nested ``NaN`` is still a ParseError."""
+    value = _decoded_by_msgspec(body)
+    if value is not _UNDECIDED:
+        return value
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as exc:

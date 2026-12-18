@@ -364,6 +364,8 @@ MOVED_LIMITS = {
     "envelope.store_max_result_bytes": (16_777_216, 1, 268_435_456, LimitUnit.bytes),
     "envelope.store_max_session_bytes": (67_108_864, 1, 1_073_741_824, LimitUnit.bytes),
     "envelope.store_max_session_results": (256, 1, 4096, LimitUnit.entries),
+    "envelope.handle_retention_days": (14, 1, 224, LimitUnit.days),
+    "envelope.handle_max_rows": (1_000, 1, 16_000, LimitUnit.entries),
     # spec 010, research R9
     "providers.hook_timeout_s": (300, 1, 4800, LimitUnit.seconds),
     "providers.long_hook_timeout_s": (3600, 1, 57_600, LimitUnit.seconds),

@@ -31,7 +31,11 @@ runs.
 
 A lookup takes the project and the session from the call's ``CallContext`` (spec 011, FR-069). A handle that names
 another project is as good as unknown, so it tells nothing; one that names another session of the same project is
-expired, as an ended session's handle is (FR-040)."""
+expired, as an ended session's handle is (FR-040).
+
+With a project open, each saved handle also gets a row in the ``result_handles`` table (``handle_rows``), which
+``result.retrieve`` reads to refuse an expired handle with the call to run again. The store writes it and never
+reads it: a lookup answers from memory alone."""
 
 from __future__ import annotations
 
@@ -47,12 +51,13 @@ from typing import NewType
 from benchhand_contracts import Envelope
 from pydantic import TypeAdapter
 
+from benchhand_core.envelope.handle_rows import HandleRows
 from benchhand_core.envelope.limits import (
     STORE_RESULT_MAX_BYTES,
     STORE_SESSION_MAX_BYTES,
     STORE_SESSION_MAX_RESULTS,
 )
-from benchhand_core.middleware.step import CallContext
+from benchhand_core.middleware.step import CallContext, JsonObject
 
 RetrieveHandle = NewType("RetrieveHandle", str)
 """An opaque handle: 32 lowercase hexadecimal characters (the contract's ``RetrieveHandle`` scalar)."""
@@ -175,6 +180,7 @@ class ResultStore:
         max_session_bytes: int = STORE_SESSION_MAX_BYTES,
         max_session_results: int = STORE_SESSION_MAX_RESULTS,
         serialise: Serialise = serialise_whole,
+        rows: HandleRows | None = None,
     ) -> None:
         if max_session_bytes < MARKER_BYTES:
             msg = f"the session budget {max_session_bytes} is under one marker ({MARKER_BYTES} bytes)"
@@ -183,6 +189,8 @@ class ResultStore:
         self._max_session = max_session_bytes
         self._max_count = max_session_results
         self._serialise = serialise
+        self.rows = HandleRows() if rows is None else rows
+        """The ``result_handles`` table the store writes a row to for each result it saves."""
         self._lock = threading.Lock()
         self._entries: dict[str, _Entry] = {}
         self._dropped: OrderedDict[str, tuple[Path | None, str]] = OrderedDict()
@@ -197,6 +205,7 @@ class ResultStore:
         *,
         serialised: bytes | None = None,
         tool: str | None = None,
+        arguments: JsonObject | None = None,
     ) -> RetrieveHandle:
         """Save ``whole`` and return the handle of its first part to retrieve. A result over the one-result
         limit, or one whose save fails, keeps nothing but a marker: its handle is refused as not saved. The
@@ -205,7 +214,15 @@ class ResultStore:
         serialisation of ``whole`` (``serialise_whole``) passes it as ``serialised``, so a large result is
         serialised once. A store made with a serialiser of its own ignores it and serialises ``whole`` itself. ``tool``
         is the name of the tool whose result ``whole`` is, kept with it so that a result with no provenance stamp can
-        still be retrieved (FR-045)."""
+        still be retrieved (FR-045). ``arguments`` are the original call's, kept in the ``result_handles`` row when
+        the tool is a ``read`` tool (FR-040); None keeps none."""
+        handle = self._saved(context, whole, serialised, tool)
+        self.rows.write(context, handle, tool, arguments)
+        return handle
+
+    def _saved(
+        self, context: CallContext, whole: Envelope, serialised: bytes | None, tool: str | None
+    ) -> RetrieveHandle:
         data = self._kept(whole, serialised)
         with self._lock:
             size = MARKER_BYTES if data is None else len(data)
@@ -228,6 +245,24 @@ class ResultStore:
             entry = self._entries.get(handle)
             if entry is not None and _owns(entry, context) and entry.result.data is not None:
                 self._entries[handle] = replace(entry, cursor=cursor)
+
+    def replace_whole(self, context: CallContext, handle: RetrieveHandle, whole: Envelope) -> None:
+        """Keep ``whole`` in place of the saved result ``handle`` names, under the same handles: outbound validation
+        withheld parts of the result after it was saved, and those never stay in the store (spec 011 FR-037). A
+        ``whole`` the store can't keep leaves a marker, so its handles are refused as not saved. A handle the call
+        doesn't own, or one of no saved result, is left as it is."""
+        data = self._kept(whole, None)
+        with self._lock:
+            entry = self._entries.get(handle)
+            if entry is None or not _owns(entry, context) or entry.result.data is None:
+                return
+            session = self._sessions[entry.session]
+            result = entry.result
+            size = MARKER_BYTES if data is None else len(data)
+            session.size += size - result.size
+            result.data, result.size = data, size
+            if data is None:
+                session.markers.update(key for key, held in session.results.items() if held is result)
 
     def issue_part(
         self, context: CallContext, handle: RetrieveHandle, part: int, cursor: Cursor | None = None

@@ -136,6 +136,38 @@ def test_the_echo_provider_serving_one_call_at_a_time_fails_the_concurrent_case_
     assert report.exit_code == 1
 
 
+# The echo provider, starting ``argv[2]`` seconds late: it reads nothing until then. argv[1] is the echo folder.
+SLOW_START_ECHO = """
+import importlib.util
+import sys
+import time
+
+time.sleep(float(sys.argv[2]))
+spec = importlib.util.spec_from_file_location("echo_provider", sys.argv[1] + "/provider.py")
+echo = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(echo)
+echo.provider.run()
+"""
+
+
+def test_an_echo_provider_starting_later_than_the_1_mib_write_deadline_passes_message_limits(
+    tmp_path: Path,
+) -> None:
+    """With FAST timers the 1 MiB write gets 2 s; this provider reads its first byte after 2.5 s."""
+    script = tmp_path / "slow_start_echo.py"
+    script.write_text(SLOW_START_ECHO, encoding="utf-8")
+    report = run_conformance(
+        [sys.executable, str(script), str(REFERENCE), "2.5"],
+        manifest=_echo_manifest(),
+        inputs=load_inputs(REFERENCE / "conformance-inputs.json"),
+        timers=FAST,
+        only=["message-limits"],
+    )
+    (result,) = [r for r in report.results if r.name == "message-limits"]
+    assert result.status == "pass", report.to_text()
+    assert result.detail == "pre-initialize 1048576, negotiated 65536", report.to_text()
+
+
 # The recipe enumerates the built-in manifests -------------------------------------------------------
 
 

@@ -1,0 +1,528 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The warm-up of the provider environments at the server's start, and a lease's wait for a build (spec 010, FR-036,
+FR-037, FR-074, FR-075; research R12; critique C5; security review S1 and S6).
+
+- A provider's environment is one job: the resolution of its key, then its build when the folder is missing, on
+  one of at most ``pool_size`` workers. Jobs wait for a worker in the build queue, at most ``queue_keys`` across all
+  providers. Every caller for a provider joins its one job, and a job that resolves to a key another job builds
+  hands its callers to that one.
+- ``environment`` is a lease's wait (FR-037). The lease holds a slot in its provider's request queue, at most
+  ``request_queue_length``, from before anything resolves until it returns. Past either bound it fails at once with
+  ``provider-busy``. The hook's deadline starts after this returns, so the wait isn't charged to it.
+- A cancel ends only its own lease's wait, and a lease cancelled before it enters queues nothing. Each admission and
+  dequeue first frees the slots and holds of the cancelled leases, so none waits for its lease to wake. A queued job
+  whose last caller leaves leaves the queue; a running job runs on to its end or its own bounds.
+- ``start`` warms the runnable providers of a discovery, the authorized and selected ones (FR-074), and returns at
+  once. Its thread feeds one job per provider into the build queue as space opens; its end is signalled once every
+  job has ended. A start while a warm-up runs reuses that one (``WarmStart``). ``state`` starts nothing.
+- ``close`` refuses later callers, wakes every lease's wait with the closed failure, fails the queued jobs, cancels
+  the running ones, and gives and logs the threads still running at its deadline. A job that ends after the close
+  reads ``stopped``, even on a found folder. A stopped build removes its partial folder.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from benchhand_core.config.provider_limits import ENTRIES
+from benchhand_core.providers.diagnostics import (
+    PROVIDER_BUSY,
+    REQUEST_CANCELLED,
+    ProviderFailure,
+    host_failure,
+    provider_failure,
+)
+from benchhand_core.providers.discovery import DiscoveredProvider, Discovery
+from benchhand_core.providers.environments.builder import (
+    BuildRequest,
+    BuiltEnvironment,
+    EnvironmentBuilder,
+    EnvironmentBuildFailure,
+    ResolvedBuild,
+    WarmState,
+)
+from benchhand_core.providers.environments.key import EnvironmentKey, PinnedFileRef
+from benchhand_core.providers.environments.store import Availability, locate_environment
+
+log = logging.getLogger("benchhand.providers")
+
+# The registry's defaults; STUB(bhn-ut5o): the resolved values later. A caller passes the resolved ones.
+POOL_SIZE = int(ENTRIES["providers.warm_pool_size"].default)
+QUEUE_KEYS = int(ENTRIES["providers.build_queue_keys"].default)
+REQUEST_QUEUE_LENGTH = int(ENTRIES["providers.request_queue_length"].default)
+CLOSE_SECONDS = 30.0
+"""How long ``close`` waits for the warm-up and the workers once it has cancelled their jobs."""
+WAKE_SECONDS = 0.1
+"""How often a lease's wait wakes to check its caller's cancel. A close and a job's end wake it at once."""
+RESOLVING = "resolving"
+"""The progress line of an environment while its key resolves."""
+
+RequestOf = Callable[[DiscoveredProvider], BuildRequest | None]
+"""What a runnable provider's environment is built from, or None for a provider whose kind builds none here. The
+warm-up calls it holding the warmer's lock, so the close can't pass between its check and the call: it must be a
+lookup that doesn't block and doesn't call back into the warmer."""
+
+
+@dataclass(frozen=True)
+class EnvironmentState:
+    """One provider's environment for the doctor report (FR-036; spec 009 FR-024). ``warm_up`` is the warm-up state
+    and ``progress`` the build tool's last output line while it runs, cut as a ``$/progress`` message (FR-073), or
+    ``resolving`` while the key resolves. ``waiting`` counts the leases that wait on it. Apart from them,
+    ``availability`` says whether a finished folder of the key is there now, and ``failure`` is the last job's
+    failure, or None. Before its key is known an environment is ``unavailable``."""
+
+    provider: str
+    warm_up: WarmState
+    availability: Availability | Literal["unavailable"]
+    progress: str | None = None
+    failure: ProviderFailure | None = None
+    key: EnvironmentKey | None = None
+    waiting: int = 0
+
+
+@dataclass(frozen=True)
+class WarmStart:
+    """A warm-up start: whether it reused the warm-up that was running, and the event set when that one ends."""
+
+    reused: bool
+    ended: threading.Event
+
+
+@dataclass(eq=False)
+class _Job:
+    """One provider's environment job, queued or running: the providers that want it and how many callers hold it.
+    ``merged`` is the job it handed its holders to. Only the close sets ``cancel``."""
+
+    request: BuildRequest
+    providers: set[str] = field(default_factory=set)
+    holders: int = 0
+    running: bool = False
+    ended: bool = False
+    resolved: ResolvedBuild | None = None
+    merged: _Job | None = None
+    progress: str | None = None
+    cancel: threading.Event = field(default_factory=threading.Event)
+    built: BuiltEnvironment | None = None
+    failure: ProviderFailure | None = None
+
+
+@dataclass(eq=False)
+class _Lease:
+    """One caller of ``environment``: its provider's request slot, its caller's cancel, and the job it holds."""
+
+    provider: str
+    cancel: threading.Event
+    job: _Job | None = None
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """How a provider's last job ended: its key and pinned files when known, and its failure."""
+
+    warm_up: WarmState
+    key: EnvironmentKey | None
+    failure: ProviderFailure | None = None
+    files: tuple[PinnedFileRef, ...] = ()
+
+
+def _closed_failure() -> EnvironmentBuildFailure:
+    return EnvironmentBuildFailure(
+        "the server is closing: the environment build was stopped", state="stopped"
+    )
+
+
+def _cancelled_failure() -> ProviderFailure:
+    return provider_failure(REQUEST_CANCELLED, "the caller cancelled its wait for the environment build")
+
+
+def _state_of(failure: ProviderFailure | None) -> WarmState:
+    if failure is None:
+        return "finished"
+    return failure.state if isinstance(failure, EnvironmentBuildFailure) else "stopped"
+
+
+def _final(job: _Job) -> _Job:
+    while job.merged is not None:
+        job = job.merged
+    return job
+
+
+class EnvironmentWarmer:
+    """The background warm-up and the bounded job pool of one server. ``request_of`` gives a runnable provider's
+    build request. One lock and its condition guard every field."""
+
+    def __init__(  # noqa: PLR0913 - the builder, the request source and the three bounds, each named
+        self,
+        builder: EnvironmentBuilder,
+        request_of: RequestOf,
+        *,
+        pool_size: int = POOL_SIZE,
+        queue_keys: int = QUEUE_KEYS,
+        request_queue_length: int = REQUEST_QUEUE_LENGTH,
+    ) -> None:
+        self._builder = builder
+        self._request_of = request_of
+        self._pool_size = max(1, pool_size)
+        self._queue_keys = queue_keys
+        self._request_queue_length = request_queue_length
+        self._lock = threading.Lock()
+        self._changed = threading.Condition(self._lock)
+        self._queue: deque[_Job] = deque()
+        self._builds: dict[EnvironmentKey, _Job] = {}
+        self._by_provider: dict[str, _Job] = {}
+        self._outcomes: dict[str, _Outcome] = {}
+        self._waiting: dict[str, int] = {}
+        self._leases: set[_Lease] = set()
+        self._warming: set[str] = set()
+        self._warm_up: threading.Event | None = None
+        self._threads: list[threading.Thread] = []
+        self._workers = 0
+        self._running = 0
+        self._closed = False
+
+    # ---- the warm-up
+
+    def start(self, discovery: Discovery) -> WarmStart:
+        """Start warming the missing environments of the runnable providers, and return at once. A warm-up that
+        runs is reused, and nothing more starts."""
+        with self._lock:
+            if self._warm_up is not None:
+                return WarmStart(True, self._warm_up)
+            ended = threading.Event()
+            if self._closed:
+                ended.set()
+                return WarmStart(False, ended)
+            self._warm_up = ended
+            self._warming = {provider.name for provider in discovery.providers}
+            self._spawn(self._warm, (discovery.providers, ended), "environment-warm-up")
+        return WarmStart(False, ended)
+
+    def _warm(self, providers: tuple[DiscoveredProvider, ...], ended: threading.Event) -> None:
+        held: list[_Job] = []
+        try:
+            for provider in providers:
+                with self._lock:
+                    if self._closed:
+                        break
+                    if (job := self._warm_one(provider)) is not None:
+                        held.append(job)
+            with self._lock:
+                for job in held:
+                    while not _final(job).ended and not self._closed:
+                        self._changed.wait()
+        finally:
+            with self._lock:
+                for job in held:
+                    self._let_go(job)
+                self._warming.clear()
+                self._warm_up = None
+            ended.set()
+
+    def _warm_one(self, provider: DiscoveredProvider) -> _Job | None:
+        """The job the warm-up holds for one provider, admitted once the build queue has space, or None. The
+        caller holds the lock."""
+        name = provider.name
+        try:
+            request = self._request_of(provider)
+            return None if request is None else self._admit(request, cancel=None)
+        except Exception as error:  # one provider's bad request must not end the warm-up of the others
+            if not isinstance(error, ProviderFailure):
+                log.exception("the environment request of %s failed", name)
+                error = EnvironmentBuildFailure(f"the environment request failed: {error}", state="finished")
+            self._outcomes[name] = _Outcome(_state_of(error), None, error)
+            return None
+        finally:
+            self._warming.discard(name)
+
+    # ---- the preflight
+
+    def resolve(
+        self, provider: DiscoveredProvider, *, cancel: threading.Event | None = None
+    ) -> ResolvedBuild | None:
+        """The resolved build of ``provider``'s environment, or None for a provider whose kind builds none here.
+        It resolves a locked request on the caller's thread, under the builder's time limit, and builds, installs,
+        downloads and compiles nothing, so the key is known before the environment exists. A request with no lock
+        is refused: only the pool, under its bound, runs the resolution that would give its key. Raises
+        ``ProviderFailure``: the job's ``provider-environment-failed``, which a close also gives."""
+        with self._lock:
+            if self._closed:
+                raise _closed_failure()
+        request = self._request_of(provider)
+        if request is None:
+            return None
+        if request.lock is None:
+            raise EnvironmentBuildFailure(
+                f"{provider.name} has no lock, so its environment key is known only once its build resolves it",
+                state="finished",
+            )
+        return self._builder.resolve(request, cancel=cancel)
+
+    # ---- a lease's wait
+
+    def environment(
+        self, request: BuildRequest, *, cancel: threading.Event | None = None
+    ) -> BuiltEnvironment:
+        """The finished environment of ``request``, waiting for its provider's job. Raises ``ProviderFailure``:
+        ``provider-busy`` past a bound, ``request-cancelled`` when ``cancel`` is set, and the job's
+        ``provider-environment-failed``, which a close also gives."""
+        lease = _Lease(request.provider, cancel or threading.Event())
+        with self._lock:
+            self._reserve(lease)
+        try:
+            with self._lock:
+                lease.job = self._admit(request, cancel=lease.cancel)
+            return self._await(lease.job, lease.cancel)
+        finally:
+            with self._lock:
+                self._retire(lease)
+
+    def _reserve(self, lease: _Lease) -> None:
+        """Take a slot in the provider's request queue, or fail at once past its bound. The caller holds the lock."""
+        self._sweep()
+        name = lease.provider
+        waiting = self._waiting.get(name, 0)
+        if waiting >= self._request_queue_length:
+            raise host_failure(
+                PROVIDER_BUSY,
+                f"{waiting} requests already wait for the environment build of {name}, its queue is full",
+            )
+        self._waiting[name] = waiting + 1
+        self._leases.add(lease)
+
+    def _sweep(self) -> None:
+        """Retire every lease whose caller has cancelled, so its slot and hold are free before an admission or a
+        dequeue uses them, though its own wait hasn't woken yet (FR-075). The caller holds the lock."""
+        for lease in [lease for lease in self._leases if lease.cancel.is_set()]:
+            self._retire(lease)
+
+    def _retire(self, lease: _Lease) -> None:
+        """Give back the lease's slot and let go of its job, once. The caller holds the lock."""
+        if lease not in self._leases:
+            return
+        self._leases.discard(lease)
+        self._waiting[lease.provider] -= 1
+        if lease.job is not None:
+            self._let_go(lease.job)
+
+    def _await(self, job: _Job, cancel: threading.Event) -> BuiltEnvironment:
+        with self._lock:
+            while True:
+                if cancel.is_set():
+                    raise _cancelled_failure()
+                if self._closed:
+                    raise _closed_failure()
+                job = _final(job)
+                if job.ended:
+                    break
+                self._changed.wait(WAKE_SECONDS)
+        if job.failure is not None:
+            raise job.failure
+        if job.built is None:
+            raise EnvironmentBuildFailure("the build ended without an environment", state="finished")
+        return job.built
+
+    def _admit(self, request: BuildRequest, *, cancel: threading.Event | None) -> _Job:
+        """Join the provider's job, or queue a new one. A lease, which has a ``cancel``, is refused at once past the
+        build queue's bound; the warm-up waits for space. The caller holds the lock."""
+        name = request.provider
+        while True:
+            self._sweep()
+            if self._closed:
+                raise _closed_failure()
+            if cancel is not None and cancel.is_set():
+                raise _cancelled_failure()
+            job = self._by_provider.get(name) or self._queued(request, refuse=cancel is not None)
+            if job is not None:
+                job.providers.add(name)
+                job.holders += 1
+                self._by_provider[name] = job
+                return job
+            self._changed.wait()
+
+    def _queued(self, request: BuildRequest, *, refuse: bool) -> _Job | None:
+        """A new job in the build queue, with a worker for it, or None when the queue is full and ``refuse`` is
+        false. The jobs past the idle workers wait; at most ``queue_keys`` do. The caller holds the lock."""
+        waiting = len(self._queue) - (self._pool_size - self._running)
+        if waiting >= self._queue_keys:
+            if not refuse:
+                return None
+            raise host_failure(
+                PROVIDER_BUSY,
+                f"{waiting} environment builds already wait for the build pool, its queue is full",
+            )
+        job = _Job(request)
+        self._queue.append(job)
+        if self._workers < self._pool_size:
+            self._workers += 1
+            self._spawn(self._work_loop, (), "environment-build")
+        self._changed.notify_all()
+        return job
+
+    def _let_go(self, job: _Job) -> None:
+        """A caller no longer holds ``job``. The last one takes a job that hasn't started out of the queue; a running
+        job runs on. The caller holds the lock."""
+        job = _final(job)
+        job.holders -= 1
+        if job.holders > 0 or job.running or job.ended:
+            return
+        self._queue.remove(job)
+        self._settle(
+            job, None, EnvironmentBuildFailure("the build was cancelled before it started", state="stopped")
+        )
+
+    # ---- the pool
+
+    def _work_loop(self) -> None:
+        while True:
+            with self._lock:
+                self._sweep()
+                while not self._queue and not self._closed:
+                    self._changed.wait()
+                    self._sweep()
+                if self._closed:
+                    return
+                job = self._queue.popleft()
+                job.running = True
+                self._running += 1
+            try:
+                self._run(job)
+            finally:
+                with self._lock:
+                    self._running -= 1
+                    self._changed.notify_all()
+
+    def _run(self, job: _Job) -> None:
+        built: BuiltEnvironment | None = None
+        failure: ProviderFailure | None = None
+        try:
+            built = self._resolve_and_build(job)
+        except ProviderFailure as raised:
+            failure = raised
+        except Exception as error:  # a bug in a job must not leave its waiters waiting
+            log.exception("the environment job of %s failed", job.request.provider)
+            failure = EnvironmentBuildFailure(f"the build failed: {error}", state="finished")
+        with self._lock:
+            if self._closed:  # the close wins over any outcome; the known key stays, so availability reads on
+                built, failure = None, _closed_failure()
+            if job.merged is None:
+                self._settle(job, built, failure)
+
+    def _resolve_and_build(self, job: _Job) -> BuiltEnvironment | None:
+        """Resolve the job's key, then give the folder found or build it. None when another job builds the key."""
+        resolved = self._builder.resolve(job.request, cancel=job.cancel)
+        with self._lock:
+            job.resolved = resolved
+        if (found := self._builder.found(resolved)) is not None:
+            return found
+        with self._lock:
+            if job.cancel.is_set():
+                raise EnvironmentBuildFailure("the build was cancelled", state="stopped")
+            if (owner := self._builds.get(resolved.key)) is not None:
+                self._merge(job, owner)
+                return None
+            self._builds[resolved.key] = job
+        return self._builder.build_resolved(
+            resolved, progress=lambda line: self._progress(job, line), cancel=job.cancel
+        )
+
+    def _merge(self, job: _Job, owner: _Job) -> None:
+        """Hand the job's holders and providers to the job that builds its key. The caller holds the lock."""
+        owner.holders += job.holders
+        owner.providers |= job.providers
+        for name in job.providers:
+            if self._by_provider.get(name) is job:
+                self._by_provider[name] = owner
+        job.holders = 0
+        job.merged = owner
+        self._changed.notify_all()
+
+    def _progress(self, job: _Job, line: str) -> None:
+        with self._lock:
+            job.progress = line
+
+    def _settle(self, job: _Job, built: BuiltEnvironment | None, failure: ProviderFailure | None) -> None:
+        """The job ended: its waiters are woken and each provider's outcome kept. The caller holds the lock."""
+        job.built, job.failure, job.ended = built, failure, True
+        resolved = job.resolved
+        if resolved is not None and self._builds.get(resolved.key) is job:
+            del self._builds[resolved.key]
+        key = None if resolved is None else resolved.key
+        files = () if resolved is None else resolved.file_refs()
+        for name in job.providers:
+            if self._by_provider.get(name) is job:
+                del self._by_provider[name]
+            self._outcomes[name] = _Outcome(_state_of(failure), key, failure, files)
+        self._changed.notify_all()
+
+    def _spawn(self, target: Callable[..., None], args: tuple[object, ...], name: str) -> None:
+        """Start a thread the close waits for, and forget the ended ones. The caller holds the lock."""
+        thread = threading.Thread(target=target, args=args, name=name, daemon=True)
+        thread.start()
+        self._threads = [*(kept for kept in self._threads if kept.is_alive()), thread]
+
+    # ---- what the doctor reads
+
+    def state(self, provider: str) -> EnvironmentState:
+        """The provider's environment state now. Starts nothing; reads only the marker of a known key."""
+        with self._lock:
+            job = self._by_provider.get(provider)
+            if job is not None:
+                return self._running_state(provider, job)
+            if provider in self._warming:
+                return EnvironmentState(provider, "running", "unavailable")
+            outcome = self._outcomes.get(provider)
+        if outcome is None:
+            return EnvironmentState(provider, "missing", "unavailable")
+        return EnvironmentState(
+            provider, outcome.warm_up, self._availability(outcome), None, outcome.failure, outcome.key
+        )
+
+    def _running_state(self, provider: str, job: _Job) -> EnvironmentState:
+        resolved, waiting = job.resolved, self._waiting.get(provider, 0)
+        progress = job.progress if resolved else RESOLVING if job.running else None
+        key = None if resolved is None else resolved.key
+        return EnvironmentState(provider, "running", "unavailable", progress, key=key, waiting=waiting)
+
+    def _availability(self, outcome: _Outcome) -> Availability | Literal["unavailable"]:
+        if outcome.key is None:
+            return "unavailable"
+        ready = locate_environment(outcome.key, outcome.files, cache=self._builder.cache).found
+        return "unavailable" if ready is None else ready.availability
+
+    def queued(self) -> tuple[str, ...]:
+        """The providers whose jobs are in the build queue, in their order."""
+        with self._lock:
+            return tuple(job.request.provider for job in self._queue)
+
+    # ---- the server's end
+
+    def close(self, timeout: float = CLOSE_SECONDS) -> tuple[threading.Thread, ...]:
+        """Refuse later callers and wake every lease's wait, cancel every job, fail the queued ones, and wait up to
+        ``timeout`` for the threads. Gives, and logs, the threads still running at the deadline."""
+        with self._lock:
+            self._closed = True
+            self._changed.notify_all()
+            for job in set(self._by_provider.values()):
+                job.cancel.set()
+            while self._queue:
+                self._settle(self._queue.popleft(), None, _closed_failure())
+            threads = list(self._threads)
+        due = time.monotonic() + timeout
+        for thread in threads:
+            thread.join(max(0.0, due - time.monotonic()))
+        running = tuple(thread for thread in threads if thread.is_alive())
+        if running:
+            names = ", ".join(thread.name for thread in running)
+            log.warning(
+                "%d environment threads still run %.1f s after the close: %s", len(running), timeout, names
+            )
+        return running

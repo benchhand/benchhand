@@ -230,6 +230,14 @@ export interface EnvelopeSettings {
    * The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048)
    */
   store_max_session_results?: number;
+  /**
+   * The days a result_handles row is kept. A row older than this is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+   */
+  handle_retention_days?: number;
+  /**
+   * The newest result_handles rows kept. A row past them is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+   */
+  handle_max_rows?: number;
 }
 /**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)

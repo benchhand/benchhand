@@ -13,8 +13,9 @@ exception: a product record whose ``flow.recheck_from`` is missing or names no s
 contract, because its verdict already fails with ``recheck.threshold_missing``), and reads the baseline's threshold
 from the baseline commit's product record, never from the working tree. The stamp itself is tool state
 outside the record, so it is read from its file. The record files that changed are the paths whose blob id
-differs between the stamp's manifest and the tree: added, edited and deleted. Neither the files' bytes nor their
-``sha256`` are read.
+differs between the stamp's manifest and the tree: added, edited and deleted. The manifest's ``sha256`` values
+are never compared. The sealed files it reads are those tracked under hw/, from the same tree: the manifest.json
+of the stamp's version, and every sealed file when it re-forms the evidence assessment.
 
 The checks, in this order:
 
@@ -30,7 +31,14 @@ The checks, in this order:
   stamp whose manifest differs from the tree is ``recheck.stamp_stale``, which lists the changed paths in sorted
   order up to ``RECHECK_MAX_CHANGED_INPUTS`` and counts the rest (FR-052). A stamp binds the transition of its
   decision (FR-032): when the tree holds the decision the stamp names and that decision's transition isn't the
-  stamp's, the stamp is ``recheck.stamp_stale`` for it. Below the threshold none of these
+  stamp's, the stamp is ``recheck.stamp_stale`` for it. A stamp whose version digest, ``manifest_sha256``, isn't
+  the sha256 of its version's sealed manifest.json in the tree, or whose version the tree doesn't hold, is
+  ``recheck.stamp_stale`` too. When none of these makes the stamp stale, verify re-forms the evidence assessment
+  as ``stamp`` does, from the blobs of the tree it judges, for the decision the stamp names, and never trusts
+  the stamp's claim that it ran (owner, 2026-12-16; audit bhn-wg954 G5). An assessment that can't be formed, or
+  whose canonical digest isn't the stamp's ``assessment_sha256`` or that decision's ``evidence_sha256``, is
+  ``recheck.stamp_stale``. The assessment judges ``valid_until`` on the day verify runs, so evidence that
+  expired since the stamp makes it stale. Below the threshold none of these
   three is emitted, because they depend on it. A stamp that is present is read and validated in either case, so
   a malformed one is ``recheck.malformed`` on both sides of the threshold (FR-037).
 
@@ -43,11 +51,13 @@ A failing verdict is the payload with status ``fail`` and its findings. A result
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from benchhand_contracts import Finding
+from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.flow.flow_schema import GateTransition
 from benchhand_contracts.models.recheck.verify_schema import (
     RecheckMode,
@@ -59,8 +69,21 @@ from benchhand_contracts.models.record.decision_schema import GateDecision
 
 from benchhand_core.recheck import limits
 from benchhand_core.recheck.git import READ_LIMIT, GitRefusal, RecheckGit, Snapshot, TrackedFile
-from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp
+from benchhand_core.recheck.stamp import (
+    PACKET_REFUSED,
+    STAMP_PATH,
+    STRAY_FILE,
+    Assessor,
+    RecheckStamp,
+    StagedDecision,
+    assessment_sha256,
+    pinned_assessment,
+    read_pinned_blobs,
+    reformed_assessment,
+)
 from benchhand_core.record import documents
+from benchhand_core.record.evidence.digest import MANIFEST
+from benchhand_core.record.evidence.paths import SEALED_ROOT, SEALED_ROOTS
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.store import byte_limit, decision_from_text, document_from_text
@@ -94,6 +117,7 @@ _ORDER = {stage: position for position, stage in enumerate(Stage)}
 _LAST_STAGE = list(Stage)[-1]
 _STAGE_NAMES = frozenset(stage.value for stage in Stage)
 _RERUN = "Run the recheck again, then stamp it with recheck.stamp"
+_REGULAR_FILE_MODES = frozenset({"100644", "100755"})
 
 
 class _Stop(Exception):
@@ -110,16 +134,27 @@ class _Flow:
     recheck_from: Stage | None
 
 
-def verify(root: Path, mode: RecheckMode) -> RecheckVerdict | Finding:
+@dataclass(frozen=True)
+class _Reform:
+    """How verify re-forms the stamp's evidence assessment: the assessor, and the day it judges."""
+
+    assessor: Assessor
+    today: date
+
+
+def verify(
+    root: Path, mode: RecheckMode, *, assessor: Assessor = pinned_assessment, today: date | None = None
+) -> RecheckVerdict | Finding:
     """The verdict on the project at ``root`` in ``mode``, or the one finding that gives no verdict. It reads
-    Git and the stamp file and changes nothing."""
+    Git and the stamp file and changes nothing. ``assessor`` re-forms the evidence assessment on ``today``, by
+    default the date of the clock, as ``stamp`` forms it."""
     try:
-        return _verdict(root, mode)
+        return _verdict(root, mode, _Reform(assessor, date.today() if today is None else today))
     except _Stop as stop:
         return stop.finding
 
 
-def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
+def _verdict(root: Path, mode: RecheckMode, reform: _Reform) -> RecheckVerdict:
     git = RecheckGit(root)
     snapshot = _snapshot(git, mode)
     judged = _judged_flow(git, snapshot)
@@ -134,8 +169,10 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     changes: dict[str, str] = {}
     if required:
         changes = _stamp_findings(stamp, snapshot.files, judged.stage, threshold, findings)
-        if stamp is not None and _other_transition(stamp, transitions):
-            findings.append(_transition_stale(stamp))
+        if stamp is not None:
+            binding = _binding_findings(git, snapshot, stamp, transitions)
+            fresh = not (binding or changes)
+            findings.extend(_assessment_findings(git, snapshot, stamp, reform) if fresh else binding)
     shown = list(changes)[: limits.RECHECK_MAX_CHANGED_INPUTS]
     return RecheckVerdict.model_validate(
         {
@@ -331,9 +368,107 @@ def _other_transition(stamp: RecheckStamp, transitions: dict[str, GateTransition
     return stated is None or (stated.from_, stated.to) != (stamp.transition.from_, stamp.transition.to)
 
 
+def _binding_findings(
+    git: RecheckGit, snapshot: Snapshot, stamp: RecheckStamp, transitions: dict[str, GateTransition | None]
+) -> list[Finding]:
+    """The ``recheck.stamp_stale`` findings of a stamp that no longer binds its decision's transition or its
+    sealed version."""
+    findings = [_transition_stale(stamp)] if _other_transition(stamp, transitions) else []
+    version_stale = _version_stale(git, snapshot, stamp)
+    return findings if version_stale is None else [*findings, version_stale]
+
+
+def _sealed_manifest(
+    git: RecheckGit, snapshot: Snapshot, version: str
+) -> tuple[str, TrackedFile | None | GitRefusal, str | None]:
+    """The path of sealed `version`'s manifest.json in the judged tree, its blob there, and the component of its
+    path that is a link or no folder. The root is chosen by the reader's rule (`claim_version_root`): a link or a
+    file on the `.benchhand/sealed/` path claims that root, so the stamp never falls back to the prototype's hw/; a
+    version under neither is named under `.benchhand/sealed/`, with no blob."""
+    if snapshot.tree is None:
+        return f"{SEALED_ROOT}/versions/{version}/{MANIFEST}", None, None
+    claimed = git.version_root(snapshot.tree, version)
+    if isinstance(claimed, GitRefusal):
+        raise _Stop(claimed.finding())
+    path = f"{claimed.root}/versions/{version}/{MANIFEST}"
+    if claimed.refused is not None:
+        return path, None, claimed.refused
+    return path, git.file_at(snapshot.tree, path), None
+
+
+def _version_stale(git: RecheckGit, snapshot: Snapshot, stamp: RecheckStamp) -> Finding | None:
+    """The ``recheck.stamp_stale`` finding of a stamp whose version digest, ``manifest_sha256``, isn't the sha256
+    of its version's sealed manifest.json in the judged tree, or whose version that tree doesn't hold or holds
+    through a link or a file on its path; None when it is. The stamp's manifest lists design/ only, so this is the
+    one check that binds the sealed version, which lies under `.benchhand/sealed/` or the prototype's hw/
+    (`_sealed_manifest`)."""
+    path, file, refused = _sealed_manifest(git, snapshot, stamp.version)
+    if refused is not None:
+        message = f"the sealed {stamp.version} in the judged tree lies through {refused}, which is no folder"
+        return _finding(STAMP_STALE, message, path=refused, action=_RERUN)
+    if isinstance(file, GitRefusal):
+        raise _Stop(file.finding())
+    if file is not None and file.mode not in _REGULAR_FILE_MODES:
+        message = (
+            f"the sealed {stamp.version} manifest in the judged tree isn't a regular file (mode {file.mode})"
+        )
+        return _finding(STAMP_STALE, message, path=path, action=_RERUN)
+    if file is not None and hashlib.sha256(_read(git, file)).hexdigest() == stamp.manifest_sha256:
+        return None
+    message = (
+        f"the recheck stamp's version digest isn't that of the sealed {stamp.version} in the judged tree"
+    )
+    return _finding(STAMP_STALE, message, path=path, action=_RERUN)
+
+
 def _transition_stale(stamp: RecheckStamp) -> Finding:
     message = f"the recheck stamp binds another transition than decision {stamp.decision} states"
     return _finding(STAMP_STALE, message, path=STAMP_PATH, action=_RERUN)
+
+
+def _assessment_findings(
+    git: RecheckGit, snapshot: Snapshot, stamp: RecheckStamp, reform: _Reform
+) -> list[Finding]:
+    """The ``recheck.stamp_stale`` finding of a stamp whose evidence assessment, re-formed from the blobs of the
+    judged tree for the decision the stamp names, isn't the one the stamp records and that decision approved; none
+    when it is. The sealed files are listed here, with the record files and under the same bounds, so a verify
+    that doesn't reach the assessment never lists them. A record blob past a read bound, or one Git can't give,
+    stops verify with its finding; a sealed blob Git can't give means the assessment can't be formed."""
+    listed = git.pinned_files(snapshot.tree or "", documents.DESIGN, SEALED_ROOTS)
+    if isinstance(listed, GitRefusal):
+        raise _Stop(listed.finding())
+    blobs = read_pinned_blobs(git, *listed)
+    if isinstance(blobs, Finding) and blobs.code != PACKET_REFUSED:
+        raise _Stop(blobs)
+    formed = (
+        None
+        if isinstance(blobs, Finding)
+        else reformed_assessment(blobs, stamp.decision, reform.assessor, reform.today)
+    )
+    message = (
+        f"the evidence assessment of the judged record for decision {stamp.decision} can't be formed"
+        if formed is None
+        else _assessment_mismatch(*formed, stamp)
+    )
+    return [] if message is None else [_finding(STAMP_STALE, message, path=STAMP_PATH, action=_RERUN)]
+
+
+def _assessment_mismatch(
+    assessment: EvidenceAssessment, decision: StagedDecision, stamp: RecheckStamp
+) -> str | None:
+    """Why the re-formed ``assessment`` of ``decision`` isn't the one ``stamp`` binds, None when it is: its
+    version and version digest must be the stamp's, and its canonical digest both the stamp's and the one the
+    decision approved."""
+    digest = assessment_sha256(assessment)
+    if (assessment.version, assessment.manifest_sha256) != (stamp.version, stamp.manifest_sha256):
+        return f"the evidence assessment of the judged record judges another version than the stamp's {stamp.version}"
+    if digest != stamp.assessment_sha256:
+        return "the evidence assessment of the judged record isn't the one the recheck stamp records"
+    if digest != decision.evidence_sha256:
+        return (
+            f"the evidence assessment of the judged record isn't the one decision {stamp.decision} approved"
+        )
+    return None
 
 
 def _stage_finding(stamped: Stage, stage: Stage, threshold: Stage | None) -> Finding | None:

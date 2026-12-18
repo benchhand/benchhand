@@ -56,7 +56,7 @@ from benchhand_core.jobs.service import (
     WorkSpec,
 )
 from benchhand_core.jobs.staging import StagingState, UnjudgedStaging, staging_state
-from benchhand_core.jobs.work import JobWork, WorkLaunch, WorkLauncher
+from benchhand_core.jobs.work import JobWork, WaitTimedOut, WorkLaunch, WorkLauncher
 
 __all__ = [
     "Answered",
@@ -99,6 +99,7 @@ __all__ = [
     "UnknownKind",
     "Unsupported",
     "Unverifiable",
+    "WaitTimedOut",
     "WorkLaunch",
     "WorkLauncher",
     "WorkSpec",

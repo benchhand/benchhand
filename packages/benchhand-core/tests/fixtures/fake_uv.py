@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A stand-in for ``uv`` that passes each command on to the real one unless the environment says otherwise, so a test
+can make one build step slow, noisy, held or failing. A test installs it as an executable whose first line names
+the test's interpreter. The variables, each naming a command as ``venv``, ``python find``, ``pip compile`` or
+``pip sync``:
+
+- ``FAKE_UV_REAL``: the real ``uv``; ``FAKE_UV_LOG``: a file that gets the name of every command it is given;
+- ``FAKE_UV_NOISE``: the command writes four lines to standard error first (a start marker, a 10 KB line, a
+  1000-byte line that begins ``LONG-`` and an end marker), after it wrote its pid to ``FAKE_UV_PIDS``;
+- ``FAKE_UV_FAIL``: the command ends with status 1 once it has written its noise;
+- ``FAKE_UV_HOLD``: the command runs the real one, then sleeps for a minute; with ``FAKE_UV_NOISE`` too it runs
+  nothing, and sleeps once it has written its noise;
+- ``FAKE_UV_SLOW``: the command sleeps ``FAKE_UV_SLOW_SECONDS`` before it runs the real one.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+
+REAL = os.environ["FAKE_UV_REAL"]
+ARGUMENTS = sys.argv[1:]
+NAME = " ".join(ARGUMENTS[:2]) if ARGUMENTS[0] in ("pip", "python") else ARGUMENTS[0]
+WRITE_PID = "FAKE_UV_PIDS"
+
+
+def chosen(variable: str) -> bool:
+    return os.environ.get(variable) == NAME
+
+
+def record() -> None:
+    with open(os.environ["FAKE_UV_LOG"], "a", encoding="utf-8") as log:
+        log.write(NAME + "\n")
+    if WRITE_PID in os.environ:
+        with open(os.environ[WRITE_PID], "a", encoding="utf-8") as pids:
+            pids.write(f"{os.getpid()}\n")
+
+
+def noise() -> None:
+    for line in ("START-MARKER", "z" * 10000, "LONG-" + "y" * 1000, "END-MARKER"):
+        sys.stderr.write(line + "\n")
+    sys.stderr.flush()
+
+
+def main() -> None:
+    record()
+    if chosen("FAKE_UV_NOISE") or chosen("FAKE_UV_FAIL"):
+        noise()
+    if chosen("FAKE_UV_FAIL"):
+        sys.exit(1)
+    if chosen("FAKE_UV_SLOW"):
+        time.sleep(float(os.environ["FAKE_UV_SLOW_SECONDS"]))
+    if chosen("FAKE_UV_HOLD"):
+        if not chosen("FAKE_UV_NOISE"):
+            code = subprocess.run([REAL, *ARGUMENTS], check=False).returncode
+            if code != 0:
+                sys.exit(code)
+        time.sleep(60)
+        return
+    os.execv(REAL, [REAL, *ARGUMENTS])
+
+
+if __name__ == "__main__":
+    main()

@@ -50,7 +50,8 @@ from benchhand_core.record.evidence.built import BuiltVersion, Packet
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.model import Decision, Record
 from benchhand_core.record.store import load_record
-from record.evidence.conftest import build, seal, sha256, write_yaml
+from record.evidence.conftest import build_legacy as build
+from record.evidence.conftest import seal, sha256, write_yaml
 from record.evidence.test_evidence import APPROVED, READBACK, ROUTE, TODAY, packet, waiver
 
 READY = Stage.release

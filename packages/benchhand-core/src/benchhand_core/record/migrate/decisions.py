@@ -115,8 +115,9 @@ def gate(path: str, text: str) -> Rewrite:
 MIGRATED_GATE = "migrated_gate"
 _ACCEPTED_GATE = (
     "No change is needed. When the hybrid flow profile puts a commitment gate on this decision's edge, a move to "
-    "it takes an unconfirmed commitment from it, which the owner confirms; on any other edge it gives none. Gates "
-    "the flow approves from now on are recorded as kind: gate."
+    "it takes an unconfirmed commitment from it, which the owner confirms; the brief's gate is the exception, "
+    "because no prototype decision gives a brief. On any other edge it gives none. Gates the flow approves from "
+    "now on are recorded as kind: gate."
 )
 _OTHER_GATE = (
     "No change is needed. The decision isn't accepted, so a move to the hybrid flow profile takes no commitment "

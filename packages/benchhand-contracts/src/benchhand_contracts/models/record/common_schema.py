@@ -873,9 +873,12 @@ class FileHash(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    path: Annotated[str, Field(pattern="^(design|hw)/[^\\\\]+$")]
+    path: (
+        Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+    )
     """
-    project-relative, under design/
+    project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/
     """
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 

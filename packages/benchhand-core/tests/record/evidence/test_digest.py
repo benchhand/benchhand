@@ -18,7 +18,7 @@ import yaml
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.digest import acceptance_digest, expected_digest
 from benchhand_core.record.evidence.fingerprints import digest
-from benchhand_core.record.evidence.ledger import BUNDLE_ROOTS
+from benchhand_core.record.evidence.paths import BUNDLE_KINDS
 from benchhand_core.record.evidence.reader import (
     read_built_version,
     read_legacy_built_version,
@@ -45,7 +45,7 @@ def placed(inventory: dict[str, str]) -> dict[str, str]:
     """The prototype's inventory with each key where v3 finds the file: an authored file under design/, and
     sealed history under hw/, where it lies until bhn-9rr9. The bytes, and so the hashes, are the same."""
     return {
-        key if key.split("/")[1] in BUNDLE_ROOTS else f"design/{key.removeprefix('hw/')}": sha
+        key if key.split("/")[1] in BUNDLE_KINDS else f"design/{key.removeprefix('hw/')}": sha
         for key, sha in inventory.items()
     }
 

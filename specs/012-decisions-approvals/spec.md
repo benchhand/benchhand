@@ -519,6 +519,12 @@ equal, and run the migrate reference test.
   trace of FR-053, from the record alone, and MUST treat each as covering no items.
   It MUST NOT treat one as covering the whole stage. Source: REQ-17, ADR-0019 amendment 2026-11-27,
   `docs/contract/record-migration.md:137`, owner 003-Q4 (migrate deprecated), lead ruling D5.
+  Lead ruling 2026-12-17 (bead `bhn-4no4a`, spec 012 review-gate finding F2): for the stage-order check of
+  `flow.transition` only (spec 001 FR-018), a migrated gate approval that the trace finds passes the gate of the edge
+  its trace names, so a migrated record past its first gate reaches its next human gate card. It still covers no
+  items, stays unconfirmed until the next human gate's approval confirms it (FR-041), and a freeze stays refused
+  until then (FR-042). An approval that the trace doesn't find, or a gate whose edge its trace doesn't name, still
+  refuses with `flow.stage.unapproved`.
 - **FR-040**: The next human gate's gate card MUST list those decisions, and only those, in its "migrated decisions"
   section. FR-064 governs the rest of the card. Source: REQ-17, owner 2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`).
   Superseded by FR-064 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): "only those" covers the migrated

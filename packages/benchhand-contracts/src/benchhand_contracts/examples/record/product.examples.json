@@ -470,7 +470,8 @@
             "title": "Desk lamp arm",
             "maker": "Example Workshop",
             "contact": "workshop@example.invalid",
-            "licensor": "Example Workshop"
+            "licensor": "Example Workshop",
+            "legal_owner": "Example Workshop B.V."
           },
           "units": "mm",
           "regime": "iso",
@@ -2241,7 +2242,8 @@
               "title": "Desk lamp arm",
               "maker": "Example Workshop",
               "contact": "workshop@example.invalid",
-              "licensor": "Example Workshop"
+              "licensor": "Example Workshop",
+              "legal_owner": "Example Workshop B.V."
             },
             "units": "mm",
             "regime": "iso",
@@ -2602,7 +2604,8 @@
               "title": "Desk lamp arm",
               "maker": "Example Workshop",
               "contact": "workshop@example.invalid",
-              "licensor": "Example Workshop"
+              "licensor": "Example Workshop",
+              "legal_owner": "Example Workshop B.V."
             },
             "units": "mm",
             "regime": "iso",
@@ -2964,7 +2967,8 @@
               "title": "Desk lamp arm",
               "maker": "Example Workshop",
               "contact": "workshop@example.invalid",
-              "licensor": "Example Workshop"
+              "licensor": "Example Workshop",
+              "legal_owner": "Example Workshop B.V."
             },
             "units": "mm",
             "regime": "iso",

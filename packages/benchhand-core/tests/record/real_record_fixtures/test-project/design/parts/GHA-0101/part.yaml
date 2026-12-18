@@ -1,0 +1,89 @@
+PN: GHA-0101
+rev: X1
+title: Ball bearing 6808DD (NSK)
+material: bearing steel, 2RS seals
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-005
+- DR-006
+- DR-007
+procurement:
+  mode: catalog
+  manufacturer: NSK
+  manufacturer_part_number: 6808DD
+  designation: 6808DD deep-groove ball bearing 40 x 52 x 7, rubber contact seals both sides
+  specification:
+    reference: 'NSK product page 6808DD single-row deep-groove ball bearing (dimensions, Cr 7000 N, C0r 5550 N, grease limiting speed 6700 min-1)'
+    revision: 'no revision printed; HTML page as served 2026-11-27 (the NSK PDF needs a member login)'
+    artifact: parts/GHA-0101/sources/nsk-6808dd-product-page-2026-11-27.html
+    url: https://www.nsk.com/engineering/products/bearings/ball-bearings/deep-groove-ball-bearings/single-row-deep-groove-ball-bearings/6808dd-dgbb-sr.html
+    sha256: b06f8d0897783ee90e1a8521616479d28ee0bfaab798d21de17533ceb88ad86f
+  open:
+    supplier_part_number: no European distributor order code verified (source-bearings); NSK 6808VV (non-contact seals) is the low-drag fallback
+      (ASM-005)
+intent:
+  functions:
+  - function: rotating
+    description: Carries the rotating ring on the collar journal
+    requirements:
+    - REQ-009
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-005
+    - REQ-009
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: known
+        value: NSK 6808DD
+        sources:
+        - &id001
+          kind: supplier
+          reference: NSK 6808DD specification table
+          url: https://www.nsk.com/engineering/products/bearings/ball-bearings/deep-groove-ball-bearings/single-row-deep-groove-ball-bearings/6808dd-dgbb-sr.html
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      specification:
+        status: known
+        value: 40 x 52 x 7 mm, r min 0.3 mm, pressed steel cage, rubber contact seal both sides; ISO Normal tolerances, bore 0/-12 um and OD 0/-13
+          um; abutment da max 42.0 mm, Da max 50.0 mm
+        sources:
+        - *id001
+        - kind: standard
+          reference: JTEKT bearing knowledge Table 7-3 (JIS B 1514-1 class 0 = ISO Normal tolerances)
+          url: https://www.jtekt.co.jp/products/bearing/en/support/bearing-knowledge/7-1000.html
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      ratings:
+        status: known
+        value: Cr 7000 N, C0r 5550 N, limiting speed 6700 min-1; grease and its temperature range not published (ASM-005)
+        sources:
+        - *id001
+        basis: supplier_typical
+      availability:
+        status: known
+        value: 'Simply Bearings (UK, ships to the EU in 1 to 14 working days, IOSS VAT up to EUR 150): NSK 6808DD 40x52x7 rubber sealed listed
+          as available on 2026-11-24; equivalents SKF 61808-2RS1 and FAG 61808-2RSR listed at the same shop'
+        sources:
+        - kind: supplier
+          reference: 'Simply Bearings listing: NSK 6808DD 40x52x7 rubber sealed'
+          url: https://simplybearings.co.uk/search/suggest.json?q=6808DD&resources[type]=product&resources[limit]=10
+          accessed: '2026-11-24'
+        - kind: supplier
+          reference: Simply Bearings delivery policy (Europe 1 to 14 working days)
+          url: https://simplybearings.co.uk/pages/delivery-policy
+          accessed: '2026-11-24'
+        basis: supplier_typical

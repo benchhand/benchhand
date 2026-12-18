@@ -48,7 +48,8 @@ from benchhand_core.flow.listing import DIFF_CAP, Listing
 from benchhand_core.flow.snapshot import Sealed, sealed_snapshot, unsealed_items
 from benchhand_core.flow.unconfirmed import current_unconfirmed_items
 from benchhand_core.record.model import Record
-from record.evidence.conftest import build, snapshot
+from record.evidence.conftest import build_legacy as build
+from record.evidence.conftest import snapshot
 
 from .test_approval_scope import INSERT, _approved, _record
 from .test_decision_request import (

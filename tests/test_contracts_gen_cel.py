@@ -27,7 +27,6 @@ import copy
 import hashlib
 import json
 import math
-import os
 import re
 import shutil
 import subprocess
@@ -53,6 +52,7 @@ from benchhand_core.cel.profile import (
     profile_digest,
 )
 from benchhand_core.record.finding import Severity
+from buf_support import needs_buf
 from cel_expr_python import cel
 from contracts_gen.cel_profile import (
     ENV_SUFFIX,
@@ -1045,13 +1045,6 @@ def test_scope_file_refusal_stops_generate_and_drift(tmp_path: Path) -> None:
 
 
 # === each scope's .proto files and descriptor set (CP-3) ====================================================
-
-IN_CI = os.environ.get("CI") == "true"
-needs_buf = pytest.mark.skipif(
-    shutil.which(BUF_COMMAND) is None and not IN_CI,
-    reason=f"buf is not on PATH: run `mise install` to get buf {BUF_VERSION}, as mise.toml pins it",
-)
-"""Skip a descriptor-set test locally when buf is missing; in CI it runs, and fails without it."""
 
 _WRAPPER_TYPES = {
     ".google.protobuf.StringValue": "string",

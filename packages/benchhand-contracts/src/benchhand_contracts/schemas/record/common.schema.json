@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
   "title": "Definitions shared by every benchhand record document",
   "description": "Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references.",
-  "x-version": "1.6.0",
+  "x-version": "2.0.0",
   "examples": [
     {
       "status": "unknown",
@@ -1267,8 +1267,15 @@
       ],
       "properties": {
         "path": {
-          "description": "project-relative, under design/",
-          "$ref": "#/$defs/project_path"
+          "description": "project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/project_path"
+            },
+            {
+              "$ref": "#/$defs/sealed_file_path"
+            }
+          ]
         },
         "sha256": {
           "$ref": "#/$defs/sha256"
@@ -1582,6 +1589,14 @@
       "description": "A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)",
       "type": "string",
       "pattern": "^(design|hw)/[^\\\\]+$",
+      "not": {
+        "pattern": "/\\.{1,2}(/|$)"
+      }
+    },
+    "sealed_file_path": {
+      "description": "A file inside a sealed bundle, relative to the project root, under .benchhand/sealed/ and with no . or .. segment (spec 003, FR-006). A sealed bundle never changes once published, so a file in it can be cited by its sha256",
+      "type": "string",
+      "pattern": "^\\.benchhand/sealed/[^\\\\]+$",
       "not": {
         "pattern": "/\\.{1,2}(/|$)"
       }

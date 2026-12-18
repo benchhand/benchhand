@@ -382,6 +382,12 @@ def _host_path(file: Path, home: Path | None, *, folder: bool = False) -> str:
     return USER_CONFIG_LABEL if folder else f"{USER_CONFIG_LABEL}/{file.name}"
 
 
+def file_label(file: Path, home: Path | None) -> str:
+    """How a finding or a report names the user's ``file``: ``~/…`` below ``home``, else its name in the user
+    configuration directory, never the full path (FR-065)."""
+    return _host_path(file, home)
+
+
 def _read_source(source: _Source) -> tuple[bytes | None, Path | None, list[Finding]]:
     """The bytes of one file and the path they were read from, read once; None for a file whose entry ``lstat``
     proves absent (``_entry_absent``), or with a finding for one that can't be read, a dangling link, a FIFO, a

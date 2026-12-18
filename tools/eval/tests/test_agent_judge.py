@@ -13,6 +13,10 @@ from pathlib import Path
 
 import pytest
 from release_eval.agent_judge import (
+    NO_END,
+    NO_INVOCATION,
+    TIMED_OUT,
+    UNREAD,
     RunCheck,
     RunEvidence,
     RunJudgement,
@@ -183,6 +187,44 @@ def test_a_nonzero_host_exit_fails_o1(tmp_path: Path) -> None:
     assert _check(judgement, RunCheck.O1) == (Outcome.failed, "the host exited 1", "P1")
 
 
+def _relayed(tmp_path: Path, fixture: str, *, drained: bool, **host_end: object) -> RunEvidence:
+    """``fixture``'s log with a relay around its call, that logged its ``relay_end`` when ``drained``."""
+    log = read_log(FIXTURES / fixture)
+    launch = next(index for index, item in enumerate(log) if item["kind"] == "launch")
+    end = next(index for index, item in enumerate(log) if item["kind"] == "host_end")
+    log[end] = {**log[end], **host_end}
+    tail = [{"kind": "relay_end", "relay": "r1"}] if drained else []
+    log = [
+        *log[: launch + 1],
+        {"kind": "relay_start", "relay": "r1"},
+        *log[launch + 1 : end],
+        *tail,
+        *log[end:],
+    ]
+    return RunEvidence(log, _project(tmp_path), start={})
+
+
+def test_a_clean_host_exit_whose_relay_never_read_the_server_s_stderr_to_its_end_is_incomplete(
+    tmp_path: Path,
+) -> None:
+    task = load_task(TASKS_FOLDER / "A03.yaml")
+
+    undrained = judge_run(task, _relayed(tmp_path, "o1-host-exit.jsonl", drained=False, exit=0))
+    drained = judge_run(task, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=0))
+
+    assert undrained.status is RunStatus.incomplete
+    assert _check(undrained, RunCheck.O1) == (
+        Outcome.incomplete,
+        "the server's diagnostics weren't read to their end, so a traceback in them may be missing",
+        None,
+    )
+    assert _check(drained, RunCheck.O1)[0] is Outcome.passed
+    timed_out = judge_run(
+        load_task(TASKS_FOLDER / "A06.yaml"), _relayed(tmp_path, "a06-timeout.jsonl", drained=False)
+    )
+    assert timed_out.status is RunStatus.timeout  # a relay cut off by the time budget says nothing (O1)
+
+
 def test_a_call_over_its_limit_fails_o2_and_an_untimed_call_is_incomplete(tmp_path: Path) -> None:
     slow = _judge("A03", "o2-slow-call.jsonl", _project(tmp_path))
     untimed = _judge("A03", "o2-untimed-call.jsonl", _project(tmp_path))
@@ -214,7 +256,49 @@ def test_an_unreadable_host_that_exits_nonzero_stays_blocked(tmp_path: Path) -> 
         RunStatus.blocked,
         "the host's output doesn't read as its event stream",
     )
-    assert _check(judgement, RunCheck.O1)[0] is Outcome.passed
+    assert _check(judgement, RunCheck.O1) == (Outcome.incomplete, UNREAD, None)
+
+
+def test_o1_passes_only_on_proof_and_a_stopped_or_unread_invocation_keeps_the_run_s_own_status(
+    tmp_path: Path,
+) -> None:
+    a06, a03 = load_task(TASKS_FOLDER / "A06.yaml"), load_task(TASKS_FOLDER / "A03.yaml")
+    stopped = [
+        judge_run(a06, _relayed(tmp_path, "a06-timeout.jsonl", drained=drained)) for drained in (False, True)
+    ]
+    unread = judge_run(a03, _relayed(tmp_path, "o1-unreadable-host.jsonl", drained=True))
+    clean = judge_run(a03, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=0))
+    no_host = judge_run(a03, RunEvidence([{"kind": "end", "reason": "done"}], _project(tmp_path), start={}))
+
+    for run in stopped:
+        assert run.status is RunStatus.timeout
+        assert _check(run, RunCheck.O1) == (Outcome.incomplete, TIMED_OUT, None)
+    assert unread.status is RunStatus.blocked
+    assert _check(unread, RunCheck.O1) == (Outcome.incomplete, UNREAD, None)
+    assert _check(no_host, RunCheck.O1) == (Outcome.incomplete, NO_INVOCATION, None)
+    assert no_host.status is RunStatus.incomplete
+    assert _check(clean, RunCheck.O1) == (Outcome.passed, "", None)
+
+
+def test_a_host_a_signal_stopped_without_a_traceback_leaves_o1_incomplete(tmp_path: Path) -> None:
+    task = load_task(TASKS_FOLDER / "A03.yaml")
+
+    killed = judge_run(task, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=-9))
+    crashed = judge_run(task, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=-9, traceback=True))
+
+    assert _check(killed, RunCheck.O1) == (Outcome.incomplete, "a signal 9 stopped the host", None)
+    assert killed.status is RunStatus.incomplete
+    assert _check(crashed, RunCheck.O1) == (Outcome.failed, "a traceback in the host's output", "P1")
+
+
+def test_a_resume_before_the_last_invocation_ended_leaves_o1_incomplete(tmp_path: Path) -> None:
+    clean = _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, exit=0)
+    log = [{"kind": "launch", "tree": "t0"}, {"kind": "relay_start", "relay": "r0"}, *clean.log]
+    log[2] = {**log[2], "kind": "resume"}
+
+    judgement = judge_run(load_task(TASKS_FOLDER / "A03.yaml"), RunEvidence(log, clean.project, start={}))
+
+    assert _check(judgement, RunCheck.O1) == (Outcome.incomplete, NO_END, None)
 
 
 def test_a_call_cut_off_past_the_cap_fails_o2_and_one_cut_off_within_it_is_incomplete(tmp_path: Path) -> None:

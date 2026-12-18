@@ -8,10 +8,9 @@ FR-034, FR-066; research R5).
 `sealed_snapshot` reads the record a sealed version was built from through spec 013's version side
 (`impact.sides.version_side`): a version spec 003 published under `.benchhand/sealed/versions/`, or, with
 `legacy_record`, one the prototype sealed under hw/. The side reads only a version whose manifest reads as a
-bundle manifest; its snapshot files are then checked against that manifest, by sha256, before any value is used:
-each file the manifest lists under `record/` must match, and the snapshot must hold no file it doesn't list. A
-version that fails any of these holds no snapshot values, and the reason says why (FR-034: the view then shows
-fingerprints only).
+bundle manifest, and re-hashes the version folder against it before any value is used, parsing the snapshot from
+the bytes it hashed (`version_folder.verified_snapshot`). A version that fails any of these holds no snapshot
+values, and the reason says why (FR-034: the view then shows fingerprints only).
 
 A snapshot gives each item's value (`record_values`) and its fingerprint, formed as the approval scope forms it
 (`approval_scope.side_scope`) over the side. A person's approval is the baseline of each item its scope records,
@@ -23,15 +22,14 @@ fingerprints: a file the item relies on that changed since the build is the evid
 model source is the exception: its sha256 as the approval scope read it is compared with the `source_sha256` the
 version's manifest records, whether or not any evidence cites it, since the snapshot holds no copy of it.
 
-Reading a snapshot writes nothing. Only the record snapshot under the version folder is hashed, never the
-version's binaries.
+Reading a snapshot writes nothing. A binary of the version that the clone lacks is not assessed.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind
@@ -40,16 +38,14 @@ from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_core.flow.approval_scope import ItemScope, side_scope
 from benchhand_core.flow.basis import scope_values
 from benchhand_core.record.evidence import fingerprints as fp
-from benchhand_core.record.ignore import is_junk
-from benchhand_core.record.impact.sides import NoSide, Side, version_side
+from benchhand_core.record.evidence.reader import VersionRef, label_of
+from benchhand_core.record.impact.sides import NoSide, version_side
 from benchhand_core.record.model import Record, as_json
-from benchhand_core.storage.bundles import read_manifest
-from benchhand_core.storage.inside import inside, sha256_regular
+from benchhand_core.storage.verify import FILE_CHANGED
 
 __all__ = ["ABSENT", "Key", "Sealed", "record_values", "sealed_snapshot", "unsealed_items"]
 
 Key = tuple[ApprovedItemKind, str]
-_RECORD = "record"
 
 ABSENT: Any = object()
 """The value of an item a record doesn't hold, apart from an item whose value is JSON null."""
@@ -88,54 +84,30 @@ def record_values(record: Record) -> dict[Key, Any]:
     return found
 
 
-def _unsealed_file(root: Path, bundle: str) -> str | None:
-    """Why the record snapshot of the version folder `bundle` doesn't match its manifest, or None when it does:
-    a listed snapshot file whose sha256 differs or that is missing, or a snapshot file the manifest doesn't list.
-    OSError when a file or folder doesn't read."""
-    folder = inside(root, bundle)
-    manifest = read_manifest(folder)
-    if manifest is None:
-        return f"{bundle}/manifest.json doesn't read as a bundle manifest"
-    listed = {key: sha for key, sha in manifest.files.items() if PurePosixPath(key).parts[:1] == (_RECORD,)}
-    for key, sha in sorted(listed.items()):
-        if sha256_regular(folder / key) != sha:
-            return f"{bundle}/{key} changed after it was sealed"
-    for path in sorted((folder / _RECORD).rglob("*")):
-        key = path.relative_to(folder).as_posix()
-        if path.is_file() and key not in listed and not is_junk(PurePosixPath(key)):
-            return f"{bundle}/{key} isn't listed in the version's manifest"
-    return None
-
-
-def _seal_problem(root: Path, side: Side) -> str | None:
-    assert side.snapshot is not None  # a sealed version's side names its snapshot folder
-    bundle = PurePosixPath(side.snapshot).parent.as_posix()
-    try:
-        return _unsealed_file(root, bundle)
-    except (OSError, ValueError) as error:
-        return f"the record snapshot of {bundle} doesn't read: {error}"
-
-
 def _no_side(version: str, side: NoSide) -> str:
     if side.refused:
         return f"{version} is no sealed version whose manifest reads, so it holds no sealed record snapshot"
+    unsealed = next((found.message for found in side.findings if found.code == FILE_CHANGED), None)
+    if unsealed is not None:  # the reader re-hashed the version folder against its manifest
+        return f"the seal of {version} doesn't check, so its record snapshot isn't used: {unsealed}"
     named = next((found.message for found in side.findings if found.message), None)
     return f"the sealed record snapshot of {version} doesn't read: {named or 'no reason is given'}"
 
 
-def sealed_snapshot(root: Path, record: Record, version: str, *, legacy_record: bool = False) -> Sealed | str:
+def sealed_snapshot(
+    root: Path, record: Record, version: VersionRef, *, legacy_record: bool = False
+) -> Sealed | str:
     """The record snapshot of sealed `version` of the project at `root`, whose current record is `record`, once
-    its manifest reads and its snapshot files match it; else why there is none. `legacy_record` reads a version
-    the prototype sealed under hw/, as the record-migration flag decides."""
+    its manifest reads and its folder matches it (`version_side` re-hashes it, and parses the bytes it hashed);
+    else why there is none. `legacy_record` reads a version the prototype sealed under hw/, as the
+    record-migration flag decides; `version` may be that folder as another read of the same call checked it."""
     side = version_side(root, record, version, legacy_record=legacy_record)
+    label = label_of(version)
     if isinstance(side, NoSide):
-        return _no_side(version, side)
-    problem = _seal_problem(root, side)
-    if problem is not None:
-        return f"the seal of {version} doesn't check, so its record snapshot isn't used: {problem}"
+        return _no_side(label, side)
     scope = side_scope(side.record, side)
     fingerprints = {(item.kind, item.id): item.fingerprint for item in scope.items}
-    return Sealed(version, record_values(side.record), fingerprints, dict(side.geometry))
+    return Sealed(label, record_values(side.record), fingerprints, dict(side.geometry))
 
 
 def _model_moved(sealed: Sealed, scope: ItemScope, key: Key) -> bool:

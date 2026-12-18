@@ -1,0 +1,240 @@
+PN: GHA-0003
+rev: X1
+title: Snap ring (C-ring), class S
+material: ASA (generic, unfilled)
+process: fdm
+finish: as printed
+mass_target: null
+make_buy: make
+decisions:
+- DR-001
+- DR-004
+- DR-005
+- DR-006
+- DR-007
+- DR-038
+- DR-042
+intent:
+  functions:
+  - function: structural
+    description: Locates the bearing inner race against the collar flange (0.2 mm nominal axial play, IF-012 up to 0.45 mm, DR-038)
+    requirements:
+    - REQ-009
+  material_profile: asa_generic_fdm
+  color: '#2F6FB0'
+  service:
+    requirements:
+    - REQ-005
+    - REQ-009
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+  - id: inner_race_abutment
+    feature: inboard_face
+    role: locating
+    interfaces: [IF-012]
+    requirements: [REQ-002, REQ-009]
+    dimension_state: as_manufactured
+    inspection: abutment_flatness
+    criteria:
+    - id: inboard_flatness
+      property: flatness
+      operator: '<='
+      value: 0.1
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-012 (the C-ring locates the inner race with up to 0.45 mm axial play, DR-038)
+        reason: The inboard face (the bed face of the print) carries the inner race toward the counterweight (IF-012, the REQ-002 pull);
+          the race bears on its high points, which the ring_thickness check measures, so the face is held flat to 0.1 mm to keep the
+          race square rather than to add play (stack case if-012-axial-play).
+  - id: groove_seat
+    feature: ring_bore
+    role: seat
+    interfaces: [IF-012, IF-023]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: ring_check
+    criteria:
+    - id: ring_bore_fit
+      property: diameter
+      operator: between
+      value: [36.9, 37.9]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: decision
+        reference: 'IF-023 C-ring bore 37.4 +/-0.5 mm on the GHA-0001 groove root 37.4 +/-0.5 mm (DR-042 print band; no ISO class)'
+        decision: DR-042
+      note: The bore follows the groove root, which went from 38 to 37.4 mm so the outboard groove wall that backs the ring stands 1.0 mm
+        (0.5 mm at the worst print) above the root. Over the band the ring sits from 1.0 mm loose to 1.0 mm spread on the diameter;
+        either way its outboard face bears on that wall (stack case if-023-cring-seat).
+  - id: groove_wall_abutment
+    feature: outboard_face
+    role: locating
+    interfaces: [IF-012]
+    requirements: [REQ-002, REQ-009]
+    dimension_state: as_manufactured
+    inspection: ring_thickness_check
+    criteria:
+    - id: ring_thickness
+      property: thickness
+      operator: between
+      value: [1.5, 1.6]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-012 (0 to 0.45 mm axial play, DR-038) and GHA-0001 cring_seat (outboard wall 8.7 to 8.8 mm from the flange shoulder)
+        reason: With the 7 mm race (0/-0.12) on the flange, the play is the shoulder-to-outboard-wall length less the race and the ring,
+          0.10 to 0.42 mm with the ring at 1.5 to 1.6 mm (stack case if-012-axial-play). 1.6 mm is eight 0.2 mm layers; the -0.1/0 limits
+          are acceptance limits that ring_check enforces, not a printer Z capability (bambu_h2d_owner has no Z calibration).
+  - id: seal_clearance
+    feature: ring_od
+    role: other
+    interfaces: [IF-012]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: ring_check
+    criteria:
+    - id: ring_od_max
+      property: diameter
+      operator: '<='
+      value: 41.8
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: 'NSK 6808DD abutment da max 42.0 mm (GHA-0101 specification)'
+        reason: The free ring's OD is held inside da max, off the seal lip, as an acceptance limit (ring_check); the 41.6 mm nominal leaves
+          0.2 mm for print deviation, and the bed chamfer keeps the first-layer flare on the inboard (seal) side inside it. On the IF-023
+          seat the ring can sit up to 0.5 mm off centre or open by up to 1.0 mm on the diameter at the print-band corners, which can bring
+          its OD to the seal; the s-cring step checks that the inner race turns without seal drag after the snap.
+  route:
+  - id: print
+    kind: fdm
+    title: FDM print
+    capability: bambu_h2d_owner
+    provider: local
+    orientation:
+      status: approved
+      decision: DR-037
+      rotation:
+        axis:
+        - 1
+        - 0
+        - 0
+        angle_deg: 90
+      note: 'Proposed at L2 (part-collars): flat on the bed, inboard face (inner-race abutment) down, outboard chamfer up; the build exports this
+        pose (frame bed). The snap-over bending acts in the layer plane along the perimeters, never across layers. Support strategy none for this
+        flat pose (part-collars-r2): apart from the inboard face on the bed, every face is vertical (bore, OD, gap tips and their rounds) or faces
+        up (outboard face, OD chamfer), so no region needs support or prints as a bridge. The user approves the pose at the PARTS gate.'
+    supports:
+      strategy: none
+    inspection:
+    - id: abutment_flatness
+      feature: inboard_face
+      method: Lay the inboard face on a flat plate and feel for a gap; check that the bed-edge chamfers at the bore and the OD carry no
+        elephant-foot lip, and trim any
+      instrument: flat plate and 0.1 mm feeler gauge
+      state: as_manufactured
+    - id: ring_check
+      feature: ring_bore
+      method: Measure the bore across the gap and at 90 deg to it (36.9 to 37.9 mm), the OD at the same two places (at most 41.8 mm) and
+        the thickness at three places with a micrometer (1.5 to 1.6 mm, the largest reading governs); then snap the ring into the GHA-0001
+        groove and check that it sits down on the root all round and does not lift out
+      instrument: calipers 0.02 mm, outside micrometer 0.01 mm
+      state: as_manufactured
+    - id: ring_thickness_check
+      feature: outboard_face
+      criterion:
+        property: thickness
+        operator: between
+        value: [1.5, 1.6]
+        units: mm
+        state: as_manufactured
+        source:
+          kind: calculation
+          reference: 'GHA-0003 critical surface groove_wall_abutment ring_thickness 1.5 to 1.6 (IF-012 axial play, stack case if-012-axial-play)'
+          reason: an acceptance limit under the stated Z-tolerance assumption, not a printer Z capability
+      method: Micrometer across the inboard and outboard faces at three places round the ring, away from the gap; the largest reading governs
+      instrument: outside micrometer 0.01 mm
+      state: as_manufactured
+drawing:
+  type: detail
+  tolerance_policy: general_m
+  datum_features:
+    A: {feature: inboard_face, role: plane}
+    B: {feature: ring_bore, role: axis}
+  coordinate_frame:
+    origin:
+      intersection: [A, B]
+    y: {normal_to: A, toward: outboard_face}
+    x: {normal_to: gap_tip_minus}
+  views:
+  - {id: principal, kind: orthographic, normal_to: outboard_face}
+  - {id: section_a, kind: section, through: B}
+  features:
+    inboard_face: {size: general}
+    outboard_face: {size: general}
+    ring_bore: {size: general}
+    ring_od: {size: general}
+    od_chamfer: {size: general}
+    bed_chamfer: {size: general}
+    gap_tip_minus: {size: general}
+    gap_tip_plus: {size: general}
+    tip_rounds: {size: general, presentation: general_note}
+  dimensions:
+  - id: ring_thickness
+    operation: thickness
+    features: [inboard_face, outboard_face]
+    tolerance:
+      deviation_mm: [-0.1, 0.0]
+  - id: bore_radius
+    operation: radius
+    features: [ring_bore]
+    tolerance:
+      deviation_mm: [-0.25, 0.25]
+  - id: od_radius
+    operation: radius
+    features: [ring_od]
+    tolerance:
+      deviation_mm: [-0.1, 0.1]
+  - id: gap_width
+    operation: plane_separation
+    features: [gap_tip_minus, gap_tip_plus]
+  - id: od_chamfer_size
+    operation: chamfer
+    features: [od_chamfer]
+    tolerance:
+      deviation_mm: [-0.1, 0.1]
+  - id: bed_chamfer_size
+    operation: chamfer
+    features: [bed_chamfer]
+    tolerance:
+      deviation_mm: [-0.1, 0.1]
+  geometric_tolerances:
+  - id: inboard_flatness
+    characteristic: flatness
+    features: [inboard_face]
+    zone_mm: 0.1
+  edges:
+    external: [-0.2, 0.1]
+    internal: [-0.1, 0.2]
+  surface_texture: {open: No surface texture requirement is stated (product use_case accuracy.surface_finish is not applicable)
+      and no as-printed roughness of ASA on the owner's H2D is measured; set it from a print trial.}
+  notes:
+  - {kind: finish, text: 'As printed, no coating. Trim any elephant-foot lip left on the bed-edge chamfers at the bore and
+      the outside diameter, and deburr the gap tips.'}
+  - {kind: process, text: 'FDM on the owner''s Bambu Lab H2D (capability bambu_h2d_owner) in the approved pose of DR-037,
+      inboard face on the bed, no supports; layer height per ASM-006. The bed-edge chamfers take the first-layer flare.'}
+  - {kind: material, text: 'ASA, generic unfilled (material profile asa_generic_fdm); brand and grade not selected (Q-018).'}
+  - {kind: inspection, text: 'Inspect as printed, before assembly, by the route inspections abutment_flatness, ring_check and
+      ring_thickness_check; the part.yaml critical-surface criteria govern.'}
+  - {kind: general, text: 'The bore, thickness and outside-diameter limits serve IF-012 and IF-023, the C-ring on the GHA-0001
+      groove root against the 6808DD inner race. The bore is 37.4 +/-0.5 on a 37.4 +/-0.5 root (no ISO class, DR-042 print band);
+      the thickness limits are acceptance limits checked by micrometer.'}
+  manufacturing:
+    build_direction: {normal_to: A, toward: outboard_face}
+    interface_condition: as_printed
+    inspection_stage: as printed, before assembly

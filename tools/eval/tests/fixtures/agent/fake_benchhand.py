@@ -16,6 +16,12 @@ Every call is answered as ``version.parts``, with the published example payload,
 - ``refuse`` refuses, after writing ``design/notes.txt``;
 - ``crash`` prints a traceback on stderr and still answers ok;
 - ``hang`` never answers;
+- ``reject`` answers with a JSON-RPC error, as a server does for a tool it doesn't have;
+- ``crash_at_exit`` answers ok, then prints a traceback on stderr half a second after its input ends;
+- ``linger_at_exit`` answers ok, then exits cleanly three seconds after its input ends;
+- ``fill_at_exit`` answers ok, then writes 3 MiB into its working directory after its input ends and exits;
+- ``flash_fill_at_exit`` does the same, holds the file 2.5 s, and removes it before it exits cleanly;
+- ``hog_at_exit`` answers ok, then holds 400 MiB for 1.5 s after its input ends and exits cleanly;
 - ``inspect`` does nothing and answers ok."""
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -102,17 +109,47 @@ def _call(arguments: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> None:
     Path("server-environ.json").write_text(json.dumps(dict(os.environ)), encoding="utf-8")
+    acts = set()
     for line in sys.stdin:
         message = json.loads(line)
         if "id" not in message:
             continue
+        act = (message.get("params", {}).get("arguments") or {}).get("act")
+        acts.add(act)
+        reply: dict[str, Any] = {"jsonrpc": "2.0", "id": message["id"]}
         if message["method"] == "initialize":
-            result: dict[str, Any] = {"protocolVersion": "2025-06-18", "capabilities": {}}
-        elif (message["params"].get("arguments") or {}).get("act") == "hang":
+            reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {}}
+        elif act == "hang":
             continue
+        elif act == "reject":
+            reply["error"] = {"code": -32602, "message": "unknown tool"}
         else:
-            result = {"structuredContent": _call(message["params"].get("arguments") or {})}
-        print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+            reply["result"] = {"structuredContent": _call(message["params"].get("arguments") or {})}
+        print(json.dumps(reply), flush=True)
+    if "crash_at_exit" in acts:
+        time.sleep(0.5)
+        print(
+            'Traceback (most recent call last):\n  File "x.py", line 1\nRuntimeError: boom', file=sys.stderr
+        )
+    _at_exit(acts)
+
+
+def _at_exit(acts: set[Any]) -> None:
+    """What a server does after its input ends, while the host may already be gone."""
+    if "linger_at_exit" in acts:
+        time.sleep(3)
+    if acts & {"fill_at_exit", "flash_fill_at_exit"}:
+        time.sleep(0.2)
+        Path("fill.bin").write_bytes(b"z" * (3 << 20))
+    if "flash_fill_at_exit" in acts:
+        time.sleep(2.5)
+        Path("fill.bin").unlink()
+    if "hog_at_exit" in acts:
+        held = []
+        for _ in range(40):
+            held.append(b"x" * (10 << 20))
+            time.sleep(0.02)
+        time.sleep(1.5)
 
 
 if __name__ == "__main__":

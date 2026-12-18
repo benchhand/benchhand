@@ -158,7 +158,52 @@ def test_every_runtime_field_refers_to_the_one_runtime_report() -> None:
         for path in schema_files
         if (fields := list(_properties_named(json.loads(path.read_text()), "runtime")))
     }
-    assert runtime_fields == {"tool/provenance.schema.json": [RUNTIME_REPORT_REF]}
-    assert _schema("common/runtime")["$defs"]["RuntimeReport"]["properties"]["addons"]["items"] == {
-        "$ref": "../provider/manifest.schema.json#/$defs/FreecadAddon"
+    assert runtime_fields == {
+        "provider/protocol.schema.json": [RUNTIME_REPORT_REF],
+        "tool/provenance.schema.json": [RUNTIME_REPORT_REF],
     }
+    assert _schema("common/runtime")["$defs"]["RuntimeReport"]["properties"]["addons"]["items"] == {
+        "$ref": "#/$defs/RuntimeAddon"
+    }
+
+
+ANNOTATIONS = {"description", "title", "$comment", "examples", "x-version"}
+
+
+def _dereferenced(node: Any, base: str) -> Any:
+    """`node` with every `$ref` replaced by its target and every annotation removed: what is left is the
+    validation rules, which is what two shapes must share to be equal."""
+    if isinstance(node, list):
+        return [_dereferenced(each, base) for each in node]
+    if not isinstance(node, dict):
+        return node
+    if "$ref" in node:
+        file, _, fragment = node["$ref"].partition("#")
+        target_file = (Path(base).parent / file).resolve() if file else Path(base)
+        target: Any = json.loads(target_file.read_text())
+        for part in fragment.strip("/").split("/") if fragment else ():
+            target = target[part]
+        siblings = {key: value for key, value in node.items() if key != "$ref"}
+        return _dereferenced({**target, **siblings}, str(target_file))
+    return {key: _dereferenced(value, base) for key, value in node.items() if key not in ANNOTATIONS}
+
+
+def _addon_rules(file: str, name: str) -> Any:
+    path = Path(str(SCHEMAS / f"{file}.schema.json"))
+    return _dereferenced({"$ref": f"{path.name}#/$defs/{name}"}, str(path))
+
+
+def test_the_runtime_addon_is_the_manifests_freecad_addon() -> None:
+    """RuntimeAddon is declared in common/runtime because the manifest refers to the protocol, which refers to the
+    runtime report: a reference back to the manifest would close a cycle. The two shapes stay equal in every
+    validation rule, through the references each reaches its url and commit by."""
+    runtime = _addon_rules("common/runtime", "RuntimeAddon")
+    manifest = _addon_rules("provider/manifest", "FreecadAddon")
+    assert runtime == manifest
+    # The comparison is not vacuous: the url and the commit are the rules, not bare references.
+    assert runtime["required"] == ["url", "commit"]
+    assert runtime["additionalProperties"] is False
+    assert runtime["properties"]["commit"]["pattern"] == "^[0-9a-f]{40}$"
+    assert runtime["properties"]["url"] == _dereferenced(
+        {"$ref": "url.schema.json#/$defs/https_url"}, str(Path(str(SCHEMAS / "common" / "x")))
+    )

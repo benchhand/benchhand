@@ -12,10 +12,13 @@ place in the replay: superseding it replaces only G's own state. A reopened gate
 decision of its own: re-approving G restores no other gate. A provisional decision on a single-human gate, which has
 no full step, is ignored: the gate reads what its other decisions give. A failing full check or a MAJOR light-review
 finding on the version of a provisional or approved staged gate is a pending VOID, which readers see as `void` from
-the moment the result exists (FR-017), and which reopens the same way. `decided_gates` stops there: a provisional
-gate reads `provisional` until `activation.gate_context` finds a passing full check on the same version and its full
-step holding there, and raises it to `full_passed` (FR-015). Nothing is cached: each call reads the decision
-records and the results again.
+the moment the result exists (FR-017), and which reopens the same way. So is a check bundle of a gate's version whose
+sealed content can't be confirmed (stale): a stale full check bundle for a provisional or approved staged gate, and
+any stale bundle for an approved gate of any kind, so an approval never rests on evidence that can't be confirmed
+(ADR-0026, amendment of 2026-12-16). `decided_gates` stops there: a provisional
+gate reads `provisional` until `activation.gate_context` finds a passing full check on the same version, no stale
+bundle there, and its full step holding there, and raises it to `full_passed` (FR-015). Nothing is cached: each call
+reads the decision records and the results again.
 
 A gate is approved for an edge only by a decision for that edge (spec 012, FR-017): a derived gate keeps the
 transition of the decision it rests on, and reads approved only when that transition is one of the edges it is judged
@@ -48,13 +51,16 @@ from benchhand_contracts.models.record.decision_schema import GateDecision, Stat
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
+from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.model import Record
 
 __all__ = [
     "STAGES",
     "DerivedGate",
     "Edge",
+    "VersionChecks",
     "decided_gates",
+    "effective_gate_decisions",
     "gate_states",
     "judged_on",
     "previous_human_gate",
@@ -70,6 +76,19 @@ GateStateName = Literal["open", "provisional", "full_passed", "approved", "void"
 
 # A flow edge through a gate, as the stage values it moves from and to.
 Edge = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class VersionChecks:
+    """What the replay reads of one sealed version's check bundles: its full check when one counts, and the kinds of
+    its bundles whose sealed content can't be confirmed. A stale bundle never reads as absent: it forms or keeps a
+    pending VOID (ADR-0026, amendment of 2026-12-16)."""
+
+    full_check: FullCheckFacts | None = None
+    stale: frozenset[BundleKind] = frozenset()
+
+
+_NO_CHECKS = VersionChecks()
 
 
 @dataclass(frozen=True)
@@ -92,6 +111,12 @@ class DerivedGate:
     def approved(self) -> bool:
         """Whether the gate is approved by a decision for one of `edges` (FR-017, FR-063)."""
         return self.state == "approved" and self.transition in self.edges
+
+    @property
+    def pending_void(self) -> bool:
+        """Whether the gate reads `void` on a VOID no decision records yet (FR-017): a pending VOID keeps the
+        version it voids and rests on no decision."""
+        return self.state == "void" and self.decision is None and self.version is not None
 
     def contract(self) -> GateState:
         """The flow/gate-state record of this gate."""
@@ -130,13 +155,28 @@ def effective_gate_decisions(flow: LoadedFlow, record: Record) -> list[GateDecis
     return [front for front, superseded in counted_gate_decisions(flow, record) if not superseded]
 
 
-def _pending_void(version: str, full_checks: Mapping[str, FullCheckFacts], facts: FactReader) -> bool:
-    full = full_checks.get(version)
+def _staged_void(version: str, checks: VersionChecks, facts: FactReader) -> bool:
+    """Whether a provisional or approved staged gate on `version` has a pending VOID: its full check bundle is
+    stale, its full check failed there, or a light review of it has a MAJOR finding."""
+    if BundleKind.full in checks.stale:
+        return True
+    full = checks.full_check
     if full is not None and full.version == version and full.status is Outcome.fail:
         return True
     review = facts.light_reviews(version)
     findings = review.findings.items if review is not None and review.findings is not None else []
     return any((finding.severity or "").lower() == _MAJOR for finding in findings)
+
+
+def _pending_void(gate: DerivedGate, checks: Mapping[str, VersionChecks], facts: FactReader) -> bool:
+    """Whether `gate`, as the replay leaves it, has a pending VOID: an approved gate of any kind on a version with
+    a stale bundle, or a provisional or approved staged gate with `_staged_void`."""
+    if gate.version is None or gate.state not in ("provisional", "approved"):
+        return False
+    read = checks.get(gate.version, _NO_CHECKS)
+    if gate.state == "approved" and read.stale:
+        return True
+    return gate.kind is Kind.provisional_full_human and _staged_void(gate.version, read, facts)
 
 
 def _from_decision(gate: DerivedGate, decision: GateDecision) -> DerivedGate:
@@ -244,29 +284,21 @@ def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, Derived
     return gates
 
 
-def _on_staged_version(gate: DerivedGate) -> bool:
-    """Whether `gate` is a provisional or approved staged gate on a version, which a result can void."""
-    return (
-        gate.kind is Kind.provisional_full_human
-        and gate.state in ("provisional", "approved")
-        and gate.version is not None
-    )
-
-
 def decided_gates(
     flow: LoadedFlow,
     record: Record,
     cel: FlowCel,
-    full_checks: Mapping[str, FullCheckFacts],
+    checks: Mapping[str, VersionChecks],
     facts: FactReader,
 ) -> tuple[DerivedGate, ...]:
-    """Every gate of `flow`, in flow order, with the state `record`'s gate decisions and the pending VOIDs give: a
-    failing full check of a version (`full_checks`, by version) or a MAJOR finding of its light reviews (`facts`).
+    """Every gate of `flow`, in flow order, with the state `record`'s gate decisions and the pending VOIDs give
+    (`_pending_void`): a stale bundle of a version (`checks`, by version), which never reads as absent, a failing
+    full check there, or a MAJOR finding of its light reviews (`facts`).
     A provisional gate reads `provisional` here; `activation.gate_context` gives `full_passed`."""
     gates = _replay(flow, record, cel)
     for gate_id in list(gates):
         gate = gates[gate_id]
-        if _on_staged_version(gate) and _pending_void(gate.version or "", full_checks, facts):
+        if _pending_void(gate, checks, facts):
             gates[gate_id] = pending = replace(gate, state="void", decision=None)
             gates = _reopen(flow, cel, gates, pending)
     return tuple(gates.values())

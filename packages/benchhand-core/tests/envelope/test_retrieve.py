@@ -14,6 +14,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import sqlite3
+from collections.abc import Callable
 from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
@@ -26,13 +29,32 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.envelope.retrieve_schema import RetrievedPart
 from benchhand_contracts.models.provider.protocol_schema import Artifact
+from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_core.envelope import ResultParts, build
 from benchhand_core.envelope.bounded import PART_UNSHOWABLE, Fit, bound
+from benchhand_core.envelope.handle_rows import (
+    RESULT_HANDLES_TABLE,
+    HandleRows,
+    RegistryTools,
+    ReplayTools,
+)
+from benchhand_core.envelope.limits import HANDLE_MAX_ROWS as MAX_ROWS
 from benchhand_core.envelope.marks import marked_lists
 from benchhand_core.envelope.retrieve import retrieve
-from benchhand_core.envelope.store import HandleRefused, PartFound, ResultStore, serialise_whole
+from benchhand_core.envelope.store import (
+    DROPPED_HANDLES_MAX,
+    HandleRefused,
+    PartFound,
+    ResultStore,
+    serialise_whole,
+)
+from benchhand_core.middleware import ToolRegistry
 from benchhand_core.middleware.step import CallContext
 from benchhand_core.record.finding import Finding
+from contracts_gen.normalise import LiftedTool
+from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
+from contracts_gen.tools import write_tool_registry
+from middleware.conftest import tool_descriptor
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
@@ -380,6 +402,23 @@ def test_stamp_unshowable() -> None:
     assert [item for part in parts for item in part.findings if not item.synthetic] == list(kept.findings)
 
 
+def test_stamp_standin_is_an_error() -> None:
+    """FR-049: the ``/stamp`` stand-in is an error, though the saved result itself is fine."""
+    plain = build(
+        ResultParts(
+            status=OK, check=[FAIL], findings=[finding(0, Severity.warning)], payload=gate_view(blockers=1)
+        )
+    )
+    kept = plain.model_copy(update={"provenance": big_stamp(fallback_whole())})
+    store, handle, _ = cut(kept, 1_000)
+
+    standins = standins_of(fetch(store, handle, budget=PART_BUDGET))
+
+    assert [(item.code, item.subject, item.severity) for item in standins] == [
+        (PART_UNSHOWABLE, "/stamp", Severity.error)
+    ]
+
+
 # --- the original's outcome, the bound and the cursor --------------------------------------------------------
 
 
@@ -660,3 +699,357 @@ def test_a_retry_with_a_smaller_budget_skips_no_finding() -> None:
 
     findings, _ = joined(shown, parts, whole)
     assert findings == list(found.whole.findings)
+
+
+# --- the result_handles rows and the re-run call of an expired handle (FR-040, FR-048; bead bhn-z864) ---------
+
+READ_TOOL = "synthetic.read_view"
+WRITE_TOOL = "synthetic.write_view"
+ADMIN_TOOL = "synthetic.admin_view"
+READ_ARGUMENTS = {"status": "ok", "warm": False, "warm_reason": "cold", "findings": [], "next_actions": []}
+"""A value the packaged envelope contract, which the synthetic tools take as their input contract, accepts."""
+NOW = 1_800_000_000.0
+DAY = 86_400.0
+
+
+def handles_registry(folder: Path) -> ToolRegistry:
+    """A registry of one ``read``, one ``write`` and one ``admin`` tool, each taking the envelope contract as its
+    input, with the generator's bundles."""
+    lifted = [
+        LiftedTool(
+            "envelope/envelope.schema.json",
+            None,
+            tool_descriptor(name, access).model_dump(mode="json", exclude_none=True),
+            "../tool/descriptor.schema.json#/$defs/ToolAnnotations",
+        )
+        for name, access in (
+            (READ_TOOL, Access.read),
+            (WRITE_TOOL, Access.write),
+            (ADMIN_TOOL, Access.admin),
+        )
+    ]
+    write_tool_registry(lifted, load_contracts(REPO_ROOT / SCHEMAS_OUT), REPO_ROOT / MODELS_OUT, folder)
+    bodies = dict.fromkeys((READ_TOOL, WRITE_TOOL, ADMIN_TOOL), lambda _call: None)
+    return ToolRegistry.load(bodies, defined_flags=set(), enabled_flags=set(), folder=folder)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def tools(tmp_path: Path) -> ReplayTools:
+    return RegistryTools(handles_registry(tmp_path / "registry"))
+
+
+def project_context(tmp_path: Path, *, session: str = "s1") -> CallContext:
+    folder = tmp_path / "lamp"
+    folder.mkdir(exist_ok=True)
+    return replace(context(), project_root=folder, session_id=session)
+
+
+def project_store(tools: ReplayTools | None, *, max_session_results: int = 256) -> ResultStore:
+    return ResultStore(rows=HandleRows(tools, clock=lambda: NOW), max_session_results=max_session_results)
+
+
+def cut_by(
+    store: ResultStore,
+    ctx: CallContext,
+    tool: str,
+    arguments: dict[str, Any] | None,
+    *,
+    blockers: int = 10,
+) -> str:
+    """A result cut through ``bound()``, saved with ``tool`` and ``arguments`` for ``ctx``; its handle."""
+    whole = gate_result(mixed_findings(), gate_view(blockers=blockers))
+    handle = bound(whole, ctx, 3_000, store=store, tool=tool, arguments=arguments).handle
+    assert handle is not None
+    return handle
+
+
+def database(ctx: CallContext) -> sqlite3.Connection:
+    assert ctx.project_root is not None
+    return sqlite3.connect(ctx.project_root / ".benchhand" / "state.sqlite")
+
+
+def seed(  # noqa: PLR0913 - one row's columns, which each test sets as it needs
+    ctx: CallContext, handle: str, project: Path, tool: str, arguments: Any, written_at: float = NOW
+) -> None:
+    """A row as an earlier run, or another writer, might have left it."""
+    connection = database(ctx)
+    with connection:
+        connection.execute(
+            "INSERT INTO result_handles VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                handle,
+                str(project),
+                "s0",
+                tool,
+                None if arguments is None else json.dumps(arguments),
+                written_at,
+            ),
+        )
+    connection.close()
+
+
+def next_calls(refusal: Envelope) -> list[tuple[str, dict[str, Any] | None, bool]]:
+    return [(item.tool, item.arguments, item.needs_user) for item in refusal.next_actions]
+
+
+def test_expired_handle_rerun(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    store = project_store(tools)
+    handle = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)
+    store.end_session("s1")
+
+    refused = retrieve(ctx, handle, store=store)
+
+    assert refused.status is REFUSED
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [(READ_TOOL, READ_ARGUMENTS, False)]
+
+
+def test_handle_of_an_earlier_server_run_rerun(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    handle = cut_by(project_store(tools), ctx, READ_TOOL, READ_ARGUMENTS)
+
+    refused = retrieve(
+        replace(ctx, session_id="s2"), handle, store=project_store(tools)
+    )  # a new server process
+
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [(READ_TOOL, READ_ARGUMENTS, False)]
+
+
+def test_dropped_result_rerun(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    store = project_store(tools, max_session_results=1)
+    dropped = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS, blockers=10)
+    kept = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS, blockers=11)
+
+    refused = retrieve(ctx, dropped, store=store)
+
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [(READ_TOOL, READ_ARGUMENTS, False)]
+    assert retrieve(ctx, kept, store=store).status is OK
+
+
+def broken_database(ctx: CallContext) -> None:
+    """The project's machine folder replaced by a file, so no state database can be opened."""
+    assert ctx.project_root is not None
+    shutil.rmtree(ctx.project_root / ".benchhand")
+    (ctx.project_root / ".benchhand").write_text("not a folder")
+
+
+def deleted_table(ctx: CallContext) -> None:
+    connection = database(ctx)
+    with connection:
+        connection.execute("DROP TABLE result_handles")
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "breakage", [None, deleted_table, broken_database], ids=["no project", "deleted table", "unavailable"]
+)
+def test_no_row_offers_guide(
+    tmp_path: Path, tools: ReplayTools, breakage: Callable[[CallContext], None] | None
+) -> None:
+    ctx = project_context(tmp_path)
+    store = project_store(tools)
+    handle = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)
+    store.end_session("s1")
+    if breakage is None:
+        ctx = replace(ctx, project_root=None)
+        store = project_store(tools)
+        handle = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)
+        store.end_session("s1")
+    else:
+        breakage(ctx)
+
+    refused = retrieve(ctx, handle, store=store)
+
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [("flow.guide", {}, False)]
+
+
+def test_a_lookup_with_no_database_creates_nothing(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    state_dir = tmp_path / "state"
+    for where in (ctx, replace(ctx, state_dir=state_dir)):
+        refused = retrieve(where, "a" * 32, store=project_store(tools))
+
+        assert [item.code for item in refused.findings] == ["envelope.handle_unknown"]
+        assert next_calls(refused) == [("flow.guide", {}, False)]
+    assert os.listdir(tmp_path / "lamp") == []
+    assert not state_dir.exists()
+
+
+def test_a_lookup_with_the_table_dropped_leaves_it_dropped(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    store = project_store(tools)
+    handle = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)
+    store.end_session("s1")
+    deleted_table(ctx)
+
+    refused = retrieve(ctx, handle, store=store)
+
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [("flow.guide", {}, False)]
+    connection = database(ctx)
+    try:
+        tables = connection.execute("SELECT name FROM sqlite_master WHERE name = 'result_handles'").fetchall()
+    finally:
+        connection.close()
+    assert tables == []
+
+
+def test_replay_checks(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    store = project_store(tools)
+    cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)  # opens the database and makes the table
+    cases = {
+        "write": (WRITE_TOOL, READ_ARGUMENTS),
+        "admin": (ADMIN_TOOL, READ_ARGUMENTS),
+        "unregistered": ("synthetic.gone", READ_ARGUMENTS),
+        "failing the current input contract": (READ_TOOL, {"status": "unknown"}),
+    }
+    handles = {}
+    for number, (name, (tool, arguments)) in enumerate(cases.items()):
+        handles[name] = f"{number:032x}"
+        seed(ctx, handles[name], ctx.project_root, tool, arguments)  # type: ignore[arg-type]
+
+    for name, (tool, _) in cases.items():
+        refused = retrieve(ctx, handles[name], store=project_store(tools))
+
+        assert [item.code for item in refused.findings] == ["envelope.handle_expired"], name
+        assert [(item.tool, item.arguments) for item in refused.next_actions] == [("flow.guide", {})], name
+        assert tool in refused.next_actions[0].reason, name
+        assert tool not in [item.tool for item in refused.next_actions], name
+
+
+def test_a_foreign_row_and_an_unknown_handle_answer_alike_after_the_history_overflowed(
+    tmp_path: Path, tools: ReplayTools
+) -> None:
+    ctx = project_context(tmp_path)
+    store = ResultStore(rows=HandleRows(tools, clock=lambda: NOW), max_session_results=1, max_result_bytes=10)
+    cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)  # opens the database and makes the table
+    seed(ctx, "c" * 32, tmp_path / "elsewhere", READ_TOOL, READ_ARGUMENTS)
+    for number in range(DROPPED_HANDLES_MAX + 2):  # no tool name, so no row: only the history overflows
+        store.save(ctx, build(ResultParts(status=EnvelopeStatus.ok, payload={"n": str(number) * 8})))
+
+    foreign = retrieve(ctx, "c" * 32, store=store)
+    unknown = retrieve(ctx, "d" * 32, store=store)
+
+    assert foreign == unknown
+    assert [item.code for item in foreign.findings] == ["envelope.handle_expired"]
+    assert next_calls(foreign) == [("flow.guide", {}, False)]
+    assert READ_TOOL not in serialise_whole(foreign).decode()
+
+
+def test_other_project_row_unknown(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    store = project_store(tools)
+    cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)
+    seed(ctx, "c" * 32, tmp_path / "elsewhere", READ_TOOL, READ_ARGUMENTS)
+
+    other = retrieve(ctx, "c" * 32, store=project_store(tools))
+    never_issued = retrieve(ctx, "d" * 32, store=project_store(tools))
+
+    assert other == never_issued
+    assert [item.code for item in other.findings] == ["envelope.handle_unknown"]
+    assert next_calls(other) == [("flow.guide", {}, False)]
+    assert READ_TOOL not in serialise_whole(other).decode()
+
+
+def read_row(ctx: CallContext, handle: str) -> tuple[Any, ...] | None:
+    connection = database(ctx)
+    try:
+        return connection.execute(
+            "SELECT tool, arguments FROM result_handles WHERE handle = ?", (handle,)
+        ).fetchone()
+    finally:
+        connection.close()
+
+
+def test_read_arguments_stored_unscanned(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    store = project_store(tools)
+    secret = {**READ_ARGUMENTS, "warm_reason": "api_key=hunter2-sk-live-0123456789"}
+    read = cut_by(store, ctx, READ_TOOL, secret)
+    write = cut_by(store, ctx, WRITE_TOOL, READ_ARGUMENTS)
+    admin = cut_by(store, ctx, ADMIN_TOOL, READ_ARGUMENTS)
+
+    assert read_row(ctx, read) == (READ_TOOL, json.dumps(secret))
+    assert read_row(ctx, write) == (WRITE_TOOL, None)
+    assert read_row(ctx, admin) == (ADMIN_TOOL, None)
+
+
+def count_rows(ctx: CallContext) -> int:
+    connection = database(ctx)
+    try:
+        return connection.execute("SELECT COUNT(*) FROM result_handles").fetchone()[0]
+    finally:
+        connection.close()
+
+
+def test_retention(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    clock = [NOW]
+    rows = HandleRows(tools, clock=lambda: clock[0])
+    rows.write(ctx, "1" * 32, READ_TOOL, READ_ARGUMENTS)
+    rows.write(ctx, "2" * 32, READ_TOOL, READ_ARGUMENTS)
+    clock[0] = NOW + 14 * DAY + 1
+
+    rows.write(ctx, "3" * 32, READ_TOOL, READ_ARGUMENTS)  # the first two are now past 14 days
+
+    assert [read_row(ctx, handle) is None for handle in ("1" * 32, "2" * 32, "3" * 32)] == [True, True, False]
+
+    for number in range(MAX_ROWS):  # 1,000 rows, the newest of which a write keeps
+        seed(ctx, f"{number + 16:032x}", ctx.project_root, READ_TOOL, READ_ARGUMENTS, clock[0])  # type: ignore[arg-type]
+    assert count_rows(ctx) == MAX_ROWS + 1
+
+    rows.write(ctx, "4" * 32, READ_TOOL, READ_ARGUMENTS)
+
+    assert count_rows(ctx) == MAX_ROWS
+    assert read_row(ctx, "3" * 32) is None  # the oldest row
+    assert read_row(ctx, f"{16:032x}") is None
+    assert read_row(ctx, f"{17:032x}") is not None
+    assert read_row(ctx, "4" * 32) is not None
+
+
+def test_retention_at_lookup(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    store = project_store(tools)
+    aged = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS, blockers=10)
+    pushed_out = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS, blockers=11)
+    kept = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS, blockers=12)
+    store.end_session("s1")
+    assert next_calls(retrieve(ctx, aged, store=store)) == [(READ_TOOL, READ_ARGUMENTS, False)]
+    connection = database(ctx)
+    with connection:  # no write since: nothing removes this row
+        connection.execute(
+            "UPDATE result_handles SET written_at = ? WHERE handle = ?", (NOW - 15 * DAY, aged)
+        )
+    connection.close()
+    assert count_rows(ctx) == 3  # far under the row limit, so only the age can refuse the aged row
+
+    refused = retrieve(ctx, aged, store=store)
+
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [("flow.guide", {}, False)]
+
+    connection = database(ctx)
+    with connection:  # now the rows past the newest 1,000, with no write to remove any
+        connection.executemany(
+            "INSERT INTO result_handles VALUES (?, ?, 's0', ?, NULL, ?)",
+            [(f"{n + 16:032x}", str(ctx.project_root), READ_TOOL, NOW) for n in range(MAX_ROWS - 1)],
+        )
+    connection.close()
+    assert count_rows(ctx) == MAX_ROWS + 2
+
+    refused = retrieve(ctx, pushed_out, store=store)
+
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [("flow.guide", {}, False)]
+    assert next_calls(retrieve(ctx, kept, store=store)) == [(READ_TOOL, READ_ARGUMENTS, False)]
+
+
+def test_result_handles_is_disposable() -> None:
+    assert RESULT_HANDLES_TABLE.name == "result_handles"
+    assert RESULT_HANDLES_TABLE.kept is False

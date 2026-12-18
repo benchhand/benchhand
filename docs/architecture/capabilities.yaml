@@ -404,7 +404,7 @@ capabilities:
       uses the same rules and is not behind the flag.'
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
-      - packages/benchhand/src/benchhand/cli/app.py:42
+      - packages/benchhand/src/benchhand/cli/app.py:44
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
       - packages/benchhand-core
@@ -1270,17 +1270,17 @@ capabilities:
   - id: cli-app
     title: The benchhand CLI
     purpose: A thin Typer launcher and admin tool. On main it has
-      `version` and `record migrate`; Phase 3 adds the launcher and
-      admin subcommands.
+      `version`, `record migrate` and `config list|get|set`; Phase 3
+      adds the launcher and the other admin subcommands.
     layer: cli
     container: containers.md:cli
     phase: 3
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:18
-    note: Only version and record migrate are on main; the plan's
-      subcommands arrive in Phases 3 to 6.
+      - packages/benchhand/src/benchhand/cli/app.py:19
+    note: Only version, record migrate and config are on main; the plan's
+      other subcommands arrive in Phases 3 to 6.
     owner:
       - packages/benchhand
     depends_on:
@@ -2670,28 +2670,38 @@ capabilities:
       - 13
   - id: sheet-metal-unfold
     title: Sheet-metal unfold
-    purpose: Unfold a sheet-metal part with the SheetMetal addon through
-      cad-app/unfold into a flat STEP, a DXF and a bend table, with
-      K-factors per thickness from the supplier capability profile,
-      and compare them with the manufacturing build. A trial behind
+    purpose: Unfold a sheet-metal part with flatmat, pinned exactly,
+      through cad-app/unfold into a DXF and a bend table with the flat
+      size and area, and a flat STEP when the request asks for one, with
+      K-factors per thickness from the supplier capability profile, and
+      compare them with the manufacturing build. A part flatmat refuses
+      is a fail, and a flat it warns about isn't a pass. FreeCAD SheetMetal
+      is the oracle for the golden fixtures. A trial behind
       process.sheet_forming.*.
     layer: providers
-    container: containers.md:freecadProvider
+    container: containers.md:sheetProvider
     phase: 4
     status: planned
     scope: baseline
+    note: The engine moved from the SheetMetal addon to flatmat on
+      2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The
+      sheet-flatmat provider runs it, in a uv project of its own so OCP stays
+      out of the root workspace (bhn-1uncx). The host can't start a uv
+      provider yet, and the golden fixtures against SheetMetal and the flat
+      STEP aren't built.
     source:
       kind: plan
       ref: docs/design-plan.md:665
     owner:
-      - providers/freecad
+      - providers/sheet-flatmat
       - providers/checks-process
     contracts:
       - provider/protocol.schema.json#/$defs/CadAppUnfoldParams
       - provider/protocol.schema.json#/$defs/CadAppUnfoldResult
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldInput
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldOutput
     depends_on:
       - freecad-runtime
-      - freecad-environment-pins
       - supplier-calibration
       - process-checks
     adrs:
@@ -2701,8 +2711,9 @@ capabilities:
     title: FreeCAD addon pins and Python lock
     purpose: 'The provider manifest''s environment.freecad gains addons:
       [{url, commit}] and a hashed lock of pure-Python dependencies,
-      so addon generators and the SheetMetal unfolder (which needs networkx)
-      run pinned.'
+      so addon generators such as Fasteners and FCGear run pinned. The
+      SheetMetal unfolder, which needed networkx, left the production
+      manifest on 2026-12-16 (CAD-libraries D-45 as amended).'
     layer: contracts
     container: containers.md:freecadProvider
     phase: 2
@@ -4880,24 +4891,24 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:29
+      - packages/benchhand/src/benchhand/cli/app.py:31
     phase: 1
     access: read
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:29
+      ref: packages/benchhand/src/benchhand/cli/app.py:31
   - name: record migrate
     capability: record-migrate
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:42
+      - packages/benchhand/src/benchhand/cli/app.py:44
     phase: 1
     access: write
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:41
+      ref: packages/benchhand/src/benchhand/cli/app.py:43
     note: Behind the record-migration feature flag, off by default; with
       it off the command refuses with feature.disabled.
   - name: mcp
@@ -5002,32 +5013,41 @@ cli:
       kind: plan
       ref: docs/design-plan.md:249
   - name: config list
+    descriptor: config.list
     capability: cli-app
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/config.py:83
     phase: 3
     access: admin
     role: admin
     source:
-      kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:728
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/config.py:82
   - name: config get
+    descriptor: config.get
     capability: cli-app
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/config.py:94
     phase: 3
     access: admin
     role: admin
     source:
-      kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:728
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/config.py:93
   - name: config set
+    descriptor: config.set
     capability: cli-app
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/config.py:106
     phase: 3
     access: admin
     role: admin
     source:
-      kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:728
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/config.py:105
   - name: policy get
     capability: gate-policy
     status: planned

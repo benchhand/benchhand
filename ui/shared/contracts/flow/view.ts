@@ -2184,9 +2184,9 @@ export interface Obligation {
 }
 export interface FileHash {
   /**
-   * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
+   * project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/
    */
-  path: string;
+  path: string | string;
   sha256: string;
 }
 /**

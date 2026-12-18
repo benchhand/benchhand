@@ -20,7 +20,7 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -31,6 +31,7 @@ from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.evidence_assessment_schema import AcceptedRow
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
@@ -220,7 +221,7 @@ def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(p
         "DR-001",
         "v1",
     )
-    assert wire["manifest_sha256"] == "a" * 64
+    assert wire["manifest_sha256"] == "759ad3cc219f1dc44435e2e13506b3727a25b9bfa50c235c430dde684602a740"
     assert wire["expected_sha256"] == "b" * 64
     assert wire["assessment_sha256"] == _digest(APPROVED)
     assert sorted(wire["manifest"]) == _staged_paths(project)
@@ -492,7 +493,16 @@ def test_a_packet_whose_manifest_hash_isnt_the_approved_one_refuses(project: Pat
 
 
 def test_a_packet_whose_manifest_hash_is_the_approved_one_stamps(project: Path) -> None:
-    save_decision(project, _decision("DR-002", approval={**_APPROVAL, "manifest_sha256": "a" * 64}))
+    save_decision(
+        project,
+        _decision(
+            "DR-002",
+            approval={
+                **_APPROVAL,
+                "manifest_sha256": "759ad3cc219f1dc44435e2e13506b3727a25b9bfa50c235c430dde684602a740",
+            },
+        ),
+    )
     _git(project, "add", documents.DESIGN)
 
     assert _stamped(project).decision == "DR-002"
@@ -590,31 +600,38 @@ def test_an_edit_to_the_working_tree_after_staging_changes_neither_the_stamp_nor
     assert (sealed_project / STAMP_PATH).read_bytes() == first
 
 
+def _other_metadata(manifest: bytes) -> bytes:
+    """The version manifest with its file inventory as sealed and only its metadata changed: its parts."""
+    return json.dumps({**json.loads(manifest), "parts": {}}, sort_keys=True).encode()
+
+
 @pytest.mark.parametrize(
     ("path", "staged", "subject"),
     [
-        pytest.param(_SEALED_MANIFEST, b"{", "assessment", id="a manifest that does not read"),
+        pytest.param(_SEALED_MANIFEST, lambda _: b"{", "assessment", id="a manifest that does not read"),
         pytest.param(
             _SEALED_MANIFEST,
-            b'{"files": {}, "parts": {}, "version": "v1"}',
+            _other_metadata,
             "evidence_sha256",
             id="a manifest other than the one the decision approved",
         ),
         pytest.param(
             _SEALED_PRODUCT,
-            b"an edit after the build\n",
-            "evidence_sha256",
+            lambda _: b"an edit after the build\n",
+            "assessment",
             id="a sealed file that fails its seal",
         ),
     ],
 )
 def test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_the_packet(
-    sealed_project: Path, path: str, staged: bytes, subject: str
+    sealed_project: Path, path: str, staged: Callable[[bytes], bytes], subject: str
 ) -> None:
-    """The stamp written before stays as it is."""
+    """The stamp written before stays as it is. A manifest whose file inventory still matches the folder but isn't
+    the approved one refuses at the approval's binding; a sealed file that fails its seal refuses as the version
+    folder is re-hashed, before the assessment is formed (ADR-0026, amendment of 2026-12-16)."""
     _default_stamp(sealed_project)
     first = (sealed_project / STAMP_PATH).read_bytes()
-    (sealed_project / path).write_bytes(staged)
+    (sealed_project / path).write_bytes(staged((sealed_project / path).read_bytes()))
     _git(sealed_project, "add", path)
 
     refusal = _default_stamp(sealed_project)
@@ -1023,6 +1040,11 @@ class _RunInputs:
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    home: Path | None = None
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()

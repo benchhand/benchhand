@@ -51,7 +51,7 @@ STL_SHA = hashlib.sha256(STL).hexdigest()
 REPORT = b'{"mass_g": 41}'
 REPORT_SHA = hashlib.sha256(REPORT).hexdigest()
 FIXED_DIGEST = (
-    "281c87c95d9e37b5118846679e0390b39e856c38f576a8fd15d9e1f5130087fe"  # sha256 of the sorted, compact JSON
+    "d912d8e868539f86ccd71a0762fb9d41b05dbdbd78bc896d89b2b0191b6807e2"  # sha256 of the sorted, compact JSON
 )
 
 
@@ -105,8 +105,19 @@ def test_a_staged_build_holds_build_and_build_json_and_is_named_by_its_job_id(la
         "outputs": {"arm.stl": STL_SHA, "metrics/report.json": REPORT_SHA},
         "binaries": ["arm.stl"],
         "parts": {"arm": {"outputs": ["arm.stl"]}},
+        "output_bytes": 37,
     }
     assert (folder / "results").is_dir()
+
+
+def test_build_json_records_the_sum_of_the_output_sizes_so_a_seal_knows_them(layout: ProjectLayout) -> None:
+    """FR-064: the build writes the bytes of its outputs into `build.json`, the 23-byte STL linked from the object
+    store and the 14-byte report alike, and a reader of the completed build gets them back."""
+    complete(finished(layout, "job-1"))
+
+    (build,) = completed_builds(layout)
+    assert json.loads(layout.staged_build_manifest("job-1").read_bytes())["output_bytes"] == 37
+    assert build.manifest.output_bytes == 37
 
 
 def test_a_folder_without_build_json_is_incomplete(layout: ProjectLayout) -> None:
@@ -353,13 +364,31 @@ def test_a_folder_renamed_by_spec_004s_start_fails_each_step_with_build_gone_and
     assert completed_builds(layout) == []
 
 
+def test_a_folder_moved_away_between_the_rename_and_the_folder_sync_is_build_gone(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = BuildWriter.start(layout, "job-1")
+    real = atomic.sync_folder
+
+    def moved_then_sync(folder: Path) -> None:
+        (layout.staging / "job-1").rename(
+            layout.removing_build("job-1")
+        )  # spec 004's start, after the rename
+        real(folder)
+
+    monkeypatch.setattr(atomic, "sync_folder", moved_then_sync)
+    with pytest.raises(StagingError) as caught:
+        writer.write_output("late.txt", b"x")
+    assert caught.value.code == "staging.build_gone"
+
+
 def test_a_folder_removed_while_the_build_was_hashing_is_found_gone_under_the_lock(
     layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     writer = finished(layout)
     hashed = writer._hash_outputs
 
-    def hash_then_remove() -> dict[str, str]:
+    def hash_then_remove() -> tuple[dict[str, str], int]:
         outputs = hashed()
         (layout.staging / "job-1").rename(layout.removing_build("job-1"))
         return outputs
@@ -790,7 +819,8 @@ def test_order_a_result_writer_is_refused_after_take_results(layout: ProjectLayo
     pending = layout.staged_results("job-1") / ".check.tmp"
     pending.write_bytes(b"late")
 
-    take_results(build)
+    with ProjectLock.hold(layout.root) as held:
+        take_results(build, held)
 
     assert not layout.staged_results("job-1").exists()
     with pytest.raises(FileNotFoundError):
@@ -804,9 +834,10 @@ def test_order_hand_back_restores_results_byte_for_byte(layout: ProjectLayout) -
     (layout.staged_results("job-1") / "lint" / "r.json").write_bytes(b'{"ok": true}')
     (layout.staged_results("job-1") / "top.bin").write_bytes(b"\x00\x01")
 
-    take_results(build)
-    assert layout.taken_results("job-1").is_dir()
-    hand_back(build)
+    with ProjectLock.hold(layout.root) as held:
+        take_results(build, held)
+        assert layout.taken_results("job-1").is_dir()
+        hand_back(build, held)
 
     assert not layout.taken_results("job-1").exists()
     assert (layout.staged_results("job-1") / "lint" / "r.json").read_bytes() == b'{"ok": true}'
@@ -821,7 +852,7 @@ CHECK_INPUT = (
 CHECK_REPORT = b'{"pass": true}'
 CHECK_REPORT_SHA = "3566611fb74fefd9c4bf235acf0c7993e9c056ea186be538ba0ee84b63151321"
 OTHER_REPORT = b'{"pass": false}'
-CHECK_MANIFEST_SHA = "792738c5036529796b882a7c30818047a5fbef0c9c43540ef67649be4b77189f"
+CHECK_MANIFEST_SHA = "9103ead9c610488319cb1badefa6d21141a6556fc357e2e908a6cc172effea00"
 
 
 def built(layout: ProjectLayout, job_id: str = "job-1") -> str:
@@ -954,8 +985,8 @@ staged_results.write_staged_result(layout, FilesystemObjectStore(layout), job_id
     assert child.returncode == -signal.SIGKILL
     assert [row[:3] for row in rows(layout)] == [(digest, "checks", "LMP-0001")]
     assert not (layout.staged_results("job-1") / "checks" / "LMP-0001").exists()
-    with ProjectLock.hold(layout.root):  # the next seal's take lists nothing and raises nothing
-        take_results(completed_builds(layout)[0])
+    with ProjectLock.hold(layout.root) as held:  # the next seal's take lists nothing and raises nothing
+        take_results(completed_builds(layout)[0], held)
     assert list(layout.taken_results("job-1").rglob("manifest.json")) == []
 
 
@@ -978,8 +1009,8 @@ def test_result_take_never_lists_a_result_whose_row_is_missing(
     listed: list[bool] = []
 
     def take() -> None:
-        with ProjectLock.hold(layout.root):
-            take_results(completed_builds(layout)[0])
+        with ProjectLock.hold(layout.root) as held:
+            take_results(completed_builds(layout)[0], held)
             listed.append((layout.taken_results("job-1") / "checks" / "LMP-0001").is_dir())
 
     writer.start()
@@ -1012,7 +1043,8 @@ def test_result_for_a_removed_build_is_build_gone_and_names_the_build(layout: Pr
 
 def test_result_after_a_take_is_build_taken_and_names_the_build(layout: ProjectLayout) -> None:
     digest = built(layout)
-    take_results(completed_builds(layout)[0])
+    with ProjectLock.hold(layout.root) as held:
+        take_results(completed_builds(layout)[0], held)
 
     with pytest.raises(StagingError) as error:
         write_result(layout, digest)

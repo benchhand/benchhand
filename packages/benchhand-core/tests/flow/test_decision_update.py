@@ -28,6 +28,7 @@ from benchhand_core.flow.findings import CONFLICT, READ_BACK, UNKNOWN_DECISION
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, WorkLimit
 from benchhand_core.record.model import Decision, as_json
+from benchhand_core.record.rules import evidence_cells
 
 DECISIONS = documents.DECISIONS_DIR
 PINS = "DR-003-press-fit-pivot-pins.md"
@@ -323,6 +324,43 @@ def test_a_link_at_the_old_name_is_refused_and_the_file_it_points_to_is_kept(lam
     assert tree(lamp_arm) == before
 
 
+def test_a_rename_leaves_verification_csv_alone_and_its_stale_evidence_cell_is_reported(cited: Path) -> None:
+    """A rename rewrites Markdown links in `.md` and `.yaml` files of design/. An evidence cell of
+    verification.csv names a file by its path, not by a link, so the rename leaves the file byte for byte and
+    the cell is a path to a file that is gone, which validate's evidence-cell rule reports."""
+    matrix = cited / documents.VERIFICATION.path
+    lines = matrix.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines[1] = lines[1].removesuffix(",\n") + f",{DECISIONS}/{PINS}\n"
+    matrix.write_text("".join(lines), encoding="utf-8")
+    before = matrix.read_bytes()
+    assert evidence_cells.check(cited, store.matrix_from_text(matrix.read_text(encoding="utf-8"))[0]) == []
+
+    outcome = update_decision(boundary(cited), DecisionUpdate("DR-003", slug="pivot-pins"))
+
+    assert outcome.findings == () and documents.VERIFICATION.path not in outcome.rewritten
+    assert matrix.read_bytes() == before
+    stale = evidence_cells.check(cited, store.matrix_from_text(matrix.read_text(encoding="utf-8"))[0])
+    assert [finding.path for finding in stale] == [documents.VERIFICATION.path]
+
+
+def test_a_document_that_grows_past_the_text_cap_before_the_final_check_is_a_conflict(cited: Path) -> None:
+    """A save that takes a citing document past the record store's cap between the first read and the last check
+    is a `flow.write.conflict` on that document, not a crash or a rewrite of the grown file."""
+    grown = cited / NOTE
+
+    class Growing(RecordStoreDecisionWriter):
+        def render(self, decision: Decision) -> tuple[str, str]:
+            grown.write_bytes(b"x" * (store.MAX_DOCUMENT_BYTES.value + 1))
+            return super().render(decision)
+
+    outcome = update_decision(WriteBoundary(cited, Growing()), DecisionUpdate("DR-003", slug="pivot-pins"))
+
+    assert outcome.decision is None
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [(CONFLICT, NOTE)]
+    assert grown.read_bytes() == b"x" * (store.MAX_DOCUMENT_BYTES.value + 1)
+    assert (cited / DECISIONS / PINS).is_file()
+
+
 def test_a_link_that_replaces_the_old_name_before_the_commit_is_a_conflict(lamp_arm: Path) -> None:
     """The link appears after the first check, with the same bytes, so only the final check sees it."""
     old = lamp_arm / DECISIONS / PINS
@@ -517,6 +555,28 @@ def test_the_next_new_decision_still_takes_the_number_after_the_highest(lamp_arm
 OLD, NEW = f"{DECISIONS}/DR-003-old.md", f"{DECISIONS}/DR-003-new.md"
 FROM_DECISIONS = f"{DECISIONS}/index.md"
 
+
+def test_a_replacement_that_is_a_link_is_not_rewritten_through_it(lamp_arm: Path) -> None:
+    """A decision file that is a link is no file of the record's, so the rename's link rewrite leaves what it
+    points to alone, though the update names it as a replacement and so reads it."""
+    link = lamp_arm / DECISIONS / next((lamp_arm / DECISIONS).glob("DR-004-*.md")).name
+    kept = lamp_arm / "elsewhere.txt"
+    kept.write_bytes(link.read_bytes() + f"\nSee [pins]({PINS}).\n".encode())
+    assert PINS.encode() in kept.read_bytes()
+    link.unlink()
+    link.symlink_to(kept)
+    before = kept.read_bytes()
+
+    outcome = update_decision(
+        boundary(lamp_arm),
+        DecisionUpdate("DR-003", slug="pivot-pins", status="superseded", superseded_by=("DR-004",)),
+    )
+
+    assert outcome.findings == ()
+    assert link.is_symlink() and kept.read_bytes() == before
+    assert f"{DECISIONS}/{link.name}" not in outcome.rewritten
+
+
 # A quadratic scan of these inputs (1-2 million characters) takes hours, so a
 # generous wall-clock budget still catches it without failing on a slow CI runner.
 LINEAR_TIME_BUDGET_SECONDS = 30
@@ -546,6 +606,31 @@ FROM_PARTS = f"{documents.PARTS_DIR}/x.md"
         (
             "``a `[x](DR-003-old.md)` b`` [y](DR-003-old.md)",
             "``a `[x](DR-003-old.md)` b`` [y](DR-003-new.md)",
+        ),
+        pytest.param(
+            "a `x\n[y](DR-003-old.md) z` b [w](DR-003-old.md)",
+            "a `x\n[y](DR-003-old.md) z` b [w](DR-003-new.md)",
+            id="a-code-span-crosses-a-line-break",
+        ),
+        pytest.param(
+            "a `x\n\n[y](DR-003-old.md) z`",
+            "a `x\n\n[y](DR-003-new.md) z`",
+            id="a-blank-line-ends-a-code-span",
+        ),
+        pytest.param(
+            "a `x\n```\nfenced\n```\n[z](DR-003-old.md)",
+            "a `x\n```\nfenced\n```\n[z](DR-003-new.md)",
+            id="a-fence-ends-a-code-span",
+        ),
+        pytest.param(
+            "[a]:\n    DR-003-old.md\n",
+            "[a]:\n    DR-003-new.md\n",
+            id="a-definition-destination-on-the-next-line",
+        ),
+        pytest.param(
+            "[a]: <\nDR-003-old.md#x>\n\nDR-003-old.md",
+            "[a]: <\nDR-003-old.md#x>\n\nDR-003-old.md",
+            id="a-definition-destination-after-a-blank-line-is-not-one",
         ),
     ],
 )
@@ -616,8 +701,9 @@ def test_rewrite_links_scans_a_long_backtick_run_once() -> None:
     assert elapsed < LINEAR_TIME_BUDGET_SECONDS
 
 
-def test_rewrite_links_scans_many_distinct_runs_without_closers_in_linear_time() -> None:
-    """Runs of every length from 1 to 2,047, then 2 MB of text: each run's closer is a look-up, not a line scan."""
+def test_rewrite_links_scans_many_distinct_runs_without_closers_in_bounded_time() -> None:
+    """Runs of every length from 1 to 2,047, then 2 MB of text: each run's closer is a look-up, not a line scan.
+    The bound is generous: alternating runs cost O(r log r), which the wall-clock budget does not tell from linear."""
     runs = " ".join("`" * length for length in range(1, 2048))
     text = "a " + runs + " " + "x" * 2_000_000 + " [a](DR-003-old.md)\n"
 

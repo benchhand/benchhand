@@ -18,7 +18,11 @@ the update names one; a slug that changes renames the file, and every Markdown l
 project's `design/` documents is rewritten to the new one, in that same transaction. Only a relative link that
 resolves, from its own document, to the old decision file is rewritten; a link with a scheme or a host, an
 absolute link, and a link to a same-named file elsewhere stay. Links in code spans and fenced blocks are left
-alone (research R7). The decision keeps its id, so a citation by id needs no rewrite. The call then reads the
+alone (research R7). A rename touches only these files: the decision's own file, the `.md` and `.yaml` files
+of `design/` that are not links, and the decision index, which the boundary regenerates. It never touches
+`design/verification.csv`, `bom.csv` or any other `.csv`: an evidence cell there names a file by its path, not
+by a Markdown link, so a cell that names the old file is left, and validate reports it as a file that is gone.
+The decision keeps its id, so a citation by id needs no rewrite. The call then reads the
 decision back from disk. A refused update changes nothing; an update committed but not verified by the read-back
 says so (`flow.decision.read_back`).
 
@@ -184,7 +188,9 @@ _FENCE_CLOSE = re.compile(r" {0,3}(`+|~+)[ \t]*\r?\n?")
 _BACKTICK_RUN = re.compile(r"`+")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _INLINE_LINK = re.compile(r"(?P<lead>\]\(\s*<?)(?P<path>[^()\s<>#?]*)(?=[#?)>\s])")
-_LINK_DEFINITION = re.compile(r"^(?P<lead> {0,3}\[[^\]]+\]:\s*<?)(?P<path>[^\s<>#?]*)(?=[#?>\s]|$)")
+_LINK_DEFINITION = re.compile(
+    r"^(?P<lead> {0,3}\[[^\]\n]+\]:\s*<?)(?P<path>[^\s<>#?]*)(?=[#?>\s]|$)", re.MULTILINE
+)
 
 
 def rewrite_links(text: str, citing_path: str, old_path: str, new_path: str) -> str:
@@ -194,10 +200,21 @@ def rewrite_links(text: str, citing_path: str, old_path: str, new_path: str) -> 
     from the folder of `citing_path` to `old_path` changes; a link with a scheme or a host, an absolute link, and
     one to a file of another folder with the same name stay. Text in a code span or a fenced block is left alone.
     A fenced block ends at a line of the opening fence's character, at least as long as the opening one; the
-    fence lines of a block quote are read after their `>` markers."""
+    fence lines of a block quote are read after their `>` markers. A code span may cross a line break but not a
+    blank line, and the destination of a reference definition may follow its label on the next line; a block
+    quote's `>` markers are not read there, so a definition split across quoted lines stays as it is."""
     rewrite = _link_rewriter(citing_path, old_path, PurePosixPath(new_path).name)
     fence: tuple[str, int] | None = None  # the open fence and the block-quote depth it opened at
-    lines = []
+    lines: list[str] = []
+    paragraph: list[
+        str
+    ] = []  # the lines of the open paragraph, read together so a code span can cross a line
+
+    def flush() -> None:
+        if paragraph:
+            lines.append(_outside_code_spans("".join(paragraph), rewrite))
+            paragraph.clear()
+
     for line in text.splitlines(keepends=True):
         depth, inner = _unquoted(line)
         if fence is not None and depth < fence[1]:
@@ -205,11 +222,17 @@ def rewrite_links(text: str, citing_path: str, old_path: str, new_path: str) -> 
         if fence is not None:
             if _closes(fence[0], _unquoted(line, fence[1])[1]):
                 fence = None
+            lines.append(line)
         elif opening := _FENCE_OPEN.match(inner):
+            flush()
             fence = (opening[1], depth)
+            lines.append(line)
+        elif inner.strip():
+            paragraph.append(line)
         else:
-            line = _outside_code_spans(line, rewrite)
-        lines.append(line)
+            flush()  # a blank line ends a paragraph, and a code span with it
+            lines.append(line)
+    flush()
     return "".join(lines)
 
 
@@ -527,6 +550,9 @@ def _commit(
     old_path, updated = change
     new_path = documents.decision_path(updated.file_name)
     rewrites = _rewrites(files, old_path, new_path) if new_path != old_path else {}
+    root = root_path(boundary.root)
+    # a named replacement enters the snapshot apart from the walk that leaves links out: it is read, not rewritten
+    rewrites = {path: text for path, text in rewrites.items() if not (root / path).is_symlink()}
     outcome = session.commit_update(old_path, updated, rewrites)
     if outcome.committed:  # written, its commit sync failed: the decision as written, and the finding
         return UpdateOutcome(updated, _fixed_findings(outcome.findings, new_path), tuple(rewrites))

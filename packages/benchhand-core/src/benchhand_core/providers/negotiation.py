@@ -15,9 +15,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_provider import contract
 
+from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import (
     PROVIDER_DECLARATION_MISMATCH,
     PROVIDER_PROTOCOL_VIOLATION,
@@ -41,6 +43,7 @@ class Negotiated:
 
     protocol_version: int
     code_digest: str | None
+    runtime: RuntimeReport | None
     hooks: frozenset[tuple[str, str]]
     max_message_bytes: int
     max_in_flight: int
@@ -83,6 +86,11 @@ def version_failure(provider_range: dict[str, int], chosen: int | None = None) -
     return host_failure("protocol-version-unsupported", message, detail=detail)
 
 
+def _shown(error: dict[str, Any]) -> str:
+    """The error's message, cut at the limit of a provider's error message."""
+    return sinks.cap(error["message"], sinks.ERROR_MESSAGE_BYTES)
+
+
 def refusal_of_error(manifest: ProviderManifest, error: dict[str, Any]) -> ProviderFailure:
     """The failure of an error reply to `initialize`: the two refusals FR-006 names, and anything else as a
     violation, because a provider has no other reason to fail it. A version refusal that leaves out the range
@@ -93,10 +101,12 @@ def refusal_of_error(manifest: ProviderManifest, error: dict[str, Any]) -> Provi
         return version_failure(data.get("supported") or registered_range(manifest))
     if code == "required-feature-missing":
         return host_failure(
-            code, f"the provider requires a feature the host lacks: {error['message']}", detail=data
+            code,
+            f"the provider requires a feature the host lacks: {_shown(error)}",
+            detail={"code": code, **(sinks.error_extras(data) or {})},
         )
     return host_failure(
-        PROVIDER_PROTOCOL_VIOLATION, f"the provider answered initialize with {code}: {error['message']}"
+        PROVIDER_PROTOCOL_VIOLATION, f"the provider answered initialize with {code}: {_shown(error)}"
     )
 
 
@@ -135,12 +145,12 @@ def accept_reply(manifest: ProviderManifest, reply: dict[str, Any], proposed_byt
     if missing:
         raise host_failure(
             "required-feature-missing",
-            f"the provider requires features the host lacks: {', '.join(missing)}",
+            f"the provider requires features the host lacks: {sinks.cap(', '.join(missing), sinks.EXCERPT_BYTES)}",
             detail={"features": missing},
         )
     problem = _mismatch(manifest, reply)
     if problem is not None:
-        raise host_failure(PROVIDER_DECLARATION_MISMATCH, problem)
+        raise host_failure(PROVIDER_DECLARATION_MISMATCH, sinks.cap(problem, sinks.ERROR_MESSAGE_BYTES))
     limits = reply["limits"]
     message_bytes = limits.get("maxMessageBytes", proposed_bytes)
     if message_bytes > proposed_bytes:
@@ -151,6 +161,7 @@ def accept_reply(manifest: ProviderManifest, reply: dict[str, Any], proposed_byt
     return Negotiated(
         protocol_version=version,
         code_digest=provider.get("codeDigest"),
+        runtime=None if reply.get("runtime") is None else RuntimeReport.model_validate(reply["runtime"]),
         hooks=_declared(reply),
         max_message_bytes=message_bytes,
         max_in_flight=min(limits.get("maxInFlight", 1), MAX_IN_FLIGHT_CAP),

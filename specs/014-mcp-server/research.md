@@ -151,8 +151,9 @@ Each is rechecked when the dependency is added.
   its default is 4 MiB (`server/transport_security.py:15`, `server/streamable_http_manager.py:95`). Left at the
   default, it would undercut a `server.max_request_bytes` above 4 MiB without a word. The server passes
   `max_request_body_size` set to the startup budget's `server.max_request_bytes` to `streamable_http_app`
-  (`server/lowlevel/server.py:740`). A project bound later can only lower the bound (FR-040), and the reader of
-  layer 3 applies the lower value, so the SDK's cap is never the tighter one. The B6 tests start with
+  (`server/lowlevel/server.py:740`). A project bound later never raises this bound above its startup value (FR-040's exception for
+  `server.max_request_bytes`), and the reader of layer 3 applies the lower value, so the SDK's cap is never the
+  tighter one. The B6 tests start with
   `--limit server.max_request_bytes=8388608`:
   - a 6 MiB `tools/call` whose bulk is in `arguments` gets the chain's audited
     `chain.validation.arguments_too_large` envelope, not a 413;
@@ -301,11 +302,17 @@ Each is rechecked when the dependency is added.
   running call. A lower `server.shutdown_grace_s` applies to a shutdown that starts after the swap.
 - **Not here**: whether the chain applies a project's lower `chain.max_arguments_bytes` per call belongs to spec 011
   and spec 009's swap (`bhn-ektj`). This spec reads the enforced bound for its check; it doesn't apply it.
+- **The two exceptions**: FR-040's rule is plain precedence within the ceiling, and `server.max_request_bytes` and
+  `server.max_in_flight_calls` are the only limits that never exceed their startup values. The SDK's body cap (R7)
+  and the worker pool (R4) are fixed at start, so a project value above the startup value for either keeps the
+  startup value. Every other `server.*` value a project raises within its ceiling applies.
 - **Test** (B3): a project file lowers `server.max_request_bytes`, `server.max_in_flight_calls` and
-  `server.max_waiting_calls`, and tries to raise `server.shutdown_grace_s`. Before the binding, a request between
-  the lowered and the startup bound is read. After a late root binds the project, and again after `project.open`
-  binds it in a fresh server, that request is refused at the edge, the in-flight budget is the lowered one, and
-  the raise is ignored. A project value of `server.max_request_bytes` under the enforced chain bound plus 64 KiB
+  `server.max_waiting_calls`, and raises `server.shutdown_grace_s` within its ceiling. Before the binding, a request
+  between the lowered and the startup bound is read. After a late root binds the project, and again after
+  `project.open` binds it in a fresh server, that request is refused at the edge, the in-flight budget is the
+  lowered one, and a shutdown that starts after the swap waits the raised grace. A second project file raises
+  `server.max_request_bytes` and `server.max_in_flight_calls` above their startup values, and both keep the startup
+  values. A project value of `server.max_request_bytes` under the enforced chain bound plus 64 KiB
   keeps the startup value and reports `settings.limit_out_of_range`. A call admitted before the swap finishes
   under the old state.
 - **Test** (B3, both bounds lowered): a project file lowers `chain.max_arguments_bytes` to 256 KiB and

@@ -162,11 +162,42 @@ export interface InitializeResult {
   };
   limits: Limits;
   needs: Needs;
+  runtime?: RuntimeReport;
 }
 export interface Needs {
   freecad: boolean;
   chromium: boolean;
   network: boolean;
+}
+/**
+ * The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport.
+ */
+export interface RuntimeReport {
+  /**
+   * The runtime's name, such as freecad
+   */
+  name: string;
+  /**
+   * The runtime's version, as the runtime reports it
+   */
+  version: string;
+  /**
+   * Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none
+   */
+  addons: RuntimeAddon[];
+}
+/**
+ * A FreeCAD addon the runtime loaded, at one commit of its repository
+ */
+export interface RuntimeAddon {
+  /**
+   * The addon's git repository
+   */
+  url: string;
+  /**
+   * The full commit id, never a branch, a tag or an abbreviated id
+   */
+  commit: string;
 }
 export interface CancelParams {
   id: RequestId;
@@ -217,6 +248,95 @@ export interface KernelBuildPartResult {
   status: "pass" | "fail";
   error?: string;
   seconds?: number;
+}
+/**
+ * What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold
+ * (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends
+ * the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
+ */
+export interface CadAppUnfoldInput {
+  /**
+   * Absolute POSIX path.
+   */
+  step: string;
+  /**
+   * The K-factor for the part's thickness, from the supplier capability profile (D-25).
+   */
+  kFactor: number;
+  /**
+   * Absolute POSIX path.
+   */
+  dxf: string;
+  /**
+   * Absolute POSIX path.
+   */
+  flatStep?: string;
+}
+/**
+ * The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.size`.
+ */
+export interface CadAppUnfoldFlatSize {
+  x: number;
+  y: number;
+}
+/**
+ * One row of the bend table, from flatmat's bend table.
+ */
+export interface CadAppUnfoldBend {
+  kind: "bend" | "hem" | "sharp" | "joggle";
+  direction: "up" | "down";
+  /**
+   * The bend angle, in degrees: 90 for a right-angle bend, 180 for a hem.
+   */
+  angle: number;
+  /**
+   * The inner bend radius, in mm.
+   */
+  innerRadius: number;
+  kFactor: number;
+  /**
+   * The bend allowance, in mm.
+   */
+  bendAllowance: number;
+  /**
+   * The bend deduction, in mm; null where the setback is undefined, at 179 degrees and over.
+   */
+  bendDeduction: number | null;
+  /**
+   * The outside setback, in mm; null where it is undefined, at 179 degrees and over.
+   */
+  outsideSetback: number | null;
+}
+/**
+ * A warning flatmat gave with the flat pattern.
+ */
+export interface CadAppUnfoldWarning {
+  code: string;
+  message: string;
+}
+/**
+ * What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so
+ * floating-point noise doesn't change the record. The host checks `output` against this definition, and holds
+ * three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an
+ * `output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role
+ * `dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that
+ * isn't sheet metal, is a `fail` with no `output`.
+ */
+export interface CadAppUnfoldOutput {
+  /**
+   * The sheet thickness flatmat measured, in mm.
+   */
+  thickness: number;
+  flatSize: CadAppUnfoldFlatSize;
+  /**
+   * The flat pattern's area with its holes taken out, in mm².
+   */
+  flatArea: number;
+  /**
+   * One row per bend, in flatmat's order.
+   */
+  bends: CadAppUnfoldBend[];
+  warnings: CadAppUnfoldWarning[];
 }
 export interface CliRunInput {
   command: CliCommandName;

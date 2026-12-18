@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
+from ..common import runtime_schema
 
 
 class RequestId(RootModel[int]):
@@ -345,6 +346,138 @@ class CadAppUnfoldResult(RootModel[HookResultBase]):
     root: HookResultBase
 
 
+class CadAppUnfoldInput(ContractModel):
+    """
+    What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold
+    (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends
+    the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    step: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    The part's folded sheet-metal solid, as a STEP.
+    """
+    k_factor: Annotated[float, Field(alias="kFactor", ge=0.0, le=1.0)]
+    """
+    The K-factor for the part's thickness, from the supplier capability profile (D-25).
+    """
+    dxf: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Where the provider writes the flat pattern's DXF, under `outDir`. Its artifact role is `dxf`.
+    """
+    flat_step: Annotated[str | None, Field(alias="flatStep", min_length=2, pattern="^/")] = None
+    """
+    Where the provider writes a flat STEP, extruded from the pattern's outline and holes, under `outDir`. Its
+    artifact role is `flat-step`. Without it, no flat STEP is made.
+    """
+
+
+class CadAppUnfoldFlatSize(ContractModel):
+    """
+    The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.size`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    x: Annotated[float, Field(gt=0.0)]
+    y: Annotated[float, Field(gt=0.0)]
+
+
+class Kind(Enum):
+    bend = "bend"
+    hem = "hem"
+    sharp = "sharp"
+    joggle = "joggle"
+
+
+class Direction(Enum):
+    up = "up"
+    down = "down"
+
+
+class CadAppUnfoldBend(ContractModel):
+    """
+    One row of the bend table, from flatmat's bend table.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: Kind
+    direction: Direction
+    angle: Annotated[float, Field(gt=0.0, le=180.0)]
+    """
+    The bend angle, in degrees: 90 for a right-angle bend, 180 for a hem.
+    """
+    inner_radius: Annotated[float, Field(alias="innerRadius", ge=0.0)]
+    """
+    The inner bend radius, in mm.
+    """
+    k_factor: Annotated[float, Field(alias="kFactor", ge=0.0, le=1.0)]
+    bend_allowance: Annotated[float, Field(alias="bendAllowance", ge=0.0)]
+    """
+    The bend allowance, in mm.
+    """
+    bend_deduction: Annotated[float | None, Field(alias="bendDeduction")]
+    """
+    The bend deduction, in mm; null where the setback is undefined, at 179 degrees and over.
+    """
+    outside_setback: Annotated[float | None, Field(alias="outsideSetback")]
+    """
+    The outside setback, in mm; null where it is undefined, at 179 degrees and over.
+    """
+
+
+class CadAppUnfoldWarning(ContractModel):
+    """
+    A warning flatmat gave with the flat pattern.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    code: Annotated[str, Field(pattern="^[A-Z][A-Z0-9_]{0,63}$")]
+    message: str
+
+
+class CadAppUnfoldOutput(ContractModel):
+    """
+    What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so
+    floating-point noise doesn't change the record. The host checks `output` against this definition, and holds
+    three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an
+    `output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role
+    `dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that
+    isn't sheet metal, is a `fail` with no `output`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    thickness: Annotated[float, Field(gt=0.0)]
+    """
+    The sheet thickness flatmat measured, in mm.
+    """
+    flat_size: Annotated[CadAppUnfoldFlatSize, Field(alias="flatSize")]
+    flat_area: Annotated[float, Field(alias="flatArea", gt=0.0)]
+    """
+    The flat pattern's area with its holes taken out, in mm².
+    """
+    bends: list[CadAppUnfoldBend]
+    """
+    One row per bend, in flatmat's order.
+    """
+    warnings: list[CadAppUnfoldWarning]
+
+
 class SolverSolveParams(RootModel[HookParamsBase]):
     root: HookParamsBase
 
@@ -621,3 +754,7 @@ class InitializeResult(ContractModel):
     features: Features
     limits: Limits
     needs: Needs
+    runtime: runtime_schema.RuntimeReport | None = None
+    """
+    The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport.
+    """

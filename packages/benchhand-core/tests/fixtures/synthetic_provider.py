@@ -10,6 +10,8 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `reply`: top-level keys that replace those of the default `initialize` reply;
 - `reply_extra`: keys added to the reply, to its `provider` object and to its envelope;
 - `error`: an error object that answers `initialize` instead of a result;
+- `raw_reply`: a string sent as the body of the answer to `initialize`, as it is, so a test can send what the
+  parser refuses (a duplicate key);
 - `fault`: `stray` (one byte on standard output before any frame), `huge-header` (a header line of 2000 bytes),
   `big-frame` (a header that declares a body of 1 MiB + 1 in answer to `initialize`), `no-kind` (a message that is no request, notification or response), `batch` (a top-level array), `hang` (never answers
   `initialize`), `exit` (writes `boom` to standard error and exits on `initialize`), `stray-on-hook` (one byte before the answer
@@ -20,7 +22,8 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `before_read`: messages written before the provider reads anything, then the file `ready` is created;
 - `after_initialized`: messages written after `initialized`;
 - `result`: top-level keys that replace those of each hook result; in a string, `@out` stands for the request's
-  `outDir`. `setup`: operations run on files before the result is sent, each `{"op": "write", "path", "text"}`,
+  `outDir`. `result_without`: top-level keys taken out of each hook result. `setup`: operations run on files before
+  the result is sent, each `{"op": "write", "path", "text"}`,
   `{"op": "symlink", "path", "target"}`, `{"op": "mkdir", "path"}` or `{"op": "fifo", "path"}`, with `@out` in
   the paths. `after_reply`: `{"wait_for": file, "ops": [...], "done": file}`, run on a thread once the result is sent,
   the operations once the file `wait_for` exists, and `done` created after them;
@@ -32,21 +35,34 @@ Every body it reads is appended to the file `log` of the config, one per line. T
   A held request's `input` may also say what `$/cancelRequest` does: `on_cancel` is `"cancelled"` (answers
   `request-cancelled` at once) or `"result"` (answers its result `cancel_delay` seconds later); with neither the
   cancel is ignored, as by a provider that can't stop. `ticks` makes it send `$/progress` every 0.1 s while held;
+- `helper`: a file, and `slow_helper`: seconds. With both, a helper whose standard streams are /dev/null is started;
+  it takes `slow_helper` seconds to clean up on TERM and then ends. Its pid is written to `helper` once its TERM
+  handler is in place, and the provider reads nothing before that;
+- `stderr_text`: written to standard error when a hook request arrives, before its `before_result`; with the fault
+  `exit-on-hook` it replaces `boom`. A held request's `input` may carry `cancel_message`, the message of the
+  `request-cancelled` error that `on_cancel: "cancelled"` answers with;
 - `die`: a file; once it exists the provider writes `stderr_bytes` bytes (default 4) of `x` to standard error and
   exits with status 5;
 - `fault` `deaf`: after `initialized` the provider never reads standard input again, so a large write to it
   blocks once the pipe is full;
+- `fault` `fill-input`: once it has read `initialize` the provider fills its own standard input pipe (Linux: through
+  `/proc/self/fd/0`), answers, creates the file `stuck` and never reads again, so the host's `initialized` blocks;
+- `hold_shutdown`: a name; `shutdown` is answered only once the file of that name is in the `release` folder, and
+  nothing else is read meanwhile, so the provider is still up while the host waits for the reply;
 - `fault` `ignore-shutdown`: `shutdown` is never answered and `exit` is ignored. The `shutdown`, `exit` and
   stdin-close behaviour is otherwise the protocol's: `shutdown` answers `null`, `exit` exits with status 0.
 
 A hook request's `input` may carry `before_result`, messages sent before its answer in which the string `"@id"` in
-a `params.id` is replaced by the request's id.
+a `params.id` is replaced by the request's id, and `truncate`: the provider writes the header of its answer and part
+of the body, and exits with status 6 inside the frame; `invalid_then_exit`: the provider writes one complete frame
+whose body is not JSON, from a helper that writes it once the provider has exited with status 6.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -130,6 +146,8 @@ def hook_result(params: dict[str, Any]) -> dict[str, Any]:
     out = params["outDir"]
     run_ops(CONFIG.get("setup", []), out)
     result.update(at_out(CONFIG.get("result", {}), out))
+    for key in CONFIG.get("result_without", []):
+        result.pop(key, None)
     return result
 
 
@@ -138,8 +156,25 @@ def hang() -> None:
         time.sleep(60)
 
 
+def fill_own_input() -> None:
+    """Fill the pipe on standard input to the last byte, through a write end of its own, so that every write of
+    the host's to it blocks."""
+    end = os.open("/proc/self/fd/0", os.O_WRONLY | os.O_NONBLOCK)
+    for size in (4096, 1):
+        try:
+            while True:
+                os.write(end, b"x" * size)
+        except BlockingIOError:
+            pass
+
+
 def on_initialize(message: dict[str, Any]) -> None:
     if FAULT == "hang":
+        hang()
+    if FAULT == "fill-input":
+        fill_own_input()
+        send({"jsonrpc": "2.0", "id": message["id"], "result": reply_result()})
+        Path(CONFIG["stuck"]).touch()
         hang()
     if FAULT == "exit":
         sys.stderr.write("boom\n")
@@ -158,18 +193,60 @@ def on_initialize(message: dict[str, Any]) -> None:
     if "error" in CONFIG:
         send({"jsonrpc": "2.0", "id": message["id"], "error": CONFIG["error"]})
         return
+    if "raw_reply" in CONFIG:
+        OUT.write(framing.encode_frame(CONFIG["raw_reply"].encode("utf-8")))
+        OUT.flush()
+        return
     envelope = {"jsonrpc": "2.0", "id": message["id"], "result": reply_result()}
     envelope.update(CONFIG.get("envelope_extra", {}))
     send(envelope)
 
 
+def write_before_answer(message: dict[str, Any], given: dict[str, Any]) -> None:
+    """The standard error text and the notifications that come before a hook request's answer."""
+    if "stderr_text" in CONFIG:
+        sys.stderr.write(CONFIG["stderr_text"])
+        sys.stderr.flush()
+    for before in given.get("before_result", []):
+        params = before.get("params", {})
+        if params.get("id") == "@id":
+            before = {**before, "params": {**params, "id": message["id"]}}
+        send(before)
+
+
+def exit_then_write_invalid_frame() -> None:
+    """Exit with status 6, and only then have a frame whose body is not JSON written: a forked helper waits until its
+    parent is gone (its parent changes as the provider becomes a zombie), so the host, which kills on reading the
+    frame, always kills a provider that has exited."""
+    me = os.getpid()
+    signal.signal(
+        signal.SIGTERM, signal.SIG_IGN
+    )  # before the fork: the host's wind-down TERM must not kill the helper
+    if os.fork() == 0:
+        while os.getppid() == me:
+            time.sleep(0.001)
+        OUT.write(b"Content-Length: 3\r\n\r\n{x}")
+        OUT.flush()
+        os._exit(0)
+    os._exit(6)
+
+
 def on_hook(message: dict[str, Any]) -> None:
+    given = message["params"].get("input", {})
+    if given.get("invalid_then_exit"):
+        exit_then_write_invalid_frame()
+    if given.get("truncate"):
+        OUT.write(b'Content-Length: 100\r\n\r\n{"jsonrpc": ')
+        OUT.flush()
+        os._exit(6)
+    write_before_answer(message, given)
     if FAULT == "stray-on-hook":
         OUT.write(b"x")
         OUT.flush()
     if FAULT == "exit-on-hook":
-        sys.stderr.write("boom\n")
-        sys.stderr.flush()
+        if "stderr_text" not in CONFIG:
+            sys.stderr.write("boom\n")
+            sys.stderr.flush()
         sys.exit(4)
     if FAULT == "hook-error":
         error = {
@@ -182,12 +259,6 @@ def on_hook(message: dict[str, Any]) -> None:
     if "hook_error" in CONFIG:
         send({"jsonrpc": "2.0", "id": message["id"], "error": CONFIG["hook_error"]})
         return
-    given = message["params"].get("input", {})
-    for before in given.get("before_result", []):
-        params = before.get("params", {})
-        if params.get("id") == "@id":
-            before = {**before, "params": {**params, "id": message["id"]}}
-        send(before)
     if "hold" in given:
         HELD[message["id"]] = message
         threading.Thread(target=answer_when_released, args=(message,), daemon=True).start()
@@ -224,7 +295,8 @@ def on_cancel(message: dict[str, Any]) -> None:
         return
     given = held["params"]["input"]
     if given.get("on_cancel") == "cancelled" and HELD.pop(held["id"], None) is not None:
-        error = {"code": -32005, "message": "stopped", "data": {"code": "request-cancelled"}}
+        text = given.get("cancel_message", "stopped")
+        error = {"code": -32005, "message": text, "data": {"code": "request-cancelled"}}
         send({"jsonrpc": "2.0", "id": held["id"], "error": error})
     elif given.get("on_cancel") == "result":
         threading.Timer(given.get("cancel_delay", 0), answer_now, args=(held,)).start()
@@ -254,12 +326,35 @@ def on_initialized() -> None:
         hang()
 
 
+SLOW_HELPER = """
+import os, signal, sys, time
+def term(*_):
+    time.sleep(float(sys.argv[2]))
+    os._exit(0)
+signal.signal(signal.SIGTERM, term)
+open(sys.argv[1], "w").write(str(os.getpid()))
+time.sleep(600)
+"""
+
+
+def start_slow_helper(marker: Path, cleanup_seconds: float) -> None:
+    """A helper with no end of the provider's pipes, which takes `cleanup_seconds` to clean up on TERM."""
+    null = subprocess.DEVNULL
+    command = [sys.executable, "-c", SLOW_HELPER, str(marker), str(cleanup_seconds)]
+    subprocess.Popen(command, stdin=null, stdout=null, stderr=null)
+    deadline = time.monotonic() + 10
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
 def before_reading() -> None:
     if "die" in CONFIG:
         threading.Thread(target=die_when_told, daemon=True).start()
     if "child" in CONFIG:
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         Path(CONFIG["child"]).write_text(str(child.pid))
+    if "slow_helper" in CONFIG:
+        start_slow_helper(Path(CONFIG["helper"]), float(CONFIG["slow_helper"]))
     if FAULT == "stray":
         OUT.write(b"x")
         OUT.flush()
@@ -280,6 +375,14 @@ def on_other(message: dict[str, Any]) -> None:
         on_hook(message)
 
 
+def on_shutdown(message: dict[str, Any]) -> None:
+    if "hold_shutdown" in CONFIG:
+        while not (Path(CONFIG["release"]) / CONFIG["hold_shutdown"]).exists():
+            time.sleep(0.01)
+    if FAULT != "ignore-shutdown":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+
+
 def main() -> None:
     before_reading()
     stdin = sys.stdin.buffer
@@ -296,8 +399,7 @@ def main() -> None:
         elif method == "initialized":
             on_initialized()
         elif method == "shutdown":
-            if FAULT != "ignore-shutdown":
-                send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+            on_shutdown(message)
         elif method == "exit":
             if FAULT != "ignore-shutdown":
                 return

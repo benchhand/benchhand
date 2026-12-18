@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "1.2.1",
+  "x-version": "1.4.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -383,6 +383,10 @@
         },
         "needs": {
           "$ref": "#/$defs/Needs"
+        },
+        "runtime": {
+          "description": "The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport.",
+          "$ref": "../common/runtime.schema.json#/$defs/RuntimeReport"
         }
       },
       "required": [
@@ -448,6 +452,44 @@
             "freecad": false,
             "chromium": false,
             "network": false
+          }
+        },
+        {
+          "protocolVersion": 1,
+          "provider": {
+            "name": "benchhand-freecad",
+            "version": "0.1.0",
+            "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+          },
+          "hooks": [
+            {
+              "kind": "cad-app",
+              "id": "freecad"
+            }
+          ],
+          "features": {
+            "required": [],
+            "optional": [
+              "progress"
+            ]
+          },
+          "limits": {
+            "maxInFlight": 4
+          },
+          "needs": {
+            "freecad": true,
+            "chromium": false,
+            "network": false
+          },
+          "runtime": {
+            "name": "freecad",
+            "version": "1.0.2",
+            "addons": [
+              {
+                "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+              }
+            ]
           }
         }
       ]
@@ -835,6 +877,233 @@
     },
     "CadAppUnfoldResult": {
       "$ref": "#/$defs/HookResultBase"
+    },
+    "CadAppUnfoldInput": {
+      "description": "What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold\n(CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends\nthe request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.",
+      "type": "object",
+      "properties": {
+        "step": {
+          "description": "The part's folded sheet-metal solid, as a STEP.",
+          "$ref": "#/$defs/AbsPath"
+        },
+        "kFactor": {
+          "description": "The K-factor for the part's thickness, from the supplier capability profile (D-25).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "dxf": {
+          "description": "Where the provider writes the flat pattern's DXF, under `outDir`. Its artifact role is `dxf`.",
+          "$ref": "#/$defs/AbsPath"
+        },
+        "flatStep": {
+          "description": "Where the provider writes a flat STEP, extruded from the pattern's outline and holes, under `outDir`. Its\nartifact role is `flat-step`. Without it, no flat STEP is made.",
+          "$ref": "#/$defs/AbsPath"
+        }
+      },
+      "required": [
+        "step",
+        "kFactor",
+        "dxf"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "step": "/work/lamp/out/LMP-0007.step",
+          "kFactor": 0.44,
+          "dxf": "/work/lamp/out/LMP-0007.dxf"
+        }
+      ]
+    },
+    "CadAppUnfoldFlatSize": {
+      "description": "The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.size`.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "y": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "x": 66.523893,
+          "y": 20
+        }
+      ]
+    },
+    "CadAppUnfoldBend": {
+      "description": "One row of the bend table, from flatmat's bend table.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "bend",
+            "hem",
+            "sharp",
+            "joggle"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "up",
+            "down"
+          ]
+        },
+        "angle": {
+          "description": "The bend angle, in degrees: 90 for a right-angle bend, 180 for a hem.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 180
+        },
+        "innerRadius": {
+          "description": "The inner bend radius, in mm.",
+          "type": "number",
+          "minimum": 0
+        },
+        "kFactor": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "bendAllowance": {
+          "description": "The bend allowance, in mm.",
+          "type": "number",
+          "minimum": 0
+        },
+        "bendDeduction": {
+          "description": "The bend deduction, in mm; null where the setback is undefined, at 179 degrees and over.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "outsideSetback": {
+          "description": "The outside setback, in mm; null where it is undefined, at 179 degrees and over.",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "direction",
+        "angle",
+        "innerRadius",
+        "kFactor",
+        "bendAllowance",
+        "bendDeduction",
+        "outsideSetback"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kind": "hem",
+          "direction": "down",
+          "angle": 180,
+          "innerRadius": 1,
+          "kFactor": 0.44,
+          "bendAllowance": 4.523893,
+          "bendDeduction": null,
+          "outsideSetback": null
+        }
+      ]
+    },
+    "CadAppUnfoldWarning": {
+      "description": "A warning flatmat gave with the flat pattern.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "code": "SHARP_BEND_ASSUMED_RADIUS",
+          "message": "bend 1 is sharp; an inner radius of 0.5 mm was assumed"
+        }
+      ]
+    },
+    "CadAppUnfoldOutput": {
+      "description": "What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so\nfloating-point noise doesn't change the record. The host checks `output` against this definition, and holds\nthree rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an\n`output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role\n`dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that\nisn't sheet metal, is a `fail` with no `output`.",
+      "type": "object",
+      "properties": {
+        "thickness": {
+          "description": "The sheet thickness flatmat measured, in mm.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "flatSize": {
+          "$ref": "#/$defs/CadAppUnfoldFlatSize"
+        },
+        "flatArea": {
+          "description": "The flat pattern's area with its holes taken out, in mm².",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "bends": {
+          "description": "One row per bend, in flatmat's order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldBend"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldWarning"
+          }
+        }
+      },
+      "required": [
+        "thickness",
+        "flatSize",
+        "flatArea",
+        "bends",
+        "warnings"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "thickness": 2,
+          "flatSize": {
+            "x": 66.523893,
+            "y": 20
+          },
+          "flatArea": 1302.203535,
+          "bends": [
+            {
+              "kind": "bend",
+              "direction": "up",
+              "angle": 90,
+              "innerRadius": 2,
+              "kFactor": 0.44,
+              "bendAllowance": 4.523893,
+              "bendDeduction": 3.476107,
+              "outsideSetback": 4
+            }
+          ],
+          "warnings": []
+        }
+      ]
     },
     "SolverSolveParams": {
       "$ref": "#/$defs/HookParamsBase"

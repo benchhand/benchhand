@@ -113,11 +113,11 @@ def _catalogue() -> dict[str, Any]:
                 "name": "record migrate",
                 "capability": "jobs",
                 "status": "built",
-                "evidence": ["packages/benchhand/src/benchhand/cli/app.py:42"],
+                "evidence": ["packages/benchhand/src/benchhand/cli/app.py:44"],
                 "phase": 1,
                 "access": "write",
                 "role": "admin",
-                "source": {"kind": "code", "ref": "packages/benchhand/src/benchhand/cli/app.py:41"},
+                "source": {"kind": "code", "ref": "packages/benchhand/src/benchhand/cli/app.py:43"},
             }
         ],
         "prototype_commands": [
@@ -866,3 +866,10 @@ def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
     mounted = [rows[name] for name in ("<provider> <cmd>", "<provider> <admin-cmd>")]
     assert [(row["access"], row["role"]) for row in mounted] == [("read", "provider"), ("admin", "admin")]
     assert [row.get("descriptor") for row in mounted] == [None, "provider.cli_admin"]
+
+
+def test_the_provider_admin_command_row_has_no_mcp_entry() -> None:
+    """Spec 011 FR-007: an `admin` command runs only from the command line."""
+    catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
+    rows = {command["name"]: command for command in catalogue.cli}
+    assert rows["<provider> <admin-cmd>"].get("mcp", []) == []

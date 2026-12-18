@@ -15,6 +15,7 @@ from types import MappingProxyType
 import pytest
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.flow.migration_surface import PROFILE_UNAVAILABLE
 from benchhand_core.middleware import (
@@ -46,6 +47,11 @@ class Inputs:
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    home: Path | None = None
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
@@ -151,16 +157,11 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
 @pytest.mark.parametrize(
     ("tool", "bead"),
     [
-        ("config.get", "bhn-4fhw"),
-        ("config.list", "bhn-4fhw"),
-        ("config.set", "bhn-4fhw"),
         ("env.doctor", "bhn-95yf"),
         ("env.setup", "bhn-wqqi"),
         ("evidence.assess", "bhn-f9nh"),
         ("evidence.digest", "bhn-f9nh"),
         ("flow.impact", "bhn-wn9bm"),
-        ("provider.cli", "bhn-mol-psm3.3"),
-        ("provider.cli_admin", "bhn-mol-psm3.3"),
         ("record.validate", "bhn-f9nh"),
         ("selection.assess", "bhn-299p8"),
     ],
@@ -184,11 +185,7 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
 
 
 STUB_ARGUMENTS = {
-    "config.get": {"name": "jobs.log_max_bytes"},
-    "config.set": {"name": "jobs.log_max_bytes", "value": 1, "target": "user"},
     "flow.impact": {"since_version": "v2"},
-    "provider.cli": {"provider": "solver-calculix", "command": "probe"},
-    "provider.cli_admin": {"provider": "solver-calculix", "command": "rebuild"},
 }
 """The arguments a tool needs beyond an empty object, to pass its input schema."""
 
@@ -250,20 +247,52 @@ def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_un
 
 
 @pytest.mark.parametrize("surface", list(Surface))
-def test_result_retrieve_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
+def test_provider_cli_and_cli_admin_are_hidden_placeholders_listed_on_no_surface(surface: Surface) -> None:
+    """Spec 014, FR-062: the Phase 3 tool list holds no unbuilt tool (bhn-st9hf)."""
+    for tool in ("provider.cli", "provider.cli_admin"):
+        assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    listed = registry.view(surface)
+    assert "provider.cli" not in listed
+    assert "provider.cli_admin" not in listed
+    assert listed  # the view isn't empty: only the placeholders are left out
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("provider.cli", b'{"provider": "solver-calculix", "command": "probe"}'),
+        ("provider.cli_admin", b'{"provider": "solver-calculix", "command": "rebuild"}'),
+    ],
+)
+def test_a_call_to_provider_cli_or_cli_admin_is_refused_as_an_unknown_tool(
+    surface: Surface, tool: str, arguments: bytes, tmp_path: Path
+) -> None:
+    _registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    result = chain.call(tool, arguments, _context(tmp_path, surface))
+    assert result.status == EnvelopeStatus.error
+    assert result.payload is None
+    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert "tool.not_built" not in [finding.code for finding in result.findings]
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+def test_result_retrieve_is_bound_listed_and_refuses_an_unknown_handle(
     surface: Surface, tmp_path: Path
 ) -> None:
-    """Its descriptor ships before its body (spec 008, bhn-nhlq), so the shipped registry neither lists nor runs it."""
-    assert isinstance(wiring.BODIES["result.retrieve"](Inputs()), PlaceholderBody)
+    """Its body is bound (spec 008, bhn-q0xm): the shipped registry lists it on every surface, and a handle no store
+    holds is refused by the body, not by dispatch."""
+    assert not isinstance(wiring.BODIES["result.retrieve"](Inputs()), PlaceholderBody)
     registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
     assert registry.schemas("result.retrieve").input.id.endswith("/contracts/envelope/retrieve.schema.json")
-    assert "result.retrieve" not in registry.view(surface)
+    assert "result.retrieve" in registry.view(surface)
     result = chain.call(
         "result.retrieve", b'{"handle": "5d41402abc4b2a76b9719d911017c592"}', _context(tmp_path, surface)
     )
-    assert result.status.value == "error"
+    assert result.status.value == "refused"
     assert result.payload is None
-    assert result.findings[0].code == "chain.dispatch.unknown_tool"
+    assert result.findings[0].code == "envelope.handle_unknown"
 
 
 @pytest.mark.parametrize("surface", list(Surface))

@@ -16,7 +16,7 @@ go = "1.27.5"
 # The Go lint of `just lint`: gofmt, go vet and gocyclo at 10 (tools/celcheck/.golangci.yml).
 golangci-lint = "2.16.0"
 # Git hooks (.pre-commit-config.yaml); `just hooks-install` installs them.
-prek = "0.6.0"
+prek = "0.6.1"
 # Spelling (_typos.toml), TOML formatting (.taplo.toml) and secrets (.gitleaks.toml) in the hooks.
 typos = "1.53.0"
 taplo = "0.10.0"
@@ -30,4 +30,4 @@ osv-scanner = "2.7.1"
 # Per-file licence and copyright data (REUSE.toml, SPDX headers). The extra is the encoding detector reuse needs.
 "pipx:reuse" = { version = "6.3.0", extras = ["charset-normalizer"] }
 # The Vale styles the CI prose gate (uvx slopvac) compiles; without Vale slopvac reports an incomplete check.
-vale = "3.29.0"
+vale = "3.30.0"

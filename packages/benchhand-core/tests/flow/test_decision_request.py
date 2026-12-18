@@ -176,7 +176,8 @@ def test_a_default_hybrid_detail_step_is_written_through_channel_auto_with_no_hu
     written = _front(_write(lamp_arm, decision, context.flow))
 
     assert written.approval is not None and written.approval.channel is Channel.auto
-    assert written.approval.quote is None  # the request's approval is never read for an agent-owned step
+    # the request's approval is validated but not recorded for an agent-owned step
+    assert written.approval.quote is None
     assert (
         "asks_user" not in as_json(written)
         and written.approval.by == "the flow profile marks the step agent-owned"

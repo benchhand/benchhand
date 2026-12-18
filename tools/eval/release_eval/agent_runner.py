@@ -32,22 +32,36 @@ from release_eval.agent_hosts import (
     HostTurn,
     RunPaths,
     config_problem,
+    credential_values,
     host_environment,
     listed_tools,
     server_environment,
     shown_tools,
 )
 from release_eval.agent_judge import RunEvidence, RunJudgement, RunStatus, TaskVerdict, judge_run, judge_task
-from release_eval.agent_log import LogUnreadableError, append, project_digest, read_log
+from release_eval.agent_log import LogUnreadableError, append, project_digest, read_log, safe_tool
 from release_eval.agent_tasks import FIXED_REPLY, AgentTask
 from release_eval.crash_class import CrashClasses
 from release_eval.oracles import TRACEBACK_MARK, Sentinel, tree_snapshot
 from release_eval.results import manifest_digest, result_line
-from release_eval.runner import Breach, ChildLimits, ContainedRun, Lane, Placement, resolve_in_scratch
+from release_eval.runner import (
+    REAP_SECONDS,
+    Breach,
+    ChildLimits,
+    ContainedRun,
+    Lane,
+    Placement,
+    resolve_in_scratch,
+)
 
 AGENT_MEMORY_CAP_BYTES = 8 << 30
 """The agent suite's starting memory cap for a host and everything it launches, which the dry run freezes
 (FR-050)."""
+RELAY_SETTLE_SECONDS = REAP_SECONDS
+"""How long a relay the host left running gets after the host ends, to read its server's stderr to the end and log
+``relay_end`` before the runner reaps it; past that, O1 is incomplete for the invocation. The memory and scratch
+watch holds through it, and ``host_end``'s ``at`` is when the host ended, before it, so the grace never counts
+against an unfinished call (O2)."""
 TEST_PROJECT_VARIABLE = "BENCHHAND_TEST_PROJECT"
 RELEASE_EVAL_PARENT = Path(__file__).resolve().parents[1]
 CHECK_PROMPT = (
@@ -172,7 +186,7 @@ class _Invocations:
         except OSError as error:
             raise HostNotStartedError(f"the host executable {argv[0]} doesn't start") from error
         with child:
-            run = child.run(seconds)
+            run = child.run(seconds, settle_seconds=RELAY_SETTLE_SECONDS)
         self.runs.append(run)
         number = len(self.runs)
         for stream, data in (("stdout", run.stdout), ("stderr", run.stderr)):
@@ -186,7 +200,7 @@ class _Invocations:
         expected = self.paths.session_id if self.profile.fixed_session else self.session
         self.session = self.session or turn.session
         for tool in turn.own_tools:
-            append(self.paths.log, "host_tool", tool=tool)
+            append(self.paths.log, "host_tool", tool=safe_tool(tool, credential_values(self.setup.environ)))
         append(
             self.paths.log,
             "host_end",
@@ -196,7 +210,7 @@ class _Invocations:
             session=turn.session is not None and turn.session == (expected or turn.session),
             readable=turn.readable,
             traceback=TRACEBACK_MARK.encode() in run.stdout + run.stderr,
-            at=time.time(),
+            at=run.ended_at if run.ended_at is not None else time.time(),
             tree=project_digest(tree_snapshot(self.paths.project)),
         )
         return run, turn
@@ -374,7 +388,7 @@ def host_check(profile: HostProfile, root: Path, setup: AgentSetup) -> HostCheck
         return HostCheck(profile.name, f"not listed ({failed})", False, "not run")
     names, structured = listed_tools(turn)
     only = bool(names) and all(profile.is_benchhand_tool(name) for name in names)
-    shown = shown_tools(profile, names, structured)
+    shown = shown_tools(profile, names, structured, credential_values(setup.environ))
     expected = paths.session_id if profile.fixed_session else turn.session
     launched = turn.session
     if launched is None or launched != expected:

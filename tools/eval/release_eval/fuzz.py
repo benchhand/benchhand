@@ -350,7 +350,10 @@ class FuzzCell:
     def finish(self, round_dir: Path) -> list[Path]:
         """Shrink each crash class's first input and write its reproducer and finding draft under the round's
         folder. The cap is checked before each shrink probe and rerun: once it has passed, the input is kept as
-        found, with no rerun result. Gives the files written; none when the cell found no failure."""
+        found, with no rerun result. Gives the files written; none when the cell found no failure. A round folder
+        whose corpus folder overlaps the committed corpus is refused, so a wrong ``BENCHHAND_EVAL_ROUND_DIR``
+        can't write reproducers into it."""
+        refuse_committed_corpus(round_dir)
         first: dict[str, tuple[Failure, str]] = {}
         for failure, detail in self.failures:
             first.setdefault(failure.crash_class.digest, (failure, detail))
@@ -374,10 +377,39 @@ class FuzzCell:
         def reproduces(value: Any) -> bool:
             if self.deadline is not None and self.deadline.passed:
                 raise CapReached
-            found = self.run(value, ExampleSource.shrink, twin=failure.twin).failure
+            try:
+                found = self.run(value, ExampleSource.shrink, twin=failure.twin).failure
+            except (KeyError, ValueError, TypeError):
+                return False  # a simpler input the cell can't read, such as one without its ordering, is no repro
             return found is not None and found.crash_class == failure.crash_class
 
         return reproduces
+
+
+def refuse_committed_corpus(round_dir: Path, committed: Path = CORPUS) -> None:
+    """Raise ``ValueError`` when the round folder lies inside the committed corpus, or its corpus folder is, holds
+    or lies inside it."""
+    folder = round_dir.resolve()
+    written = (folder / "corpus").resolve()
+    root = committed.resolve()
+    if folder.is_relative_to(root) or written.is_relative_to(root) or root.is_relative_to(written):
+        raise ValueError(
+            f"the round folder {round_dir} would write reproducers into the committed corpus {root}; "
+            f"name a scratch folder outside tests/fuzz/corpus in {ROUND_DIR_VARIABLE}"
+        )
+
+
+def named_round_dir(environ: Mapping[str, str], committed: Path = CORPUS) -> Path | None:
+    """The round folder ``BENCHHAND_EVAL_ROUND_DIR`` names, resolved, checked against the committed corpus and
+    then made at that resolved path, so a wrong name creates nothing inside it, not even a folder a ``..`` passes
+    through; None when the variable names none."""
+    named = environ.get(ROUND_DIR_VARIABLE)
+    if not named:
+        return None
+    round_dir = Path(named).resolve()
+    refuse_committed_corpus(round_dir, committed)
+    round_dir.mkdir(parents=True, exist_ok=True)
+    return round_dir
 
 
 def write_finding_draft(round_dir: Path, reproducer: Path, cell: str, detail: str) -> Path:

@@ -25,7 +25,6 @@ import yaml
 from benchhand_contracts import violations
 from contracts_gen.cel_scopes import CelType, TypedScope, load_scope_file
 from contracts_gen.sources import REPO_ROOT, SCHEMAS_OUT, load_contracts
-from rule_lists import holds
 
 PROTOTYPE = Path(__file__).parent / "fixtures" / "flow" / "prototype-412b5d9"
 ACTIVATION_ID = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
@@ -545,22 +544,6 @@ def test_the_version_findings_are_an_optional_message_in_the_production_scope_la
     }
 
 
-@pytest.mark.parametrize(
-    ("version", "holds_"),
-    [
-        ({}, False),
-        ({"findings": {"items": []}}, True),
-        ({"findings": {"items": [OPEN_FINDING]}}, False),
-        ({"findings": {"items": [{**OPEN_FINDING, "status": "accepted_waiver"}]}}, True),
-        ({"findings": {"items": [{**OPEN_FINDING, "severity": "minor"}]}}, True),
-    ],
-)
-def test_has_tells_version_findings_not_yet_built_from_a_version_with_none(
-    version: dict[str, Any], holds_: bool
-) -> None:
-    assert holds(OPEN_MAJOR_FREE, {"version": version}) is holds_
-
-
 FINDINGS_LISTS = [("LightReviewFacts", "LightReviewFindings"), ("CritiqueFacts", "CritiqueFindings")]
 
 
@@ -610,27 +593,6 @@ MAJOR_FREE = '!light_review.findings.items.exists(f, f.severity == "MAJOR")'
 LIGHT_REVIEW_FULL = f"has(light_review.findings) && {MAJOR_FREE}"
 
 
-@pytest.mark.parametrize(
-    ("expression", "data", "holds_"),
-    [
-        ("has(critique.findings)", {"critique": {}}, False),
-        ("has(critique.findings)", {"critique": {"findings": {"items": []}}}, True),
-        (CRITIQUE_GUARD, {"critique": {}}, False),
-        (CRITIQUE_GUARD, {"critique": {"findings": {"items": []}}}, True),
-        (CRITIQUE_GUARD, {"critique": {"findings": {"items": [{"disposition": {"present": False}}]}}}, False),
-        (LIGHT_REVIEW_FULL, {"light_review": {}}, False),
-        (LIGHT_REVIEW_FULL, {"light_review": {"findings": {"items": []}}}, True),
-        (LIGHT_REVIEW_FULL, {"light_review": {"findings": {"items": [{"severity": "MAJOR"}]}}}, False),
-    ],
-)
-def test_has_tells_findings_not_yet_returned_from_a_return_with_none(
-    expression: str, data: dict[str, Any], holds_: bool
-) -> None:
-    # A dyn-map activation through cel-expr-python. Proving the same on proto descriptors is CP-5's (bhn-8un),
-    # which loads the generated descriptor sets.
-    assert holds(expression, data) is holds_
-
-
 def test_the_fixture_guards_both_findings_lists() -> None:
     flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
     guards = [edge["guard"] for edge in flow["edges"] if edge.get("to") == "design_freeze"]
@@ -649,21 +611,6 @@ def test_the_void_scopes_built_on_is_optional_and_the_fixture_guards_it(tmp_path
     assert _message_fields(scope, "VoidScopeStage")["built_on"] is False
     flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
     assert "has(stage.built_on)" in flow["void_scope"]
-
-
-@pytest.mark.parametrize(
-    ("built_on", "reopened"),
-    [({"built_on": "v3"}, True), ({"built_on": "v2"}, False), ({}, False)],
-)
-def test_the_void_scope_reopens_a_later_stage_built_on_the_voided_version(
-    built_on: dict[str, str], reopened: bool
-) -> None:
-    flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
-    data = {
-        "stage": {"id": "detail", "index": 6, **built_on},
-        "voided": {"stage": {"id": "layout", "index": 4}, "version": "v3"},
-    }
-    assert holds(flow["void_scope"], data) is reopened
 
 
 def _flow_example() -> dict[str, Any]:
@@ -754,24 +701,6 @@ def test_the_reapproval_scope_activation_holds_no_reapproves() -> None:
 def test_the_flow_examples_reapproval_scope_reads_only_the_model(scopes: dict[str, TypedScope]) -> None:
     expression = _flow_example()["reapproval_scope"]
     assert _Reads(scopes["approval_scope_selector"], expression).unresolved == []
-
-
-@pytest.mark.parametrize(
-    ("changed", "affected"),
-    [
-        ([{"kind": "interface", "id": "IF-001"}], True),
-        ([{"kind": "part", "id": "IF-001"}], False),
-        ([{"kind": "interface", "id": "IF-002"}], False),
-        ([], False),
-    ],
-    ids=["same-item", "other-kind", "other-item", "empty-change"],
-)
-def test_the_flow_examples_reapproval_scope_picks_the_item_the_change_holds(
-    changed: list[dict[str, str]], affected: bool
-) -> None:
-    activation = {"item": _approved_item(), "change": {"items": changed}}
-    assert violations(REAPPROVAL_SCOPE, activation) == []
-    assert holds(_flow_example()["reapproval_scope"], activation) is affected
 
 
 def test_an_assembly_wide_output_names_no_part() -> None:

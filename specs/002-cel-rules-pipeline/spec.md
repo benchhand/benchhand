@@ -133,8 +133,9 @@ stale-bundle step to fail.
    because the result type isn't the kind's `string`.
 3. **Given** a list in which only some choices have an `explanation`, or one whose explanation isn't a
    `string`, **When** it is compiled, **Then** compilation fails.
-4. **Given** a compiled list, **When** its source or the profile digest changes, **Then** its bundle's identity
-   changes.
+4. **Given** a compiled list, **When** any byte of its source changes, **Then** its old bundle is stale through
+   `source_sha256` (FR-024). **When** the profile digest changes, **Then** the old bundle is stale through
+   `profile_sha256`, separately (FR-024).
 
 ---
 

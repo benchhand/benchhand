@@ -158,6 +158,7 @@ _OWN: Mapping[str, str] = {
     "approval.scope_incomplete": "an approval can't fingerprint every item it covers, or its scope wasn't computed",
     "approval.selector_failed": "a reapproval_scope expression failed for an item, or gave neither true nor false",
     "approval.unconfirmed": "a freeze step lists an entry, an item, a removal, a migrated decision or an evidence blocker, that its decision doesn't confirm",
+    "approval.unproved_intervals": "a staged gate's human step is refused while its version's full sweep has no facts or leaves an interval unproved",
     "approval.view_stale": "an approval names no gate view or one that is not the view of the record now, so it is refused with the fresh view",
     # assembly: the assembly record, its sequence of steps and its build rules
     "assembly.bench_misplaced": "a sub-build has a second bench step, or a bench step that isn't its first",
@@ -202,6 +203,10 @@ _OWN: Mapping[str, str] = {
     "assembly.subassembly_duplicate": "a subassembly id is defined more than once",
     "assembly.subassembly_parent_unknown": "a subassembly's parent names no subassembly",
     "assembly.too_large": "assembly.yaml is past a size bound, so it isn't checked",
+    "assembly.torque_path_joining": "a weld, braze or solder torque path has no operation of that kind on the route of either joined part",
+    "assembly.torque_path_missing": "a fixed joint declared transmitted names no torque_path",
+    "assembly.torque_path_part": "a torque path names parts that don't resolve to one modelled occurrence each, or none",
+    "assembly.torque_undeclared": "a revolute, or a fixed joint in a drive train, declares no torque",
     "assembly.unknown_part": "an occurrence names a part number that has no part",
     # bom: the bill of materials
     "bom.level": "a bill of materials line's level doesn't start at 0 or 1, or skips a parent depth",
@@ -213,6 +218,8 @@ _OWN: Mapping[str, str] = {
     "bundle.exists": "something already stands at a bundle's path, so it wasn't published",
     "objects.absent": "a version cites an object whose bytes are absent, so its binaries aren't there",
     "objects.changed": "an object in the store no longer matches its name",
+    "objects.collection_deferred": "a seal didn't collect, because a job in staging is running (info)",
+    "objects.collection_failed": "garbage collection stopped, or couldn't refresh its index, after the version was published; nothing is lost (warning)",
     "objects.manifest_unreadable": "garbage collection can't read a manifest, so it removed nothing",
     "staging.build_complete": "a staged build is complete, so it takes no more steps",
     "staging.build_exists": "the staging folder of a job already exists",
@@ -228,8 +235,10 @@ _OWN: Mapping[str, str] = {
     "state.reset": "a state database was moved aside and replaced by a fresh one",
     "state.unavailable": "the state database can't be used, so the work runs without it",
     "storage.budget_exceeded": "a bundle's manifest would pass the byte limit that every reader applies",
+    "storage.build_kept": "a seal's cleanup kept a staged build that an interrupted seal left for recovery (info)",
     "storage.busy": "another step holds the project lock",
     "storage.cancelled": "a bundle was cancelled before it was published",
+    "storage.cleanup_failed": "a seal's cleanup of staging stopped, but the version is published (warning)",
     "storage.disk_full": "the disk is full, so nothing was written",
     "storage.durability_unconfirmed": "a bundle is published, but its folder couldn't be synced to disk",
     "storage.object_unusable": "an object a bundle names isn't in the object store, so it wasn't linked",
@@ -238,6 +247,8 @@ _OWN: Mapping[str, str] = {
     "storage.setup_changed": "the plan of project setup changed before it was applied, so setup wrote nothing",
     "storage.write_failed": "a file of a seal couldn't be read or written, so the version wasn't published",
     "version.build_changed": "the outputs of a staged build differ from its build.json",
+    "version.carry_lost": "a check that an interrupted seal chose to carry changed or is gone, so it isn't assessed",
+    "version.check_conflict": "an interrupted seal's version or carried check doesn't match its intent, so nothing changed",
     "version.bytes_absent": "a binary of a version isn't in this clone, so it wasn't assessed",
     "version.file_changed": "a file of a sealed version doesn't match its manifest",
     "version.file_missing": "a file of a sealed version is missing",
@@ -253,8 +264,11 @@ _OWN: Mapping[str, str] = {
     "version.not_sealed": "a version isn't sealed in this project",
     "version.part_unknown": "a sealed version has no part of the name asked for",
     "version.record_changed": "the record changed since the inputs of a build were recorded",
-    "version.seal_incomplete": "a version is published and stands, but steps of its seal are left",
+    "version.recovered": "a seal completed the steps an interrupted seal left (info)",
+    "version.seal_incomplete": "a seal didn't finish: its version stands with steps left, or its staged build is gone",
     "version.symlink": "a bundle holds a link, which is never followed",
+    # cache: the user cache folder of provider environments (spec 010, A-3)
+    "cache.dir_not_absolute": "BENCHHAND_CACHE_DIR isn't an absolute path, so it names no cache folder",
     # calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
     "calibration.ambiguous": "calibrations of one tier and one date tie, so none is selected",
     "calibration.not_measured": "a calibration is estimated or calculated, so it is not a measured figure and isn't selected",
@@ -323,7 +337,7 @@ _OWN: Mapping[str, str] = {
     "chain.dispatch.admin_refused": "an admin command was called as a tool",
     "chain.dispatch.unknown_tool": "the call names no tool that is registered",
     "chain.job.mismatch": "a finished job's tool or arguments digest isn't that of the call that started it",
-    "chain.job.not_succeeded": "a job failed or was cancelled, so its output isn't used",
+    "chain.job.not_succeeded": "a job failed or was cancelled, so its output is used only as a failure report",
     "chain.job.output_invalid": "a finished job has no output, or output that isn't the tool's result",
     "chain.policy.failed": "the policy step failed",
     "chain.policy.stage_unknown": "no stage check is available, so a tool with a stage-gate class can't run",
@@ -356,6 +370,7 @@ _OWN: Mapping[str, str] = {
     "evidence.physical_fields": "an entry is physical evidence without the fields of the test it reports",
     "evidence.record_decided": "an entry names an obligation that the record decides, so it credits nothing",
     "evidence.refused_dependency": "an entry relies on evidence that the record refuses, so it earns no credit",
+    "evidence.result_mismatch": "an entry claims a pass that the packet of the check it cites doesn't show",
     "evidence.scope_table_refused": "the shipped service-class table is malformed or unreadable, so every obligation stays in scope",
     "evidence.scratch_path": "an evidence path is in scratch space, not the record",
     "evidence.staleness_not_computed": "the staleness of the evidence can't be computed for a version",
@@ -364,9 +379,15 @@ _OWN: Mapping[str, str] = {
     "evidence.uncovered_route": "an obligation covers a route kind with no check contract, so it stays unknown",
     "evidence.unexpected_obligation": "an entry names an obligation that the record doesn't expect, so it credits nothing",
     "evidence.unqualified": "an entry records no fingerprint of what it relied on",
+    "evidence.unsealed_check_file": "an entry cites a file in a check bundle that no verified check manifest holds, so it earns no credit",
+    "evidence.unsealed_version_file": "an entry cites a file in a sealed version folder that its manifest doesn't list, so it earns no credit",
+    "evidence.unverified_bundle": "an entry cites a sealed bundle that no check verifies, so it earns no credit",
     "intent.dual_authority": "the operations of an assembly are declared in both assembly.yaml and drawing.operations",
     "intent.guideline": "a guideline file is refused, so it resolves nothing",
+    "intent.number": "a fact's quantity is an interval whose lower bound is above its upper",
+    "intent.reference": "a fact names an assumption or an open question that requirements.yaml doesn't declare",
     "intent.schema": "manufacturing intent breaks its contract, such as an interval that is reversed",
+    "intent.source_artifact": "a fact's source names an artifact that is missing or whose bytes differ from its sha256",
     "joint.coverage": "a joint's retaining place steps hold the part",
     "joint.edge_criterion_invalid": "a joint's edge distance criterion isn't a length bound",
     "joint.edge_distance_missing": "a joint records no edge distance",
@@ -444,6 +465,7 @@ _OWN: Mapping[str, str] = {
     "settings.invalid_value": "a settings value is invalid, or too large or too deep to check",
     "settings.limit_out_of_range": "a limit given on the command line is out of its range",
     "settings.limit_unknown": "a limit given on the command line isn't a limit",
+    "settings.no_project": "a config command names a project, or targets its file, where there is no project with a design/ folder",
     "settings.outside_roots": "a settings file leads outside the roots it may be read from, so it isn't read",
     "settings.parse_error": "a settings file isn't valid TOML",
     "settings.provider_not_selectable": "providers.select names a provider that no authorized provider has",
@@ -464,6 +486,7 @@ _OWN: Mapping[str, str] = {
     "infra.provider.manifest_invalid": "a provider's manifest breaks the manifest schema, so the provider stays out of use",
     "infra.provider.outside_root": "a provider's manifest lies outside the root it may be read from, so it isn't read or started",
     "infra.provider.output_invalid": "a provider's output, such as an artifact it lists, fails the host's checks",
+    "infra.provider.platform_unsupported": "providers don't run natively on this platform, so none is started; the fix is the container",
     "infra.provider.protocol_version_unsupported": "the provider and the host have no protocol version in common",
     "infra.provider.protocol_violation": "a message of the provider breaks the protocol or its schema",
     "infra.provider.required_feature_missing": "the provider requires a protocol feature the host lacks",
@@ -472,6 +495,7 @@ _OWN: Mapping[str, str] = {
     "infra.provider.unauthorized": "no runnable provider serves the hook, and a project's file names provider locations that stay unstarted",
     "provider.cli_name_taken": "two cli entries of one provider manifest share a name, so neither is mounted",
     "provider.external_missing": "the provider needs something outside it that is missing, and says how to fix it",
+    "provider.freecad_unlisted": "the FreeCAD a provider runs under isn't known to be supported or deprecated, so its verdicts are UNKNOWN",
     "provider.hook_missing": "no provider declares the hook a call names, so its outcome is UNKNOWN",
     "provider.input_unsupported": "the provider can't process this input, so its outcome is UNKNOWN",
     "provider.internal_error": "the provider, or the host reading its message, failed unexpectedly",
@@ -485,6 +509,7 @@ _OWN: Mapping[str, str] = {
     "provider.protocol_version_unsupported": "the provider answered that it supports no protocol version the host offers",
     "provider.request_cancelled": "a request was cancelled before the provider answered it",
     "provider.required_feature_missing": "the provider answered that the host lacks a feature it requires",
+    "provider.unavailable": "a resident provider crashed twice in the session, so its hooks are UNKNOWN",
     "provider.unselected": "no runnable provider serves the hook, and a provider that does isn't named in providers.select",
     # setup: project setup
     "setup.consent_missing": "setup changes nothing without consent to the plan",
@@ -519,21 +544,20 @@ _OWN: Mapping[str, str] = {
     "chain.audit.failed": "the audit step failed",
     "chain.provenance.failed": "the provenance step failed",
     "chain.result.over_bound": "a result is over its size bound, so the fallback result stands",
+    "chain.result.cut_failed": "the cut of a result to its size bound failed, so the call ends with an error and no part of the result",
+    "chain.provenance.stamp_saved": "the provenance stamp doesn't fit the fallback result, so it stays in the saved result",
 }
 
 CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 
 # Registered codes with no emission site that names them. A constant of the chain's findings
-# (`middleware/findings.py`) that spec 011 names, and nothing raises. A provider host diagnostic that nothing raises
-# yet (`infra.provider.environment_failed`). The `provider.<name>` of a
+# (`middleware/findings.py`) that spec 011 names, and nothing raises. The `provider.<name>` of a
 # protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
 # no site names it. When one gets a site, take it out of this list.
 UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
         "chain.provenance.failed",
-        "chain.result.over_bound",
-        "infra.provider.environment_failed",
         "provider.external_missing",
         "provider.input_unsupported",
         "provider.invalid_request",

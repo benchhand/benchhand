@@ -556,6 +556,7 @@ def test_delays_that_ignore_the_call_s_speed_let_saves_land_after_a_fast_call_re
         every_delay_lands(TimedCaller(0.05), fixed_range)
 
 
+@pytest.mark.fuzz_generation
 @pytest.mark.parametrize("tool", WRITE_TOOLS)
 def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzRun, round_dir: Path) -> None:
     require_seed(tool, f08_offered)
@@ -569,6 +570,7 @@ def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzR
     assert cell.budget.spent, cell.budget.report()
 
 
+@pytest.mark.fuzz_generation
 @pytest.mark.skipif(
     not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
 )

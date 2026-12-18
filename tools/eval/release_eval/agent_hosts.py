@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from release_eval.agent_log import safe_tool
 from release_eval.agent_tasks import registered_tool_ids
 
 SERVER_NAME = "benchhand"
@@ -105,6 +106,12 @@ def host_environment(host: str, paths: RunPaths, environ: Mapping[str, str]) -> 
     own = {name: environ[name] for name in CREDENTIALS[host] if name in environ}
     extra = {"CODEX_HOME": str(paths.home / ".codex")} if host == "codex" else {}
     return {**_scratch_variables(paths, environ), **own, **extra}
+
+
+def credential_values(environ: Mapping[str, str]) -> tuple[str, ...]:
+    """The value of every credential variable of every host that the harness environment holds."""
+    names = {name for own in CREDENTIALS.values() for name in own}
+    return tuple(environ[name] for name in sorted(names) if environ.get(name))
 
 
 def server_environment(paths: RunPaths, environ: Mapping[str, str]) -> dict[str, str]:
@@ -405,10 +412,14 @@ def listed_tools(turn: HostTurn) -> tuple[tuple[str, ...], bool]:
     return tuple(name for name in names if _TOOL_NAME.fullmatch(name)), False
 
 
-def shown_tools(profile: HostProfile, names: Iterable[str], structured: bool) -> str:
+def shown_tools(
+    profile: HostProfile, names: Iterable[str], structured: bool, secrets: Iterable[str] = ()
+) -> str:
     """The listed tools for the console: benchhand's by name, the others by name only when the host reported them
-    as a field, else as a count, so that no free host text reaches live diagnostics (FR-047)."""
-    names = list(names)
+    as a field, else as a count, so that no free host text reaches live diagnostics (FR-047). A name that isn't
+    an identifier or holds one of the ``secrets`` shows as ``INVALID_TOOL``."""
+    secrets = tuple(secrets)
+    names = [safe_tool(name, secrets) for name in names]
     ours = [name for name in names if profile.is_benchhand_tool(name)]
     others = [name for name in names if not profile.is_benchhand_tool(name)]
     shown = ", ".join(ours) or "no benchhand tool"

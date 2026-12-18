@@ -10,7 +10,7 @@ import copy
 import json
 from collections.abc import Callable, Iterator
 from importlib.resources import files
-from typing import Any
+from typing import Any, SupportsIndex
 
 import pytest
 import yaml
@@ -159,12 +159,10 @@ def synthetic(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[dict[str, A
         registry = packaged.with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
         monkeypatch.setattr(validation, "_registry", lambda: registry)
         validation._validator.cache_clear()
-        validation._schema_locations.cache_clear()
         return SYNTHETIC
 
     yield register
     validation._validator.cache_clear()
-    validation._schema_locations.cache_clear()
 
 
 def _found(schema_id: str, instance: Any) -> list[tuple[str, str]]:
@@ -248,10 +246,6 @@ def test_violations_with_an_explicit_registry_judge_its_schemas_and_leave_the_de
     assert [v.message for v in violations(text, "\ud800", registry=fresh)] == [validation.I_JSON_RULE]
     assert violations(text, "words") == []
     assert [v.schema_path for v in violations(text, 7)] == [f"{common}#/$defs/text/type"]
-
-
-def test_compiled_patterns_are_cached_within_a_bound() -> None:
-    assert validation._ecmascript_regex.cache_info().maxsize == validation.PATTERN_CACHE_SIZE
 
 
 def test_schema_at_returns_the_subschema_a_violation_names() -> None:
@@ -532,7 +526,7 @@ def test_a_property_literally_named_properties_does_not_hide_a_property_names_er
 
 def test_json_pointer_treats_a_str_subclass_key_as_unwritable() -> None:
     class Shifty(str):
-        def replace(self, *_: object) -> str:
+        def replace(self, old: str, new: str, /, count: SupportsIndex = -1) -> str:
             return "other"
 
     assert validation.json_pointer(["a", Shifty("bad"), "c"]) == "/a"
@@ -574,3 +568,67 @@ def test_a_relative_reference_resolves_against_its_own_base_through_the_string_g
     )
     resolver = registry.resolver("https://example.test/root.json")
     assert validation._look_up(resolver, "nested/branch.json#/$defs/Choice").contents == choice
+
+
+def _cycle() -> list[Any]:
+    loop: list[Any] = []
+    loop.append(loop)
+    return loop
+
+
+PLAIN = {
+    "a-scalar": 3,
+    "nested": {"a": [1, 2.5, "é", None, True, {"b": []}]},
+    "a-shared-container": [(shared := {"k": [1]}), shared],
+}
+NOT_PLAIN = {
+    "nan": {"a": [float("nan")]},
+    "infinity": [float("inf")],
+    "a-lone-surrogate": ["\ud800"],
+    "a-lone-surrogate-key": {"k\ud800": 1},
+    "a-cycle": _cycle(),
+    "a-tuple": {"a": (1, 2)},
+    "an-integer-key": {1: "x"},
+    "a-null-key": {None: "x"},
+    "a-set": {"a": {1}},
+    "bytes": {"a": b"x"},
+}
+
+
+def _deeper_than_json_recurses() -> list[Any]:
+    root: list[Any] = []
+    level = root
+    for _ in range(DEEP):
+        inner: list[Any] = []
+        level.append(inner)
+        level = inner
+    return root
+
+
+WALK_FINDS_NOTHING = {
+    "a-huge-integer": 10**5000,  # json won't write more digits than Python converts
+    "a-nesting-json-can-not-recurse-through": _deeper_than_json_recurses(),
+}
+
+
+@pytest.mark.parametrize("instance", PLAIN.values(), ids=PLAIN.keys())
+def test_an_instance_json_writes_and_reads_back_unchanged_has_nothing_for_the_walk_to_refuse(
+    instance: Any,
+) -> None:
+    assert validation._survives_the_bridge(instance) is True
+    assert validation._boundary_violation(COMMON_ID, instance) is None
+
+
+@pytest.mark.parametrize("instance", NOT_PLAIN.values(), ids=NOT_PLAIN.keys())
+def test_an_instance_json_would_change_or_refuse_is_left_to_the_walk(instance: Any) -> None:
+    """The quick check never passes what the walk refuses: for each of these it says no, and the walk refuses."""
+    assert validation._survives_the_bridge(instance) is False
+    walked = validation._boundary_violation(COMMON_ID, instance)
+    assert walked is not None
+    assert walked.message in {validation.I_JSON_RULE, "NaN and Infinity are not JSON numbers"}
+
+
+@pytest.mark.parametrize("instance", WALK_FINDS_NOTHING.values(), ids=WALK_FINDS_NOTHING.keys())
+def test_an_instance_json_can_not_write_is_walked_and_accepted_when_it_is_json(instance: Any) -> None:
+    assert validation._survives_the_bridge(instance) is False
+    assert validation._boundary_violation(COMMON_ID, instance) is None

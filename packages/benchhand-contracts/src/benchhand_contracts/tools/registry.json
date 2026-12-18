@@ -99,11 +99,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json#/$defs/DoctorReport",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "env.doctor.input.schema.json",
       "output_schema": "env.doctor.output.schema.json"
@@ -157,7 +157,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json",
-        "version": "1.2.0"
+        "version": "2.0.0"
       },
       "input_schema": "evidence.assess.input.schema.json",
       "output_schema": "evidence.assess.output.schema.json"
@@ -403,7 +403,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "1.2.1"
+        "version": "1.4.0"
       },
       "input_schema": "provider.cli.input.schema.json",
       "output_schema": "provider.cli.output.schema.json"
@@ -431,7 +431,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "1.2.1"
+        "version": "1.4.0"
       },
       "input_schema": "provider.cli_admin.input.schema.json",
       "output_schema": "provider.cli_admin.output.schema.json"
@@ -671,11 +671,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
-        "version": "0.3.0"
+        "version": "0.4.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
-        "version": "0.3.0"
+        "version": "0.4.1"
       },
       "input_schema": "version.seal.input.schema.json",
       "output_schema": "version.seal.output.schema.json"

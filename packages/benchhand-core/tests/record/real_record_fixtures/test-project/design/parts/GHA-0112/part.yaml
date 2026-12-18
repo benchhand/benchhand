@@ -1,0 +1,76 @@
+PN: GHA-0112
+rev: X1
+title: Knurled thumb screw DIN 653 M4 x 20, brass, flat end
+material: brass
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-043
+- DR-051
+procurement:
+  mode: catalog
+  designation: Knurled thumb screw, low head (DIN 653 style), M4 x 20 (length under the head), brass, flat end; DIN 464 M4 x 20 the alternative
+  open:
+    manufacturer: 'No supplier is chosen: the supply of brass M4 knurled thumb screws in the DIN 653 low-head style at 20 mm (and 25 mm, GHA-0119) is not verified
+      (DR-043). If none is found, M5 screws in M5 inserts are the alternative DR-043 names. The high head (DIN 464 style, about 12 x 7.5 mm) is the second choice;
+      check its clearance to the neighbouring heads before using it'
+    manufacturer_part_number: No supplier is chosen (DR-043)
+    supplier_part_number: No supplier is chosen (DR-043)
+  specification:
+    reference: 'DIN 653 flat knurled thumb screws, dimension table (fasteners.eu), M4: dk 16 (15.65 to 16.35), k 3.5 (min 3.2), ds 4 (min 3.82), a1 max 2.1, c 0.4,
+      r 0.5; l 20 (19.6 to 20.4); M4 is listed from 16 to 25 mm'
+    revision: no edition printed; HTML page as served 2026-11-27; footer (c) 2014 Fasteners.eu
+    artifact: parts/GHA-0112/sources/fasteners-eu-din-653-2026-11-27.html
+    url: https://www.fasteners.eu/standards/DIN/653/
+    sha256: d3cf8b7d4fb029437a1e29f125018570f04ea633510f739ed1901c71d4d4975f
+intent:
+  functions:
+  - function: structural
+    description: 'Pushes the shaft into the collar V seat, tightened by hand (DR-043, ASM-013). Class S (GHA-0001) uses four, in four M4 heat-set inserts (GHA-0107,
+      DR-051): the angled pair at +/-25 deg about the V center line, 13.8 mm from the mount face, and the two horizontal side knobs, 14.0 mm from the mount face.
+      Class M (GHA-0021) uses two, as its side knobs; its pair is the M4 x 25 GHA-0119. The side knobs are optional (DR-051). On every shaft of the class (DR-050),
+      the screw keeps at least 0.5 mm under the head and the full 8.1 mm insert engaged (stack cases if-001-clamp-stack and if-017-clamp-stack). The head is modeled
+      16 x 3.5 mm (DIN 653 M4 dk 16, fasteners.eu table, read again on 2026-11-27); a supplier head larger than 16 mm must be checked against the DR-051 head gaps'
+    requirements:
+    - REQ-002
+    - REQ-004
+    - REQ-008
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-002
+    - REQ-004
+    - REQ-005
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: unknown
+        reason: No supplier or catalogue item is chosen; DR-043 records that the supply of brass M4 knurled thumb screws in the needed length is not verified
+      specification:
+        status: known
+        value: 'DIN 653 M4 x 20: head dk 16 (15.65 to 16.35) x k 3.5 (min 3.2), l 20 (19.6 to 20.4). The table gives no material; brass and the flat end are the order
+          designation, to be confirmed from the chosen supplier''s listing'
+        sources:
+        - kind: standard
+          reference: DIN 653 dimension table, fasteners.eu, M4 column (frozen copy in sources/)
+          url: https://www.fasteners.eu/standards/DIN/653/
+          accessed: '2026-11-27'
+        basis: standard
+      ratings:
+        status: unknown
+        reason: No supplier rating is sourced; the hand torque and the push on the shaft rest on assumption ASM-013 (0.3 to 0.5 N m, about 375 N)
+      availability:
+        status: unknown
+        reason: No supplier is chosen (DR-043)
+model_frame: part_local

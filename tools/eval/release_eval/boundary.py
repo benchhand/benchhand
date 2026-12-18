@@ -180,10 +180,11 @@ def _intended_result(
 
 
 def call_bounded(run: ContainedRun | None, limit: CallLimit) -> OracleResult:
-    """O2 for one call. A call killed at its deadline before its own limit ran out was bounded by what was left
-    of the cap, so the cap ran out, not the call: O2 stays unobserved and the example unspent. Only a call that
-    runs past its own limit fails O2."""
-    if run is not None and run.breach is Breach.deadline and run.elapsed_seconds < limit.seconds:
+    """O2 for one call. A call killed at a deadline that was less than its own limit was bounded by what was left
+    of the cap, so the cap ran out, not the call: O2 stays unobserved and the example unspent. The deadline the
+    call was given says which it was, not the elapsed time, which the runner's poll can overshoot. Only a call
+    that runs past its own limit fails O2."""
+    if run is not None and run.breach is Breach.deadline and run.deadline_seconds < limit.seconds:
         return OracleResult(OracleId.O2, Outcome.incomplete, "the cap ran out before the call's own limit")
     return bounded(run, limit)
 

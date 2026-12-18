@@ -1,0 +1,342 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The import boundary (spec 010 FR-040, FR-041; research R21).
+
+Importing every ``benchhand_core`` module, in a fresh interpreter, loads no CAD kernel, no FreeCAD, no built-in
+provider's package, no part of ``benchhand_provider`` beyond the modules the host shares with it (framing, contract,
+errors) and the conformance kit with its fake provider, and no module from a provider environment under the cache
+root or the prebuilt folder. No ``benchhand_core`` source imports those names statically either, and
+``benchhand_provider`` has no code that loads a provider into the calling process.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+import benchhand_core
+import benchhand_provider
+import pytest
+from benchhand_core.providers import builtin
+from benchhand_core.providers.environments.store import (
+    CACHE_DIR_VARIABLE,
+    PREBUILT_VARIABLE,
+    cache_root,
+    environments_folder,
+    prebuilt_root,
+)
+from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
+
+KERNEL = "a CAD kernel or FreeCAD"
+BUILTIN = "a built-in provider's package"
+RUNTIME = "the provider runtime, not a module the host shares"
+ENVIRONMENT = "loaded from a provider environment"
+
+KERNELS_AND_FREECAD = ("OCP", "build123d", "cadquery", "FreeCAD", "FreeCADGui", "Part", "gmsh")
+HOST_SHARED_PROVIDER_MODULES = frozenset(
+    {
+        "benchhand_provider",
+        "benchhand_provider.contract",
+        "benchhand_provider.framing",
+        "benchhand_provider.errors",
+    }
+)
+CONFORMANCE_KIT = "benchhand_provider.conformance"
+
+PROBE = """
+import importlib, json, pkgutil, sys
+import benchhand_core
+benchhand_core.__path__.extend(sys.argv[1:])
+def reraise(name):
+    raise
+for info in pkgutil.walk_packages(benchhand_core.__path__, "benchhand_core.", onerror=reraise):
+    importlib.import_module(info.name)
+loaded = {}
+for name, module in list(sys.modules.items()):
+    paths = [getattr(module, "__file__", None), *(getattr(module, "__path__", None) or [])]
+    loaded[name] = [str(path) for path in paths if path]
+print(json.dumps(loaded))
+"""
+"""Imports every ``benchhand_core`` module, with any folders in ``argv`` added to the package's path, and prints
+each loaded module's name with the files and folders it came from. An import that fails ends the probe."""
+
+
+def builtin_provider_modules(root: Path) -> set[str]:
+    """The top-level module each built-in manifest under ``root`` starts with ``python -m``."""
+    modules: set[str] = set()
+    for manifest in sorted(root.glob(f"*/{MANIFEST_FILE}")):
+        command = load_manifest(manifest).command
+        if "-m" in command[:-1]:
+            modules.add(command[command.index("-m") + 1].partition(".")[0])
+    return modules
+
+
+def forbidden_tops(builtin_root: Path) -> dict[str, str]:
+    return {
+        **dict.fromkeys(builtin_provider_modules(builtin_root), BUILTIN),
+        **dict.fromkeys(KERNELS_AND_FREECAD, KERNEL),
+    }
+
+
+def name_violation(name: str, forbidden: Mapping[str, str]) -> str | None:
+    top = name.partition(".")[0]
+    if top in forbidden:
+        return f"{name}: {forbidden[top]}"
+    in_kit = name == CONFORMANCE_KIT or name.startswith(f"{CONFORMANCE_KIT}.")
+    if top == "benchhand_provider" and name not in HOST_SHARED_PROVIDER_MODULES and not in_kit:
+        return f"{name}: {RUNTIME}"
+    return None
+
+
+def environment_roots(environ: Mapping[str, str]) -> list[Path]:
+    prebuilt = prebuilt_root(environ)
+    roots = [environments_folder(cache_root(environ)), *([prebuilt] if prebuilt is not None else [])]
+    return [root.resolve() for root in roots]
+
+
+def loaded_violations(
+    loaded: Mapping[str, Iterable[str]], forbidden: Mapping[str, str], roots: Iterable[Path]
+) -> list[str]:
+    """Each loaded module the boundary forbids, by its name or by where it came from."""
+    found: list[str] = []
+    for name, paths in sorted(loaded.items()):
+        problem = name_violation(name, forbidden)
+        if problem is None and any(
+            Path(path).resolve().is_relative_to(root) for path in paths for root in roots
+        ):
+            problem = f"{name}: {ENVIRONMENT}"
+        if problem is not None:
+            found.append(problem)
+    return found
+
+
+def static_violations(source: str, forbidden: Mapping[str, str]) -> list[str]:
+    """Each absolute import in ``source`` the boundary forbids. A name imported from the ``benchhand_provider``
+    package counts as its submodule, so ``from benchhand_provider import Provider`` is refused."""
+    names: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "benchhand_provider":
+            names += [f"benchhand_provider.{alias.name}" for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.append(node.module)
+    return [problem for name in names if (problem := name_violation(name, forbidden)) is not None]
+
+
+def import_core(environ: Mapping[str, str], *extra_core_folders: Path) -> dict[str, list[str]]:
+    done = subprocess.run(
+        [sys.executable, "-c", PROBE, *map(str, extra_core_folders)],
+        env=dict(environ),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def core_sources() -> list[Path]:
+    return sorted(Path(benchhand_core.__file__).parent.rglob("*.py"))
+
+
+def test_importing_every_core_module_loads_no_kernel_freecad_provider_or_environment_module() -> None:
+    environ = dict(os.environ)
+    loaded = import_core(environ)
+    assert "benchhand_core.providers.connection" in loaded
+    roots = environment_roots(environ)
+    assert loaded_violations(loaded, forbidden_tops(Path(builtin.__file__).parent), roots) == []
+
+
+def test_no_core_source_imports_a_kernel_freecad_or_provider_runtime_module() -> None:
+    forbidden = forbidden_tops(Path(builtin.__file__).parent)
+    found = {
+        str(path): static_violations(path.read_text(encoding="utf-8"), forbidden) for path in core_sources()
+    }
+    assert len(found) > 200
+    assert {path: problems for path, problems in found.items() if problems} == {}
+
+
+def stand_in(folder: Path, name: str) -> None:
+    """A module named ``name`` under ``folder`` that imports nothing."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.py").write_text('"""A stand-in."""\n', encoding="utf-8")
+
+
+def core_module_importing(tmp_path: Path, statement: str) -> Path:
+    """A folder that, added to ``benchhand_core``'s path, holds the core module ``benchhand_core._boundary_probe``,
+    whose import runs ``statement``."""
+    folder = tmp_path / "core-extra"
+    folder.mkdir()
+    (folder / "_boundary_probe.py").write_text(f"{statement}\n", encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("statement", "expected"),
+    [
+        ("import OCP", ["OCP: a CAD kernel or FreeCAD"]),
+        ("import build123d", ["build123d: a CAD kernel or FreeCAD"]),
+        ("import cadquery", ["cadquery: a CAD kernel or FreeCAD"]),
+        ("import FreeCAD", ["FreeCAD: a CAD kernel or FreeCAD"]),
+        ("import gmsh", ["gmsh: a CAD kernel or FreeCAD"]),
+        ("import env_stand_in", ["env_stand_in: loaded from a provider environment"]),
+        ("import prebuilt_stand_in", ["prebuilt_stand_in: loaded from a provider environment"]),
+        ("import benchhand_kernel_stand_in", ["benchhand_kernel_stand_in: a built-in provider's package"]),
+        (
+            "from benchhand_provider import Provider",
+            [
+                "benchhand_provider.cli: the provider runtime, not a module the host shares",
+                "benchhand_provider.context: the provider runtime, not a module the host shares",
+                "benchhand_provider.digest: the provider runtime, not a module the host shares",
+                "benchhand_provider.provider: the provider runtime, not a module the host shares",
+            ],
+        ),
+    ],
+)
+def test_a_core_module_that_imports_a_forbidden_module_fails_the_boundary(
+    tmp_path: Path, statement: str, expected: list[str]
+) -> None:
+    site = tmp_path / "site"
+    for name in ("OCP", "build123d", "cadquery", "FreeCAD", "gmsh", "benchhand_kernel_stand_in"):
+        stand_in(site, name)
+    cache, prebuilt = tmp_path / "cache", tmp_path / "prebuilt"
+    stand_in(environments_folder(cache) / "0123abcd" / "site-packages", "env_stand_in")
+    stand_in(prebuilt / "4567cdef" / "site-packages", "prebuilt_stand_in")
+    builtin_root = tmp_path / "builtin"
+    (builtin_root / "kernel-stand-in").mkdir(parents=True)
+    (builtin_root / "kernel-stand-in" / MANIFEST_FILE).write_text(
+        "\n".join(
+            [
+                'name = "kernel-stand-in"',
+                'version = "1.0.0"',
+                'kinds = ["kernel"]',
+                'command = ["python", "-m", "benchhand_kernel_stand_in.main"]',
+                "[protocol]\nmin = 1\nmax = 1",
+                '[[hooks]]\nkind = "kernel"\nid = "build"',
+                '[environment]\nkind = "system"',
+                "[needs]\nfreecad = false\nchromium = false\nnetwork = false",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    environ = {
+        **os.environ,
+        CACHE_DIR_VARIABLE: str(cache),
+        PREBUILT_VARIABLE: str(prebuilt),
+        "PYTHONPATH": os.pathsep.join(
+            [
+                str(site),
+                str(environments_folder(cache) / "0123abcd" / "site-packages"),
+                str(prebuilt / "4567cdef" / "site-packages"),
+            ]
+        ),
+    }
+    loaded = import_core(environ, core_module_importing(tmp_path, statement))
+    assert "benchhand_core._boundary_probe" in loaded
+    assert loaded_violations(loaded, forbidden_tops(builtin_root), environment_roots(environ)) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import OCP.TopoDS", ["OCP.TopoDS: a CAD kernel or FreeCAD"]),
+        ("from build123d import Box", ["build123d: a CAD kernel or FreeCAD"]),
+        ("import FreeCADGui", ["FreeCADGui: a CAD kernel or FreeCAD"]),
+        ("from Part import Shape", ["Part: a CAD kernel or FreeCAD"]),
+        ("def f():\n    import cadquery", ["cadquery: a CAD kernel or FreeCAD"]),
+        (
+            "from benchhand_provider import Provider",
+            ["benchhand_provider.Provider: the provider runtime, not a module the host shares"],
+        ),
+        (
+            "from benchhand_provider.provider import claim_stdout",
+            ["benchhand_provider.provider: the provider runtime, not a module the host shares"],
+        ),
+        ("from benchhand_provider import contract, framing\nimport benchhand_provider.errors", []),
+        ("from benchhand_provider.conformance import fake_provider", []),
+        ("from .OCP import x", []),
+    ],
+)
+def test_the_static_scan_refuses_a_kernel_freecad_or_provider_runtime_import(
+    source: str, expected: list[str]
+) -> None:
+    assert static_violations(source, dict.fromkeys(KERNELS_AND_FREECAD, KERNEL)) == expected
+
+
+LOADING_CALLS = frozenset(
+    {
+        "import_module",
+        "__import__",
+        "exec",
+        "eval",
+        "run_module",
+        "run_path",
+        "spec_from_file_location",
+        "spec_from_loader",
+        "module_from_spec",
+        "exec_module",
+        "load_module",
+    }
+)
+LOADING_MODULES = frozenset({"runpy", "importlib.util", "importlib.machinery", "zipimport"})
+
+
+def called_name(call: ast.Call) -> str:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    return func.attr if isinstance(func, ast.Attribute) else ""
+
+
+def loading_sites(source: str) -> list[str]:
+    """The calls and imports in ``source`` that could load code into the running process."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call):
+            found += [name] if (name := called_name(node)) in LOADING_CALLS else []
+        elif isinstance(node, ast.Import):
+            found += [alias.name for alias in node.names if alias.name in LOADING_MODULES]
+        elif isinstance(node, ast.ImportFrom) and node.module in LOADING_MODULES | {"importlib"}:
+            found += [f"{node.module}.{alias.name}" for alias in node.names]
+    return found
+
+
+def test_benchhand_provider_has_no_code_that_loads_a_provider_in_process() -> None:
+    package = Path(benchhand_provider.__file__).parent
+    sources = sorted(package.rglob("*.py"))
+    found = {
+        path.relative_to(package).as_posix(): sites
+        for path in sources
+        if (sites := loading_sites(path.read_text(encoding="utf-8")))
+    }
+    assert len(sources) > 10
+    # The one dynamic import is the package's lazy attribute lookup, which loads only its own submodules.
+    assert found == {"__init__.py": ["import_module"]}
+    for name in benchhand_provider.__all__:
+        owner = getattr(benchhand_provider, name).__module__
+        assert owner.startswith(("benchhand_provider.", "benchhand_contracts.")), (name, owner)
+    with pytest.raises(AttributeError):
+        _ = benchhand_provider.load_provider
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import runpy", ["runpy"]),
+        ("from importlib import import_module", ["importlib.import_module"]),
+        ("importlib.util.spec_from_file_location('p', path)", ["spec_from_file_location"]),
+        ("exec(code)", ["exec"]),
+        ("import json\njson.loads(text)", []),
+    ],
+)
+def test_the_loading_scan_finds_each_way_to_load_code(source: str, expected: list[str]) -> None:
+    assert loading_sites(source) == expected

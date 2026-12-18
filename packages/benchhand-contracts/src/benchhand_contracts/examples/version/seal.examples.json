@@ -118,8 +118,7 @@
           "managed_files_restored": [],
           "staging_removed": [
             "build-01JDQ1"
-          ],
-          "staging_retained_bytes": 0
+          ]
         }
       ],
       "invalid": [
@@ -331,8 +330,7 @@
             "managed_files_restored": [],
             "staging_removed": [
               "build-01JDQ1"
-            ],
-            "staging_retained_bytes": 0
+            ]
           }
         },
         {
@@ -350,7 +348,6 @@
             "staging_removed": [
               "build-01JDQ1"
             ],
-            "staging_retained_bytes": 0,
             "x-conformance-unknown": true
           }
         },
@@ -368,8 +365,7 @@
             "managed_files_restored": [],
             "staging_removed": [
               "build-01JDQ1"
-            ],
-            "staging_retained_bytes": 0
+            ]
           }
         }
       ]

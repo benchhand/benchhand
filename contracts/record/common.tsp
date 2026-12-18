@@ -14,7 +14,7 @@ namespace Records.Common;
 /** Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references. */
 @summary("Definitions shared by every benchhand record document")
 @id("https://benchhand.github.io/benchhand/contracts/record/common.schema.json")
-@extension("x-version", "1.6.0")
+@extension("x-version", "2.0.0")
 union Common {
   unknown,
 }
@@ -727,8 +727,8 @@ model obligation {
 }
 
 model file_hash {
-  /** project-relative, under design/ */
-  path: project_path;
+  /** project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/ */
+  path: project_path | sealed_file_path;
 
   sha256: sha256;
 }
@@ -853,6 +853,11 @@ scalar revision extends string;
 @pattern("^(design|hw)/[^\\\\]+$")
 @extension("not", #{ pattern: "/\\.{1,2}(/|$)" })
 scalar project_path extends string;
+
+/** A file inside a sealed bundle, relative to the project root, under .benchhand/sealed/ and with no . or .. segment (spec 003, FR-006). A sealed bundle never changes once published, so a file in it can be cited by its sha256 */
+@pattern("^\\.benchhand/sealed/[^\\\\]+$")
+@extension("not", #{ pattern: "/\\.{1,2}(/|$)" })
+scalar sealed_file_path extends string;
 
 /** A flow gate id; flow.yaml names the gates */
 @pattern("^[a-z][a-z0-9_]*$")

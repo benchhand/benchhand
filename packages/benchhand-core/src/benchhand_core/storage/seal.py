@@ -10,10 +10,12 @@ between (FR-060, FR-061). The steps follow research R6:
 
 0. The policy, before anything is written: the product record reads, the project is on its main line
    (`storage.git.check_main_line`) and no label collides (`storage.labels.check_label_collisions`).
-1. Recovery from an interrupted seal's intent: bead bhn-mol-9jv.3.
+1. `recovery.recover` completes or undoes every interrupted seal, from its intent alone, with no database and no
+   new carry-forward judgement (FR-060). Each completion is `version.recovered`, and `recovered` names the last.
 2. The build is the latest completed staged build in the order `(completed_at, job_id)` whose build digest no
-   label claim names; with none the seal answers `version.no_staged_build`, with a build as the next action. The
-   label is `next_label`.
+   label claim names. With none, a seal that completed an interrupted one answers with that version, so a retry
+   needs no new build; any other answers `version.no_staged_build`, with a build as the next action. The label is
+   `next_label`.
    Then, still before any write, `ignores.check_tracking` asks git about every file the version plans to hold:
    one git ignores is `ignores.shadowed`, one git would convert at checkout is `ignores.converted` (FR-071).
 3. `take_results` renames the build's `results/` to `results.taken/`, the cutoff for late check writers.
@@ -31,16 +33,19 @@ between (FR-060, FR-061). The steps follow research R6:
    version), and a carried manifest over the readers' cap, once it holds its version, refuses the seal.
 7. `assemble_bundle` writes the version under `.benchhand/staging/` with every file's sha256 as written, and the
    manifest last, which lists the check bundles step 6 carried (`carried`, by kind and subject); a manifest over the reader's 16 MiB cap is `storage.budget_exceeded`. The record is then hashed again; any change since step 4 refuses the seal.
-8. The seal intent: bead bhn-mol-9jv.3.
+8. The seal intent, `staging/<job-id>/seal.json` (`Records.SealIntent`): the label, the version digest, the build
+   digest and each carried check by kind, subject and staged manifest sha256, written by `write_new` (a synced
+   temporary file linked into place, then the folder synced), so it is on the disk before the commit point.
 9. `publish_bundle` renames the version into `sealed/versions/<V>/`, the commit point. A failed sync of the
    folders after the rename is the warning `storage.durability_unconfirmed`, and the seal goes on.
 10. `write_label_claim` writes the claim.
 11. `carry.publish_carried` publishes each carried result as `sealed/<kind>/<V>/<S>/`, one bundle at a time.
 12. `restore_managed_files` brings both managed files to the record's storage choice, each restore reported.
-13. Cleanup and collection: bead bhn-5tze.
+13. `cleanup.clean_staging` removes the sealed staged build and every staged build before it, with their results,
+    and `cleanup.collect_garbage` runs the collection. A failure of either is a warning, never a failed seal.
 
-Before the commit point every failure removes the assembly folder and hands the results back, so staging is as it
-was; that includes a `results.taken/` that `take_results` left when it raised after its rename. A refusal keeps
+Before the commit point every failure removes the intent and the assembly folder and hands the results back, so
+staging is as it was; that includes a `results.taken/` that `take_results` left when it raised after its rename. A refusal keeps
 its finding, a full disk is `storage.disk_full`, a cancellation `storage.cancelled` and any other `OSError`
 `storage.write_failed`, naming only its errno. An interrupt is raised as it is once it is rolled back. A hand-back
 that fails is one more finding, `version.hand_back_failed`, or a note on an interrupt. From the commit point on
@@ -62,27 +67,31 @@ import os
 import shutil
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, SealIntent
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_contracts.models.version.seal_schema import CarriedEntry, NotCarriedEntry
+from benchhand_contracts.models.version.seal_schema import CarriedEntry, NotCarriedEntry, RecoveredSeal
 
-from benchhand_core.middleware.digest import canonical_sha256
+from benchhand_core.middleware.digest import canonical_json, canonical_sha256
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.store import read_document
 from benchhand_core.storage import carry
+from benchhand_core.storage.atomic import sync_folder, write_new
 from benchhand_core.storage.bundles import (
     MANIFEST,
     MANIFEST_CAP,
+    SEAL_ASSEMBLY_PREFIX,
     BundleRefusedError,
     StagedBundle,
     assemble_bundle,
     publish_bundle,
 )
 from benchhand_core.storage.carry import Carried, CarryJudgement
+from benchhand_core.storage.cleanup import Cleanup, clean_staging, collect_garbage
 from benchhand_core.storage.git import check_main_line
 from benchhand_core.storage.hashing import TreeRefusedError, snapshot
 from benchhand_core.storage.ignores import IgnoresRefused, check_tracking, restore_managed_files
@@ -98,6 +107,7 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock, StorageBusyError
 from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStoreRefusedError
 from benchhand_core.storage.record_changes import RECORD_ROOT, RecordChangedError, check_record_unchanged
+from benchhand_core.storage.recovery import RecoveredVersion, RecoveryRefusedError, recover
 from benchhand_core.storage.staging import (
     BUILD_FOLDER,
     CompletedBuild,
@@ -128,8 +138,12 @@ _AFTER_COMMIT = ("claim", "carried_checks", "managed_files")
 class SealOutcome:
     """A published version: its label, its project-relative folder, its version digest, the build digest it sealed,
     the managed files restored (project-relative), the record files read for provenance (project-relative), the
-    staged checks carried and those not carried (FR-057), and the warnings (`ignores.restored`,
-    `storage.durability_unconfirmed`)."""
+    staged checks carried and those not carried (FR-057), the job ids of the staged builds removed, the bytes of the
+    build outputs that staging still holds when every folder left there records its size (else None: FR-064 forbids
+    walking staging), and the findings (`ignores.restored`, `storage.durability_unconfirmed`, `storage.cleanup_failed`,
+    `storage.build_kept`, `objects.collection_failed`, `objects.collection_deferred`, and from a recovery
+    `version.recovered` and `version.carry_lost`). `recovered` is the last interrupted seal this seal completed
+    first, None when there was none; when no build was left to seal, the version is that interrupted seal's."""
 
     version: str
     path: str
@@ -139,7 +153,10 @@ class SealOutcome:
     inputs: tuple[str, ...]
     carried: tuple[CarriedEntry, ...]
     not_carried: tuple[NotCarriedEntry, ...]
+    staging_removed: tuple[str, ...]
+    staging_retained_bytes: int | None
     findings: tuple[Finding, ...]
+    recovered: RecoveredSeal | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +222,8 @@ def _refusals() -> Iterator[None]:
         yield
     except RecordChangedError as changed:
         raise _Refused(changed.finding()) from None
+    except RecoveryRefusedError as refused:
+        raise _Refused(*refused.findings) from None
     except (TreeRefusedError, BundleRefusedError, ObjectStoreRefusedError) as refused:
         raise _Refused(refused.finding) from None
     except OSError as error:
@@ -227,27 +246,31 @@ def _policy(layout: ProjectLayout, environ: Mapping[str, str]) -> Any:
     return product
 
 
-def _eligible_build(layout: ProjectLayout) -> CompletedBuild:
-    """Step 2: the latest completed staged build whose build digest no label claim names."""
+def _no_staged_build() -> _Refused:
+    return _Refused(
+        _finding(
+            NO_STAGED_BUILD,
+            "staging",
+            "No completed staged build is left to seal.",
+            "Run a build, then seal it.",
+        )
+    )
+
+
+def _eligible_build(layout: ProjectLayout) -> CompletedBuild | None:
+    """Step 2: the latest completed staged build whose build digest no label claim names, None when there is none."""
     claimed = claimed_build_digests(layout)
     eligible = [build for build in staged_builds_in_order(layout) if build.digest not in claimed]
-    if not eligible:
-        raise _Refused(
-            _finding(
-                NO_STAGED_BUILD,
-                "staging",
-                "No completed staged build is left to seal.",
-                "Run a build, then seal it.",
-            )
-        )
-    return eligible[-1]
+    return eligible[-1] if eligible else None
 
 
 @dataclass
 class _Attempt:
-    """What a seal has done before its commit point: the assembly it staged, and whether the publish renamed it."""
+    """What a seal has done before its commit point: the assembly it staged, the intent it wrote, and whether the
+    publish renamed the assembly."""
 
     staged: StagedBundle | None = None
+    intent: Path | None = None
     committed: bool = False
 
 
@@ -261,15 +284,25 @@ def _hand_back_failed(layout: ProjectLayout, build: CompletedBuild, error: OSErr
     )
 
 
-def _roll_back(layout: ProjectLayout, build: CompletedBuild, attempt: _Attempt) -> Finding | None:
-    """Remove the assembly, and rename `results.taken/` back to `results/` when this seal's take left it, a take
-    that raised after its rename included. A hand-back that fails is its finding."""
+def _remove_intent(intent: Path) -> None:
+    """Remove the intent this seal wrote; one that stays is removed by the next seal's recovery."""
+    with contextlib.suppress(OSError):
+        intent.unlink(missing_ok=True)
+        sync_folder(intent.parent)
+
+
+def _roll_back(held: _Held, build: CompletedBuild, attempt: _Attempt) -> Finding | None:
+    """Remove the intent and the assembly, and rename `results.taken/` back to `results/` when this seal's take left
+    it, a take that raised after its rename included. A hand-back that fails is its finding."""
+    layout = held.layout
+    if attempt.intent is not None:
+        _remove_intent(attempt.intent)
     if attempt.staged is not None:
         shutil.rmtree(attempt.staged.folder, ignore_errors=True)
     taken = build.folder / "results.taken"
     try:
         if taken.is_dir() and not os.path.lexists(build.folder / "results"):
-            hand_back(build)
+            hand_back(build, held.lock)
     except OSError as error:
         if taken.is_dir():
             return _hand_back_failed(layout, build, error)
@@ -277,7 +310,7 @@ def _roll_back(layout: ProjectLayout, build: CompletedBuild, attempt: _Attempt) 
 
 
 @contextlib.contextmanager
-def _rolled_back(layout: ProjectLayout, build: CompletedBuild, attempt: _Attempt) -> Iterator[None]:
+def _rolled_back(held: _Held, build: CompletedBuild, attempt: _Attempt) -> Iterator[None]:
     """Before the commit point every failure, an interrupt included, rolls back and keeps its original error: a
     refusal gets a failed hand-back as one more finding, and any other exception gets it as a note."""
     try:
@@ -286,7 +319,7 @@ def _rolled_back(layout: ProjectLayout, build: CompletedBuild, attempt: _Attempt
     except BaseException as error:
         if attempt.committed:
             raise
-        problem = _roll_back(layout, build, attempt)
+        problem = _roll_back(held, build, attempt)
         if problem is None:
             raise
         if isinstance(error, _Refused):
@@ -399,13 +432,49 @@ def _check_carried_tracking(held: _Held, carried: tuple[Carried, ...], choice: A
         raise _Refused(*findings)
 
 
+def _write_intent(
+    layout: ProjectLayout, build: CompletedBuild, label: str, carried: tuple[Carried, ...], attempt: _Attempt
+) -> None:
+    """Step 8: the seal intent of the assembly `attempt.staged`, `staging/<job-id>/seal.json`, on the disk before
+    the commit point. An intent that already stands there is no intent of this seal's and stays (`FileExistsError`)."""
+    staged = attempt.staged
+    assert staged is not None  # step 7 assembled it
+    intent = SealIntent.model_validate(
+        {
+            "version": label,
+            "manifest_sha256": hashlib.sha256(
+                read_regular(staged.folder / MANIFEST, MANIFEST_CAP)
+            ).hexdigest(),
+            "build_digest": build.digest,
+            "carried": [
+                {
+                    "kind": item.entry.kind,
+                    "subject": item.entry.subject,
+                    "staged_manifest_sha256": item.entry.staged_manifest_sha256,
+                }
+                for item in carried
+            ],
+        }
+    )
+    path = layout.seal_intent(build.job_id)
+    data = canonical_json(intent.model_dump(mode="json"))
+    try:
+        write_new(path, data)
+    except FileExistsError:
+        raise
+    except BaseException:
+        attempt.intent = path  # the intent may stand: a failed folder sync comes after its link
+        raise
+    attempt.intent = path
+
+
 def _assemble(
     held: _Held, build: CompletedBuild, label: str, choice: Any, attempt: _Attempt
 ) -> tuple[StagedBundle, tuple[str, ...], CarryJudgement]:
-    """Steps 3 to 8: the version assembled in staging, the record files it read and the carry-forward judgement.
-    `_rolled_back` undoes them on any failure."""
+    """Steps 3 to 8: the version assembled in staging, the record files it read and the carry-forward judgement,
+    with the intent written. `_rolled_back` undoes them on any failure."""
     layout, cancelled = held.layout, held.cancelled
-    take_results(build)
+    take_results(build, held.lock)
     record, record_hashes = _read_record(layout, build)
     texts, binaries = _read_outputs(build)
     judgement = carry.judge_results(layout, build, label, record_hashes, held.lock)  # step 6
@@ -419,9 +488,10 @@ def _assemble(
         binaries=binaries,
         fields=_version_fields(build, label, judgement.carried),
         cancelled=cancelled,
+        prefix=SEAL_ASSEMBLY_PREFIX,
     )
     check_record_unchanged(build.manifest.inputs, snapshot(layout.root))  # step 7
-    # STUB(bhn-mol-9jv.3): step 8 writes the seal intent here, before the commit point.
+    _write_intent(layout, build, label, judgement.carried, attempt)  # step 8
     return staged, tuple(sorted(RECORD_ROOT + key.removeprefix(_RECORD) for key in record)), judgement
 
 
@@ -461,15 +531,26 @@ def _seal_incomplete(label: str, left: tuple[str, ...]) -> _Refused:
     )
 
 
+@dataclass(frozen=True)
+class _Completed:
+    """What steps 10 to 13 leave: the version digest, the managed files restored, the cleanup and the findings."""
+
+    version_sha256: str
+    managed_files: tuple[str, ...]
+    cleanup: Cleanup
+    findings: tuple[Finding, ...]
+
+
 def _complete(
-    layout: ProjectLayout, label: str, choice: Any, carried: tuple[Carried, ...]
-) -> tuple[str, tuple[str, ...], tuple[Finding, ...]]:
-    """Steps 10 to 13, after the commit point: the version digest, the managed files restored and their findings.
-    Any failure is `version.seal_incomplete` with the steps left."""
+    held: _Held, build: CompletedBuild, label: str, choice: Any, carried: tuple[Carried, ...]
+) -> _Completed:
+    """Steps 10 to 13, after the commit point. A failure of steps 10 to 12 is `version.seal_incomplete` with the
+    steps left; step 13's failures are warnings."""
+    layout = held.layout
     done = 0
     try:
         manifest = read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
-        write_label_claim(layout, label)  # step 10
+        claim = write_label_claim(layout, label)  # step 10
         done = 1
         version_sha256 = hashlib.sha256(manifest).hexdigest()
         carry.publish_carried(layout, label, version_sha256, carried)  # step 11
@@ -477,37 +558,95 @@ def _complete(
         restored = restore_managed_files(layout, choice)  # step 12
         if isinstance(restored, IgnoresRefused):
             raise _Refused(restored.finding, _seal_incomplete(label, _AFTER_COMMIT[done:]).findings[0])
-        # STUB(bhn-5tze): step 13 cleans staging up and runs the collection here.
     except (OSError, LabelClaimUnavailableError):
         raise _seal_incomplete(label, _AFTER_COMMIT[done:]) from None
     paths = tuple((layout.machine / name).relative_to(layout.root).as_posix() for name in restored.restored)
-    return version_sha256, paths, restored.findings
+    bundles = [layout.root / item.entry.sealed_path for item in carried]
+    cleanup = clean_staging(layout, build.job_id, claim, bundles)  # step 13
+    collection = collect_garbage(layout, held.lock)
+    return _Completed(version_sha256, paths, cleanup, restored.findings + cleanup.findings + collection)
+
+
+def _once(findings: tuple[Finding, ...]) -> tuple[Finding, ...]:
+    """Each finding once, dropping only an exact repeat of code, subject, path and message: the collection opens the
+    state database again, and a database that the seal already found unavailable, for the same reason, is reported
+    once."""
+    seen: set[tuple[str, str | None, str | None, str]] = set()
+    kept: list[Finding] = []
+    for finding in findings:
+        key = (finding.code, finding.subject, finding.path, finding.message)
+        if key not in seen:
+            seen.add(key)
+            kept.append(finding)
+    return tuple(kept)
+
+
+def _recovered_seal(recovered: tuple[RecoveredVersion, ...]) -> RecoveredSeal | None:
+    """The last interrupted seal that recovery completed, with the steps it performed, for the seal's answer."""
+    if not recovered:
+        return None
+    last = recovered[-1]
+    return RecoveredSeal(version=last.version, completed=list(last.completed))
+
+
+def _recovery_findings(recovered: tuple[RecoveredVersion, ...]) -> tuple[Finding, ...]:
+    return tuple(finding for version in recovered for finding in version.findings)
+
+
+def _recovered_only(held: _Held, recovered: tuple[RecoveredVersion, ...]) -> SealOutcome:
+    """Step 2 with no build left after a recovery: the answer is the last interrupted seal completed, so a retry
+    needs no new build, once the collection of step 13 ran."""
+    last = recovered[-1]
+    collection = collect_garbage(held.layout, held.lock)
+    return SealOutcome(
+        version=last.version,
+        path=last.path,
+        manifest_sha256=last.manifest_sha256,
+        build_digest=last.build_digest,
+        managed_files_restored=tuple(path for version in recovered for path in version.managed_files),
+        inputs=(),
+        carried=last.carried,
+        not_carried=(),
+        staging_removed=tuple(job for version in recovered for job in version.staging_removed),
+        staging_retained_bytes=None,
+        findings=_once(_recovery_findings(recovered) + collection),
+        recovered=_recovered_seal(recovered),
+    )
 
 
 def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
     layout = held.layout
     with _refusals():
         product = _policy(layout, environ)
-        # STUB(bhn-mol-9jv.3): step 1 recovers an interrupted seal from its intent here, under this hold.
-        build = _eligible_build(layout)
-        label = next_label(layout)
         choice = product.storage.sealed_binaries if product.storage else None
+        recovered = recover(layout, held.lock, choice)  # step 1
+        build = _eligible_build(layout)
+        if build is None:
+            if recovered:
+                return _recovered_only(held, recovered)
+            raise _no_staged_build()
+        label = next_label(layout)
         _check_tracking(layout, build, label, choice, environ)
     attempt = _Attempt()
-    with _rolled_back(layout, build, attempt):
+    with _rolled_back(held, build, attempt):
         staged, inputs, judgement = _assemble(held, build, label, choice, attempt)
         warnings = _commit(layout, staged, attempt, held.cancelled)
-    manifest_sha256, restored, findings = _complete(layout, label, choice, judgement.carried)
+    completed = _complete(held, build, label, choice, judgement.carried)
     return SealOutcome(
         version=label,
         path=staged.path,
-        manifest_sha256=manifest_sha256,
+        manifest_sha256=completed.version_sha256,
         build_digest=build.digest,
-        managed_files_restored=restored,
+        managed_files_restored=tuple(path for version in recovered for path in version.managed_files)
+        + completed.managed_files,
         inputs=inputs,
         carried=tuple(item.entry for item in judgement.carried),
         not_carried=judgement.not_carried,
-        findings=judgement.findings + warnings + findings,
+        staging_removed=tuple(job for version in recovered for job in version.staging_removed)
+        + completed.cleanup.removed,
+        staging_retained_bytes=completed.cleanup.retained_bytes,
+        findings=_once(_recovery_findings(recovered) + judgement.findings + warnings + completed.findings),
+        recovered=_recovered_seal(recovered),
     )
 
 

@@ -24,8 +24,9 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, validation
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorStatus
+from benchhand_contracts.models.provider.warm_state_schema import WarmState
 from benchhand_core.config import REGISTRY, ConfigPaths, ResolvedLimits, load_config, resolve_limits
 from benchhand_core.env import (
     CHROMIUM_PLACEHOLDER,
@@ -299,6 +300,74 @@ def test_invalid_provider_name_fails_closed() -> None:
     with pytest.raises(ProviderNameError):
         provider_id_segments(["Bad Name"])
     assert report_of(Source("uv"), provider_names=["Bad Name"]).status is DoctorStatus.fail
+
+
+_DOCTOR_SCHEMA = "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json"
+_ENV_ID = "provider.environment.kernel_cadquery"
+
+
+def _wire_check(**extra: Any) -> dict[str, Any]:
+    return {
+        "id": _ENV_ID,
+        "title": "env",
+        "owner": "provider-runtime",
+        "required": True,
+        "status": "pass",
+    } | extra
+
+
+def test_doctor_check_warm_is_an_optional_ref_to_the_warm_state_contract() -> None:
+    schema = json.loads(
+        (Path(validation.__file__).parent / "schemas" / "env" / "doctor.schema.json").read_text("utf-8")
+    )
+    check = schema["$defs"]["DoctorCheck"]
+    assert check["properties"]["warm"]["$ref"] == "../provider/warm-state.schema.json"
+    assert "warm" not in check["required"]
+    assert schema["x-version"] == "0.2.0"
+    assert validation.violations(f"{_DOCTOR_SCHEMA}#/$defs/DoctorCheck", _wire_check()) == []
+    ok = _wire_check(warm={"state": "running", "progress": "resolving"})
+    assert validation.violations(f"{_DOCTOR_SCHEMA}#/$defs/DoctorCheck", ok) == []
+    bad = _wire_check(warm={"state": "finished", "progress": "resolving"})
+    assert validation.violations(f"{_DOCTOR_SCHEMA}#/$defs/DoctorCheck", bad) != []
+
+
+def test_doctor_service_fills_warm_into_the_environment_check() -> None:
+    state = WarmState.model_validate({"state": "running", "progress": "Downloading cadquery (1.2 MiB)"})
+    report = report_of(
+        Source("uv"),
+        Source(_ENV_ID),
+        warm_states={_ENV_ID: state},
+    )
+    wire = [c.model_dump(mode="json", exclude_none=True) for c in report.checks]
+    assert wire[0].get("warm") is None
+    assert wire[1]["warm"] == {"state": "running", "progress": "Downloading cadquery (1.2 MiB)"}
+    assert report.status is DoctorStatus.pass_
+
+
+def test_doctor_service_leaves_warm_off_without_a_state() -> None:
+    report = report_of(Source(_ENV_ID))
+    assert report.checks[0].warm is None
+
+
+def test_doctor_service_makes_a_check_unknown_when_its_warm_state_breaks_the_contract() -> None:
+    state = WarmState.model_validate({"state": "finished", "progress": "resolving"})
+    report = report_of(Source(_ENV_ID), warm_states={_ENV_ID: state})
+    check = report.checks[0]
+    assert (check.status, check.reason, check.warm) == (
+        CheckStatus.unknown,
+        "The warm-up state breaks the doctor contract.",
+        None,
+    )
+    assert report.status is DoctorStatus.unknown
+
+
+def test_doctor_service_refuses_a_warm_state_for_a_check_that_is_not_an_environment() -> None:
+    with pytest.raises(ValueError, match="environment check only"):
+        DoctorService(
+            [Source("uv")],
+            benchhand_version="1",
+            warm_states={"uv": WarmState.model_validate({"state": "missing"})},
+        )
 
 
 def test_finding_message_and_action_reach_the_check() -> None:

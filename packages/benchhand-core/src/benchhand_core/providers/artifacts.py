@@ -23,6 +23,7 @@ import stat
 from dataclasses import dataclass
 from typing import Any
 
+from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import PROVIDER_OUTPUT_INVALID, ProviderFailure, host_failure
 
 CHUNK_BYTES = 1 << 20
@@ -44,6 +45,11 @@ class VerifiedArtifact:
     data: bytes
 
 
+def _q(text: object) -> str:
+    """Text of the provider's, or an OS error that quotes its path, cut to the excerpt limit for a diagnostic."""
+    return sinks.cap(str(text), sinks.EXCERPT_BYTES)
+
+
 def _invalid(message: str) -> ProviderFailure:
     return host_failure(PROVIDER_OUTPUT_INVALID, message)
 
@@ -53,12 +59,12 @@ def relative_parts(out_dir: str, path: str) -> list[str]:
     part, which no honest provider writes."""
     prefix = out_dir.rstrip("/") + "/"
     if "\0" in path:
-        raise _invalid(f"the artifact {path} is not a plain path beneath the request's outDir")
+        raise _invalid(f"the artifact {_q(path)} is not a plain path beneath the request's outDir")
     if not path.startswith(prefix) or len(path) == len(prefix):
-        raise _invalid(f"the artifact {path} is not beneath the request's outDir")
+        raise _invalid(f"the artifact {_q(path)} is not beneath the request's outDir")
     parts = path[len(prefix) :].split("/")
     if any(part in {"", ".", ".."} for part in parts):
-        raise _invalid(f"the artifact {path} is not a plain path beneath the request's outDir")
+        raise _invalid(f"the artifact {_q(path)} is not a plain path beneath the request's outDir")
     return parts
 
 
@@ -76,7 +82,7 @@ def _open_beneath(out_dir: str, parts: list[str], path: str) -> int:
         raise
     try:
         if not stat.S_ISREG(os.fstat(opened).st_mode):
-            raise _invalid(f"the artifact {path} is not a regular file")
+            raise _invalid(f"the artifact {_q(path)} is not a regular file")
     except BaseException:
         os.close(opened)
         raise
@@ -90,7 +96,7 @@ def _step(parent: int, name: str, flags: int) -> int:
         opened = os.open(name, flags, dir_fd=parent)
     except OSError as exc:
         raise _invalid(
-            f"the artifact path part {name!r} is a link, or is missing or unreadable: {exc}"
+            f"the artifact path part {_q(repr(name))} is a link, or is missing or unreadable: {_q(exc)}"
         ) from exc
     os.close(parent)
     return opened
@@ -106,11 +112,11 @@ def _copy(descriptor: int, entry: dict[str, Any]) -> bytes:
         chunks.append(chunk)
         total += len(chunk)
         if total > listed:
-            raise _invalid(f"the artifact {path} is longer than the {listed} bytes the result lists")
+            raise _invalid(f"the artifact {_q(path)} is longer than the {listed} bytes the result lists")
     if total != listed:
-        raise _invalid(f"the artifact {path} has {total} bytes, the result lists {listed}")
+        raise _invalid(f"the artifact {_q(path)} has {total} bytes, the result lists {listed}")
     if digest.hexdigest() != entry["sha256"]:
-        raise _invalid(f"the artifact {path} doesn't have the sha256 the result lists")
+        raise _invalid(f"the artifact {_q(path)} doesn't have the sha256 the result lists")
     return b"".join(chunks)
 
 
@@ -119,11 +125,11 @@ def _verify(out_dir: str, entry: dict[str, Any]) -> tuple[list[str], VerifiedArt
     try:
         descriptor = _open_beneath(out_dir, parts, entry["path"])
     except OSError as exc:
-        raise _invalid(f"the artifact {entry['path']} can't be opened beneath outDir: {exc}") from exc
+        raise _invalid(f"the artifact {_q(entry['path'])} can't be opened beneath outDir: {_q(exc)}") from exc
     try:
         data = _copy(descriptor, entry)
     except OSError as exc:
-        raise _invalid(f"the artifact {entry['path']} can't be read: {exc}") from exc
+        raise _invalid(f"the artifact {_q(entry['path'])} can't be read: {_q(exc)}") from exc
     finally:
         os.close(descriptor)
     name = "/".join(parts)
@@ -139,7 +145,7 @@ def _unlisted(out_dir: str, listed: set[str]) -> list[str]:
 
     def unreadable(exc: OSError) -> None:
         raise _invalid(
-            f"outDir can't be listed completely, so it may hold files the result doesn't list: {exc}"
+            f"outDir can't be listed completely, so it may hold files the result doesn't list: {_q(exc)}"
         )
 
     for folder, folders, files in os.walk(out_dir, followlinks=False, onerror=unreadable):
@@ -157,5 +163,5 @@ def verify_artifacts(out_dir: str, entries: list[dict[str, Any]]) -> tuple[Verif
     if os.path.isdir(out_dir):
         extra = _unlisted(out_dir, {"/".join(parts) for parts, _ in verified})
         if extra:
-            raise _invalid(f"outDir holds files the result doesn't list: {', '.join(extra[:5])}")
+            raise _invalid(f"outDir holds files the result doesn't list: {_q(', '.join(extra[:5]))}")
     return tuple(copy for _, copy in verified)

@@ -15,6 +15,7 @@ Only the reader calls this; the assessment reads the verdicts it returns
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import subprocess
 from collections.abc import Iterable
@@ -25,22 +26,23 @@ from benchhand_core.record import documents
 from benchhand_core.record.evidence.paths import (
     BUNDLE_KINDS,
     HOME,
-    SEALED_ROOT,
+    MACHINE,
+    SCRATCH,
+    SEALED_ROOTS,
     PathQuery,
     Verdict,
     project_location,
 )
+from benchhand_core.storage.inside import resolve_refusing_loops
 
 GIT_TIMEOUT_S = 30
 _UNAVAILABLE_ERRORS = (OSError, subprocess.TimeoutExpired)
 
-# STUB(bhn-9rr9): a record-managed result location is a sealed bundle below hw/ until that bead lands.
-_MANAGED_VERSION = re.compile(rf"^{SEALED_ROOT}/versions/v[1-9][0-9]*/.+")
 _VERSION = re.compile(r"v[1-9][0-9]*")
-# A relative citation names a file below the authored record, else a sealed bundle below SEALED_ROOT: the
-# legacy root is a fallback for recognised sealed history only, so a stale authored copy left under hw/ never
-# stands in for a file missing from design/ (FR-005).
-_RECORD_ROOTS = (f"{documents.DESIGN}/", f"{SEALED_ROOT}/")
+# A relative citation names a file below the authored record, else a sealed bundle below a sealed root: hw/ is
+# a fallback for recognised sealed history only, so a stale authored copy left under hw/ never stands in for a
+# file missing from design/ (FR-005).
+_RECORD_ROOTS = (f"{documents.DESIGN}/", *(f"{root}/" for root in SEALED_ROOTS))
 
 
 @dataclass(frozen=True)
@@ -101,16 +103,23 @@ def git_view(root: Path) -> GitView:
     return GitView()
 
 
-def managed(rel: str) -> bool:
-    """A record-managed result location: a sealed hw/versions/<V>/ or a bundle hw/<kind>/<V>/<S>/."""
+def _below_sealed_root(rel: str) -> tuple[str, ...] | None:
+    """The path components of `rel` below `.benchhand/sealed/` or the prototype's hw/, None below neither."""
     parts = PurePosixPath(rel).parts
-    if any(part.startswith(".") for part in parts):
+    for root in SEALED_ROOTS:
+        root_parts = PurePosixPath(root).parts
+        if parts[: len(root_parts)] == root_parts:
+            return parts[len(root_parts) :]
+    return None
+
+
+def managed(rel: str) -> bool:
+    """A record-managed result location: a sealed <kind>/<V>/... below `.benchhand/sealed/` (or below hw/, where the
+    prototype left its history). A folder or file whose name starts with a dot is no sealed content."""
+    below = _below_sealed_root(rel)
+    if below is None or len(below) < 3 or any(part.startswith(".") for part in below):
         return False
-    if _MANAGED_VERSION.match(rel):
-        return True
-    if len(parts) < 4 or parts[0] != SEALED_ROOT or parts[1] not in BUNDLE_KINDS:
-        return False
-    return _VERSION.fullmatch(parts[2]) is not None
+    return below[0] in BUNDLE_KINDS and _VERSION.fullmatch(below[1]) is not None
 
 
 class PathJudge:
@@ -139,6 +148,9 @@ class PathJudge:
         cited = query.cited
         if cited.startswith("~"):
             return Verdict(None, HOME)
+        written = written_scratch(self.root, cited)
+        if written is not None:
+            return written
         try:
             full = _cited_target(self.root, query, from_legacy=self.from_legacy)
         except (RuntimeError, OSError):  # Python 3.12 raises RuntimeError resolving a link loop
@@ -166,15 +178,23 @@ class PathJudge:
         return Verdict(rel, None, is_managed)
 
 
+def written_scratch(root: Path, cited: str) -> Verdict | None:
+    """The scratch verdict of `cited` as written, normalized but never resolved: a path written below `.benchhand/`
+    outside `sealed/`, or in another scratch folder, is scratch wherever a link there leads, so a link can't make
+    it the record (FR-012). None when the written path lies in no scratch folder."""
+    lexical = PurePosixPath(posixpath.normpath(posixpath.join(root.as_posix(), cited)))
+    location = project_location(PurePosixPath(root.as_posix()), cited, lexical)
+    return Verdict(location.rel, SCRATCH) if location.problem == SCRATCH else None
+
+
 def cited_candidates(query: PathQuery) -> list[str]:
     """The project paths `query` may name, in the order they are tried: the cited path itself, then for a path
     token of prose the same path below design/ and, when it is a managed result, below the sealed root."""
     cited = query.cited
     candidates = [cited]
-    if not query.structured and not cited.startswith(("/", "..", ".cad-work", *_RECORD_ROOTS)):
+    if not query.structured and not cited.startswith(("/", "..", ".cad-work", f"{MACHINE}/", *_RECORD_ROOTS)):
         candidates.append(f"{documents.DESIGN}/{cited}")
-        if managed(f"{SEALED_ROOT}/{cited}"):
-            candidates.append(f"{SEALED_ROOT}/{cited}")
+        candidates += [f"{root}/{cited}" for root in SEALED_ROOTS if managed(f"{root}/{cited}")]
     return candidates
 
 
@@ -183,8 +203,10 @@ def _cited_target(root: Path, query: PathQuery, *, from_legacy: bool = False) ->
     itself. With `from_legacy` each spelling below design/ is the file at its place under hw/, where the
     prototype record lies. RuntimeError or OSError when a spelling can't be resolved."""
     place = documents.legacy if from_legacy else str
-    resolved = [(root / place(c)).resolve() for c in cited_candidates(query)]
-    return next((found for found in resolved if found.exists()), (root / place(query.cited)).resolve())
+    resolved = [resolve_refusing_loops(root / place(c)) for c in cited_candidates(query)]
+    return next(
+        (found for found in resolved if found.exists()), resolve_refusing_loops(root / place(query.cited))
+    )
 
 
 def judge_all(

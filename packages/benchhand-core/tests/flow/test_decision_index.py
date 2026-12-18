@@ -356,6 +356,23 @@ def test_a_title_is_plain_text_in_its_cell(lamp_arm: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("title", "cell"),
+    [
+        ("see https://example.com/a now", "see https\\://example.com/a now"),
+        ("HTTP://X.test and ftp://h", "HTTP\\://X.test and ftp\\://h"),
+        ("www.example.com", "www\\.example.com"),
+        ("WWW.Example.com and awww.x", "WWW\\.Example.com and awww.x"),
+        ("mail me@example.com", "mail me\\@example.com"),
+        ("Version 1.2: pins at 3.5", "Version 1.2: pins at 3.5"),
+    ],
+)
+def test_a_title_is_left_no_bare_url_for_autolinking(lamp_arm: Path, title: str, cell: str) -> None:
+    commit_copy(lamp_arm, title)
+
+    assert index_rows(lamp_arm)[-1].split(" | ")[1] == cell
+
+
 def changed_decision(root: Path) -> dict[str, bytes | None]:
     """An editor's save of one decision: the files it leaves changed, by path."""
     path = root / DECISIONS / "DR-002-rebaseline-part-mass-targets-from-f3-references.md"
@@ -375,7 +392,25 @@ def removed_decision(root: Path) -> dict[str, bytes | None]:
     return {f"{DECISIONS}/{path.name}": None}
 
 
-@pytest.mark.parametrize("save", [changed_decision, added_decision, removed_decision])
+def folder_decision(root: Path) -> dict[str, bytes | None]:
+    """An editor's save that leaves a folder where the decision file was."""
+    path = root / DECISIONS / "DR-002-rebaseline-part-mass-targets-from-f3-references.md"
+    path.unlink()
+    path.mkdir()
+    return {f"{DECISIONS}/{path.name}": None}
+
+
+def oversized_decision(root: Path) -> dict[str, bytes | None]:
+    """An editor's save that grows the decision file past the record store's byte cap."""
+    path = root / DECISIONS / "DR-002-rebaseline-part-mass-targets-from-f3-references.md"
+    path.write_bytes(b"x" * (store.MAX_DOCUMENT_BYTES.value + 1))
+    return {f"{DECISIONS}/{path.name}": path.read_bytes()}
+
+
+@pytest.mark.parametrize(
+    "save",
+    [changed_decision, added_decision, removed_decision, folder_decision, oversized_decision],
+)
 def test_a_decision_saved_after_the_index_read_it_is_a_conflict_and_publishes_nothing(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, save: Callable[[Path], dict[str, bytes | None]]
 ) -> None:

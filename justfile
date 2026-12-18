@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel provider-conformance test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -222,9 +222,9 @@ secrets: (_need "gitleaks")
 secrets-history: (_need "gitleaks")
     gitleaks git --redact --no-banner
 
-# Secrets in the commits after `base` only: the PR range in CI's `hooks` job. Offline. `--diff-merges=remerge`
-# scans what a merge's resolution added, and not the other side's changes again; it handles two-parent merges only,
-# so an octopus merge in the range is refused.
+# Secrets in the commits after `base` only: the pull request or merge group range in CI's `lint` job. Offline.
+# `--diff-merges=remerge` scans what a merge's resolution added, and not the other side's changes again; it handles
+# two-parent merges only, so an octopus merge in the range is refused.
 secrets-range base: (_need "gitleaks")
     #!/usr/bin/env bash
     set -euo pipefail
@@ -235,8 +235,8 @@ secrets-range base: (_need "gitleaks")
     gitleaks git --log-opts="--diff-merges=remerge {{base}}..HEAD" --redact --no-banner
 
 # Known vulnerabilities in the locked dependencies. Queries osv.dev, so it fails on a new advisory against a
-# dependency that did not change: CI runs it on a schedule as well as on lockfile changes. It audits the three
-# product and workspace lockfiles only, not the tools pinned in mise.toml or the reuse install.
+# dependency that did not change: CI runs it nightly (security.yml). It audits the three product and workspace
+# lockfiles only, not the tools pinned in mise.toml or the reuse install.
 audit: (_need "osv-scanner")
     osv-scanner scan source --lockfile uv.lock --lockfile ui/pnpm-lock.yaml --lockfile contracts/pnpm-lock.yaml
 
@@ -279,13 +279,18 @@ test-coverage:
     uv run pytest -n auto --cov --cov-report=term-missing:skip-covered --cov-report=xml
 
 # One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `tests` matrix job
-# and the `check` job merges the data. pytest-split deals the tests out by the durations in tests/.test_durations.
-# The shards together run exactly the tests `test` runs.
+# outside pull requests, and the `check` job merges the data. pytest-split deals the tests out by the durations in
+# tests/.test_durations. The shards together run exactly the tests `test` runs.
 test-shard group splits:
     uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
+# One shard of the tests as `test-shard` deals them, without coverage: a pull request's `tests` matrix job.
+test-shard-no-cov group splits:
+    uv run pytest -n auto --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
+
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
-# in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job.
+# in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
+# merge queue's eight shards and a pull request's six.
 test-shards-complete splits:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -321,6 +326,17 @@ test-durations:
 test-fuzz:
     uv run pytest -p no:xdist -m fuzz tests/fuzz
 
+# The fixed cases of the fuzz targets, serially: the seeds, the matrices, the corpus replay and the harness checks,
+# without the cells marked `fuzz_generation`, which spend the target's budget on generated examples. A pull
+# request's `fuzz` job runs it; every other CI run runs `test-fuzz`.
+test-fuzz-matrix:
+    uv run pytest -p no:xdist -m 'fuzz and not fuzz_generation' tests/fuzz
+
+# The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
+# serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.
+bench:
+    uv run pytest -p no:xdist -m bench packages
+
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
     uv run pytest -m wheel
@@ -331,6 +347,11 @@ test-wheel:
 # when one fails, 2 when one is incomplete or a provider can't be run.
 provider-conformance:
     PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance
+
+# The sheet-flatmat provider's tests, in its own uv project: flatmat brings OCP, which stays out of the root
+# workspace (providers/sheet-flatmat/README.md). They start the provider and drive it with the conformance kit.
+provider-sheet-flatmat:
+    uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4
 
 # The release gate's command items, as CI runs them (docs/release/readiness-gate.md): every pinned command is
 # configured as trusted, the tag names a configured candidate, and each candidate's acceptance passes. `tag` is
@@ -552,9 +573,9 @@ setup-worktree:
 hooks-install:
     prek install --install-hooks --hook-type pre-commit --hook-type pre-push
 
-# Run every hook on every file, as CI does, except four: `reuse` has its own CI step (fsfe/reuse-action),
+# Run every hook on every file, as CI does, except four: `reuse` has its own CI step (`just reuse`),
 # `gitleaks` scans the staged changes, which a CI checkout has none of (`secrets-history` covers it there), and
-# `contracts` and `tests` are the `check` job's `contracts-check` and `test-coverage`.
+# `contracts` and `tests` are CI's `contracts-check` step and `tests` job.
 hooks:
     SKIP=gitleaks,reuse,contracts prek run --all-files --stage pre-commit
     SKIP=tests prek run --all-files --stage pre-push

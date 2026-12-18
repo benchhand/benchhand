@@ -1,0 +1,77 @@
+PN: GHA-0901
+rev: X1
+title: REF counterweight shaft 20 mm
+material: steel (customer equipment)
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-003
+procurement:
+  mode: catalog
+  manufacturer: Sky-Watcher
+  manufacturer_part_number: S30914
+  designation: Wave counterweight kit (20 x 314 mm bar, 164 mm extension, 5 kg weight); customer-furnished reference, not supplied
+  supplier_part_number: '20985'
+intent:
+  functions:
+  - function: other
+    description: counterweight shaft, 20 mm reference (Wave 150i 20 x 314 mm)
+    requirements:
+    - REQ-008
+  material_profile:
+    status: not_applicable
+    reason: customer-furnished reference geometry
+  service:
+    requirements:
+    - REQ-008
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: known
+        value: 'customer-furnished: Sky-Watcher S30914'
+        sources:
+        - kind: supplier
+          reference: First Light Optics, Sky-Watcher Wave counterweight kit
+          url: https://www.firstlightoptics.com/sky-watcher-mount-accessories/sky-watcher-wave-counterweight-kit.html
+          accessed: '2026-11-23'
+        - kind: user
+          reference: 'PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes'
+          origin: user (project owner)
+          date: '2026-11-24'
+        - &id001
+          kind: user
+          reference: 'PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes'
+          origin: user (project owner)
+          date: '2026-11-24'
+        basis: user_declared
+      specification:
+        status: known
+        value: stainless counterweight bar 20 x 314 mm (720 g) of the Sky-Watcher Wave counterweight kit, with a 20 x 164 mm extension; modelled
+          as a 20 x 314 mm cylinder; thread not published
+        sources:
+        - kind: supplier
+          reference: First Light Optics, Sky-Watcher Wave Counterweight Kit, Specifications (Part Number 20985)
+          url: https://www.firstlightoptics.com/sky-watcher-mount-accessories/sky-watcher-wave-counterweight-kit.html
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      ratings:
+        status: known
+        value: 'no purchase rating applies: customer-furnished reference equipment; the design applies only the harness load to it'
+        sources:
+        - *id001
+        basis: user_declared
+      availability:
+        status: known
+        value: 'customer-furnished: the user''s own equipment, already in hand; nothing is purchased'
+        sources:
+        - *id001
+        basis: user_declared

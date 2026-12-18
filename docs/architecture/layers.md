@@ -62,7 +62,7 @@ flowchart LR
   typer["typer >=0.15"]:::ext
   pyyaml["pyyaml >=6.0"]:::ext
   pydantic["pydantic >=2.9"]:::ext
-  validation["jsonschema >=4.23<br/>referencing >=0.35<br/>regress >=2026.9"]:::ext
+  validation["jsonschema >=4.23<br/>referencing >=0.35<br/>jsonschema-rs >=0.66"]:::ext
 
   benchhand -->|"imported, by record migrate"| core
   benchhand --> typer

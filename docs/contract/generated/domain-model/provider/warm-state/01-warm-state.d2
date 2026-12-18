@@ -1,0 +1,11 @@
+...@../../classes
+direction: right
+
+"provider_warm_state": {
+  class: document
+  label: "warm-state  «document»"
+  shape: sql_table
+  "state": "WarmUpValue = missing|running|stopped|finished" { constraint: "req" }
+  "progress": "string"
+}
+

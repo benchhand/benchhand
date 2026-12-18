@@ -42,7 +42,7 @@ The host is synchronous and thread-based, like the prior work's runtime (researc
 - The standard library: `subprocess`, `threading`, `fcntl`, `hashlib`, `urllib.request` and `importlib.metadata`.
 - Spec 011's `benchhand_core.middleware.digest` (RFC 8785 and sha256) for the environment key. The ledger moves it to spec 011's B1 or B2.
 - Spec 004's supervisor, `SupervisedProcess` and `JobWork`.
-- No new third-party package. The runtime package depends on `benchhand-contracts` only.
+- One third-party package: msgspec, the JSON codec of the framing (owner, 2026-12-16). The runtime package depends on `benchhand-contracts` and msgspec.
 
 **Storage**:
 
@@ -82,7 +82,7 @@ The prototype cases ported as behaviour:
 
 **Performance Goals**:
 
-- A cold start that builds several environments takes at most the slowest build plus 20% (SC-006).
+- A cold start that builds several environments gives its first response before the builds end, and completes its warm-up in at most the slowest build plus 20% (SC-006).
 - A provider process computes its code digest once (SC-007).
 - The host's own cost per call stays under 5 ms for a message under 64 KiB, the provider's work excluded. This is an estimate, measured in `test_provider_host.py` and reported in the phase doc.
 
@@ -352,7 +352,7 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | M5 | 003, 011 | A-3 puts the environments in a per-user cache. The ledger's 003-M11 names only the user state folder. | Two specs could pick two platform folders. | The helper that names the user state folder names the user cache folder beside it. This spec reads `BENCHHAND_CACHE_DIR` first. Not blocking. |
 | M6 | 005 | Question Q2 (a) reuses spec 005's `lock` shape on the `uv` branch. Its data model writes it inline on the `freecad` branch. | A second inline copy of one shape. | Spec 005 declares the lock as a named model, such as `EnvironmentLock`, in B7. Only if Q2 is (a). |
 | M7 | 24, not written | The host is synchronous (research R2). FR-012 sends `$/log` to MCP logging only when the client asked. FR-024's clean path needs the server to close the host on end of input and on SIGTERM. | Without these the host can't serve the server, and a clean exit would rely on the supervisor's kill. | **Requirements on spec 24**: wait on `PendingCall` from a worker thread, hand the host the client's logging level, and call `ProviderHost.close()` before it exits. |
-| M8 | 28, not written | The `freecad` kind needs a `FreeCADPython` locator (research R10). | `freecad` providers give UNKNOWN until it exists. | **Requirement on item 28**: implement `FreeCADPython.find()`, which returns the interpreter of a supported FreeCAD or the reason it can't, with the fix. |
+| M8 | 28, not written | The `freecad` kind needs a `FreeCADPython` locator (research R10). | `freecad` providers give UNKNOWN until it exists. | **Requirement on item 28**: implement `FreeCADPython.find()`, which returns the interpreter of a supported FreeCAD, with its selection status, or the reason it can't, with the fix. The host downgrades every verdict of an `unlisted` selection, or one with no known status, to UNKNOWN (FR-077, `bhn-dfpt`). |
 
 **Fixes to this spec, for its analyze step** (all applied at analyze, `analyze.md`):
 

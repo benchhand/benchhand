@@ -22,18 +22,21 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import benchhand_core.providers as providers
 import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.deadlines as deadlines_module
+import benchhand_core.providers.process as process_module
 import pytest
 from benchhand_contracts import Finding, validate
 from benchhand_contracts.provider_manifest import ProviderManifest
+from benchhand_core.jobs import identity as identity_module
 from benchhand_core.providers import (
     Connection,
     DeadlinePolicy,
@@ -48,6 +51,7 @@ from benchhand_core.providers import (
     failure_finding,
     failure_findings,
     negotiation,
+    sinks,
     start_provider,
     wire,
 )
@@ -94,20 +98,26 @@ class Session:
     def __init__(
         self, tmp_path: Path, config: dict[str, Any], declared: ProviderManifest, **options: Any
     ) -> None:
+        stderr_sizes = options.pop("stderr_sizes", None)
         self.log = tmp_path / "received.log"
         self.child = tmp_path / "child.pid"
         config = {"log": str(self.log), **config}
         if config.pop("with_child", False):
             config["child"] = str(self.child)
         self.process = ProviderProcess(
-            [sys.executable, str(SYNTHETIC), json.dumps(config)], project_root=tmp_path
+            [sys.executable, str(SYNTHETIC), json.dumps(config)],
+            project_root=tmp_path,
+            stderr_sizes=stderr_sizes,
         )
         self.connection = Connection(self.process, declared, project_root=tmp_path, **options)
 
     def bodies(self) -> list[dict[str, Any]]:
+        """The bodies the provider logged. The provider may be writing a line while this reads, so a last line
+        with no newline yet isn't read."""
         if not self.log.exists():
             return []
-        return [json.loads(line) for line in self.log.read_bytes().splitlines()]
+        lines = self.log.read_bytes().split(b"\n")
+        return [json.loads(line) for line in lines[:-1] if line]
 
     def methods(self) -> list[str]:
         return [body["method"] for body in self.bodies() if "method" in body]
@@ -215,6 +225,37 @@ def test_connection_initialize_that_is_never_answered_ends_in_a_timeout_and_kill
     with pytest.raises(ProviderFailure) as raised:
         each.connection.start()
     assert raised.value.code == "infra.provider.timeout"
+    assert_group_killed(each)
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="the fill-input fault fills its own stdin through /proc/self/fd/0",
+)
+def test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_the_initialize_timer_runs_out(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    stuck = tmp_path / "stuck"
+    each = session({"fault": "fill-input", "stuck": str(stuck), "with_child": True}, initialize_seconds=1.0)
+    raised: list[ProviderFailure] = []
+
+    def start() -> None:
+        try:
+            each.connection.start()
+        except ProviderFailure as failure:
+            raised.append(failure)
+
+    started = time.monotonic()
+    starter = threading.Thread(target=start, daemon=True)
+    starter.start()
+    starter.join(KILLED_SECONDS)
+    if starter.is_alive():
+        each.process.kill()  # free the `initialized` write, which nothing else ends
+        starter.join(KILLED_SECONDS)
+        pytest.fail("start() blocked on its `initialized` write past the initialize timer")
+    assert stuck.exists()  # the reply came: it was the write that blocked
+    assert [failure.code for failure in raised] == ["infra.provider.timeout"]
+    assert time.monotonic() - started < KILLED_SECONDS
     assert_group_killed(each)
 
 
@@ -759,7 +800,13 @@ def test_connection_the_providers_package_defines_no_model_of_any_kind_except_cl
 CI_RUNNER_FACTOR = 6
 
 
+# SC-002's number, 5 ms for a 60 KiB message, is a benchmark: `just bench` runs it serially, on a developer machine.
+# The suite runs under pytest-xdist on shared runners, where a wall-time budget that tight fails from load alone,
+# so it keeps only a sanity bound some 50 times the budget, which still catches a quadratic or a re-read loop.
 HOST_BUDGET_SECONDS = 0.005
+
+
+SANITY_BOUND_SECONDS = 0.250
 
 
 def best_of(work: Callable[[], object], runs: int = 25) -> float:
@@ -795,16 +842,22 @@ def message_work() -> tuple[Callable[[], None], Callable[[], None]]:
     return send, receive
 
 
+@pytest.mark.bench
 def test_connection_host_overhead_for_a_60_kib_message_is_under_5_ms() -> None:
     send, receive = message_work()
     sending, receiving = best_of(send), best_of(receive)
     print(f"host overhead for a 59 KiB message: {sending * 1000:.2f} ms out, {receiving * 1000:.2f} ms in")
-    # The 5 ms goal is for a developer machine; shared CI runners are slower (as test_compare's CI_RUNNER_FACTOR)
-    budget = HOST_BUDGET_SECONDS * (CI_RUNNER_FACTOR if os.environ.get("CI") else 1)
-    assert sending < budget
-    assert receiving < budget
+    assert sending < HOST_BUDGET_SECONDS
+    assert receiving < HOST_BUDGET_SECONDS
 
 
+def test_connection_host_overhead_for_a_60_kib_message_is_under_the_250_ms_sanity_bound() -> None:
+    send, receive = message_work()
+    assert best_of(send) < SANITY_BOUND_SECONDS
+    assert best_of(receive) < SANITY_BOUND_SECONDS
+
+
+@pytest.mark.bench
 def test_connection_host_overhead_measure_still_fails_when_framing_is_10_times_slower() -> None:
     send, receive = message_work()
 
@@ -945,6 +998,187 @@ def test_requests_with_every_slot_taken_and_the_queue_full_the_next_fails_at_onc
     for future in futures:
         future.result(timeout=WAIT_SECONDS)
     assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(8)]  # nothing was sent for the ninth
+
+
+def test_requests_queued_requests_reach_the_wire_in_the_order_they_queued_though_the_sender_starts_late(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two slots free at once, so two queued requests hold one each. Every send thread is held at its start until
+    # both handoffs are staged, so no timing decides the result: exactly one sender must have been scheduled for
+    # the two, and once it runs, it writes the first before the second.
+    each = session(release.config(**limits(2)))
+    each.connection.start()
+    senders: list[threading.Thread] = []
+    go = threading.Event()
+    thread_start = threading.Thread.start
+
+    def gated_start(self: threading.Thread) -> None:
+        if self.name == "provider-send":
+            senders.append(self)
+            run = self.run
+            self.run = lambda: (go.wait(WAIT_SECONDS), run())[1]  # type: ignore[method-assign]
+        thread_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", gated_start)
+    try:
+        futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
+        futures += [each.connection.call(request_in(n)) for n in (2, 3)]
+        assert not senders  # both waited for a slot: nothing was handed off yet
+        release.release("h0", "h1")
+        for future in futures[:2]:
+            future.result(timeout=WAIT_SECONDS)
+        admission = each.connection._admission
+        assert admission is not None
+        assert wait_until(lambda: admission.waiting == 0)  # both waiters hold a slot, so both are handed off
+        assert wait_until(lambda: len(senders) >= 1)
+        assert not wait_until(lambda: len(senders) > 1, timeout=0.3), "more than one sender was scheduled"
+        assert hook_ids(each) == [2, 3]  # nothing of the two queued was sent while the sender waits
+    finally:
+        go.set()
+    for future in futures:
+        future.result(timeout=WAIT_SECONDS)
+    assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(4)]
+    assert hook_ids(each) == [2, 3, 4, 5]
+
+
+class BlockedWriter:
+    """A hook request whose frame holds the write lock, on a thread of its own, until `unblock()`."""
+
+    def __init__(self, each: Session, wire_log: WireLog, number: int) -> None:
+        self.writing, self.go = threading.Event(), threading.Event()
+        marker = f'"/project/out/{number}"'.encode()
+
+        def hold(frame: bytes) -> None:
+            if marker in frame and not self.writing.is_set():
+                self.writing.set()
+                self.go.wait(WAIT_SECONDS)
+
+        wire_log.on_frame = hold
+        self.futures: list[Future[Any]] = []
+        self.failures: list[ProviderFailure] = []
+
+        def call() -> None:
+            try:
+                self.futures.append(each.connection.call(request_in(number)))
+            except ProviderFailure as failure:
+                self.failures.append(failure)
+
+        self.thread = threading.Thread(target=call, daemon=True)
+        self.thread.start()
+        assert self.writing.wait(WAIT_SECONDS)
+
+    def unblock(self) -> None:
+        self.go.set()
+        self.thread.join(WAIT_SECONDS)
+        assert not self.thread.is_alive()
+
+
+def test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_for_the_request_queued_after_it(
+    session: Callable[..., Session], release: Release, wire_log: WireLog
+) -> None:
+    # The first queued request takes a slot and times out waiting for the write lock; its callback waits for the
+    # second, which takes the slot it freed. The second is sent while the callback still waits.
+    config, declared = two_hooks(release, 2, build=60, export=2)
+    each = session(config, declared)
+    each.connection.start()
+    held = each.connection.call(request_in(0, hold="h0"))
+    writer = BlockedWriter(each, wire_log, 1)
+    started = time.monotonic()
+    expiring = each.connection.call(export_in(2, "never"))
+    later = each.connection.call(request_in(3))
+    waited: list[Any] = []
+    expiring.add_done_callback(lambda _: waited.append(later.result(timeout=WAIT_SECONDS)))
+    release.release("h0")
+    assert held.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert time.monotonic() - started < 1.8  # the expiring request holds the freed slot before its deadline
+    failure = raised_failure(expiring, 5.0)
+    assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+    writer.unblock()
+    assert wait_until(lambda: len(waited) == 1, 5.0), "the callback held back the request it waits for"
+    assert waited[0]["coverage"] == {"status": "pass"}
+    assert writer.futures[0].result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert hook_out_dirs(each) == ["/project/out/0", "/project/out/1", "/project/out/3"]
+
+
+def test_requests_a_queued_request_with_a_slot_whose_deadline_passes_behind_a_blocked_write_fails_at_once(
+    session: Callable[..., Session], release: Release, wire_log: WireLog
+) -> None:
+    # Two queued requests take a slot each. The first waits for the write lock, which a frame holds; the
+    # second's deadline passes behind it. It fails then, and its slot goes to the next waiter.
+    config, declared = two_hooks(release, 3, build=60, export=2)
+    each = session(config, declared)
+    each.connection.start()
+    held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
+    writer = BlockedWriter(each, wire_log, 2)
+    started = time.monotonic()
+    head = each.connection.call(request_in(3))
+    expiring = each.connection.call(export_in(4, "never"))
+    after = each.connection.call(request_in(5))
+    release.release("h0", "h1")
+    for future in held:
+        future.result(timeout=WAIT_SECONDS)
+    assert time.monotonic() - started < 1.8  # both queued requests hold a slot before the deadline
+    failure = raised_failure(expiring, 5.0)
+    assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+    assert time.monotonic() - started < 3.5
+    assert not head.done()  # it still waits for the write lock, and the expiring request didn't wait for it
+    writer.unblock()
+    assert head.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert after.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}  # it took the freed slot
+    assert hook_out_dirs(each) == [f"/project/out/{n}" for n in (0, 1, 2, 3, 5)]
+    assert cancels(each) == []
+
+
+def test_requests_close_fails_every_queued_request_that_holds_a_slot_and_wasnt_sent_before_it_returns(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch, wire_log: WireLog
+) -> None:
+    short_close_timers(monkeypatch, 0.5, 0.5)
+    each = session(release.config(**limits(3)))
+    each.connection.start()
+    held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
+    writer = BlockedWriter(each, wire_log, 2)
+    unsent = [each.connection.call(request_in(n)) for n in (3, 4, 5)]  # two take a slot, the third waits
+    release.release("h0", "h1")
+    for future in held:
+        future.result(timeout=WAIT_SECONDS)
+    closing = threading.Thread(target=each.connection.close, daemon=True)
+    closing.start()
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive()
+    for future in unsent:
+        assert future.exception(timeout=0).code == "infra.provider.exited"  # type: ignore[union-attr]
+    writer.unblock()
+    assert [failure.code for failure in writer.failures] == ["infra.provider.exited"]
+    assert hook_out_dirs(each) == ["/project/out/0", "/project/out/1"]
+
+
+def test_requests_a_queued_request_whose_send_thread_cant_start_fails_and_the_next_one_is_sent(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    each = session(release.config(**limits(1)))
+    each.connection.start()
+    refusing = [True]
+
+    class RefusingThread(threading.Thread):
+        def start(self) -> None:
+            if refusing[0] and self.name == "provider-send":
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    monkeypatch.setattr(threading, "Thread", RefusingThread)
+    first = each.connection.call(request_in(0, hold="h0"))
+    stranded = [each.connection.call(request_in(n)) for n in (1, 2)]
+    release.release("h0")
+    assert first.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    for future in stranded:
+        assert raised_failure(future, WAIT_SECONDS).diagnostic == "internal-error"
+    refusing[0] = False
+    again = each.connection.call(request_in(3, hold="h3"))
+    queued = each.connection.call(request_in(4))  # waits for the one slot, which nothing holds back
+    release.release("h3")
+    assert again.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert queued.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert hook_out_dirs(each) == ["/project/out/0", "/project/out/3", "/project/out/4"]
 
 
 def test_requests_a_waiting_request_whose_caller_cancels_leaves_the_queue_and_the_next_waiter_takes_the_free_slot(
@@ -2159,6 +2393,244 @@ def test_artifact_a_nul_in_the_path_is_refused_with_output_invalid_and_the_call_
     )
 
 
+UNFOLD = ("cad-app", "unfold")
+UNFOLD_INPUT = {"step": "/project/LMP-0007.step", "kFactor": 0.44}  # `dxf` is under each call's outDir
+DXF_TEXT = "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n"
+FLAT_STEP_TEXT = "ISO-10303-21;\nEND-ISO-10303-21;\n"
+DXF_WRITTEN = {  # the provider writes the DXF the input names and lists it with its role
+    "setup": [write("@out/LMP-0007.dxf", DXF_TEXT)],
+    "artifacts": [listing("@out/LMP-0007.dxf", DXF_TEXT.encode(), role="dxf", mediaType="image/vnd.dxf")],
+}
+FLAT_STEP_LISTING = listing(
+    "@out/LMP-0007-flat.step", FLAT_STEP_TEXT.encode(), role="flat-step", mediaType="model/step"
+)
+L_BRACKET_BEND = {
+    "kind": "bend",
+    "direction": "up",
+    "angle": 90.0,
+    "innerRadius": 2.0,
+    "kFactor": 0.44,
+    "bendAllowance": 4.523893,
+    "bendDeduction": 3.476107,
+    "outsideSetback": 4.0,
+}
+L_BRACKET_FLAT = {  # the trial's L-bracket at K 0.44, which SheetMetal unfolds to the same flat
+    "thickness": 2.0,
+    "flatSize": {"x": 66.523893, "y": 20.0},
+    "flatArea": 1302.203535,
+    "bends": [L_BRACKET_BEND],
+    "warnings": [],
+}
+SHARP_BEND_WARNING = {"code": "SHARP_BEND_ASSUMED_RADIUS", "message": "a sharp bend was given radius 0.5"}
+
+
+def unfold_config(config: dict[str, Any]) -> dict[str, Any]:
+    """The synthetic provider's config for an unfold call: it declares the hook, writes the DXF and lists it,
+    with `config`'s `setup` and `result` keys in place of the defaults."""
+    result = {"artifacts": DXF_WRITTEN["artifacts"]} | config.get("result", {})
+    return (
+        {"reply": {"hooks": [{"kind": "cad-app", "id": "unfold"}]}, "setup": DXF_WRITTEN["setup"]}
+        | config
+        | {"result": result}
+    )
+
+
+def unfold_params(out: Path, **input_fields: Any) -> dict[str, Any]:
+    given = UNFOLD_INPUT | {"dxf": str(out / "LMP-0007.dxf")} | input_fields
+    return {"projectRoot": str(out.parent), "outDir": str(out), "input": given}
+
+
+def unfold_call(
+    session: Callable[..., Session], tmp_path: Path, config: dict[str, Any], **input_fields: Any
+) -> tuple[HookOutcome, Session]:
+    """One `cad-app/unfold` call through `call_hook` against a synthetic provider that declares it."""
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    each = session(unfold_config(config), manifest(UNFOLD))
+    each.connection.start()
+    request = HookRequest(*UNFOLD, unfold_params(out, **input_fields))
+    return call_hook([each.connection], request).result(timeout=KILLED_SECONDS), each
+
+
+def test_unfold_a_pass_with_its_flat_pattern_is_handed_over(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT}})
+    assert outcome.failure is None
+    assert outcome.coverage == "pass"
+    assert outcome.result is not None
+    assert outcome.result["output"] == L_BRACKET_FLAT
+    assert [(each.name, each.role, each.data) for each in outcome.artifacts] == [
+        ("LMP-0007.dxf", "dxf", DXF_TEXT.encode())
+    ]
+
+
+def test_unfold_a_pass_with_its_dxf_and_requested_flat_step_is_handed_over(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {
+        "setup": [*DXF_WRITTEN["setup"], write("@out/LMP-0007-flat.step", FLAT_STEP_TEXT)],
+        "result": {"output": L_BRACKET_FLAT, "artifacts": [*DXF_WRITTEN["artifacts"], FLAT_STEP_LISTING]},
+    }
+    outcome, _ = unfold_call(session, tmp_path, config, flatStep=str(tmp_path / "out" / "LMP-0007-flat.step"))
+    assert outcome.failure is None
+    assert outcome.coverage == "pass"
+    assert [(each.name, each.role) for each in outcome.artifacts] == [
+        ("LMP-0007.dxf", "dxf"),
+        ("LMP-0007-flat.step", "flat-step"),
+    ]
+
+
+def test_unfold_a_pass_without_its_dxf_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {"setup": [], "result": {"output": L_BRACKET_FLAT, "artifacts": []}}
+    outcome, _ = unfold_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message == (
+        "a cad-app/unfold pass lacks the artifacts its input names: dxf LMP-0007.dxf"
+    )
+
+
+def test_unfold_a_pass_whose_dxf_is_listed_under_another_role_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    as_report = listing("@out/LMP-0007.dxf", DXF_TEXT.encode(), role="report")
+    outcome, _ = unfold_call(
+        session, tmp_path, {"result": {"output": L_BRACKET_FLAT, "artifacts": [as_report]}}
+    )
+    assert assert_output_invalid(outcome).message == (
+        "a cad-app/unfold pass lacks the artifacts its input names: dxf LMP-0007.dxf"
+    )
+
+
+def test_unfold_a_pass_without_its_requested_flat_step_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    flat_step = str(tmp_path / "out" / "LMP-0007-flat.step")
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT}}, flatStep=flat_step)
+    assert assert_output_invalid(outcome).message == (
+        "a cad-app/unfold pass lacks the artifacts its input names: flat-step LMP-0007-flat.step"
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "place"),
+    [
+        ("dxf", "/project/out/LMP-0007.dxf"),  # another folder
+        ("dxf", "@out/../LMP-0007.dxf"),  # a `..` part
+        ("flatStep", "@out"),  # outDir itself
+    ],
+)
+def test_unfold_an_input_destination_outside_its_out_dir_is_refused_before_it_is_sent(
+    session: Callable[..., Session], tmp_path: Path, field: str, place: str
+) -> None:
+    destination = place.replace("@out", str(tmp_path / "out"))
+    outcome, each = unfold_call(
+        session, tmp_path, {"result": {"output": L_BRACKET_FLAT}}, **{field: destination}
+    )
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.invalid_params"
+    assert outcome.failure.pointer == f"/input/{field}"
+    assert outcome.failure.message == (
+        f"the cad-app/unfold input {field} {destination} is not a plain path beneath the request's outDir"
+    )
+    assert outcome.coverage == "unknown"
+    assert "cad-app/unfold" not in each.methods()
+
+
+def test_call_a_changed_out_dir_after_the_call_is_sent_changes_nothing_that_is_verified(
+    session: Callable[..., Session], tmp_path: Path, release: Release
+) -> None:
+    out, elsewhere = tmp_path / "out", tmp_path / "elsewhere"
+    out.mkdir()
+    elsewhere.mkdir()
+    config = release.config(
+        setup=[write("@out/a.bin", "data")], result={"artifacts": [listing("@out/a.bin", b"data")]}
+    )
+    each = session(config)
+    each.connection.start()
+    params = {"projectRoot": str(tmp_path), "outDir": str(out), "input": {"hold": "h"}}
+    pending = call_hook([each.connection], HookRequest("kernel", "build", params))
+    params["outDir"] = str(elsewhere)  # the caller's dict, changed once the call is sent
+    release.release("h")
+    outcome = pending.result(timeout=KILLED_SECONDS)
+    assert outcome.failure is None
+    assert outcome.coverage == "pass"
+    assert [(each.name, each.data) for each in outcome.artifacts] == [("a.bin", b"data")]
+
+
+def test_unfold_a_pass_without_output_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, _ = unfold_call(session, tmp_path, {"result_without": ["output"]})
+    assert assert_output_invalid(outcome).message == "a cad-app/unfold pass has no output"
+
+
+def test_unfold_a_pass_with_flatmat_warnings_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    warned = L_BRACKET_FLAT | {"warnings": [SHARP_BEND_WARNING]}
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": warned}})
+    assert assert_output_invalid(outcome).message == (
+        "a cad-app/unfold pass has flatmat warnings: SHARP_BEND_ASSUMED_RADIUS"
+    )
+
+
+def test_unfold_a_warned_flat_reported_unknown_is_handed_over_as_unknown(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    warned = L_BRACKET_FLAT | {"warnings": [SHARP_BEND_WARNING]}
+    unknown = {"status": "unknown", "reason": "SHARP_BEND_ASSUMED_RADIUS"}
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"coverage": unknown, "output": warned}})
+    assert outcome.failure is None
+    assert (outcome.coverage, outcome.reason) == ("unknown", "SHARP_BEND_ASSUMED_RADIUS")
+
+
+def test_unfold_a_part_flatmat_refuses_is_a_fail_without_output(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    refused = {"status": "fail", "reason": "NOT_TWO_SKINS: the solid is not a sheet"}
+    outcome, _ = unfold_call(
+        session, tmp_path, {"result": {"coverage": refused}, "result_without": ["output"]}
+    )
+    assert outcome.failure is None
+    assert (outcome.coverage, outcome.reason) == ("fail", "NOT_TWO_SKINS: the solid is not a sheet")
+
+
+def test_unfold_an_output_that_breaks_its_definition_is_refused_with_its_schema_path(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    folded = L_BRACKET_FLAT | {"bends": [L_BRACKET_BEND | {"kind": "fold"}]}
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": folded}})
+    failure = assert_output_invalid(outcome)
+    assert failure.pointer == "/output/bends/0/kind"
+    assert failure.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/CadAppUnfoldBend/properties/kind/enum"
+
+
+def test_unfold_an_output_field_its_definition_lacks_is_dropped(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT | {"svg": "x"}}})
+    assert outcome.failure is None
+    assert outcome.result is not None
+    assert outcome.result["output"] == L_BRACKET_FLAT
+
+
+def test_unfold_an_input_that_breaks_its_definition_is_refused_before_it_is_sent(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, each = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT}}, kFactor=1.5)
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.invalid_params"
+    assert outcome.failure.pointer == "/input/kFactor"
+    assert (
+        outcome.failure.schema_path
+        == f"{PROTOCOL_SCHEMA}#/$defs/CadAppUnfoldInput/properties/kFactor/maximum"
+    )
+    assert outcome.coverage == "unknown"
+    assert "cad-app/unfold" not in each.methods()
+
+
 def test_artifact_a_folder_the_host_cant_read_fails_the_call_instead_of_passing_it(
     session: Callable[..., Session], tmp_path: Path
 ) -> None:
@@ -2538,7 +3010,7 @@ def test_failure_a_call_on_a_closed_connection_is_an_outcome_and_not_an_exceptio
     assert outcome.failure.code == "infra.provider.exited"
 
 
-def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_an_in_flight_one_is_not(
+def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_the_one_in_flight_is_untouched(
     session: Callable[..., Session], release: Release, tmp_path: Path
 ) -> None:
     each = session(release.config(**limits(1)))
@@ -2546,7 +3018,7 @@ def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_a
     running_call = call_hook([each.connection], request_in(0, hold="h0"))
     waiting = call_hook([each.connection], request_in(1, hold="h1"))
     assert waiting.cancel()
-    assert not running_call.cancel()  # the provider has it: its cancel comes with the deadlines
+    assert cancels(each) == []  # nothing went to the provider for the waiting one
     cancelled = waiting.result(timeout=WAIT_SECONDS)
     assert (cancelled.coverage, cancelled.failure.code if cancelled.failure else None) == (
         "unknown",
@@ -2555,6 +3027,27 @@ def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_a
     release.release("h0")
     assert running_call.result(timeout=WAIT_SECONDS).coverage == "pass"
     assert hook_out_dirs(each) == ["/project/out/0"]
+
+
+def test_outcome_cancelling_a_sent_request_cancels_it_at_the_provider_and_ends_it_cancelled_within_the_grace(
+    session: Callable[..., Session], release: Release, tmp_path: Path
+) -> None:
+    each = session(release.config())
+    each.connection.start()
+    pending = call_hook([each.connection], held_out_request(tmp_path, BUILD, on_cancel="cancelled"))
+    assert wait_until(lambda: "kernel/build" in each.methods())  # the request is on the wire
+    started = time.monotonic()
+    assert pending.cancel()
+    outcome = pending.result(timeout=GRACE - 1.0)
+    assert time.monotonic() - started < GRACE - 1.0  # the provider's answer, not the grace's end
+    assert (outcome.coverage, outcome.failure.code if outcome.failure else None) == (
+        "unknown",
+        "provider.request_cancelled",
+    )
+    assert cancels(each) == [2]  # initialize is 1, the hook 2
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.3)  # the provider answered in the grace and was not killed
+    assert not pending.cancel()  # the request is over
 
 
 def test_failure_every_host_diagnostic_and_provider_reason_derives_a_registered_finding_code() -> None:
@@ -2643,6 +3136,62 @@ def test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified(
         assert [(a.name, a.data) for a in outcome.artifacts] == [("a.bin", b"data")]
     with pytest.raises(subprocess.TimeoutExpired):
         each.process.wait(0.1)  # a provider that answered within the grace is not killed
+
+
+# ---- FR-069: native Windows starts no provider (R18)
+
+
+@pytest.fixture
+def native_windows(monkeypatch: pytest.MonkeyPatch) -> list[Sequence[str]]:
+    """The platform patched to native Windows, and the supervisor spawn replaced by one that records its command
+    and fails the test. The list holds the commands it was asked to start."""
+    spawned: list[Sequence[str]] = []
+
+    def spawn(command: Sequence[str], **_: Any) -> None:
+        spawned.append(command)
+        raise AssertionError("a provider was started on native Windows")
+
+    monkeypatch.setattr(identity_module, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(identity_module.sys, "platform", "win32")
+    monkeypatch.setattr(process_module, "SupervisedProcess", spawn)
+    return spawned
+
+
+def test_windows_start_provider_starts_no_process(
+    native_windows: list[Sequence[str]], tmp_path: Path
+) -> None:
+    result = start_provider(manifest(), [sys.executable, str(SYNTHETIC), "{}"], project_root=tmp_path)
+    assert isinstance(result, ProviderFailure)
+    assert result.code == "infra.provider.platform_unsupported"
+    assert native_windows == []
+
+
+def test_windows_hook_call_starts_no_process(native_windows: list[Sequence[str]], tmp_path: Path) -> None:
+    call_hook([], out_request(tmp_path / "out")).result()
+    assert native_windows == []
+
+
+def test_windows_hook_call_is_unknown_with_platform_unsupported(
+    native_windows: list[Sequence[str]], tmp_path: Path
+) -> None:
+    outcome = call_hook([], out_request(tmp_path / "out")).result()
+    assert outcome.coverage == "unknown"
+    assert outcome.result is None
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.platform_unsupported"
+    assert outcome.failure.infrastructure
+    assert (
+        outcome.reason
+        == "providers don't run natively on this platform: process groups are POSIX only; win32 has none"
+    )
+
+
+def test_windows_finding_fix_names_the_container(native_windows: list[Sequence[str]], tmp_path: Path) -> None:
+    outcome = call_hook([], out_request(tmp_path / "out")).result()
+    assert outcome.failure is not None
+    finding = failure_finding(outcome.failure, None, "kernel", "build")
+    assert finding.code == "infra.provider.platform_unsupported"
+    assert finding.action == "benchhand mcp --container"
 
 
 # ---- FR-058, SC-002, SC-012: the kit's fake provider commits each fault, and the host reacts as protocol sections 1, 2, 5 and 8 say
@@ -2736,10 +3285,13 @@ def fake(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Fake]]:
             pids.known.append(int(each.child.read_text()))
 
 
-def assert_the_host_serves_another_provider(tmp_path: Path) -> None:
-    """SC-002: after the fault, a second provider starts and answers a call through the same host."""
+def assert_the_host_serves_another_provider(tmp_path: Path, *, deadlines: Deadlines | None = None) -> None:
+    """SC-002: after the fault, a second provider starts and answers a call through the same host, on the host's
+    scheduler when the fault ran on one."""
     (tmp_path / "second-project").mkdir()
-    second = start_provider(manifest(), [*FAKE, "none"], project_root=tmp_path / "second-project")
+    second = start_provider(
+        manifest(), [*FAKE, "none"], project_root=tmp_path / "second-project", deadlines=deadlines
+    )
     assert isinstance(second, Connection), second
     try:
         result = second.call(build_request()).result(timeout=KILLED_SECONDS)
@@ -2826,7 +3378,7 @@ REACTIONS = {
         failed_start,
         "provider-timeout",
         "infra.provider.timeout",
-        "the provider didn't answer initialize in time",
+        "the provider didn't complete initialize in time",
         timer=1.0,
         options=lambda: {"initialize_seconds": 1.0},
     ),
@@ -2872,9 +3424,10 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
 ) -> None:
     reaction = REACTIONS[name]
     clock = Clock() if reaction.clocked else None
+    options = reaction.options()
     if clock is not None:
-        monkeypatch.setattr(Deadlines, "_shared", clock.deadlines)  # the host's scheduler, for both providers
-    each = fake(reaction.fault, at=reaction.at, child=True, **reaction.options())
+        options["deadlines"] = clock.deadlines  # the host's scheduler, for both providers
+    each = fake(reaction.fault, at=reaction.at, child=True, **options)
     each.clock = clock
     failure, elapsed = reaction.act(each)
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
@@ -2887,7 +3440,7 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
     assert each.stderr() == reaction.stderr
     if reaction.diagnostic == "provider-exited":
         assert failure.stderr_tail == reaction.stderr
-    assert_the_host_serves_another_provider(tmp_path)
+    assert_the_host_serves_another_provider(tmp_path, deadlines=None if clock is None else clock.deadlines)
 
 
 def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on(
@@ -2916,10 +3469,6 @@ def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_
     assert_the_host_serves_another_provider(tmp_path)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="STUB(bhn-a12i8): the host waits for a newline, EOF or the limit before it classifies a lone byte",
-)
 @pytest.mark.parametrize("at", ["initialize", "hook"])
 def test_fake_provider_one_invalid_header_byte_with_standard_output_left_open_is_a_protocol_violation(
     fake: Callable[..., Fake], at: str
@@ -2971,6 +3520,8 @@ REFUSED = {
     ("InitializeResult", 2): ("/protocolVersion", "ProtocolVersion/type"),
     ("InitializeResult", 3): ("/", "InitializeResult/required"),
     ("InitializeResult", 5): ("/protocolVersion", "ProtocolVersion/type"),
+    ("InitializeResult", 6): ("/", "InitializeResult/required"),
+    ("InitializeResult", 8): ("/protocolVersion", "ProtocolVersion/type"),
     ("Needs", 0): ("/needs", "Needs/required"),
     ("Needs", 2): ("/needs/freecad", "Needs/properties/freecad/type"),
     ("ProgressParams", 0): ("/", "ProgressParams/required"),
@@ -3005,6 +3556,7 @@ TOLERATED = {  # an unknown property is allowed (additive change): the example i
     ("Limits", 0),
     ("InitializeResult", 1),
     ("InitializeResult", 4),
+    ("InitializeResult", 7),
     ("Needs", 1),
     ("ProgressParams", 1),
     ("LogParams", 1),
@@ -3026,6 +3578,11 @@ REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many i
     "CliRunInput": 3,
     "KernelBuildPart": 3,
     "KernelBuildPartResult": 6,
+    "CadAppUnfoldInput": 3,
+    "CadAppUnfoldFlatSize": 3,
+    "CadAppUnfoldBend": 3,
+    "CadAppUnfoldWarning": 3,
+    "CadAppUnfoldOutput": 3,
 }
 
 
@@ -3071,3 +3628,335 @@ def test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_sche
     )
     assert failure.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/{path}"
     assert (failure.pointer or "/") == pointer
+
+
+# ---- FR-004, FR-012, FR-023, FR-073: each sink holds provider-supplied text as written, cut at its byte limit
+
+MARKER = "SINK_MARKER_7F3A!!"  # 18 bytes. Text is never scanned or masked (ADR-0026), so it shows as written.
+CUT_LOG = MARKER + "\u00e9" * 2039  # 4096 bytes: the `$/log` limit
+CUT_PROGRESS = MARKER + "\u00e9" * 247  # 512 bytes: the `$/progress` message limit
+CUT_ERROR = MARKER + "\u00e9" * 2039  # 4096 bytes: the provider error message limit
+STDERR_TEXT = "\u00e9" * 5000 + MARKER  # 10018 bytes; its last 4096 are the failure tail
+STDERR_TAIL = "\u00e9" * 2039 + MARKER
+SINK_LOG = "\u00e9" * 3000  # 6000 bytes, within the schema's 4000 characters
+SINK_PROGRESS = "\u00e9" * 300  # 600 bytes, within the schema's 500 characters
+
+
+def long_notes() -> list[dict[str, Any]]:
+    """A `$/log` and a `$/progress` of the request, each longer than its sink's byte limit."""
+    return [
+        {"jsonrpc": "2.0", "method": "$/log", "params": {"level": "error", "message": MARKER + SINK_LOG}},
+        {
+            "jsonrpc": "2.0",
+            "method": "$/progress",
+            "params": {"id": "@id", "fraction": 0.5, "message": MARKER + SINK_PROGRESS},
+        },
+    ]
+
+
+@dataclasses.dataclass
+class Seen:
+    """What the caller of a call sees through its sinks."""
+
+    mcp: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    progress: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+
+
+def sink_session(session: Callable[..., Session], config: dict[str, Any]) -> tuple[Session, Seen]:
+    seen = Seen()
+    each = session(config, mcp_log=lambda level, text: seen.mcp.append((level, text)))
+    each.connection.set_client_log_level("debug")
+    each.connection.start()
+    return each, seen
+
+
+def assert_note_sinks(seen: Seen, caplog: pytest.LogCaptureFixture) -> None:
+    """The `$/log` and the `$/progress` of `long_notes()` reached each sink as written, cut at its limit."""
+    assert wait_until(lambda: len(seen.progress) == 1)
+    assert seen.mcp == [("error", CUT_LOG)]
+    assert seen.progress[0]["message"] == CUT_PROGRESS
+    records = [record for record in caplog.records if hasattr(record, "provider_log_bytes")]
+    assert [record.getMessage() for record in records] == [f"provider synthetic: {CUT_LOG}"]
+    assert records[0].provider_log_bytes == 4096  # type: ignore[attr-defined]
+
+
+def stderr_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if hasattr(record, "provider_stderr_bytes")]
+
+
+def test_sinks_a_success_holds_log_and_progress_text_as_written_cut_at_their_limits(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    each, seen = sink_session(session, {"stderr_text": STDERR_TEXT})
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(
+            request_in(0, before_result=long_notes()), progress=seen.progress.append
+        )
+        assert future.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+        assert_note_sinks(seen, caplog)
+    assert stderr_records(caplog) == []  # a success shows no stderr tail
+
+
+def test_sinks_a_provider_failure_holds_its_error_message_and_notes_as_written_cut_at_their_limits(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    error = {"code": -32007, "message": MARKER + "\u00e9" * 3000, "data": {"code": "external-missing"}}
+    each, seen = sink_session(session, {"hook_error": error})
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(
+            request_in(0, before_result=long_notes()), progress=seen.progress.append
+        )
+        failure = raised_failure(future)
+        assert_note_sinks(seen, caplog)
+    assert failure.message == CUT_ERROR
+    assert failure_finding(failure, "synthetic").message == CUT_ERROR
+
+
+def test_sinks_an_exit_shows_the_stderr_tail_as_written_at_4_kib_in_the_finding_and_the_host_log(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    each, seen = sink_session(session, {"fault": "exit-on-hook", "stderr_text": STDERR_TEXT})
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(
+            request_in(0, before_result=long_notes()), progress=seen.progress.append
+        )
+        failure = raised_failure(future)
+        assert_note_sinks(seen, caplog)
+    assert failure.stderr_tail.decode() == STDERR_TAIL
+    assert len(failure.stderr_tail) == 4096
+    assert failure_finding(failure, "synthetic").message == (
+        "the provider exited: the provider closed its output\n"
+        f"the provider's standard error ended with:\n{STDERR_TAIL}"
+    )
+    (record,) = stderr_records(caplog)
+    assert record.provider_stderr_bytes == 4096  # type: ignore[attr-defined]
+    assert record.getMessage() == (
+        f"provider synthetic: the end of its standard error (4096 bytes): {STDERR_TAIL}"
+    )
+
+
+def test_sinks_a_cancel_holds_the_error_message_and_notes_as_written_cut_at_their_limits(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture, release: Release
+) -> None:
+    each, seen = sink_session(session, release.config())
+    request = request_in(
+        1,
+        hold="never",
+        on_cancel="cancelled",
+        cancel_message=MARKER + "\u00e9" * 3000,
+        before_result=long_notes(),
+    )
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(request, progress=seen.progress.append)
+        assert wait_until(lambda: "kernel/build" in each.methods())
+        assert each.connection.cancel(future)
+        failure = raised_failure(future)
+        assert_note_sinks(seen, caplog)
+    assert (failure.code, failure.message) == ("provider.request_cancelled", CUT_ERROR)
+
+
+def test_sinks_a_cancel_the_provider_cannot_stop_shows_the_stderr_tail_as_written_at_4_kib(
+    session: Callable[..., Session],
+    caplog: pytest.LogCaptureFixture,
+    release: Release,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    each, seen = sink_session(session, release.config(stderr_text=STDERR_TEXT))
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(
+            request_in(1, hold="never", before_result=long_notes()), progress=seen.progress.append
+        )
+        assert wait_until(lambda: "kernel/build" in each.methods())
+        assert each.connection.cancel(future)
+        failure = raised_failure(future)
+        assert_note_sinks(seen, caplog)
+    assert failure.code == "provider.request_cancelled"
+    assert failure.stderr_tail.decode() == STDERR_TAIL
+    assert failure_finding(failure, "synthetic").message.endswith(
+        f"the provider's standard error ended with:\n{STDERR_TAIL}"
+    )
+    (record,) = stderr_records(caplog)
+    assert record.provider_stderr_bytes == 4096  # type: ignore[attr-defined]
+
+
+# ---- FR-073, ADR-0026 cut 9: every text a provider supplies is cut before a diagnostic holds it, with literal byte counts
+
+ODD = "x" + MARKER  # 19 bytes: the multi-byte text after it puts a byte limit inside a character
+STDERR_ODD = "\u00e9" * 5000 + ODD  # 10019 bytes; the last 4096 start in the middle of an \u00e9
+STDERR_ODD_TAIL = (
+    "\u00e9" * 2038 + ODD
+)  # 4095 bytes, which is as much of the last 4096 as is whole characters
+
+
+def utf8_len(text: str | bytes) -> int:
+    return len(text if isinstance(text, bytes) else text.encode("utf-8"))
+
+
+def test_caps_cap_cuts_on_a_character_boundary_from_either_end() -> None:
+    text = "x" + "\u00e9" * 10  # 21 bytes
+    assert (utf8_len(sinks.cap(text, 20)), utf8_len(sinks.cap(text, 21))) == (19, 21)
+    assert sinks.cap(text, 20) == "x" + "\u00e9" * 9
+    assert (sinks.cap(text, 20, keep_end=True), utf8_len(sinks.cap(text, 20, keep_end=True))) == (
+        "\u00e9" * 10,
+        20,
+    )
+    assert sinks.cap(text, 0) == ""
+
+
+def test_caps_stderr_tail_is_valid_utf8_within_the_limit_whatever_the_bytes() -> None:
+    invalid = sinks.stderr_tail(b"\xff" * 4096, 4096)  # each invalid byte decodes to a 3-byte U+FFFD
+    assert (utf8_len(invalid), invalid.decode("utf-8")[:2]) == (4095, "\ufffd\ufffd")
+    cut = sinks.stderr_tail("\u00e9".encode() * 100, 99)  # the last 99 bytes begin inside an \u00e9
+    assert (utf8_len(cut), cut.decode("utf-8")) == (98, "\u00e9" * 49)
+    assert sinks.stderr_tail(b"boom\n", 4096) == b"boom\n"
+
+
+def test_caps_an_exit_with_the_tail_limit_inside_a_character_shows_whole_characters_only(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    each = session({"fault": "exit-on-hook", "stderr_text": STDERR_ODD})
+    each.connection.start()
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        failure = raised_failure(each.connection.call(request_in(0)))
+    assert utf8_len(failure.stderr_tail) == 4095
+    assert failure.stderr_tail.decode("utf-8") == STDERR_ODD_TAIL  # strict: valid, and no U+FFFD
+    message = failure_finding(failure, "synthetic").message
+    assert utf8_len(message.split(":\n", 1)[1]) == 4095
+    assert "\ufffd" not in message
+    (record,) = stderr_records(caplog)
+    assert record.provider_stderr_bytes == 4095  # type: ignore[attr-defined]
+    assert utf8_len(record.getMessage().split("): ", 1)[1]) == 4095
+
+
+def test_caps_the_configured_tail_limit_binds_the_displayed_tail(session: Callable[..., Session]) -> None:
+    each = session({"fault": "exit-on-hook", "stderr_text": STDERR_ODD}, stderr_sizes=(65536, 100))
+    each.connection.start()
+    failure = raised_failure(each.connection.call(request_in(0)))
+    assert utf8_len(failure.stderr_tail) == 99
+    assert failure.stderr_tail.decode("utf-8") == "\u00e9" * 40 + ODD
+
+
+def test_caps_an_initialize_error_message_is_cut_at_4_kib_inside_a_character(
+    session: Callable[..., Session],
+) -> None:
+    long = ODD + "\u00e9" * 3000  # 4096 falls between the two bytes of an \u00e9: 19 + 2 * 2038 = 4095
+    for code, number, lead in (
+        ("required-feature-missing", -32002, "the provider requires a feature the host lacks: "),
+        ("internal-error", -32603, "the provider answered initialize with internal-error: "),
+    ):
+        error = {"code": number, "message": long, "data": {"code": code}}
+        each = session({"error": error})
+        with pytest.raises(ProviderFailure) as raised:
+            each.connection.start()
+        assert utf8_len(raised.value.message) == utf8_len(lead) + 4095
+        assert raised.value.message == lead + "x" + MARKER + "\u00e9" * 2038
+
+
+def test_caps_a_hook_errors_fix_becomes_the_findings_action_cut_at_512_bytes(
+    session: Callable[..., Session],
+) -> None:
+    fix = ODD + "\u00e9" * 600  # 19 + 2 * 246 = 511 of the first 512 bytes
+    error = {"code": -32007, "message": "missing", "data": {"code": "external-missing", "fix": fix}}
+    each = session({"hook_error": error})
+    each.connection.start()
+    failure = raised_failure(each.connection.call(request_in(0)))
+    assert utf8_len(failure.fix or "") == 511
+    action = failure_finding(failure, "synthetic", "kernel", "build").action
+    assert action == ODD + "\u00e9" * 246
+    assert utf8_len(action or "") == 511
+
+
+def test_caps_a_hook_errors_big_detail_is_dropped_with_a_note_and_a_small_one_kept(
+    session: Callable[..., Session],
+) -> None:
+    big = {"log": "y" * 5000}
+    kept = {"log": "y" * 4000}  # serialises to 4012 bytes
+    for detail, expected in (
+        (big, "dropped: the detail was 5011 bytes, over 4096"),
+        (kept, kept),
+    ):
+        error = {"code": -32007, "message": "m", "data": {"code": "external-missing", "detail": detail}}
+        each = session({"hook_error": error})
+        each.connection.start()
+        failure = raised_failure(each.connection.call(request_in(0)))
+        assert failure.detail == {"detail": expected}
+
+
+def test_caps_an_initialize_error_data_is_bounded_like_a_hook_errors(session: Callable[..., Session]) -> None:
+    data = {"code": "required-feature-missing", "fix": "z" * 2000, "detail": ["w" * 5000]}
+    each = session({"error": {"code": -32002, "message": "m", "data": data}})
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.start()
+    detail = raised.value.detail
+    assert detail is not None
+    assert (detail["code"], utf8_len(detail["fix"])) == ("required-feature-missing", 512)
+    assert detail["detail"] == "dropped: the detail was 5004 bytes, over 4096"
+
+
+def test_caps_a_coverage_reason_is_cut_at_4_kib_inside_a_character(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    reason = ODD + "\u00e9" * 3000
+    config = {"result": {"coverage": {"status": "unknown", "reason": reason}}}
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert outcome.failure is None
+    assert outcome.reason == ODD + "\u00e9" * 2038
+    assert utf8_len(outcome.reason or "") == 4095
+
+
+def test_caps_an_artifact_failure_quotes_the_provider_path_at_512_bytes_inside_a_character(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    path = "/elsewhere/" + "\u00e9" * 3000  # 11 bytes, then \u00e9: 512 falls after 11 + 2 * 250 = 511
+    outcome, _ = outcome_of_call(session, tmp_path, {"result": {"artifacts": [listing(path, b"data")]}})
+    message = assert_output_invalid(outcome).message
+    assert message == "the artifact /elsewhere/" + "\u00e9" * 250 + " is not beneath the request's outDir"
+    assert utf8_len(message) == len("the artifact  is not beneath the request's outDir") + 511
+
+
+def test_caps_a_duplicate_key_of_the_parser_is_quoted_at_512_bytes_inside_a_character(
+    session: Callable[..., Session],
+) -> None:
+    key = "\u00e9" * 600
+    each = session({"raw_reply": f'{{"{key}": 1, "{key}": 2}}', "with_child": True})
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.start()
+    lead = (
+        "framing error on standard output: duplicate key '"  # the excerpt holds 15 + 248 \u00e9 = 511 bytes
+    )
+    assert raised.value.message == lead + "\u00e9" * 248
+    assert utf8_len(raised.value.message) == utf8_len("framing error on standard output: ") + 511
+
+
+def test_caps_the_unknown_methods_remembered_are_bounded_in_size_and_number(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    notes = [
+        {"jsonrpc": "2.0", "method": f"x-vendor/{n:03d}" + "\u00e9" * 100, "params": {}} for n in range(70)
+    ]
+    each = session({"after_initialized": notes})
+    with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
+        each.connection.start()
+        assert each.connection.call(build_request()).result(timeout=KILLED_SECONDS)["coverage"] == {
+            "status": "pass"
+        }
+    dropped = [r.getMessage() for r in caplog.records if "unknown method from the provider" in r.getMessage()]
+    assert len(dropped) == 64
+    assert max(utf8_len(message.split(": ", 1)[1]) for message in dropped) <= 80 + 2  # the quotes of `%r`
+    assert sum("no more are remembered" in r.getMessage() for r in caplog.records) == 1
+    names = each.connection._dropped  # noqa: SLF001 - the bound is the point
+    assert (len(names), max(utf8_len(name) for name in names)) == (64, 80)
+
+
+def test_caps_a_schema_violation_quotes_the_providers_value_at_512_bytes() -> None:
+    """A malformed reply's validator message quotes the provider's value; the failure quotes at most 512 bytes."""
+    from benchhand_contracts import ContractViolation
+    from benchhand_core.providers.wire import violation_failure
+
+    huge = "\u00e9" * 3000  # 6,000 bytes of two-byte characters
+    found = [ContractViolation("provider", "/error/message", "/x", f"[{huge!r}] is not of type 'string'")]
+    failure = violation_failure(found, "the initialize reply")
+    quoted = failure.message.split(": ", 1)[1]
+    assert len(quoted.encode("utf-8")) <= 512
+    assert failure.message.startswith("the initialize reply breaks the protocol schema at /error/message: ")

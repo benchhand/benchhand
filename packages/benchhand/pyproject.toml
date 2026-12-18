@@ -7,6 +7,7 @@ description = "Agent-guided mechanical CAD: the benchhand MCP server, preview ho
 requires-python = ">=3.12"
 dependencies = [
   "benchhand-core",
+  "mcp==2.3.0",
   "openfeature-sdk==0.10.0",
   "platformdirs>=4.14",
   "pyyaml>=6.0",

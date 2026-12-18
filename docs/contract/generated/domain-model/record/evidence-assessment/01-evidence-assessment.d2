@@ -54,7 +54,7 @@ direction: right
     shape: sql_table
     "finding": "semantic_id" { constraint: "req" }
     "code": "finding_code"
-    "bundle": "project_path" { constraint: "req" }
+    "bundle": "sealed_bundle_path or project_path" { constraint: "req" }
     "obligation": "obligation_id"
     "consequence": "text"
   }

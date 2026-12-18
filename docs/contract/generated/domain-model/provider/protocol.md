@@ -6,7 +6,7 @@ Message shapes of the benchhand provider protocol. Prose rules: docs/contract/pr
 
 ## Diagrams
 
-28 types in 4 diagrams.
+33 types in 5 diagrams.
 
 ### 1. `protocol`
 
@@ -37,12 +37,25 @@ Relationships in diagram 2:
 | InitializeResult | composition via `features` | InitializeResult.features | 1 |
 | InitializeResult | composition via `limits` | Limits | 1 |
 | InitializeResult | composition via `needs` | Needs | 1 |
+| InitializeResult | association via `runtime` | RuntimeReport (common/runtime) | 0..1 |
 
-### 3. `InitializeParams`
+### 3. `CadAppUnfoldOutput`
 
-![Diagram 3 of provider/protocol, InitializeParams: the table below lists its relationships](protocol/03-initializeparams.svg)
+![Diagram 3 of provider/protocol, CadAppUnfoldOutput: the table below lists its relationships](protocol/03-cadappunfoldoutput.svg)
 
 Relationships in diagram 3:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| CadAppUnfoldOutput | composition via `flatSize` | CadAppUnfoldFlatSize | 1 |
+| CadAppUnfoldOutput | composition via `bends` | CadAppUnfoldBend | 0..* |
+| CadAppUnfoldOutput | composition via `warnings` | CadAppUnfoldWarning | 0..* |
+
+### 4. `InitializeParams`
+
+![Diagram 4 of provider/protocol, InitializeParams: the table below lists its relationships](protocol/04-initializeparams.svg)
+
+Relationships in diagram 4:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -53,11 +66,13 @@ Relationships in diagram 3:
 | HookResultBase | composition via `artifacts` | Artifact | 0..* |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 4. `KernelBuildPart`
+### 5. `KernelBuildPart`
 
-![Diagram 4 of provider/protocol, KernelBuildPart: the table below lists its relationships](protocol/04-kernelbuildpart.svg)
+![Diagram 5 of provider/protocol, KernelBuildPart: the table below lists its relationships](protocol/05-kernelbuildpart.svg)
 
-Diagram 4 has no relationships.
+Diagram 5 has no relationships.
+
+Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md).
 
 ## Types
 
@@ -169,6 +184,7 @@ In diagram 2.
 | `features` | `object` | yes |  |
 | `limits` | `Limits` | yes |  |
 | `needs` | `Needs` | yes |  |
+| `runtime` | `RuntimeReport` | no | The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport. |
 
 ### `InitializeResult.provider`
 
@@ -198,9 +214,62 @@ In diagram 2.
 | `maxMessageBytes` | `integer` | no |  |
 | `maxInFlight` | `integer` | no |  |
 
-### `InitializeParams`
+### `CadAppUnfoldFlatSize`
 
 In diagram 3.
+
+The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.size`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `x` | `number` | yes |  |
+| `y` | `number` | yes |  |
+
+### `CadAppUnfoldBend`
+
+In diagram 3.
+
+One row of the bend table, from flatmat's bend table.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `enum bend\|hem\|sharp\|joggle` | yes |  |
+| `direction` | `enum up\|down` | yes |  |
+| `angle` | `number` | yes | The bend angle, in degrees: 90 for a right-angle bend, 180 for a hem. |
+| `innerRadius` | `number` | yes | The inner bend radius, in mm. |
+| `kFactor` | `number` | yes |  |
+| `bendAllowance` | `number` | yes | The bend allowance, in mm. |
+| `bendDeduction` | `number or null` | yes | The bend deduction, in mm; null where the setback is undefined, at 179 degrees and over. |
+| `outsideSetback` | `number or null` | yes | The outside setback, in mm; null where it is undefined, at 179 degrees and over. |
+
+### `CadAppUnfoldWarning`
+
+In diagram 3.
+
+A warning flatmat gave with the flat pattern.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | `string` | yes |  |
+| `message` | `string` | yes |  |
+
+### `CadAppUnfoldOutput`
+
+In diagram 3.
+
+What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so floating-point noise doesn't change the record. The host checks `output` against this definition, and holds three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an `output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role `dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that isn't sheet metal, is a `fail` with no `output`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `thickness` | `number` | yes | The sheet thickness flatmat measured, in mm. |
+| `flatSize` | `CadAppUnfoldFlatSize` | yes |  |
+| `flatArea` | `number` | yes | The flat pattern's area with its holes taken out, in mm². |
+| `bends` | `CadAppUnfoldBend[]` | yes | One row per bend, in flatmat's order. |
+| `warnings` | `CadAppUnfoldWarning[]` | yes |  |
+
+### `InitializeParams`
+
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -213,7 +282,7 @@ In diagram 3.
 
 ### `InitializeParams.host`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -222,7 +291,7 @@ In diagram 3.
 
 ### `InitializeParams.capabilities`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -231,7 +300,7 @@ In diagram 3.
 
 ### `Artifact`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -243,7 +312,7 @@ In diagram 3.
 
 ### `Coverage`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -252,7 +321,7 @@ In diagram 3.
 
 ### `HookResultBase`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -263,7 +332,7 @@ In diagram 3.
 
 ### `CliRunInput`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -272,7 +341,7 @@ In diagram 3.
 
 ### `CliRunParams`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -282,7 +351,7 @@ In diagram 3.
 
 ### `CancelParams`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -290,7 +359,7 @@ In diagram 3.
 
 ### `ProgressParams`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -301,7 +370,7 @@ In diagram 3.
 
 ### `LogParams`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -311,7 +380,7 @@ In diagram 3.
 
 ### `HookParamsBase`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -321,7 +390,7 @@ In diagram 3.
 
 ### `KernelBuildPart`
 
-In diagram 4.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -334,7 +403,7 @@ In diagram 4.
 
 ### `KernelBuildPartResult`
 
-In diagram 4.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -342,6 +411,19 @@ In diagram 4.
 | `status` | `enum pass\|fail` | yes |  |
 | `error` | `string` | no |  |
 | `seconds` | `number` | no |  |
+
+### `CadAppUnfoldInput`
+
+In diagram 5.
+
+What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `step` | `AbsPath` | yes | The part's folded sheet-metal solid, as a STEP. |
+| `kFactor` | `number` | yes | The K-factor for the part's thickness, from the supplier capability profile (D-25). |
+| `dxf` | `AbsPath` | yes | Where the provider writes the flat pattern's DXF, under `outDir`. Its artifact role is `dxf`. |
+| `flatStep` | `AbsPath` | no | Where the provider writes a flat STEP, extruded from the pattern's outline and holes, under `outDir`. Its artifact role is `flat-step`. Without it, no flat STEP is made. |
 
 ## Enums
 

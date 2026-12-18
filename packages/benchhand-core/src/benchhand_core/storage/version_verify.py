@@ -5,8 +5,8 @@
 """`version.verify`: re-hash the sealed bundles of a version on demand (spec 003, FR-009 to FR-011, FR-020;
 spec 007, FR-039; ADR-0026, cut 7).
 
-Validate and the evidence reader credit a sealed file by its manifest and don't re-hash it. A sealed file that
-bit-rots or is edited by hand is found here, or by the acceptance digest at the freeze-to-release check.
+The evidence reader re-hashes each check bundle and version folder it reads against its manifest (ADR-0026, amendment
+of 2026-12-16). This tool verifies every sealed bundle of a version on demand, its unlisted files and links included.
 
 `verify_version_bundles` takes one label, or every taken label when `version` is None, and returns each bundle it
 verified with that bundle's findings, every finding, and each file it read with its sha256 (FR-051);

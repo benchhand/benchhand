@@ -28,3 +28,11 @@ condition = "AND"
 paths = ['''^packages/benchhand-core/tests/cel/test_rule_lists\.py$''']
 regexTarget = "match"
 regexes = ['''SECRET = "SECRET-[0-9a-f]{6}"''']
+
+[[allowlists]]
+description = "A test's fake key in a read tool's arguments, which the test checks are stored as given (tests/envelope/test_retrieve.py)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/benchhand-core/tests/envelope/test_retrieve\.py$''']
+regexTarget = "match"
+regexes = ['''api_key=hunter2-sk-live-0123456789''']

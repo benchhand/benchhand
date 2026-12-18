@@ -1,0 +1,1699 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: the kernel hooks in provider/protocol, with PartBuildRecord, KernelSettings and VersionDiffResult",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "contract",
+        "k1",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K1, first deliverable (plan.md, Contracts; data-model.md; research R2, R3, R11, R13, R17). Other specs block on this task, never on the implementation.\n\n- `contracts/provider/protocol.tsp`: `KernelBuildParams` and `KernelBuildResult` as a union on `stage` (`parts`, `assemble`), `PartGeometry` and `ExportTree` for the assemble stage (FR-058), the fields of `KernelBuildPart` and `KernelBuildPartResult`, `KernelExportParams`/`KernelExportResult`, and `KernelInspectParams`/`KernelInspectResult` with an operation union that includes `diff` (FR-001 to FR-005, FR-034, FR-039). Each result states its coverage, and the kernel, its version and every pinned distribution (FR-004, FR-005); a failed part carries its error text and its location (FR-003). The protocol is at 1.3.0 on main, so this takes the next free minor at merge (1.4.0 if none lands first).\n- New `contracts/record/part-build.tsp` (`Records.PartBuild.PartBuildRecord`, 0.1.0 provisional), with the per-face GLB layout list item 39 reads (FR-023).\n- New `contracts/kernel/settings.tsp` (`Kernel.Settings.KernelSettings`: `build_workers`, `diff_time_budget_s`, `diff_reply_headroom_s`, 0.1.0).\n- New `contracts/model/diff.tsp` with `VersionDiffResult` only: the inspect result of the `diff` operation and the payload T002's `model.diff` descriptor names (FR-042). T002 adds the input and the descriptor to the same file.\n- Examples for every model, `docs/contract/versioning.md` entries, and contract tests in `tests/test_kernel_contracts.py`.\n\nConsumers that block on this bead: list items 30 (bhn-znpm), 31 (bhn-bqja), 35 (bhn-g77s), 36 (bhn-b4an) and 39 (bhn-u6x1).\n\nAnalyze, 2026-12-18: the kernel export and inspect params carry the version's geometry, which the host resolved, as `input.geometry: PartGeometry[]`; a diff carries `input.pairs`, and `step_query` carries `input.step` and `input.select` (FR-035, FR-065; critique C5). `DiffRow` takes the legal state, method and field combinations of data-model.md, with an `unknown` state, and `complete` is false for approximate, unknown and error rows (FR-041; critique C6). The result's pins come from the host's resolved environment inputs (FR-072). `PartBuildRecord.readback.agreement` is `agree` or `unknown` in a staged record (FR-024; critique C4). `KernelBuildPartResult.error.code` names `kernel.glb_disagrees`, `kernel.agreement_unknown` and `kernel.worker_died` among its examples.",
+      "acceptance_criteria": "`just contracts-check` exits 0 (no drift). `uv run pytest -q tests/test_kernel_contracts.py` passes: every example of protocol, record/part-build, kernel/settings and model/diff validates; `kernel/build` accepts a `parts` and an `assemble` example and refuses an unknown `stage`; `kernel/inspect` accepts each of its operations, `diff` included, and refuses an unknown one. The protocol's `x-version` is one minor above main's at merge, the three new files are `0.1.0`, and `docs/contract/versioning.md` lists them. Per analyze: an export or inspect request without `geometry`, a `step_query` without `select`, a `changed` row without its volumes and an `unknown` row with volumes are each refused by the schema tests. `just check` exits 0.",
+      "metadata": {
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 1,
+      "title": "Contracts: model.build, model.export, the five inspect tools, model.diff and sdk.describe descriptors, the kernel-tools flag and the catalogue rows",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "contract",
+        "k1",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K1 (plan.md, Contracts; data-model.md, model/*; research R12, R15). Each tool is a spec 011 descriptor declared in TypeSpec (011 FR-003), so the generator emits its bundled schemas.\n\n- New `contracts/model/build.tsp` (`BuildInput`, `BuildPayload`, the `model.build` descriptor), `contracts/model/export.tsp`, `contracts/model/inspect.tsp` (one input per tool for `model.measure`, `model.section`, `model.mass_props`, `model.interference`, `model.inspect`, and a shared `InspectPayload`), `DiffInput` and the `model.diff` descriptor in `contracts/model/diff.tsp`, and `contracts/sdk/describe.tsp` (`DescribeInput`, `SdkDescription`, `sdk.describe`). All 0.1.0 provisional.\n- Every `model.*` descriptor carries the flag `kernel-tools`; add the flag, off by default, to `packages/benchhand/src/benchhand/flags.yaml` and its key, owner (spec 016) and removal date (the Phase 4 review gate) in `flags.py` (R12). `sdk.describe` is `part-sdk`'s baseline tool and needs no flag (FR-049).\n- `model.build`'s `description` gives the stage rule (any stage, FR-015) and no write-guard wording (FR-056 removed by ADR-0026).\n- `docs/architecture/capabilities.yaml`: fill the `model-*` and `part-sdk` tool rows with their inputs and outputs, and change the owner fields to `providers/kernel`.\n- `docs/contract/versioning.md` entries.\n\nAnalyze, 2026-12-18: `BuildInput` gains spec 004's optional `idempotency_key` (`Jobs.Job.IdempotencyKey`), and the descriptor names it, as `version.seal` does (FR-064; critique C1). `BuildPayload` lists `parts: {pn, state, error?}[]` with `state` one of `built`, `reused`, `failed`, `cancelled` or `not_run`, in place of the three pn lists. `ExportInput.version` is a sealed label or `{staged: job_id}` (FR-065). `model.inspect`'s STEP input is `{step, select}` (FR-035).",
+      "acceptance_criteria": "`just contracts-check` exits 0, and the generated registry holds the eight descriptors with their bundled input and output schemas. `uv run pytest -q tests/test_kernel_contracts.py tests/test_capability_catalogue.py` passes: each tool's example input validates, a `model.*` descriptor without `kernel-tools` fails the descriptor check, and the catalogue rows name `providers/kernel`. With the flag off, the `mcp` view of the registry holds `sdk.describe` and no `model.*` tool; with `kernel-tools` on, it holds all eight. Per analyze: the `model.build` descriptor names `idempotency_key`; a `BuildPayload` example with `failed`, `cancelled` and `not_run` rows validates; `model.inspect` refuses `{step}` without `select`. `just check` exits 0.",
+      "metadata": {
+        "batch": "k1-tools",
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: kernel/build-jobs, the internal child-job inputs, result and the kernel.build_parts and kernel.build_assemble descriptors",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "contract",
+        "k1",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K1 (FR-060; research R18; data-model.md, kernel/build-jobs). New `contracts/kernel/build-jobs.tsp`, namespace `Kernel.BuildJobs`, 0.1.0 provisional:\n\n- `PartsJobInput` and `AssembleJobInput`: the parent job id, the provider id, and the `parts` or `assemble` stage params of `Provider.Protocol.KernelBuildParams` by reference, never copied;\n- `BuildJobResult`: the provider's `KernelBuildResult` by reference, with the host's verified copy of each artifact as a path and sha256 (010 FR-015);\n- two private descriptors, `kernel.build_parts` and `kernel.build_assemble`, with every spec 011 descriptor field, execution mode `job`, stage-gate class `none`, the flag `kernel-tools` and `BuildJobResult` as payload.\n\nReview: this task gets its own independent review on GPT-6.2-sol before it merges (plan.md, Rulings round 2).\n\nneeds-analyze: no surface may list these descriptors (FR-060), but on main `surface_admits` (`middleware/dispatch.py`) lets `cli` reach every descriptor and the descriptor contract has no internal marker. Proposed fix: generate the two descriptors into a separate internal registry that only the build coordinator's chain loads, so `ToolRegistry.view(surface)` never sees them, with no change to spec 011's descriptor contract. Analyze decides; if it needs a 011 contract change, that goes to spec 011 first.\n\nAnalyze, 2026-12-18: the needs-analyze above is accepted: the two internal descriptors generate into a registry of their own that only the build coordinator's chain loads, so `ToolRegistry.view(surface)` never holds them, with no change to spec 011's descriptor contract (FR-060). `BuildJobResult.artifacts` names each verified copy as `{pn or model, role, sha256, bytes}`, never a path (FR-060; security review S7). This task also adds `model/build`, `kernel/build_parts` and `kernel/build_assemble` to `OwnToolJobKind` in `contracts/jobs/job.tsp`, an additive minor (FR-061; research R16). The child kinds are spelled with `_` so each names its descriptor.",
+      "acceptance_criteria": "`just contracts-check` exits 0. `uv run pytest -q tests/test_kernel_contracts.py -k build_jobs` passes: a parts and an assemble example validate, an input that inlines a protocol field in place of the reference fails the contract lint or a schema test, and each descriptor has execution mode `job` and the flag `kernel-tools`. The public generated registry folder holds neither `kernel.build_parts` nor `kernel.build_assemble`. `docs/contract/versioning.md` lists `kernel/build-jobs` at 0.1.0. The GPT-6.2-sol review verdict is recorded on this bead before merge. Per analyze: `BuildJobResult`'s schema has no path field; `OwnToolJobKind` holds the three new members, `contracts/jobs/job.tsp` is one minor up and `docs/contract/versioning.md` says so; the internal registry folder is separate from the public one, and no surface view loads it. `just check` exits 0.",
+      "metadata": {
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "docs/contract/kernel.md: the kernel hooks, the build stages, the child jobs, the reuse rule and the slot minimum",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k1",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K1 (plan.md, What each block holds, K1; FR-062). The prose contract beside the TypeSpec: the three hooks and their coverage (FR-004), the `parts` and `assemble` stages (FR-057, FR-058), the per-face GLB layout, the part and assembly reuse rule on spec 010's environment key with the `kernel.reuse_unkeyed` case (FR-059), the internal child kinds (FR-060), the out-of-band admission (FR-061), and the job slots a build needs: one parent plus one child per kernel provider plus the assembly child, against `jobs.max_running_jobs` (FR-062). Link it from `docs/contract/provider-protocol.md`'s `kernel` section. No field lists copied from the TypeSpec; link the generated reference.\n\nAnalyze, 2026-12-18: `docs/contract/kernel.md` also states the fixed caps that analyze added: the server-wide worker bound (FR-067), the diagnostics bound (FR-066), the artifact and input size caps (FR-069, FR-070) and the publication point (FR-071), and where `model.export` writes (FR-065).",
+      "acceptance_criteria": "`docs/contract/kernel.md` exists with an SPDX header, states the slot count for a one-kernel and a two-kernel build, and links the generated reference of every contract T001 to T003 add; `docs/contract/provider-protocol.md` links it. `slopvac lint docs/contract/kernel.md --format json` exits 0, and `mise x -- typos`, `mise x -- reuse lint` and the docs link check in `just check` pass. Per analyze: `docs/contract/kernel.md` states the caps of FR-066, FR-067, FR-069 and FR-070, the publication point of FR-071 and the export folder of FR-065.",
+      "metadata": {
+        "batch": "k1-tools",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 1,
+      "title": "benchhand-sdk: safe_cut, safe_fuse and the intersection with their input and result checks, kernel-free imports and the MPL-2.0 PyPI metadata",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k2",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K2 (FR-043, FR-044, FR-054; research R15). `packages/benchhand-sdk/src/benchhand_sdk/safe.py`: `safe_cut`, `safe_fuse` and an intersection, for CadQuery and build123d shapes, each checking its inputs in argument order and its result against the volume bounds with the relative slack and its absolute floor of one millionth of a cubic millimetre. An empty result is refused by each edit; a small valid intersection of a large solid is kept. Every SDK module imports without loading a kernel. The package is MPL-2.0 with PyPI metadata and no dependency of its own; `benchhand` depends on it.\n\nOracles from `test_safe_edits.py` and `test_occ_derived.py`, ported to `packages/benchhand-sdk/tests/test_safe.py` (plan.md, Prototype oracles).",
+      "acceptance_criteria": "`just kernel-test cadquery -- packages/benchhand-sdk/tests/test_safe.py` and `just kernel-test build123d -- packages/benchhand-sdk/tests/test_safe.py` pass the ported cases by name, including `test_the_slack_has_a_floor_of_one_millionth_of_a_cubic_millimetre`, `test_a_cut_cannot_add_volume`, `test_the_first_bad_input_in_argument_order_is_the_one_reported`, `test_an_empty_result_is_refused_by_each_edit` and `test_volume_slack_is_relative_with_an_absolute_floor`. `uv run pytest -q packages/benchhand-sdk/tests -k import_without_kernel` passes in the workspace environment, where no kernel is installed. `uv build packages/benchhand-sdk` gives a wheel whose metadata says MPL-2.0 and lists no dependency. `just check` exits 0.",
+      "metadata": {
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "benchhand-sdk: the fillet rule, the hole helper, components and fonts",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k2",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K2 (FR-043, FR-046, FR-047). `fillets.py`: a refused functional fillet fails with a finding and leaves the model unchanged; a fillet marked cosmetic may retry a smaller radius, and an exhausted cosmetic edge is logged and leaves the shape unchanged; the warning reaches the part result. `holes.py` (the hole helper; the fragment generators are list item 33), `components.py` and `fonts.py` (the pinned font the build passes in, FR-027) with stable imports.\n\nOracles from `test_fillets.py`, ported to `packages/benchhand-sdk/tests/test_fillets.py`.\n\nAnalyze, 2026-12-18: a standalone model passes its font path to `fonts.py` itself; a missing or unloadable font is refused with a message that names the path, and there is no system fallback (FR-027; security review S6).",
+      "acceptance_criteria": "`just kernel-test build123d -- packages/benchhand-sdk/tests/test_fillets.py` and the same under `cadquery` pass the four ported cases by name (`test_successful_smaller_radius_is_returned_after_kernel_retry`, `test_exhausted_cosmetic_edge_is_logged_and_leaves_shape_unchanged`, `test_functional_edge_raises_last_kernel_failure`, `test_model_warning_is_carried_in_runner_part_result`). Tests for the hole helper, components and fonts pass in both environments, and the public names import from `benchhand_sdk` without a kernel. Per analyze: `fonts.py` refuses a missing path and an unloadable font file, each with a message naming the path, in both environments, and never loads a system font. `just check` exits 0.",
+      "metadata": {
+        "batch": "k2-helpers",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 2,
+      "title": "benchhand-sdk: the build123d printed-thread helper with its always-on guard",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k2",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K2 (FR-048). `threads.py` exists in the build123d environment only. It takes its included angle from the process profile, at least 92 degrees, and its guard always runs. Importing it under CadQuery fails with a clear message.\n\nAnalyze, 2026-12-18: the helper's inputs are finite numbers in millimetres and degrees: the included angle from the process profile, the radial allowance from the per-printer calibration (0 or more), and the expected volume change and its tolerance (above 0). A missing calibration is `sdk.thread_calibration_missing` and an invalid value `sdk.thread_input_invalid`, both before any kernel call (FR-048; security review S6; task review T6).",
+      "acceptance_criteria": "`just kernel-test build123d -- packages/benchhand-sdk/tests/test_threads.py` passes: a thread under 92 degrees is refused, the angle comes from the profile passed in, and the guard runs on every call. `just kernel-test cadquery -- packages/benchhand-sdk/tests/test_threads.py` passes its case that the helper is absent there. Per analyze, `test_threads.py` also passes `test_a_calibrated_thread_builds_one_valid_solid`, `test_a_missing_calibration_is_refused_before_the_kernel`, `test_a_non_finite_or_negative_input_is_refused`, `test_a_changed_calibration_changes_the_radial_allowance` and `test_a_wrong_solid_count_or_volume_change_is_refused_with_valid_settings`. `just check` exits 0.",
+      "metadata": {
+        "batch": "k2-helpers",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 2,
+      "title": "sdk.describe: the SDK's generated signature listing and the tool body",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k2",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K2 (FR-049; research R15). `describe.py` generates a signature listing of the SDK's public functions as package data when the wheel is built, with a drift test that regenerates it and fails on a difference. The `sdk.describe` body in `packages/benchhand-core/src/benchhand_core/kernel/tools.py` reads that listing without importing a kernel and returns T002's `SdkDescription`; spec 011's chain validates and stamps it (FR-053). The `sdk://describe` resource over this tool is spec 014's (014 FR-030), with nothing to wait on (plan.md X9).",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-sdk/tests/test_describe.py` passes: the committed listing equals a regeneration, and adding a public function without regenerating fails the test. `uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k sdk_describe` passes: a call through spec 011's chain returns an envelope whose payload validates against `SdkDescription` and lists `safe_cut`, with no kernel module in `sys.modules`. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 1,
+      "title": "benchhand-kernel: the providers/kernel package, two manifests, two locks, just kernel-env and kernel-test, and the kernel CI job",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k3",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K3 (FR-006, FR-063, FR-052; research R1; plan.md Structure decision, owner decision D1).\n\n- `providers/kernel/` as the distribution `benchhand-kernel`, MPL-2.0, with PyPI metadata, and no kernel dependency in its `pyproject.toml`. Add it to the root `[tool.uv.workspace] members` (as `providers/kernel`, or under spec 015's `providers/*` entry if that has landed; see the external note).\n- `manifests/kernel-cadquery.toml` and `kernel-build123d.toml`, each of kind `kernel` with the hooks `build`, `export` and `inspect`, each pinning `benchhand-kernel==<version>` beside its kernel pins. Neither declares `resident = true` (FR-052).\n- `locks/`: one hash-pinned lock per provider (CadQuery on OCP 7.9; build123d on OCP 8.0; CPython 3.12), generated by a script, with a check that fails on drift.\n- `just kernel-env cadquery|build123d` builds each environment from its lock through spec 010's environment builder, and `just kernel-test cadquery|build123d|standalone [-- paths]` runs a suite in it. A CI job runs both kernel suites; the PR job stays kernel-free (`docs/testing.md`).\n- Spec 010's import test (bhn-vnfb) covers `benchhand_kernel`: no core module imports it.",
+      "acceptance_criteria": "`uv sync --all-packages` installs `benchhand-kernel` without a kernel. `just kernel-env build123d` and `just kernel-env cadquery` build their environments from the locks, and `just kernel-test build123d -- providers/kernel/tests/kernel` runs a smoke test that imports build123d and `benchhand_kernel` in that environment. The lock drift check exits 0 on the committed locks and non-zero after one pin is edited. Both manifests load through spec 010's manifest loader with kind `kernel` and the three hooks, and neither is resident. `uv run pytest -q packages/benchhand-core/tests -k import_boundary` passes with `benchhand_kernel` in its forbidden set. `uv build providers/kernel` gives a wheel whose metadata says MPL-2.0. `just check` exits 0.",
+      "metadata": {
+        "batch": "k3-env",
+        "model": "opus",
+        "phase": "4",
+        "external_dependency": "spec 015 (epic bhn-ynwu) may add `providers/*` to the workspace members (plan.md Structure decision). Related, no wait: add `providers/kernel` alone if 015's entry hasn't landed, and keep `providers/sheet-flatmat` out of the workspace either way.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 1,
+      "title": "Kernel provider hooks on benchhand-provider, UNKNOWN coverage for a missing hook, and spec 010's conformance kit for both providers in CI",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k3",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K3 (FR-004, FR-006, FR-007; SC-001). `providers/kernel/src/benchhand_kernel/provider.py` registers `kernel/build`, `kernel/export` and `kernel/inspect` on spec 010's runtime package, typed with T001's generated models. A hook that a provider doesn't serve answers with UNKNOWN coverage, never a pass (FR-004). Each result names the kernel, its version and every pinned distribution read from the running environment (FR-005). Run spec 010's conformance kit against `kernel-cadquery` and `kernel-build123d` in the kernel CI job.\n\nAnalyze, 2026-12-18: T7 of the task review: `just provider-conformance` takes no provider argument on `main` and runs every built-in under the invoking interpreter. This task adds `just kernel-conformance cadquery|build123d`, which runs the kit's per-manifest runner (`provider_conformance.cli.run_provider`) inside the pinned environment, with a committed `conformance-inputs.json` beside each manifest, and delivers registration and one smoke case. The full typed cases are bhn-tea0d's, after the functional hooks. The pins of FR-005 come from the host (FR-072), so the provider reports only its kernel and version.",
+      "acceptance_criteria": "`just kernel-conformance cadquery` and `just kernel-conformance build123d` exit 0 in their kernel environments: the kit's per-manifest runner starts each provider from its manifest, with its committed `conformance-inputs.json`, and the registration smoke case passes (`initialize`, the three hooks declared, an unserved operation answering UNKNOWN). `uv run pytest -q providers/kernel/tests/unit -k provider` passes: a request for an unserved operation returns coverage UNKNOWN with a reason, and each result names the kernel and its version. Every kernel message in the run validates against the published schemas. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "The model.py inline script header parser and the CadQuery and build123d adapters",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k3",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K3 (FR-008, FR-010; research R1). `header.py` parses a part's `model.py` inline script header: exactly one header block, its kernel and its pins. `adapters/cadquery.py` and `adapters/build123d.py` load a model, call its build function and return the shape. A record may mix kernels; each part's kernel comes from its header, and an explicit kernel that differs from a part's is refused before any kernel runs.\n\nOracles: `test_scriptenv.py` `test_a_script_without_one_header_block_is_rejected`, `test_pins_and_dependency_names_come_from_the_header`; `test_cad_model.py` `test_explicit_kernel_must_match_every_part` (plan.md, Prototype oracles).\n\nAnalyze, 2026-12-18: the header parser moves to the host, `packages/benchhand-core/src/benchhand_core/kernel/header.py`, kernel-free, because the host reads each header once before it chooses a provider (FR-072; critique C7). A header whose Python or pins the chosen manifest's lock doesn't satisfy is refused with `kernel.header_incompatible`. The parsed kernel travels in `KernelBuildPart.kernel`, and the provider only checks that it is its own, so there is no second parser. `header.default_header()` gives the build123d header that a scaffolded part gets (FR-010). The adapters stay in the provider package.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/kernel/test_header.py` passes the two ported `test_scriptenv.py` cases by name, with no kernel installed: a model with no header or two headers is refused with a finding that names the file. `just kernel-test build123d -- providers/kernel/tests/kernel/test_build.py -k explicit_kernel` passes `test_explicit_kernel_must_match_every_part`. Per analyze: `test_header.py` also passes `test_a_header_the_manifest_lock_does_not_satisfy_is_refused` (`kernel.header_incompatible`) and `test_the_default_header_is_build123d`; `just kernel-test build123d -- providers/kernel/tests/kernel/test_build.py -k mixed_default` builds a record with a new build123d part beside an existing CadQuery part (FR-010; task review T6). `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "The per-part worker pool: results in request order, outDir as working directory, a failing or dying worker fails only its parts",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k3",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K3 (FR-011, FR-018, FR-019; research R8). `pool.py` runs each part in its own worker process, up to the smallest of `kernel.build_workers` (passed in the request), the CPU count and the number of parts. Results follow request order. Each worker's working directory is the request's `outDir` (FR-011); the write guard of former FR-056 is not built (ADR-0026). A failing part fails alone with the serial error; a dying worker fails only the parts it didn't finish; killing the provider's process group takes every worker.\n\nOracles from `test_runner_parallel.py`, ported to `providers/kernel/tests/kernel/test_pool.py`; the default case follows the lead's ruling: 4, capped by the CPU count and the parts.\n\nAnalyze, 2026-12-18: superseding the working-directory sentence above: each part runs with its own scratch folder, `outDir/scratch/<pn>/`, as the working directory, and its deliverables go to `outDir/parts/<pn>/`; the provider removes the scratch folders before it replies (FR-066). Between parts a worker restores its working directory, the SDK's report state and fds 1 and 2, and a worker whose reset fails is discarded. Each worker leads its own process group with a parent-death pipe, as spec 015's job runner does, and is ended with terminate, at most 2 s, kill and join, with its pipes closed, at discard, crash, deadline and cancel (FR-068). The `workers` value is what the host granted inside the server-wide bound (FR-067). Security review S1 and S3.",
+      "acceptance_criteria": "`just kernel-test build123d -- providers/kernel/tests/kernel/test_pool.py` passes the six ported cases by name, the default case asserting min(4, CPU count, parts). One worker and four give byte-identical STEP bytes for the same request (SC-002). A model that writes a relative path writes it under its own scratch folder. Per analyze, `test_pool.py` also passes `test_two_parts_writing_the_same_scratch_name_do_not_collide_and_no_scratch_reaches_the_reply`, `test_a_part_after_one_that_changed_cwd_and_report_state_runs_clean`, `test_a_worker_whose_reset_fails_is_discarded`, `test_a_worker_that_dies_with_queued_siblings_fails_only_its_part_with_kernel_worker_died`, `test_cancel_ends_every_worker_group_and_a_lingering_helper` and `test_provider_death_ends_every_worker_through_the_pipe`. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 1,
+      "title": "kernel/build parts stage: STEP AP242 with the fixed header and data-section sha256, the part result and the error location",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4a",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4a (FR-002, FR-003, FR-005, FR-019, FR-022, FR-029; research R5). `build.py` and `step.py`: the `parts` stage builds each requested part in the pool, writes STEP AP242 with a fixed header (no time or host field), each part's product name read back as the record names it, and the data-section sha256. A failed part's result carries the error text and its location, the model file and the line, so the envelope's first finding names the part number, file and line. Text from the record reaches the STEP as data, encoded (FR-029). The provider writes only under `outDir` (FR-055).\n\nOracles from `test_cad_model.py`: `test_ap242_header_and_product_names_read_back`, `test_the_hashed_manifest_holds_no_volatile_field`, `test_kernels_produce_identical_json` (plan.md, Prototype oracles).\n\nAnalyze, 2026-12-18: reproducibility is checked on the STEP bytes and the part records, not on `build.json`, whose job id and time differ by design (FR-019; critique C2).",
+      "acceptance_criteria": "`just kernel-test build123d -- providers/kernel/tests/kernel/test_build.py` and the same under `cadquery` pass the ported cases by name. Two cold builds of the same inputs, one with 1 worker and one with 4, give byte-identical STEP files and `PartBuildRecord`s (SC-002; task review T6). A deliberate fillet failure fails that part alone, and its result names the part number, `model.py` and the line. A part name holding `'` and `;` reads back unchanged from the STEP. No file appears outside `outDir` after a build. `just check` exits 0.",
+      "metadata": {
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 2,
+      "title": "The per-face GLB with its edge layer, the GLB-to-STEP agreement and the solid and validity read-back",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4a",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4a (FR-023, FR-024, FR-025; research R7; IR-158). `glb.py`: each part's GLB holds one glTF primitive per B-rep face plus an edge layer, and every node's mesh exists with at least one primitive. `readback.py`: the GLB depicts the STEP shape it is placed for (an abstaining agreement is UNKNOWN), and a made part with an invalid shape or a solid count other than its record declares fails the build, so no version is staged.\n\nOracles: `test_agreement.py` and `test_agreement_reference.py` cases, ported to `providers/kernel/tests/kernel/test_agreement.py`; `test_cad_model.py` `test_an_invalid_made_part_blocks_the_version`.\n\nAnalyze, 2026-12-18: the read-back outcomes are fixed: `agree` passes, `disagree` fails the part with `kernel.glb_disagrees`, and `unknown` passes with a `kernel.agreement_unknown` finding and records `unknown` (FR-024; critique C4).",
+      "acceptance_criteria": "`just kernel-test build123d -- providers/kernel/tests/kernel/test_agreement.py providers/kernel/tests/kernel/test_build.py -k \"agree or invalid or glb\"` passes the ported cases by name: a mesh of the same shape agrees, a cylinder of the block's volume does not, a reference mesh beyond its budget gives UNKNOWN, and an invalid made part fails the build. A GLB test asserts one primitive per face plus the edge layer and no node without a mesh. Per analyze: `test_a_disagreeing_mesh_fails_the_part_with_kernel_glb_disagrees` and `test_a_budget_abstaining_mesh_passes_with_kernel_agreement_unknown` pass, and two cold builds with 1 and 4 workers give byte-identical GLB files (SC-002; task review T6). `just check` exits 0.",
+      "metadata": {
+        "batch": "k4a-readback",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 2,
+      "title": "Manufacturing-state hooks and the pinned font in every hook",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4a",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4a (FR-026, FR-027). `manufacture.py`: a part whose record declares a different manufacturing state builds it from the hook `model.py` declares; a hook needs its declaration and a declaration its callable hook; a different state without a tolerance is refused before the kernels; volume drift, solid count and an invalid state block the version. `fonts.py`: the build passes the pinned font to every hook, manufacturing-state hooks included, and refuses text without a font path.\n\nOracles from `test_cad_model.py`, ported to `providers/kernel/tests/kernel/test_manufacture.py` and `test_build.py` (`test_text_fixtures_build_identically_in_both_kernels`, `test_runner_refuses_text_without_font_path`).\n\nAnalyze, 2026-12-18: the font is read once as a bounded copy, hashed, and the kernel gets that verified copy from the request's scratch; a font that is unreadable, differs from its hash or doesn't load is `kernel.font_unusable` (FR-027, FR-070; security review S5 and S6).",
+      "acceptance_criteria": "`just kernel-test build123d -- providers/kernel/tests/kernel/test_manufacture.py` passes the three ported cases by name, and `test_build.py -k \"font or text\"` passes the two font cases in both kernel environments. Per analyze: `test_a_font_whose_bytes_differ_from_its_hash_is_refused_in_a_manufacturing_state_hook`, `test_an_unloadable_font_is_refused` and `test_the_kernel_reads_the_verified_font_copy` pass. `just check` exits 0.",
+      "metadata": {
+        "batch": "k4a-readback",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T016",
+      "type": "task",
+      "priority": 2,
+      "title": "Kernel limits: register kernel.build_workers, kernel.diff_time_budget_s and kernel.diff_reply_headroom_s, and the kernel table in benchhand.toml",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4b (FR-051; research R11; ADR-0024 and its amendment). `packages/benchhand-core/src/benchhand_core/kernel/limits.py` declares a `LIMITS` tuple of `LimitEntry`: `kernel.build_workers` 4/1/64, `kernel.diff_time_budget_s` 30/1/480, `kernel.diff_reply_headroom_s` 5/1/80. Add the module to `LIMIT_OWNERS`. Precedence is plain within each ceiling. Add the optional `kernel: Kernel.Settings.KernelSettings` table to `contracts/config/benchhand.tsp` as its own minor bump.\n\nneeds-analyze: the plan keeps these as constants marked `STUB(bhn-ektj)` until spec 009's swap. Spec 009's registry (bhn-5gsb), its config tables (bhn-9ljy) and the swap (bhn-ektj) are closed on main, so this task registers the entries directly and writes no stub. The plan names the `benchhand.toml` row as spec 009's to make (009 FR-062); spec 010 made its own row the same way (bhn-mol-psm3.7). Proposed fix: this task makes the row, citing 009 FR-062. Analyze decides.\n\nAnalyze, 2026-12-18: the needs-analyze above is accepted: this task registers the three entries directly, writes no `STUB(bhn-ektj)` and makes the `benchhand.toml` `[kernel]` row, citing 009 FR-062. The fixed caps of FR-066 to FR-070 are module constants, not registry entries (ADR-0026).",
+      "acceptance_criteria": "`uv run pytest -q tests/test_limit_owners.py packages/benchhand-core/tests/kernel/test_limits.py` passes: the registry resolves the three names with the defaults, minimums and ceilings above, a `benchhand.toml` `[kernel]` value above a ceiling is refused, and a project value below the default wins. `just contracts-check` exits 0 with `config/benchhand` one minor up. `benchhand config list` shows the three entries. No `STUB(bhn-ektj)` marker exists (`rg 'STUB\\(bhn-ektj\\)' packages` prints nothing). Per analyze: the fixed caps of FR-066 to FR-070 are constants that `benchhand config list` doesn't show. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "external_dependency": "spec 009 (epic bhn-3muc): bhn-3muc.1 re-measures every tunable limit, these three estimates included (plan.md Performance Goals). Related, no wait.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T017",
+      "type": "task",
+      "priority": 2,
+      "title": "The part and assembly reuse keys on spec 010's environment key, behind STUB(bhn-cy83)",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016",
+        "stub"
+      ],
+      "description": "K4b (FR-020, FR-059; research R4, R17). `kernel/keys.py`: the part key over every build input and never an output path, through `benchhand_core.record.evidence.fingerprints.digest` (no second canonical-JSON hasher); the assembly key over the tree message, every leaf's geometry digest and the assembling provider's key. The runtime input of both keys is spec 010's environment key of the provider, which the host gives before the provider starts; the `initialize` digest stays provenance. A provider whose code has no wheel hash never reuses and reports `kernel.reuse_unkeyed`; an absent digest is never a match. `keys.py` hashes no distribution itself.\n\nThe accessor isn't on main: a stand-in marked `STUB(bhn-cy83)` gives no key, so nothing is reused. T025 swaps it.\n\nOracles: `test_store.py` `test_the_key_changes_with_every_build_input_and_never_with_output_paths`, `test_a_record_stands_in_only_for_a_successful_build_with_the_files_it_needs`.\n\nAnalyze, 2026-12-18: the part key also covers the request fields that the part's output or acceptance reads: product name, model frame, manufacturing state and tolerance, expected solid count, and the font's sha256 when the part has text. It leaves out paths, times and metadata no build reads. A key hit still runs the budget, completeness, `PARAMS` and header checks (FR-020; critique C3).",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/kernel/test_keys.py` passes the two ported cases and the plan's reuse-rule cases by name (`test_the_key_takes_the_environment_key_and_is_known_before_the_provider_starts`, `test_a_changed_initialize_digest_alone_leaves_the_key_unchanged`, `test_a_provider_whose_code_has_no_wheel_hash_never_reuses`, `test_an_absent_digest_is_never_a_match`, `test_keys_py_holds_no_copy_of_the_environment_key_rule`, `test_an_assembler_whose_code_the_key_does_not_cover_never_reuses_an_assembly`, `test_a_changed_assembler_wheel_misses_the_stored_assembly`) against a fake accessor, and `test_the_stub_gives_no_key_and_nothing_is_reused` against the stub. Per analyze, `test_keys.py` also passes `test_each_of_expected_solids_tolerance_product_name_and_font_changes_the_key`, `test_a_finish_only_edit_leaves_the_key_unchanged` and `test_a_key_hit_still_runs_the_preflight_checks`. `just check` exits 0.",
+      "metadata": {
+        "batch": "k4b-keys",
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T018",
+      "type": "task",
+      "priority": 2,
+      "title": "The product and scene tree message from spec 006's resolver",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4b (FR-021, FR-058 host half; research R14, R17; spec 006 plan M6). `kernel/trees.py` builds the assemble stage's `ExportTree` for each exported model, an assembly or a single part, from spec 006's resolver (roles, context groups, purchased class and tree paths with stable node keys), referring to `Records.Assembly` and `Records.Part` fields as they are. The product tree leaves out the check scene's context parts, kit tools and reference geometry; the scene tree holds them.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/kernel/test_trees.py` passes: for a synthetic assembly with one context part, one tool and one kit item, the product and scene trees equal spec 006's expected groups (SC-004 host half), a single-part model gives one product and one scene tree, and the message validates against `ExportTree`. `just check` exits 0.",
+      "metadata": {
+        "batch": "k4b-keys",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T019",
+      "type": "task",
+      "priority": 2,
+      "title": "model.build before dispatch: any stage, spec 006's record budget and spec 007's completeness rule",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4b (FR-015, FR-017). `kernel/build.py` runs spec 006's record budget check and spec 007's completeness rule (`record/rules/completeness.py`) before anything is dispatched, and returns their findings through the envelope without starting a job. `model.build` runs at any stage: it holds no stage rule and gives no verdict over the record.\n\nAnalyze, 2026-12-18: the preflight also reads each part's header through bhn-75lt9's host parser and refuses a header the chosen manifest's lock doesn't satisfy, before any provider starts (FR-072). A key hit runs these checks too (FR-020).",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/kernel/test_build.py` passes: a record over the budget returns `assembly.too_large` and no provider request is sent; an incomplete record returns spec 007's completeness finding and no job is journaled; a complete record reaches dispatch at every flow stage of a fixture flow. Per analyze: a part whose header the chosen lock doesn't satisfy returns `kernel.header_incompatible` and no provider starts. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T020",
+      "type": "task",
+      "priority": 3,
+      "title": "The PARAMS comparison: a part's PARAMS defaults against the record's parameter specs",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016",
+        "stub"
+      ],
+      "description": "K4b (FR-028). Compare each part's `PARAMS` defaults with the record's parameter specs, read through spec 005's record service, and report each mismatch as a finding on the build, named by part number and parameter. Wire it into `model.build`'s pre-dispatch path beside T019's checks. It is kept apart from T024 so the build path doesn't wait on spec 005.\n\nAnalyze, 2026-12-18: task review T2: this task reads the parameter specs through a stand-in marked `STUB(bhn-t069)`, shaped by spec 005's `part.parameters` contract (bhn-e3i7), and its tests run against that stand-in. bhn-1h3jy swaps it for spec 005's real service.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/kernel/test_params.py` passes: a default outside its spec's range, a missing parameter and an extra one each give one finding naming the part number and the parameter, and a matching part gives none. The specs are read through one reader marked `STUB(bhn-t069)`, never by parsing the part record in `kernel/`; bhn-1h3jy swaps it. `uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k params` passes: a `model.build` of a part with a mismatched default returns the finding in its envelope. `just check` exits 0.",
+      "metadata": {
+        "batch": "k4b-params",
+        "model": "sonnet",
+        "phase": "4",
+        "external_dependency": "spec 005 (epic bhn-zmoz), b8: the part.parameters contract (bhn-e3i7, in progress) and the parameter checks with `record.parameters` (bhn-t069, open), 005 FR-068. Not on main. Related, no wait: write against 005's contract; it runs once bhn-t069 lands.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T021",
+      "type": "task",
+      "priority": 2,
+      "title": "Build job kinds: model/build, kernel/build_parts and kernel/build_assemble as spec 004 own-tool kinds, the child start checks and the private descriptors",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4b (FR-060 host half, FR-061; research R16, R18). `kernel/jobs.py` registers the parent kind and the two child kinds with spec 004's `JobKinds`, each with its generated argument contract (T003) and the provider ids it may call (004 FR-054). An out-of-band admission context, never in the journaled arguments, lets only the coordinator start them; `jobs.start` refuses each kind without it, or with a used one, with `kernel.build_job_not_admitted` and writes no journal row. The private descriptors are loaded only into the coordinator's chain (see T003's needs-analyze).\n\nAnalyze, 2026-12-18: superseding the admission context above (security review S7; FR-061; research R16): the three kinds are spec 004 own-tool kinds, added to `OwnToolJobKind` by bhn-d5n0h, so `jobs.start` refuses them with `jobs.kind_requires_own_tool` before journaling. The `model.build` body starts the parent and the coordinator starts each child with its own `JobStart`. Before a child starts, `kernel/jobs.py` checks that the parent is running and owned by this server, that the stage matches the kind and that the provider is one of the two kernel providers, and refuses a mismatch with `kernel.build_job_mismatch`, or an unapproved provider with `jobs.provider_not_approved`, before journaling. The private descriptors live in their own registry (bhn-d5n0h).",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/kernel/test_coordinator.py -k \"own_tool or child_start or no_surface or journaled\"` passes `test_jobs_start_refuses_every_build_kind_as_an_own_tool_kind` (no journal row), `test_a_child_start_with_a_wrong_parent_stage_or_provider_is_refused_before_journaling`, `test_the_parents_journaled_arguments_equal_the_model_build_call` and `test_the_internal_descriptors_are_listed_and_dispatched_on_no_surface` (the `mcp`, `debug` and `cli` views hold neither descriptor, and a call naming either on each surface gets `chain.dispatch.unknown_tool`). `just check` exits 0.",
+      "metadata": {
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T022",
+      "type": "task",
+      "priority": 1,
+      "title": "The build coordinator: one parent job, one child per kernel provider, then the assembly child, with progress, cancel-all, fail-fast slots and recovery",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4b (FR-010, FR-016, FR-057, FR-058, FR-061, FR-062; research R16, R17; plan.md X14, X17, X19). `kernel/coordinator.py`: every `model.build` is one spec 004 parent job. The wait-or-pending choice is made from the estimate before the parent starts (30 s window). The parent starts one child job per kernel provider its parts need, each one request on one connection (010 FR-047), then one assembly child over the tree message (T018) and the verified geometry of every leaf, built or reused. It sums part progress across children and never decreases; a cancel or a failing child cancels every active child and stages nothing; a child refused for `jobs.max_running_jobs` fails the parent at once with that refusal. Each child runs through spec 011's chain with its private descriptor, so `jobs.result` on a child id returns a chain-finalised envelope; an invalid child result is `chain.job.output_invalid` and fails the parent. Process-identity ownership and `interrupted` recovery follow spec 004: the next start removes the staging folder and names the original `model.build` call as the next action. Unchanged parts and assemblies are reused by T017's keys.\n\nAnalyze, 2026-12-18: the failure, publication and worker-bound rules: a failing child ends the parent `failed` with each part's state in its output and the first actionable finding first (FR-064; critique C1); the publication point is the `build.json` write under the project lock, checked against an accepted cancel just before (FR-071; security review S8); and two overlapping builds never run more kernel workers than the server-wide bound (FR-067; security review S2). The `error` envelope through spec 011's finaliser is bhn-2ari9's.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/kernel/test_coordinator.py` passes every case plan.md lists under \"The build coordinator\" by name, against two fake kernel providers over spec 010's real host and spec 004's real job service, including `test_a_two_kernel_build_returns_one_handle_and_runs_one_request_per_provider_connection`, `test_cancelling_the_parent_cancels_every_active_child_and_stages_nothing`, `test_a_child_refused_for_the_job_limit_fails_the_parent_at_once`, `test_the_wait_or_pending_choice_is_made_before_the_parent_starts`, `test_a_restart_mid_build_answers_interrupted_removes_staging_and_names_the_model_build_rerun` and `test_a_second_server_leaves_a_running_build_and_its_folder_alone`. Per analyze, `test_coordinator.py` also passes `test_a_model_failure_ends_the_parent_failed_with_the_part_file_and_line_first`, `test_a_failed_child_after_a_sibling_completed_keeps_the_siblings_rows_and_stages_nothing`, `test_a_refused_slot_is_the_parents_first_finding`, `test_two_overlapping_mixed_kernel_builds_never_exceed_the_server_worker_bound`, `test_cancel_before_publication_leaves_no_build_json_and_after_it_the_build_stands` and `test_death_just_before_and_just_after_publication`. `just check` exits 0.",
+      "metadata": {
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T023",
+      "type": "task",
+      "priority": 2,
+      "title": "The staged build writer: verified copies and PartBuildRecords into spec 003's staging, build.json last, all or nothing",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4b (FR-014, FR-055; research R3). `kernel/staging.py` writes the host's verified copies (010 FR-015) and one `PartBuildRecord` per part into `.benchhand/staging/<parent-job-id>/` through spec 003's staged-build writer, with `build.json` last and the part build records listed in its `outputs`. It writes only after the last child finishes; a failed or cancelled build leaves nothing. No provider writes into the record, staging or `.benchhand/sealed/`.\n\nAnalyze, 2026-12-18: the host makes every destination under a fresh request root before dispatch and refuses one outside it or shared by two outputs; at the reply it matches each expected part and role to exactly one verified artifact and stages only that copy, and it refuses a reply whose advertised sizes pass 1 GiB per file or 4 GiB per request before copying (FR-069; security review S4; the `cad-app/unfold` preflight pattern). A disk error in the write fails the parent and leaves no `build.json` (FR-071). Reproducibility compares part records and the `build.json` maps, not its digest (FR-019; critique C2).",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/kernel/test_staging.py` passes: a two-part build stages each part's STEP, GLB and `PartBuildRecord` with `build.json` written last and naming them; a write that fails midway leaves no folder; a provider artifact whose path is outside its `outDir` is refused. `test_coordinator.py::test_staging_is_written_only_after_the_last_child_finishes` passes once T022 lands. Per analyze, `test_staging.py` also passes `test_a_redirected_destination_is_refused_before_dispatch`, `test_duplicate_step_or_glb_destinations_are_refused`, `test_swapped_roles_stage_nothing`, `test_an_oversized_reply_is_refused_before_copying`, `test_a_disk_error_leaves_no_build_json` and `test_cold_one_worker_cold_four_workers_and_warm_give_equal_part_records_and_build_maps`. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T024",
+      "type": "task",
+      "priority": 1,
+      "title": "model.build tool body and its API tests through spec 011's chain against fake kernel providers",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4b (FR-014 to FR-016, FR-020, FR-053, FR-057, FR-058; SC-003, SC-010). The `model.build` body in `kernel/tools.py`: it calls T019's checks and T022's coordinator, and returns the parent job's finalised result or a pending handle. It doesn't validate arguments, check policy, write audit entries, build the provenance stamp or cache results (FR-053). Registered behind `kernel-tools`.\n\nAnalyze, 2026-12-18: the read-back outcomes reach the caller through `model.build`: a disagreeing mesh fails its part and stages nothing, and an abstaining mesh stages with a `kernel.agreement_unknown` finding (FR-024; critique C4). `idempotency_key` passes through to spec 004's start (FR-064).",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k build` passes against fake kernel providers over spec 010's host: `test_a_mixed_kernel_build_stages_one_product_and_one_scene_file`, `test_a_build_that_ends_inside_the_sync_window_returns_the_parent_jobs_finalised_result` (payload `job_id` equals the parent's, bytes equal `jobs.result`'s, staging folder named by it), a failing part's first finding names part number, file and line, and with the flag off the tool is not listed. `test_a_warm_build_assembles_reused_parts_without_a_parts_request` and `test_an_unchanged_build_sends_no_request` pass against a fake environment-key accessor. Per analyze: `test_a_disagreeing_mesh_fails_the_build_and_stages_nothing` and `test_an_abstaining_mesh_stages_with_an_agreement_unknown_finding` pass against fake providers. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T025",
+      "type": "task",
+      "priority": 2,
+      "title": "Swap STUB(bhn-cy83): spec 010's preflight environment-key accessor and remaining-deadline seam",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016",
+        "stub"
+      ],
+      "description": "K4b swap (FR-040, FR-059; research R4, R13; plan.md X16, X18). Producer: spec 010 (epic bhn-cy83), the cross-epic request comments of 2026-12-03 (the preflight accessor, and the addendum for the dispatch seam that gives a request's remaining deadline). No spec 010 task bead exists for it yet. When it lands: replace T017's stand-in with the accessor and T031's with the seam, delete `test_keys.py::test_the_stub_gives_no_key_and_nothing_is_reused`, and run the reuse and lowered-deadline tests against the real host.\n\nAnalyze, 2026-12-18: the accessor returns the key and the resolved distributions apart; the result's pins and the provenance stamp are checked against the distributions, not the provider's reply (FR-072; critique C7). The lowered-deadline swap has two real-host cases: a positive reduced budget that keeps completed rows, and a deadline below the headroom that sends nothing (task review T4).",
+      "acceptance_criteria": "`rg 'STUB\\(bhn-cy83\\)' packages providers` prints nothing for this spec's markers. `uv run pytest -q packages/benchhand-core/tests/kernel/test_keys.py packages/benchhand-core/tests/api/test_model_tools.py -k \"warm or unchanged or assembler or lowered_inspect_deadline or below_the_headroom\"` passes against spec 010's real accessor and seam, with no fake; an unchanged rebuild sends no provider request (SC-003). Per analyze: `test_the_stamp_pins_equal_the_accessors_resolved_distributions`, `test_a_lowered_inspect_deadline_caps_the_diff_budget_and_keeps_completed_rows` (deadline 8 s, headroom 5 s) and `test_a_deadline_already_below_the_headroom_sends_no_diff_request` pass against the real host. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "external_dependency": "spec 010 (epic bhn-cy83): the preflight environment-key accessor (010 FR-030) and the remaining-deadline dispatch seam (010 FR-019), requested on bhn-cy83 on 2026-12-03. Neither is on main and no producer task exists; when 010 files one, add `bd dep add <this task> <010 task>`.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T026",
+      "type": "task",
+      "priority": 2,
+      "title": "The 3MF writer and the mesh checks, kernel-free",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k5",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K5 (FR-029, FR-031, FR-033; research R6; CAD D-42). `threemf.py`, written fresh with the prototype's writer and tests as the oracle, standard library only (`zipfile`, `xml`): entries in a fixed order, stored and dated 1980, names and materials escaped as data. `mesh.py`: an open, inward-wound or cracked mesh fails by the condition it breaks, and the 3MF and STL hold the same triangles. Copy the 3MF Consortium schemas under `providers/kernel/tests/unit/fixtures/3mf-schema/` as test data (REUSE-annotated).\n\nOracles from `test_threemf.py` and `test_cad_model.py::test_a_cracked_stl_fails_check`, ported to `providers/kernel/tests/unit/test_threemf.py` and `test_mesh.py`.",
+      "acceptance_criteria": "`uv run pytest -q providers/kernel/tests/unit/test_threemf.py providers/kernel/tests/unit/test_mesh.py` passes every ported case by name with no kernel installed; every written 3MF's XML validates against the consortium schemas and two writes of one mesh are byte-identical (SC-005); `trimesh` reads it back, and `lib3mf` in strict mode where a wheel exists. `mise x -- reuse lint` exits 0 with the schema fixtures. `just check` exits 0.",
+      "metadata": {
+        "batch": "k5-export",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T027",
+      "type": "task",
+      "priority": 2,
+      "title": "kernel/export hook (STL and 3MF), per-part 3MF staleness, and the model.export tool",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k5",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K5 (FR-030, FR-032, FR-033). The `kernel/export` hook writes STL and, through T026's writer, 3MF for the parts of a built version, and runs the export mesh check. A colour or material change stales only that part's 3MF; a finish change doesn't. The `model.export` body in `kernel/tools.py` dispatches it and returns `ExportPayload`, behind `kernel-tools`.\n\nAnalyze, 2026-12-18: the host resolves the version once, a sealed version from spec 003's snapshot or a staged build by job id, and sends its `PartGeometry`; the provider never resolves a label. The server writes the verified STL and 3MF under `.benchhand/exports/<version>/` and never into the record, staging or `.benchhand/sealed/` (FR-065; critique C5; owner question 1 of analyze.md).",
+      "acceptance_criteria": "`just kernel-test build123d -- providers/kernel/tests/kernel/test_export.py` passes, including the ported `test_a_colour_or_material_change_stales_the_3mf_artifact_of_that_part_and_a_finish_change_does_not` and `test_the_3mf_holds_the_triangles_the_stl_holds`. `uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k export` passes against a fake provider: the payload validates against `ExportPayload`, and a cracked mesh gives one finding naming the part and the condition. Per analyze: `test_model_tools.py -k export` also passes `test_an_old_version_exports_its_own_geometry_after_a_working_tree_change` and `test_a_staged_build_exports_by_its_job_id`, and the files land under `.benchhand/exports/<version>/` with nothing new in staging or `.benchhand/sealed/`. `just check` exits 0.",
+      "metadata": {
+        "batch": "k5-export",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T028",
+      "type": "task",
+      "priority": 2,
+      "title": "kernel/inspect hook: measure, section, mass properties, interference, the static inspection and the strict Boolean report",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k6",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K6 (FR-034, FR-036, FR-037, FR-038; IR-125). The `kernel/inspect` hook offers the five operations, each exact from a kernel call, plus a STEP query. OCCT's strict Boolean argument check is an inspect report, never a gate. Each inspection measures each read-back shape once and reads its version's shapes and declarations from the version snapshot (spec 003), not the working tree. A part whose process has no checks returns its measurements with a not-applicable reason. A kernel provider measures and never judges (IR-201).\n\nOracles from `test_cad_model.py` (`test_metrics_volumes_and_mass`, `test_check_measures_each_read_back_shape_once`, `test_check_reads_declarations_from_the_version_snapshot_not_hw`), ported to `providers/kernel/tests/kernel/test_inspect.py`.\n\nAnalyze, 2026-12-18: each operation reads `input.geometry` from the host, not a label; the STEP query takes `input.step` and `input.select` (faces, bounds, or a distance between two face indices or points), and reads the file once as a bounded verified copy (FR-035, FR-065, FR-070; critique C5; security review S5).",
+      "acceptance_criteria": "`just kernel-test build123d -- providers/kernel/tests/kernel/test_inspect.py` passes the three ported cases by name, plus cases for each operation on a synthetic STEP file (faces, bounds, a distance, a section, mass properties, an interference volume, a small valid intersection), the strict Boolean report with no verdict field, and the not-applicable reason. The record is unchanged after every operation. Per analyze: a STEP distance query with explicit targets returns its distance, and a non-regular or oversized STEP gives its named finding. `just check` exits 0.",
+      "metadata": {
+        "batch": "k6-inspect",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T029",
+      "type": "task",
+      "priority": 2,
+      "title": "The five inspect tools: model.measure, model.section, model.mass_props, model.interference and model.inspect",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k6",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K6 (FR-035, FR-053). Bodies in `kernel/tools.py` that dispatch T028's operations and return `InspectPayload`, behind `kernel-tools`. No verdict over the record (`model.check` is list item 31).\n\nAnalyze, 2026-12-18: each tool body resolves its version once through spec 003's snapshot and sends the provider its geometry and only the declarations the operation reads (FR-065; critique C5).",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k \"measure or section or mass_props or interference or inspect\"` passes against a fake provider: each tool's payload validates against `InspectPayload`, a malformed query gives one finding, and the record's files are byte-identical afterwards. Per analyze: `test_an_old_version_is_inspected_after_working_tree_geometry_and_material_change` passes: `model.mass_props` of the old version gives its old volume and mass. `just check` exits 0.",
+      "metadata": {
+        "batch": "k6-inspect",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T030",
+      "type": "task",
+      "priority": 2,
+      "title": "Diff in the provider: the exact partition under one budget, a killed Boolean worker at the deadline, labelled fallback and error rows",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k7",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K7 (FR-039 to FR-041; research R13; IR-201). The `diff` operation of `kernel/inspect` splits each changed part into shared and only-in-one pieces, each exact Boolean in a pool worker that is killed at the request's `budget_s`. A stopped or unreached part is `unknown` (reason `budget`) or `approximate`, never unchanged, and completed rows are kept. A failure on one part is an error row, and the diff continues. A successful diff returns status ok and no verdict.\n\nOracles: `test_cad_model.py::test_diff_reports_the_arm_extension`; `test_safe_edits.py` `test_diff_splits_identical_parts_into_shared_only`, `test_diff_splits_overlapping_and_nested_parts`, `test_diff_reports_any_failure_as_an_error_row_and_keeps_going`.\n\nAnalyze, 2026-12-18: the rows follow data-model.md's legal combinations, with an `unknown` state, and `complete` is false for approximate, unknown and error rows (FR-041; critique C6). The voxel fallback runs only inside the budget, on at most 2^24 cells per part; one that doesn't fit is `unknown` with the reason `budget` (FR-067; security review S2).",
+      "acceptance_criteria": "`uv run pytest -q providers/kernel/tests/unit/test_diff_budget.py` passes `test_a_running_operation_is_killed_at_the_deadline_and_completed_rows_are_kept` (reply within budget plus 1 s) with no kernel. `just kernel-test build123d -- providers/kernel/tests/kernel/test_diff.py` passes the four ported cases and `test_one_slow_part_is_unknown_and_the_others_are_exact`; every result validates against `VersionDiffResult` and no unreached part reads unchanged (SC-008). Per analyze: `test_an_oversized_fallback_is_unknown_with_reason_budget`, `test_an_error_row_makes_the_result_incomplete` and `test_every_row_is_a_legal_state_method_combination` pass. `just check` exits 0.",
+      "metadata": {
+        "batch": "k7-diff",
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T031",
+      "type": "task",
+      "priority": 2,
+      "title": "model.diff on the host: the STEP data-section fast path, the budget from the remaining deadline less headroom, and the tool",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k7",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016",
+        "stub"
+      ],
+      "description": "K7 (FR-039, FR-040, FR-042; research R13; plan.md X18). `kernel/diff.py` reads two sealed versions from spec 003's snapshots; a part whose STEP data sections hash equal is unchanged without a provider call. The rest goes to T030 with `budget_s` = min(`kernel.diff_time_budget_s`, the host's remaining deadline for the request less `kernel.diff_reply_headroom_s`); a deadline already below the headroom sends no request and labels the rows. Until spec 010's seam lands, a stand-in marked `STUB(bhn-cy83)` gives no remaining budget, so the limit alone applies (T025 swaps it). The `model.diff` body returns `VersionDiffResult`, which list item 30 reuses unchanged.\n\nAnalyze, 2026-12-18: while the seam is a stub, the host sends no diff request: it returns the fast-path rows and every part it would have sent is `unknown` with the reason `budget`; only tests pass a fake seam (task review T4). The host sends each compared part's two geometries (FR-065). The result keeps every part's row, unchanged ones included (FR-041; critique C6).",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k diff` passes against a fake provider: a header-only change reads unchanged with no provider request; two versions differing in one part return status ok, no verdict, that part as the only `changed` row and every other part `unchanged` (SC-008); with the stub seam, no diff request is sent and the unsettled parts are `unknown` with the reason `budget`; `test_a_provider_that_dies_in_a_diff_leaves_the_fast_path_rows_and_unknown_rows` passes; `test_a_lowered_inspect_deadline_caps_the_diff_budget_and_keeps_completed_rows` (deadline 8 s, headroom 5 s) and `test_a_deadline_already_below_the_headroom_sends_no_diff_request` pass against a fake remaining-deadline seam. `just check` exits 0.",
+      "metadata": {
+        "batch": "k7-diff",
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T032",
+      "type": "task",
+      "priority": 2,
+      "title": "The standalone build123d model.py on build123d and benchhand-sdk alone, against a locally built SDK wheel",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k8",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K8 (FR-050, FR-054; SC-009; spec A-11; decision bead bhn-hdy4). A build123d `model.py` with its parameters file runs standalone on build123d and the `benchhand-sdk` version its inline header pins, with no context a runner supplies, and refuses an out-of-range parameter. `just kernel-test standalone` builds a fresh environment holding only those two, installing a locally built `benchhand-sdk` wheel of the same version until list item 42 publishes (T033 swaps to the index).",
+      "acceptance_criteria": "`just kernel-test standalone` exits 0: a synthetic build123d part rebuilds in an environment whose `pip list` holds only build123d, its dependencies and the pinned `benchhand-sdk`, and an out-of-range parameter exits non-zero with a message naming the parameter. The environment has no `benchhand`, `benchhand-core` or `benchhand-kernel` installed. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T034",
+      "type": "task",
+      "priority": 2,
+      "title": "End to end: build, export, inspect and diff lamp-arm through MCP, then remove the kernel-tools flag",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "closing",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "Closing (plan.md Build order, Closing; SC-003, SC-010). `tests/e2e/test_lamp_arm_build.py` builds the public lamp-arm example (19 STEP files) with both kernel environments, exports, inspects and diffs two versions through the MCP server with `kernel-tools` on. Once it passes, remove the flag from `flags.yaml`, `flags.py` and every descriptor, so the eight tools list by default.\n\nAnalyze, 2026-12-18: task review T2: the test builds, seals with `version.seal`, changes one part, builds and seals again, then exports, inspects and diffs the two versions through the real MCP route, and checks the `sdk.describe` and `sdk://describe` pairing. It waits, by related edges, on spec 014's `serve()` (bhn-c9o75), call path (bhn-lqtbm) and job tool bodies (bhn-3ca0.speckit.implement.7), and on this spec's swaps bhn-lfnvm, bhn-1h3jy and bhn-2ari9 and full conformance bhn-tea0d.",
+      "acceptance_criteria": "`uv run pytest -q tests/e2e/test_lamp_arm_build.py` passes in CI's kernel job: lamp-arm builds and stages, a second build reuses every part and sends no provider request (SC-003), one changed part rebuilds exactly one part, the product and scene files of a warm build equal a cold build's byte for byte (SC-010), export gives a valid 3MF, and a diff of the two versions returns that one part. After the flag's removal, `rg kernel-tools packages contracts` prints nothing and the `mcp` view lists the eight tools. Per analyze: both versions are sealed by `version.seal` through MCP; `model.inspect` of the first version returns its measurements; `sdk.describe` and the `sdk://describe` resource return the same listing. `just check` exits 0.",
+      "metadata": {
+        "model": "opus",
+        "phase": "4",
+        "external_dependency": "spec 014 (epic bhn-3ca0): serve() (bhn-c9o75), the call path (bhn-lqtbm) and the job tool bodies (bhn-3ca0.speckit.implement.7), all open. Related, no wait: write the test against spec 014's server; it runs once they land.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T035",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 016 review gate: run the built kernel tools against a copy of a real record and write the kernel section of docs/phases/phase-4.md",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "closing",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "review-gate",
+        "spec-016"
+      ],
+      "description": "Integration across K1 to K8 (AGENTS.md, review gate; model: spec 011's bhn-kjc7). Build the wheels at `main`, copy a real record (the lamp-arm test project) to a `mktemp -d` directory, and run `model.build`, `model.export`, the inspect tools and `model.diff` against the copy outside the test suite. Write the kernel section of `docs/phases/phase-4.md` (create it if missing): the commands, their exit codes, the parts built and reused, the times against the plan's estimates, and the open `needs-analyze` items, never the record's content (constitution X). Then stop for the owner's review. The K8 swap (T033) waits on list item 42's publishing and is not part of this gate (plan.md Build order, Closing).\n\nDelivery: an accepted result at the owner's review gate.\n\nAnalyze, 2026-12-18: task review T3 replaces the verification above. The lamp-arm run stays bhn-9mvu1's integration evidence. This gate installs the rc.9 candidate's wheels (a `release-candidate.yml` dispatch build of the gate's commit, as docs/release/candidates.md says) and runs them against a `mktemp -d` copy of `benchhand-test-project`. It records the wheel versions, each tool's outcome, and a before and after sha256 listing of every file in the copied record's `design/`, ignored files included. It publishes no record data. SC-009 is shown with the local wheel and the candidate's prerelease wheel; the PyPI index swap, bhn-w137b, moved to spec 42 at phase 7. The owner's approval is recorded on the rc.9 cut bead bhn-2hx1, apart from this task's evidence.",
+      "acceptance_criteria": "`docs/phases/phase-4.md` has a spec 016 kernel section that lists the candidate's wheel versions, each command run against the `mktemp -d` copy of `benchhand-test-project` (`model.build`, `version.seal`, `model.export`, the five inspect tools, `model.diff`) with its exit code and envelope status, every one `ok`, the build and reuse counts and the times, with no record content. A sha256 listing of every file under the copy's `design/`, ignored files included, is identical before and after the run. The section names the open needs-011 item and the moved bhn-w137b. `slopvac lint docs/phases/phase-4.md --format json` and `just check` exit 0. The owner's approval is not recorded here; it goes on bhn-2hx1.",
+      "metadata": {
+        "model": "opus",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T036",
+      "type": "task",
+      "priority": 1,
+      "title": "model.build failed-build envelope through spec 011's finaliser: per-part states, the first actionable finding and a fresh keyed re-run",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K4b, analyze 2026-12-18 (FR-064; critique C1; plan.md X19). A failed or cancelled build ends its parent job `failed` or `cancelled`, and its finalised result is an `error` envelope whose payload lists each requested part as `built`, `reused`, `failed` with its error, `cancelled` or `not_run`, with the first actionable finding first: the model error with part number, file and line, or spec 004's `jobs.too_many_running`. `BuildInput.idempotency_key` passes through to spec 004's start, so a re-run under the key after `failed`, `cancelled` or `interrupted` starts a fresh parent.\n\nneeds-011 (analyze.md, item 1): on `main` spec 011's finaliser gives a `failed` or `cancelled` job `chain.job.not_succeeded` and leaves its output unused (011 FR-062; `middleware/finaliser.py` `_envelope_of`). This task needs 011 to build the envelope from a failed job's output when that output is the tool's typed failure result. The coordinator's own failure output is tested in bhn-te6uy without this change; this task tests the envelope end to end.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k failed_build` passes through spec 011's real finaliser, with no fake finaliser: `test_a_model_failure_returns_an_error_envelope_with_the_part_file_and_line_first`, `test_a_failed_child_after_a_sibling_completed_lists_every_parts_state`, `test_a_refused_slot_is_the_first_finding_of_the_failed_build` and `test_a_cancelled_build_lists_cancelled_and_not_run_parts`. In each, the waiting call and `jobs.result` return the same bytes, nothing is staged, and a re-run with the same `idempotency_key` starts a fresh parent job with a new id. `just check` exits 0.",
+      "metadata": {
+        "model": "opus",
+        "phase": "4",
+        "external_dependency": "spec 011 (implement bhn-mol-fvtx): 011 FR-062 must keep a failed job's typed output (needs-011 item 1 in specs/016-build-kernel-interface/analyze.md). No 011 task exists yet; the lead files it. Related, no wait.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T037",
+      "type": "task",
+      "priority": 1,
+      "title": "Swap: the real-host uv launch of kernel-cadquery and kernel-build123d through spec 010's ProviderHost",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k3",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016",
+        "stub"
+      ],
+      "description": "K3 integration swap, analyze 2026-12-18 (task review T1; FR-006, FR-007; plan.md X1). On `main`, `ProviderHost` refuses every non-`system` environment under `STUB(bhn-5lyd)` (`providers/host.py`). The kernel tasks test against fake providers on system manifests until then. Producer: spec 010 bhn-5lyd, the uv and freecad environment kinds in the host. When it lands, run one real-host request against each built-in kernel manifest.",
+      "acceptance_criteria": "`just kernel-test build123d -- packages/benchhand-core/tests/kernel/test_real_host.py` passes in CI's kernel job, with no fake provider and no system manifest: for each of `kernel-cadquery` and `kernel-build123d`, spec 010's real `ProviderHost` builds the uv environment from the committed lock, starts the provider, receives `initialize`, and gets a passing `kernel/build` `parts` result for a one-part synthetic record. `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "external_dependency": "spec 010 (epic bhn-cy83): bhn-5lyd, the uv and freecad environment kinds in the host (010 FR-030; host.py STUB(bhn-5lyd)), in progress. Related, no wait.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T038",
+      "type": "task",
+      "priority": 2,
+      "title": "Swap: the PARAMS comparison reads the parameter specs through spec 005's record.parameters",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k4b",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016",
+        "stub"
+      ],
+      "description": "K4b swap, analyze 2026-12-18 (task review T2; FR-028). bhn-0a0x4 reads the parameter specs through a stand-in marked `STUB(bhn-t069)` that follows spec 005's `part.parameters` contract (bhn-e3i7). Producer: spec 005 bhn-t069, the parameter checks and `record.parameters` (005 FR-068). When it lands, replace the stand-in and run the tests against the real service.",
+      "acceptance_criteria": "`rg 'STUB\\(bhn-t069\\)' packages` prints nothing. `uv run pytest -q packages/benchhand-core/tests/kernel/test_params.py packages/benchhand-core/tests/api/test_model_tools.py -k params` passes against spec 005's real record service with no stand-in. `just check` exits 0.",
+      "metadata": {
+        "batch": "k4b-params",
+        "model": "sonnet",
+        "phase": "4",
+        "external_dependency": "spec 005 (epic bhn-zmoz): bhn-t069, the parameter checks and record.parameters (005 FR-068), open. Related, no wait.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T039",
+      "type": "task",
+      "priority": 2,
+      "title": "Full kernel conformance: the typed build, export and inspect cases for both kernel manifests",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "k3",
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-016"
+      ],
+      "description": "K3 completion, analyze 2026-12-18 (task review T7; FR-007; SC-001). bhn-31i8z delivers registration and a smoke case through the kit's per-manifest runner. Once the functional hooks land, add the typed cases: `kernel/build` with both stages, `kernel/export`, and every `kernel/inspect` operation, `diff` included, as committed `conformance-inputs.json` fixtures beside each manifest.",
+      "acceptance_criteria": "`just kernel-conformance cadquery` and `just kernel-conformance build123d` exit 0 in CI's kernel job, running the typed cases for `kernel/build` (`parts` and `assemble`), `kernel/export` and each `kernel/inspect` operation, and every message in the run validates against the published schemas (SC-001). `just check` exits 0.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T040",
+      "type": "task",
+      "priority": 3,
+      "title": "016 low review findings",
+      "parent_id": "bhn-ktmb.speckit.implement",
+      "spec_id": "016-build-kernel-interface",
+      "labels": [
+        "phase-4",
+        "rc.9",
+        "release:0.3.0",
+        "review-low",
+        "spec-016"
+      ],
+      "description": "The low findings of spec 016's reviews, collected by the analyze pass of 2026-12-18 (analyze-fix brief, severity rule). Fix them with the tasks they touch.",
+      "acceptance_criteria": "T8 (task review): bhn-nob7x and bhn-9mvu1 assert the exact public descriptor names, the eight `model.*` tools and `sdk.describe`, and the `kernel-tools` flag behaviour, not a total; bhn-ynb26's `docs/contract/kernel.md` states the peak slots, 1 for a full reuse, 2 for a one-kernel build and 3 for a two-kernel build, with the assembly child in a released slot, and bhn-te6uy tests those three values.\nA1 (analyze): spec 004's `jobs.kind_requires_own_tool` gives a re-run of the kind's tool as its next action, which for `kernel/build_parts` and `kernel/build_assemble` names a private tool. bhn-q6w5z records the refusal's next action in a test, and the lead asks spec 004 whether a child kind's next action should name `model.build`.",
+      "metadata": {
+        "model": "sonnet",
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from_key": "T002",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T003",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T003",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T004",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T004",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_id": "bhn-ynwu",
+      "type": "related"
+    },
+    {
+      "from_key": "T010",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T010",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T012",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_id": "bhn-3muc.1",
+      "type": "related"
+    },
+    {
+      "from_key": "T017",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_id": "bhn-e3i7",
+      "type": "related"
+    },
+    {
+      "from_key": "T020",
+      "to_id": "bhn-t069",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T021",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T023",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T023",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T024",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T025",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T025",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T025",
+      "to_key": "T031",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T025",
+      "to_id": "bhn-cy83",
+      "type": "related"
+    },
+    {
+      "from_key": "T026",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T026",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T028",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T031",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T031",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T031",
+      "to_key": "T030",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T032",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T032",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T032",
+      "to_id": "bhn-hdy4",
+      "type": "related"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T029",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T031",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T032",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T036",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T037",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T038",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T039",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T034",
+      "to_id": "bhn-3ca0.speckit.implement.7",
+      "type": "related"
+    },
+    {
+      "from_key": "T034",
+      "to_id": "bhn-bjed",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_id": "bhn-c9o75",
+      "type": "related"
+    },
+    {
+      "from_key": "T034",
+      "to_id": "bhn-cpd",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_id": "bhn-i7m",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_id": "bhn-lqtbm",
+      "type": "related"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T020",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T021",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T023",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T026",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T029",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T030",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T031",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T032",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T034",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T036",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T037",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T038",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T039",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T040",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-0ml",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-5q40",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-96l",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-a7y",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-bjed",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-cpd",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-i7m",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-s63",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T036",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T036",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T036",
+      "to_id": "bhn-mol-fvtx",
+      "type": "related"
+    },
+    {
+      "from_key": "T037",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T037",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T037",
+      "to_id": "bhn-5lyd",
+      "type": "related"
+    },
+    {
+      "from_key": "T038",
+      "to_key": "T020",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T038",
+      "to_id": "bhn-t069",
+      "type": "related"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T030",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_id": "bhn-cpd",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T002",
+      "type": "related"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T004",
+      "type": "related"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T021",
+      "type": "related"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T022",
+      "type": "related"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T034",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-0ml",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-0ml",
+      "to_id": "bhn-ktmb.speckit.tasks",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-96l",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-96l",
+      "to_id": "bhn-ktmb.speckit.tasks",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-a7y",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-a7y",
+      "to_id": "bhn-ktmb.speckit.tasks",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-bjed",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-bjed",
+      "to_id": "bhn-ktmb.speckit.tasks",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-bjed",
+      "to_id": "bhn-wav",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-cpd",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-cpd",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-cpd",
+      "to_id": "bhn-ktmb.speckit.tasks",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-cpd",
+      "to_id": "bhn-ynwu",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-i7m",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-i7m",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-i7m",
+      "to_id": "bhn-ktmb.speckit.tasks",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-s63",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-s63",
+      "to_id": "bhn-ktmb.speckit.tasks",
+      "type": "blocks"
+    }
+  ]
+}

@@ -64,6 +64,7 @@ from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, render_yaml, split_front_matter
 from benchhand_core.storage import lock as lock_module
+from process_support import expect_line
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
@@ -348,6 +349,36 @@ def test_default_chat_applies_to_a_commitment_gate(lamp_arm: Path, legacy: Flow)
     mode = _loaded(lamp_arm, legacy).mode("design_freeze")
 
     assert (mode.mode, mode.source, mode.decision) == (Mode.chat, Source.default, "DR-003")
+
+
+def test_a_legacy_key_gates_policy_keeps_intent_and_variant_at_ask_and_relaxes_only_the_middle_gates(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """FR-032's legacy key-gates policy is `default: auto` with explicit `ask` entries for `intent` and `variant`;
+    bare `default: auto`, above, relaxes those two as well."""
+    _write_policy(
+        lamp_arm,
+        {
+            "policy_version": 1,
+            "default": "auto",
+            "decision": "DR-003",
+            "gates": {"intent": {"mode": "ask"}, "variant": {"mode": "ask"}},
+        },
+    )
+
+    policy = _loaded(lamp_arm, legacy)
+
+    asking = {gate: policy.mode(gate).source for gate in policy.gates if policy.needs_approval(gate)}
+    assert asking == {
+        "intent": Source.gate,
+        "variant": Source.gate,
+        "layout_freeze": Source.key_gate,
+        "design_freeze": Source.key_gate,
+        "release": Source.key_gate,
+    }
+    for gate in ("parts", "detail", "analysis"):
+        mode = policy.mode(gate)
+        assert (mode.mode, mode.source, mode.decision) == (Mode.auto, Source.default, "DR-003")
 
 
 def test_a_gate_entry_sets_its_own_mode_and_cites_its_own_decision(lamp_arm: Path, legacy: Flow) -> None:
@@ -1072,8 +1103,7 @@ def test_a_policy_change_that_meets_a_live_record_writer_gives_storage_busy_befo
     ]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         try:
-            assert process.stdout is not None
-            assert process.stdout.readline() == "stopped\n"
+            expect_line(process, "stopped\n")
             before = _tree(lamp_arm)
             outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
             after = _tree(lamp_arm)

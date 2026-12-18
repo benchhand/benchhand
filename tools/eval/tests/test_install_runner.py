@@ -96,6 +96,7 @@ def test_a_timeout_reaps_every_process_the_child_launched(placement: Placement) 
 
     grandchild = int(run.stdout.split()[0])
     assert run.breach is Breach.deadline
+    assert run.deadline_seconds == 1
     assert not alive(child.process.pid)
     assert not alive(grandchild)
 
@@ -164,15 +165,16 @@ def test_a_request_to_a_child_that_stops_reading_meets_its_deadline(placement: P
 
 
 def test_a_session_child_s_many_short_lines_keep_bounded_output(placement: Placement) -> None:
-    chatty = "import sys, time\nsys.stdout.write('x\\n' * 100000)\nsys.stdout.flush()\ntime.sleep(60)\n"
+    chatty = "import sys\nsys.stdout.write('x\\n' * 100000)\n"
     limits = ChildLimits(CAP, output_bound_bytes=1024)
 
     with Lane().start([sys.executable, "-c", chatty], placement, limits, session=True) as child:
-        time.sleep(1)
+        assert child.process.wait(30) == 0
+        assert child._stdout.closed.wait(30)
         run = child.request(b"", deadline_seconds=30)
 
     assert run.stdout == b"x"
-    assert run.dropped_bytes > 90000
+    assert run.dropped_bytes == 98976
 
 
 def test_a_session_child_that_streams_skipped_lines_without_end_meets_its_deadline(
@@ -248,6 +250,27 @@ def test_a_child_that_writes_past_the_scratch_total_and_exits_at_once_stops_the_
     lane = Lane()
     with lane.start([sys.executable, "-c", writer], placement, limits) as child:
         run = child.run(deadline_seconds=60)
+
+    assert run.returncode == 0
+    assert run.breach is Breach.scratch_total
+    with pytest.raises(LaneStoppedError, match="scratch"):
+        lane.start([sys.executable, "-c", "pass"], placement, limits)
+
+
+def test_a_file_past_the_scratch_total_at_exit_that_the_shutdown_removes_still_stops_the_lane(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "SCRATCH_SAMPLE_SECONDS", 3600.0)
+    cleaner = "import os, time\ntime.sleep(0.5)\nos.remove('big.bin')\n"
+    writer = (
+        "import subprocess, sys, time\ntime.sleep(1)\nopen('big.bin', 'wb').write(b'z' * (3 << 20))\n"
+        f"subprocess.Popen([sys.executable, '-c', {cleaner!r}])\n"
+    )
+    limits = ChildLimits(CAP, scratch_total_bytes=2 << 20)
+
+    lane = Lane()
+    with lane.start([sys.executable, "-c", writer], placement, limits) as child:
+        run = child.run(deadline_seconds=60, settle_seconds=10)
 
     assert run.returncode == 0
     assert run.breach is Breach.scratch_total

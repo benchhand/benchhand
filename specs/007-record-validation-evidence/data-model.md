@@ -144,7 +144,8 @@ A header finding carries `line` 1 and no pointer.
 | --- | --- | --- | --- |
 | a required column is missing, a column is unknown, or a column is named twice | `record.csv_columns`, one per column | the column | FR-003 |
 | a row's criteria don't start with its requirement's criteria | `verification.criteria_drift` | the requirement id; the message names both texts | FR-004 |
-| a `not_applicable` or `waived` row lacks its reason or decision | `record.schema` | the row | FR-005, FR-031 |
+| a `not_applicable` row has neither a reason nor a decision | `record.schema` | the row | FR-005 |
+| a `waived` row lacks its reason or its decision, or both | `record.schema` | the row | FR-031 |
 | a row cites a decision id that names no decision | `verification.unknown_decision` | the decision id | FR-008 |
 | a row has fewer or more fields than the header | `record.csv_row_width` | the row number | FR-003 |
 | a check can't run because its input is missing or ambiguous | `record.check_skipped`, `info` | the check and the input | FR-003, FR-027 |

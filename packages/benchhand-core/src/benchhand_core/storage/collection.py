@@ -13,7 +13,7 @@ name:
 - every staged `build.json`, and every staged result manifest below a staged build's `results/` and
   `results.taken/`. Only a folder named by a `JobId` is a staged build, so a leftover `.removing-*` or `.seal-*`
   folder, and a staged build that never wrote `build.json`, name nothing and block nothing;
-- every `.bundle-*` assembly in `staging/` whose `manifest.json` is a bundle manifest, until it is published or
+- every `.bundle-*` or `.seal-assembly-*` assembly in `staging/` whose `manifest.json` is a bundle manifest, until it is published or
   discarded; one with no manifest, or an invalid one, is an incomplete leftover and names nothing;
 - the borrowed parts of the record, an empty set until part sourcing lands.
 
@@ -25,7 +25,7 @@ same. There are no pins and no fence: collection holds the project lock (FR-069)
 (FR-068), and spec 004's job-service start doesn't call it.
 
 `objects_index` and `object_uses` are rewritten from what the scan found, when the state database opens. They are
-derived and never read here.
+derived and never read here. A rewrite that fails is the warning `objects.collection_failed`.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
     BundleManifest,
 )
 
-from benchhand_core.storage.bundles import ASSEMBLY_PREFIX, MANIFEST, MANIFEST_CAP
+from benchhand_core.storage.bundles import ASSEMBLY_PREFIX, MANIFEST, MANIFEST_CAP, SEAL_ASSEMBLY_PREFIX
 from benchhand_core.storage.inside import inside, read_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
@@ -55,6 +55,7 @@ from benchhand_core.storage.staging import judge_manifest
 from benchhand_core.storage.state import StateDatabase, storage_registry
 
 MANIFEST_UNREADABLE = "objects.manifest_unreadable"  # spec 003, data-model.md, Finding codes
+COLLECTION_FAILED = "objects.collection_failed"
 MIN_AGE_SECONDS = 24 * 60 * 60  # FR-035: an unreferenced object younger than this stays
 
 _OBJECT_NAME = re.compile(r"[0-9a-f]{64}")
@@ -226,7 +227,7 @@ def _named_objects(layout: ProjectLayout) -> dict[str, set[str]]:
         add(_bundle_names(layout, folder), folder)
     for entry in _staging_folders(layout):
         folder = Path(entry.path)
-        if entry.name.startswith(ASSEMBLY_PREFIX):
+        if entry.name.startswith((ASSEMBLY_PREFIX, SEAL_ASSEMBLY_PREFIX)):
             add(_assembly_names(layout, folder), folder)
         elif _is_job_id(layout, entry.name):
             add(_build_names(layout, entry.name), folder)
@@ -294,16 +295,30 @@ def _refresh_index(
     survivors: dict[str, os.stat_result],
     uses: dict[str, set[str]],
 ) -> tuple[Finding, ...]:
-    """Rewrite `objects_index` and `object_uses` from the scan. A database that doesn't open, or a write that
-    fails, leaves them as they were: they are derivable, and nothing here reads them."""
+    """Rewrite `objects_index` and `object_uses` from the scan. A database that doesn't open leaves them as they
+    were: they are derivable, and nothing here reads them. A write that fails leaves them as they were too, and is
+    the warning `objects.collection_failed`, since objects may already be gone that the old index still lists."""
     opening = storage_registry().open(layout, project_lock=lock)
-    if isinstance(opening.state, StateDatabase):
-        try:
-            with contextlib.suppress(sqlite3.Error):
-                _write_index(opening.state.connection, survivors, uses)
-        finally:
-            opening.state.close()
+    if not isinstance(opening.state, StateDatabase):
+        return opening.findings
+    try:
+        _write_index(opening.state.connection, survivors, uses)
+    except sqlite3.Error as error:
+        return (*opening.findings, _index_not_refreshed(error))
+    finally:
+        opening.state.close()
     return opening.findings
+
+
+def _index_not_refreshed(error: sqlite3.Error) -> Finding:
+    return Finding(
+        code=COLLECTION_FAILED,
+        severity=Severity.warning,
+        subject="collection",
+        message=f"Garbage collection couldn't refresh objects_index ({type(error).__name__}); it lists what it "
+        "listed before.",
+        action="Collect again later; the index is derived and is rewritten then.",
+    )
 
 
 def _write_index(

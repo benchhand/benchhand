@@ -199,7 +199,7 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `path` | `project_path` | yes | project-relative, under design/ |
+| `path` | `project_path or sealed_file_path` | yes | project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/ |
 | `sha256` | `sha256` | yes |  |
 
 ### `finding.alternatives`

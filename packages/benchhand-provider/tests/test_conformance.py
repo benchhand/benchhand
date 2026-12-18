@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -358,7 +359,7 @@ def test_closing_a_session_keeps_the_last_of_the_log_a_slow_stderr_reader_has_no
 def test_the_kit_judges_exactly_the_invalid_examples_of_the_published_schema() -> None:
     judged = {invalid.key for invalid, _ in refusals()}
     assert judged == _published_invalid()
-    assert len(judged) == 83
+    assert len(judged) == 101
 
 
 def test_every_invalid_example_is_refused_with_its_schema_path() -> None:
@@ -378,7 +379,7 @@ def test_the_schema_refusals_case_passes_without_a_provider(capsys: pytest.Captu
     status = command.main(["conformance", "--only", "schema-refusals", "--", "/nonexistent/provider"])
     out = capsys.readouterr().out
     assert status == EXIT_PASSED
-    assert "83 invalid examples refused, 27 of them also sent to the provider" in out
+    assert "101 invalid examples refused, 27 of them also sent to the provider" in out
 
 
 # What the kit writes to a provider: every frame, read back off the wire ---------------------------------
@@ -695,3 +696,59 @@ def test_the_write_guarantee_outside_the_watched_directories_is_reported_unknown
     entries = json.loads(capsys.readouterr().out)
     assert status == 0
     assert [e["status"] for e in entries] == ["pass", "unknown"]
+
+
+# The fault provider's late reply never races the host's exit ---------------------------------------------
+
+
+def _frame(message: dict[str, Any]) -> bytes:
+    body = json.dumps(message, separators=(",", ":")).encode("ascii")
+    return b"Content-Length: %d\r\n\r\n" % len(body) + body
+
+
+def _frames(raw: bytes) -> list[dict[str, Any]]:
+    found = []
+    while raw:
+        head, _, raw = raw.partition(b"\r\n\r\n")
+        length = int(head.split(b":")[1])
+        found.append(json.loads(raw[:length]))
+        raw = raw[length:]
+    return found
+
+
+def test_reply_after_shutdown_always_writes_its_late_reply_even_when_exit_follows_at_once(
+    tmp_path: Path,
+) -> None:
+    """Every message is written in one go, so ``exit`` is read the moment the answer to shutdown is sent."""
+    initialize = {
+        "protocolVersion": 1,
+        "host": {"name": "t", "version": "0"},
+        "capabilities": {"hooks": [], "features": []},
+        "limits": {},
+    }
+    call = {
+        "projectRoot": str(tmp_path),
+        "outDir": str(tmp_path / "out"),
+        "input": {"command": "probe", "args": ["--slow"]},
+    }
+    wire = b"".join(
+        _frame(m)
+        for m in (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initialize},
+            {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "cli/run", "params": call},
+            {"jsonrpc": "2.0", "id": 3, "method": "shutdown"},
+            {"jsonrpc": "2.0", "method": "exit"},
+        )
+    )
+    for _ in range(40):
+        done = subprocess.run(
+            [sys.executable, str(RAW), "reply-after-shutdown"],
+            input=wire,
+            capture_output=True,
+            timeout=WAIT,
+            check=False,
+        )
+        replies = [(m["id"], "error" in m) for m in _frames(done.stdout) if "id" in m]
+        assert replies == [(1, False), (3, False), (2, True)]
+        assert done.returncode == 0

@@ -40,7 +40,7 @@ from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.impact.sides import Side, current_side
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.store import decision_from_text
-from record.evidence.conftest import build
+from record.evidence.conftest import build_legacy as build
 from record.impact.test_guideline_staleness import guideline, nozzle, put
 from record_support import convert
 

@@ -6,7 +6,8 @@
 # which zizmor and Dependabot read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: ci
-# Pull requests run everything; `main` gets no push run. Work lands on `main` through the merge queue
+# A pull request runs a fast subset; the merge queue (`merge_group`) and every other trigger run everything. `main`
+# gets no push run. Work lands on `main` through the merge queue
 # (.github/rulesets/main.json, docs/tooling.md): the queue builds the squash commit on a temporary branch and runs
 # this workflow on it (`merge_group`), so what lands is the tree that was tested, with the PRs ahead of it in. A push
 # run would repeat that. `merge_group` takes no path filter, so the pull request trigger has none either: a required
@@ -37,41 +38,33 @@ permissions:
 # with real kernels and FreeCAD get their own job when they exist: nightly and
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
-# The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded
-# across the `tests` matrix, and reuse, shards, wheels, provider-conformance, typescript, contracts, go and prose run beside them. The
-# `check` job needs all of them, merges the shard coverage and fails unless every one passed; `check` was the
-# single job before the split, so a branch rule that requires it still gates everything it gated. It does not
-# need `hooks`, which is not required (the `main` ruleset requires only `check`).
+# The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
+# the `tests` matrix, and `lint` (one step per check) runs beside them. A pull request gets an answer fast and leaves
+# the slower jobs to the queue (bead bhn-3ea2p): six shards without coverage, the fuzz targets' fixed matrix only, and
+# no `shards`, `wheels` or `provider-conformance`. The queue runs all of it before anything lands. The `check` job
+# needs every job, merges the shard coverage outside pull requests and fails unless every job this event runs
+# passed; `check` was the single job before the split, so a branch rule that requires it still gates everything it
+# gated (the `main` ruleset requires only `check`).
 
 jobs:
-  # The REUSE check; the `hooks` job skips the reuse hook (`just reuse` runs it locally).
-  reuse:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - name: REUSE compliance
-        uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
-
-  # The tests, eight shards side by side. Each shard spends about 30 s on setup and 25 s on pytest's start-up, and
-  # the rest on its tests, so more shards shorten the run until that fixed part dominates. The shard count (8)
-  # appears in this job's name, matrix and `test-shard` call, in the `shards` job and in `check`: change all five
-  # together. pytest-split deals the tests out by the durations committed in
-  # tests/.test_durations (`just test-durations` refreshes them; a test missing from the file counts as an
-  # average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in parallel
-  # with coverage and uploads its coverage data for the `check` job to merge. The tests check the committed
-  # function map, inventory, issue register, catalogue and specs; with BENCHHAND_REFERENCE_DIR set and CI=true
-  # the map's coverage and the inventory against the prototype are required, not skipped.
+  # The tests, side by side: six shards without coverage on a pull request, eight with coverage on every other run.
+  # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
+  # shorten the run until that fixed part dominates. The shard counts (6 and 8) appear in this job's matrix, in the
+  # `shards` job and in `check`'s coverage step: change them together. pytest-split deals the tests out by the
+  # durations committed in tests/.test_durations (`just test-durations` refreshes them; a test missing from the file
+  # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in
+  # parallel. Outside pull requests it collects coverage and uploads the data for the `check` job to merge. The tests
+  # check the committed function map, inventory, issue register, catalogue and specs; with BENCHHAND_REFERENCE_DIR
+  # set and CI=true the map's coverage and the inventory against the prototype are required, not skipped.
   tests:
-    name: tests (${{ matrix.group }}/8)
+    name: tests (${{ matrix.group }}/${{ matrix.splits }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8]
+        splits: ${{ fromJSON(github.event_name == 'pull_request' && '[6]' || '[8]') }}
+        group: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -106,11 +99,20 @@ jobs:
       - name: Contract tools pinned in contracts/package.json
         run: pnpm install --frozen-lockfile
         working-directory: contracts
-      - name: Shard ${{ matrix.group }} of the tests, in parallel, with line coverage
+      - name: Shard ${{ matrix.group }} of ${{ matrix.splits }} of the tests, in parallel, with line coverage outside pull requests
         env:
           COVERAGE_FILE: coverage-shard-${{ matrix.group }}.data
-        run: just test-shard ${{ matrix.group }} 8
+          EVENT: ${{ github.event_name }}
+          GROUP: ${{ matrix.group }}
+          SPLITS: ${{ matrix.splits }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            just test-shard-no-cov "$GROUP" "$SPLITS"
+          else
+            just test-shard "$GROUP" "$SPLITS"
+          fi
       - name: Coverage data of this shard
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-shard-${{ matrix.group }}
@@ -121,8 +123,10 @@ jobs:
 
   # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
   # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
-  # the job runs beside the shards, so it adds nothing to the run time.
+  # the job runs beside the shards, so it adds nothing to the run time. It checks the pull request's six shards
+  # too, and like the other jobs below it, it runs outside pull requests only.
   shards:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -133,8 +137,11 @@ jobs:
       - run: uv sync --all-packages --locked
       - name: The eight shards collect the same tests as the full run
         run: just test-shards-complete 8
+      - name: The six shards of a pull request collect the same tests as the full run
+        run: just test-shards-complete 6
 
   wheels:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -148,6 +155,7 @@ jobs:
 
   # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001).
   provider-conformance:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -158,8 +166,12 @@ jobs:
       - run: uv sync --all-packages --locked
       - name: The conformance kit against every built-in provider and the reference provider
         run: just provider-conformance
+      - name: The sheet-flatmat provider's tests, in its own uv project
+        run: just provider-sheet-flatmat
 
-  # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`).
+  # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). A pull
+  # request runs the fixed cases only: the seeds, the matrices and the harness checks, not the generated or random
+  # examples that spend a target's budget (`just test-fuzz-matrix`). Every other run runs them all.
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -169,63 +181,111 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
       - run: uv sync --all-packages --locked
-      - name: The fuzz targets, serially
-        run: just test-fuzz
+      - name: The fuzz targets, serially; their fixed cases only on a pull request
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            just test-fuzz-matrix
+          else
+            just test-fuzz
+          fi
 
-  typescript:
+  # gh-runner-pool: the org's self-hosted x64 runner (the nightwatch-ci host) takes the `lint` job when it was idle
+  # at selection time, which frees a GitHub-hosted slot. Otherwise the job runs on ubuntu-latest as before. The choice
+  # is best-effort: another run can take the runner between selection and dispatch, and the job then waits for it.
+  # The host runs one job per org and two across all orgs, so this workflow sends it only this job. Fork pull requests and Dependabot always get
+  # ubuntu-latest, with no API call and no key. A missing key (a `workflow_call` caller that passes no secrets) or
+  # an API error also picks ubuntu-latest.
+  select-runner:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on }}
+    steps:
+      - id: select
+        uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
+        with:
+          app-client-id: Iv23liL0O77mmlrJuQgw # gh-runner-pool-select (Self-hosted runners: read)
+          app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+          labels: self-hosted, linux, x64, pool-x86
+          fallback: ubuntu-latest
+          # The merge queue always runs on GitHub's runners, so a busy self-hosted runner can never hold it.
+          force: ${{ github.event_name == 'merge_group' && 'fallback' || 'auto' }}
+
+  # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
+  # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the
+  # run's own commits. One job pays for the toolchain once.
+  lint:
+    # Hosted for now: a run on the self-hosted pool failed in setup-ci's mise install (bhn-3ea2p). Once the pool image
+    # installs the mise tools, route it again with
+    # runs-on: ${{ fromJSON(needs.select-runner.outputs.runs-on || '"ubuntu-latest"') }}.
+    needs: select-runner
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # The breaking-change check compares with the last v* release tag, and the secret scan reads the commits
+          # of the pull request or the merge group.
+          fetch-depth: 0
           persist-credentials: false
+      # vale: slopvac compiles the Vale styles; without `vale` on PATH it reports the files as unchecked and fails.
+      # The rest are the tools the contracts, the CEL tool, REUSE and the hooks call.
       - uses: ./.github/actions/setup-ci
         with:
           node: "true"
-      - run: pnpm install --frozen-lockfile
-        working-directory: ui
-      - name: TypeScript types, the generated contract types included
-        run: just typecheck-ui
-
-  # On a clean checkout the drift half of contracts-check (a fresh generation compared with the tree) is
-  # what `just contracts-drift` checks, so CI runs it once.
-  contracts:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0 # the breaking-change check compares with the last v* release tag
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ci
-        with:
-          node: "true"
-          mise-tools: d2 buf go
+          mise-tools: d2 buf go vale pipx:reuse prek typos taplo gitleaks actionlint zizmor pinact golangci-lint
       - run: uv sync --all-packages --locked
       - run: pnpm install --frozen-lockfile
         working-directory: ui
       - name: Contract tools pinned in contracts/package.json
         run: pnpm install --frozen-lockfile
         working-directory: contracts
+      # The `reuse` pin in mise.toml, not fsfe/reuse-action: a Docker action needs Docker on the self-hosted runner.
+      - name: REUSE compliance
+        run: just reuse
+      # Each pinned download's sha256 against its bytes (tools/pins, bead bhn-5sk5). Renovate bumps a download's URL
+      # but can't recompute its hash, so a bump PR fails here until `just pins-refresh` rewrites it. A pull request
+      # checks the pins that differ from its base; the other runs check all of them, so an upstream that changed a
+      # file under its URL shows up. It needs the network, so `just check` leaves it out.
+      - name: Pinned downloads against their sha256
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git fetch -q origin "$BASE_REF"
+            just pins-check FETCH_HEAD
+          else
+            just pins-check
+          fi
+      # Only a pull request has a base to diff against, so the other runs skip the prose gate.
+      - name: Prose gate on changed Markdown
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch -q origin "$BASE_REF"
+          files=$(git diff --name-only --diff-filter=AM FETCH_HEAD -- '*.md' ':!reference/**' ':!docs/design-plan.md' ':!docs/architecture/prototype-inventory.md')
+          if [ -n "$files" ]; then
+            # shellcheck disable=SC2086 # one argument per file; the names hold no spaces
+            uvx slopvac $files
+          fi
+      - name: TypeScript types, the generated contract types included
+        run: just typecheck-ui
+      # On a clean checkout the drift half of contracts-check (a fresh generation compared with the tree) is
+      # what `just contracts-drift` checks, so CI runs it once.
       - name: Contract format, schema lint, drift and breaking changes (ADR-0017)
         run: just contracts-check
-
-  # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests, its build, the cross-check of both checkers, the cel-spec gate, and the compile and stale-bundle checks of the shipped rule lists. Its lint runs in `hooks`.
-  go:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ci
-        with:
-          mise-tools: buf go
+      # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests, its build, the cross-check of both checkers,
+      # the cel-spec gate, and the compile and stale-bundle checks of the shipped rule lists. Its lint is a hook.
       - name: The compile tool's Go tests
         run: just test-go
       - name: The compile tool builds
         run: just cel-tool
-      - run: uv sync --all-packages --locked
       - name: Both checkers of record agree on every standalone expression of the flow
         run: just cel-crosscheck
       - name: The CEL specification's simple tests on both engines, against the baselines
@@ -234,60 +294,28 @@ jobs:
         run: just cel-bundles-recompile
       - name: Each shipped rule list's bundle is current
         run: just cel-bundles-check
-
-  prose:
-    # A nightly or dispatched run has no base to diff against; the job is skipped, and `check` accepts that.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      # slopvac compiles the Vale styles; without `vale` on PATH it reports the files as unchecked and fails.
-      - uses: ./.github/actions/setup-ci
-        with:
-          mise-tools: vale
-      - name: Prose gate on changed Markdown
+      # The git hooks (.pre-commit-config.yaml) on every file: lint, spelling, TOML, workflows, pyright and dead
+      # code. The tests the pre-push hook runs belong to the `tests` job, and the contract errors the pre-commit hook
+      # checks to `contracts-check` above.
+      - name: Every hook on every file
+        run: just hooks
+      # The full history scan runs nightly, in secrets.yml.
+      - name: Secrets in the commits of this pull request or merge group
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch -q --depth=1 origin "$BASE_REF"
-          files=$(git diff --name-only --diff-filter=AM FETCH_HEAD -- '*.md' ':!reference/**' ':!docs/design-plan.md' ':!docs/architecture/prototype-inventory.md')
-          if [ -n "$files" ]; then
-            # shellcheck disable=SC2086 # one argument per file; the names hold no spaces
-            uvx slopvac $files
-          fi
-
-  # Each pinned download's sha256 against its bytes (tools/pins, bead bhn-5sk5). Renovate bumps a download's URL but
-  # can't recompute its hash, so a bump PR fails here until `just pins-refresh` rewrites it. A pull request checks the
-  # pins that differ from its base; the nightly run checks all of them, so an upstream that changed a file under its
-  # URL shows up. It needs the network, so `just check` leaves it out.
-  pins:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ci
-      - run: uv sync --all-packages --locked
-      - name: Pinned downloads against their sha256
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: just secrets-range "$BASE_SHA"
+      # Online, so it can fail on a change outside this repository: the nightly and on-demand runs only.
+      - name: Action pins match their version comments, and zizmor's online audits
+        if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
         env:
-          BASE_REF: ${{ github.base_ref }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT" = pull_request ]; then
-            git fetch -q --depth=1 origin "$BASE_REF"
-            just pins-check FETCH_HEAD
-          else
-            just pins-check
-          fi
+          GITHUB_TOKEN: ${{ github.token }}
+        run: just lint-workflows-online
 
   # The gate of the run: the coverage of every shard in the job summary (no threshold), and a failure unless every
-  # job above passed. Its name is what the branch rule required when this was one job.
+  # job this event runs passed. Its name is what the branch rule required when this was one job.
   check:
-    needs: [reuse, tests, shards, wheels, provider-conformance, fuzz, typescript, contracts, go, prose, pins]
+    needs: [lint, tests, shards, wheels, provider-conformance, fuzz]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -296,15 +324,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
-        if: needs.tests.result == 'success'
+        if: needs.tests.result == 'success' && github.event_name != 'pull_request'
       - name: Coverage data of every shard
-        if: needs.tests.result == 'success'
+        if: needs.tests.result == 'success' && github.event_name != 'pull_request'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-shard-*
           merge-multiple: true
       - name: Line coverage of all shards in the job summary
-        if: needs.tests.result == 'success'
+        if: needs.tests.result == 'success' && github.event_name != 'pull_request'
         run: |
           # A missing shard file would give a partial report that looks complete.
           for group in 1 2 3 4 5 6 7 8; do
@@ -316,57 +344,22 @@ jobs:
           uv sync --all-packages --locked
           uv run coverage combine coverage-shard-*.data
           { echo "### Line coverage"; echo; uv run coverage report --format=markdown --skip-covered; } >> "$GITHUB_STEP_SUMMARY"
-      - name: Every job passed
+      # A pull request skips the jobs in SKIPPED_ON_PR, and `check` accepts that skip on a pull request only. Any
+      # other result fails: a job that should run on this event and was skipped, cancelled or failed.
+      - name: Every job this event runs passed
         env:
-          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} provider-conformance=${{ needs.provider-conformance.result }} fuzz=${{ needs.fuzz.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} go=${{ needs.go.result }} prose=${{ needs.prose.result }} pins=${{ needs.pins.result }}
+          RESULTS: lint=${{ needs.lint.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} provider-conformance=${{ needs.provider-conformance.result }} fuzz=${{ needs.fuzz.result }}
+          SKIPPED_ON_PR: shards wheels provider-conformance
           EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS"
           for result in $RESULTS; do
-            if [ "$result" = prose=skipped ] && [ "$EVENT" != pull_request ]; then
+            job=${result%=*}
+            if [ "$EVENT" = pull_request ] && [ "${result#*=}" = skipped ] && [[ " $SKIPPED_ON_PR " == *" $job "* ]]; then
               continue
             fi
             case "$result" in
               *=success) ;;
-              *) exit 1 ;;
+              *) echo "::error::$job did not pass: ${result#*=}"; exit 1 ;;
             esac
           done
-
-  # The git hooks (.pre-commit-config.yaml) on every file: lint, spelling, TOML, workflows, pyright and dead code.
-  # The tests the pre-push hook runs, and the contract errors the pre-commit hook checks, belong to the `check`
-  # job (`test-coverage`, `contracts-check`).
-  hooks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          # The PR-range secret scan needs the PR's commits, not just the merge commit; other runs need no history.
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-        with:
-          enable-cache: true
-      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
-        with:
-          just-version: 1.59.0
-      - name: The tools pinned in mise.toml that the hooks call
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        env:
-          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
-        with:
-          version: 2026.12.4
-          install_args: prek typos taplo gitleaks actionlint zizmor pinact go golangci-lint
-          cache: false
-      - run: uv sync --all-packages --locked
-      - name: Every hook on every file
-        run: just hooks
-      - name: Secrets in this PR's own commits (the full history scan runs nightly, in secrets.yml)
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: just secrets-range "$BASE_SHA"
-      - name: Action pins match their version comments, and zizmor's online audits
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: just lint-workflows-online

@@ -19,12 +19,14 @@ the evidence blocker, and its decision DR-051 confirms each of them."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.flow.activation_schema import Kind
 from benchhand_contracts.models.flow.flow_schema import GateViewItemStatus
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
 from benchhand_core.flow import transition as transition_module
@@ -38,7 +40,7 @@ from benchhand_core.flow.item_states import item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.transition import TransitionState, transition
 from benchhand_core.record.evidence.reader import version_digest
-from record.evidence.conftest import build
+from record.evidence.conftest import build_legacy as build
 
 from .test_approval_scope import INSERT, _record
 from .test_evidence_binding import FREEZE_REQUIRES, GATED_EDGES, _add_source, _flip_a_byte
@@ -47,6 +49,7 @@ from .test_transition import (
     _approve,
     _at,
     _decision,
+    _derived_checks,
     _edited_flow,
     _project,
     _stage_of,
@@ -421,3 +424,31 @@ def test_a_freeze_edge_through_no_gate_refuses_a_removal_whose_approval_names_no
     assert result.reason is not None and "interface:IF-005" in result.reason
     assert _project(lamp_arm) == before
     assert _stage_of(lamp_arm) == "design_freeze"
+
+
+# --- a staged gate on the freeze edge ---------------------------------------------------------------------------
+
+
+def test_a_staged_gate_on_the_freeze_edge_is_refused_before_any_step_and_writes_nothing(
+    before_freeze: Path, freeze_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loader refuses such a flow (`flow.load.freeze_edge_staged`); a flow built around it still takes no
+    provisional step there, which would have no listing for the freeze check to read."""
+    gates = [
+        gate.model_copy(update={"kind": Kind.provisional_full_human.value})
+        if gate.id == "design_freeze"
+        else gate
+        for gate in freeze_flow.flow.gates
+    ]
+    staged = replace(freeze_flow, flow=freeze_flow.flow.model_copy(update={"gates": gates}))
+    _derived_checks(monkeypatch, [])
+    before = _project(before_freeze)
+
+    result = transition(_state(before_freeze, staged), version="v2")
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert result.reason == (
+        "the design freeze edge takes a single human gate, and gate design_freeze is staged, so it takes no step"
+    )
+    assert _project(before_freeze) == before
+    assert _stage_of(before_freeze) == "design_freeze"

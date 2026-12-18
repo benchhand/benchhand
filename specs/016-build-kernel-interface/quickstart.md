@@ -59,7 +59,7 @@ Expected:
 
 - a two-part synthetic record, one part per kernel, gives a staged build with each part's STEP, GLB and `PartBuildRecord`, and `build.json` last;
 - a deliberate fillet failure fails that part alone, and its first finding names the part number, the model file and the line;
-- two builds of the same inputs, and builds with 1 and 4 workers, give byte-identical STEP files and manifests (SC-002);
+- two builds of the same inputs, cold with 1 and 4 workers and then warm, give byte-identical STEP and GLB files, part build records and `build.json` input and output maps. `build.json` itself carries each job's id and time, so its digest is not compared (SC-002);
 - a one-part change rebuilds exactly that part (SC-003);
 - stderr holds no OCCT banner byte and no ANSI escape (SC-006);
 - the product and scene trees of the synthetic assembly, with one context part, one tool and one kit item, match spec 006's expected trees (SC-004);
@@ -68,10 +68,11 @@ Expected:
 - an assembly that mixes parts from both kernels with reused parts writes product and scene files byte-identical to a cold build (SC-010);
 - a provider whose code has no wheel hash in its environment key reuses nothing and reports `kernel.reuse_unkeyed`, for its parts and for an assembly it writes;
 - a build whose estimate is under 30 s waits and returns the parent job's finalised result, with the parent's `job_id`, and its staging folder is named by that id. The choice is made before the parent starts;
-- `jobs.result` on a child's id returns a chain-finalised envelope, and the journal holds no admission value;
-- `jobs.start` refuses `model/build`, `kernel/build-parts` and `kernel/build-assemble` without an admission context, and no surface lists `kernel.build_parts` or `kernel.build_assemble`;
+- `jobs.result` on a child's id returns a chain-finalised envelope that names artifacts by role and digest, not by path;
+- `jobs.start` refuses `model/build`, `kernel/build_parts` and `kernel/build_assemble` with `jobs.kind_requires_own_tool`, and no surface lists or dispatches `kernel.build_parts` or `kernel.build_assemble`;
+- a failing part's build ends `failed` with an `error` envelope that lists each part's state, the same bytes from the waiting call and from `jobs.result` (FR-064; needs spec 011's finaliser change);
 - with `jobs.max_running_jobs` at 2, a two-kernel build fails at once with `jobs.too_many_running` and stages nothing;
-- a restart during a build leaves the parent and its children `interrupted`, the next start removes the staging folder, and each next action is the original `model.build` call.
+- a restart during a build, before `build.json` is written, leaves the parent and its children `interrupted`, the next start removes the staging folder, and each next action is the original `model.build` call. A death just after it leaves a complete staged build (FR-071).
 
 Until spec 010's preflight accessor lands on `bhn-cy83`, the build reuses nothing, and the reuse cases run against a fake of that accessor.
 
@@ -87,9 +88,10 @@ Expected:
 
 - every 3MF validates against the 3MF Consortium schemas, and two writes of one mesh are byte-identical (SC-005);
 - `model.inspect` on a synthetic STEP file gives its faces, bounds and a distance, the record is unchanged, and a malformed query gives one finding;
-- a diff of two versions that differ in one part returns status ok, no verdict and that one part. A diff past a 1 s budget reports no unreached part as unchanged (SC-008);
+- a diff of two versions that differ in one part returns status ok, no verdict, that part as its only `changed` row and the others `unchanged`. A diff past a 1 s budget reports no unreached part as unchanged (SC-008);
 - a diff whose exact operation on one slow part runs past a 1 s budget stops that operation, reports the part `unknown` with the reason `budget`, and keeps the rows already completed;
-- with the `kernel/inspect` deadline lowered to 4 s in a project `benchhand.toml`, the diff's `budget_s` is at most 4 s less `kernel.diff_reply_headroom_s`, the completed rows are kept, and the reply comes with no `provider-timeout`.
+- with the `kernel/inspect` deadline lowered to 8 s and the headroom at 5 s, the diff's `budget_s` is at most 3 s, the completed rows are kept, and the reply comes with no `provider-timeout`;
+- with the deadline lowered to 4 s, below the 5 s headroom, no diff request is sent and every part it would have sent is `unknown` with the reason `budget`.
 
 ## 6. The standalone script (K8)
 
@@ -97,7 +99,7 @@ Expected:
 just kernel-test standalone
 ```
 
-Expected: a synthetic build123d part rebuilds in a fresh environment that holds only build123d and the `benchhand-sdk` version its header pins. Until list item 42 publishes the SDK, that version is a locally built wheel (spec A-11). An out-of-range parameter is refused (SC-009).
+Expected: a synthetic build123d part rebuilds in a fresh environment that holds only build123d and the `benchhand-sdk` version its header pins. Until list item 42 publishes the SDK, in Phase 7, that version is a locally built wheel (spec A-11), and the rc.9 gate repeats it with the candidate's prerelease wheel. An out-of-range parameter is refused (SC-009).
 
 ## 7. End to end
 
@@ -105,4 +107,4 @@ Expected: a synthetic build123d part rebuilds in a fresh environment that holds 
 uv run pytest -q tests/e2e/test_lamp_arm_build.py
 ```
 
-Expected: lamp-arm builds, exports, inspects and diffs through MCP, and the staged build seals with spec 003's `version.seal`.
+Expected: lamp-arm builds, seals with spec 003's `version.seal`, builds again with one change and seals again, then exports, inspects and diffs the two versions through MCP. `sdk.describe` and `sdk://describe` return the same listing.

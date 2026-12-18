@@ -133,7 +133,10 @@ def test_each_list_is_read_once_through_the_opener(project: Path, flow_bytes: by
     opened: list[str] = []
 
     def opener(path: Path) -> BufferedIOBase:
-        opened.append(path.relative_to(project).as_posix())
+        if path.is_relative_to(
+            project
+        ):  # the scope's profile files are the package's, and read through it too
+            opened.append(path.relative_to(project).as_posix())
         return path.open("rb")
 
     load_project_rule_lists(host, project, flow_bytes, opener=opener)

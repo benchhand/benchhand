@@ -63,13 +63,21 @@ def init(root: Path, object_format: str | None = None) -> bool:
     return made.returncode == 0
 
 
+# The sealed manifest.json of v1 that the verify project commits, as fixed bytes: an assessment's version digest
+# defaults to their sha256, so the stamp binds the version verify finds in the tree.
+V1_MANIFEST = b'{\n "files": {},\n "parts": {},\n "version": "v1"\n}'
+V1_MANIFEST_PATH = "hw/versions/v1/manifest.json"
+
+
 def fixture_assessment(**changes: Any) -> EvidenceAssessment:
-    """The published example assessment of v1, one due obligation at stage layout passing, with ``changes``."""
+    """The published example assessment of v1, one due obligation at stage layout passing, with the digest of
+    the v1 manifest and with ``changes``."""
     schema = files("benchhand_contracts") / "schemas" / "record" / "evidence-assessment.schema.json"
     wire = copy.deepcopy(json.loads(schema.read_text())["examples"][0])
     status = changes.pop("status", {})
     wire["statuses"][0].update(status)
     wire["statuses"][0]["obligation"].update(changes.pop("obligation", {}))
+    wire["manifest_sha256"] = hashlib.sha256(V1_MANIFEST).hexdigest()
     wire.update(changes)
     return EvidenceAssessment.model_validate(wire)
 
@@ -126,14 +134,21 @@ def set_stage(root: Path, stage: str) -> None:
     product.write_text(text.replace(f"{current}\n", f"  stage: {stage}\n", 1))
 
 
+def write_v1_manifest(root: Path) -> None:
+    """Write ``V1_MANIFEST`` at ``V1_MANIFEST_PATH`` under the project folder ``root``, unstaged."""
+    (root / V1_MANIFEST_PATH).parent.mkdir(parents=True, exist_ok=True)
+    (root / V1_MANIFEST_PATH).write_bytes(V1_MANIFEST)
+
+
 def make_project(tmp_path: Path, template_design: Path, object_format: str | None = None) -> Path:
-    """The verify project: the template record committed at stage ground, then the advance to detail and its
-    gate decision staged."""
+    """The verify project: the template record and v1's sealed manifest committed at stage ground, then the
+    advance to detail and its gate decision staged."""
     root = tmp_path / "project"
     if not init(root, object_format):
         pytest.skip(f"the installed git can't make a {object_format} repository")
     shutil.copytree(template_design, root / documents.DESIGN)
-    git(root, "add", documents.DESIGN)
+    write_v1_manifest(root)
+    git(root, "add", documents.DESIGN, V1_MANIFEST_PATH)
     git(root, "commit", "-q", "-m", "the record at ground")
     set_stage(root, "detail")
     save_decision(root, decision())

@@ -178,7 +178,10 @@ class BuildWriter:
                     "the disk is full, so no build.json was written",
                     "free disk space and run the build again",
                 ) from error
-            if gone and isinstance(error, FileNotFoundError) and not self.folder.is_dir():
+            missing = (
+                isinstance(error, FileNotFoundError) or error.errno == errno.ENOENT
+            )  # a PublishedSyncError too
+            if gone and missing and not self.folder.is_dir():
                 raise self._gone() from error
             raise
 
@@ -295,15 +298,16 @@ class BuildWriter:
             PATH_REFUSED, f"{entry.name} isn't a regular file", "build outputs are regular files"
         )
 
-    def _hash_outputs(self) -> dict[str, str]:
-        """The sha256 of every file below `build/`, by its path there. Anything that isn't a regular file, or
-        resolves outside `build/`, is refused, and so is a link to a directory: the walk never follows one, so it
-        can neither leave `build/` nor loop."""
+    def _hash_outputs(self) -> tuple[dict[str, str], int]:
+        """The sha256 of every file below `build/`, by its path there, and the sum of their sizes. Anything that
+        isn't a regular file, or resolves outside `build/`, is refused, and so is a link to a directory: the walk
+        never follows one, so it can neither leave `build/` nor loop."""
 
         def fail(error: OSError) -> None:
             raise error
 
         outputs: dict[str, str] = {}
+        size = 0
         for folder, names, files in os.walk(self.build_dir, onerror=fail):
             for name in names:
                 if Path(folder, name).is_symlink():
@@ -315,7 +319,8 @@ class BuildWriter:
             for name in files:
                 entry = Path(folder, name)
                 outputs[entry.relative_to(self.build_dir).as_posix()] = self._hash_output(entry)
-        return outputs
+                size += entry.stat().st_size
+        return outputs, size
 
     def complete(
         self,
@@ -326,19 +331,22 @@ class BuildWriter:
         lock: ProjectLock | None = None,
     ) -> str:
         """Hash `build/`, then, under the project lock, create `results/` and write `build.json` last, by an
-        atomic rename. Returns the build digest. `inputs` maps each record file the build read to its sha256.
+        atomic rename. Returns the build digest. `inputs` maps each record file the build read to its sha256, and
+        `build.json` records the sum of the outputs' sizes as `output_bytes` (FR-064).
         A folder that is gone gives `staging.build_gone`, with no `build.json` and nothing recreated; a full disk
         gives `storage.disk_full`, with no `build.json`. A record that changed since `start` raises
         `RecordChangedError` (`version.record_changed`), with no `build.json`."""
         with self._guard():
             self._require_open()
+            outputs, output_bytes = self._hash_outputs()
             manifest = StagedBuildManifest(
                 job_id=self.job_id,
                 completed_at=completed_at or datetime.now(UTC),
                 inputs=dict(inputs),
-                outputs=self._hash_outputs(),
+                outputs=outputs,
                 binaries=sorted(self._binaries),
                 parts=dict(parts or {}),
+                output_bytes=output_bytes,
             )
             _check_part_outputs(manifest)
             document = manifest.model_dump(mode="json", exclude_none=True)
@@ -401,15 +409,25 @@ def judge_manifest(document: object, size: int, job_id: str) -> StagedBuildManif
     return manifest
 
 
-def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
-    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`."""
+def completed_build_from(layout: ProjectLayout, job_id: str, raw: bytes) -> CompletedBuild | None:
+    """The completed build in the folder `job_id` whose `build.json` holds `raw`, None when that isn't a valid
+    `build.json` of its own job. The seal's recovery reads the bytes itself, strictly (`strict_read`)."""
     try:
-        raw = read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)
         data = json.loads(raw)
         manifest = judge_manifest(data, len(raw), job_id)
-    except (OSError, ValueError):  # a ValidationError is a ValueError
+    except ValueError:  # a ValidationError is a ValueError
         return None
     return CompletedBuild(job_id, layout.staged_build(job_id), manifest, canonical_sha256(data))
+
+
+def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
+    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`: a build
+    that can't be read is never listed, so nothing that lists builds removes or seals it."""
+    try:
+        raw = read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)
+    except OSError:
+        return None
+    return completed_build_from(layout, job_id, raw)
 
 
 def build_digest(layout: ProjectLayout, job_id: str) -> str:
@@ -459,14 +477,22 @@ def latest_staged_build(layout: ProjectLayout) -> CompletedBuild | None:
     return ordered[-1] if ordered else None
 
 
-def take_results(build: CompletedBuild) -> None:
+def _project_root(build: CompletedBuild) -> Path:
+    """The project folder of `build`, whose folder is `<root>/.benchhand/staging/<job-id>/`."""
+    return build.folder.parents[2]
+
+
+def take_results(build: CompletedBuild, lock: ProjectLock) -> None:
     """Rename `results/` to `results.taken/`: the cutoff for late check writers, whose rename into `results/`
-    fails from here on."""
+    fails from here on. `lock` is the seal's held project lock, checked to be this project's (FR-060, FR-061)."""
+    lock.check(_project_root(build))
     os.rename(build.folder / "results", build.folder / "results.taken")
     sync_folder(build.folder)
 
 
-def hand_back(build: CompletedBuild) -> None:
-    """Rename `results.taken/` back to `results/`, for a refused seal."""
+def hand_back(build: CompletedBuild, lock: ProjectLock) -> None:
+    """Rename `results.taken/` back to `results/`, for a refused seal or the recovery of a dead one, under the held
+    project `lock`."""
+    lock.check(_project_root(build))
     os.rename(build.folder / "results.taken", build.folder / "results")
     sync_folder(build.folder)

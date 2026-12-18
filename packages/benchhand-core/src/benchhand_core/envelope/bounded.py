@@ -57,7 +57,7 @@ from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.envelope.marks import Path, marked_lists
 from benchhand_core.envelope.store import Cursor, ResultStore, RetrieveHandle, serialise_whole
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.middleware.step import CallContext, Surface
+from benchhand_core.middleware.step import CallContext, JsonObject, Surface
 from benchhand_core.record.finding import Finding, Severity
 
 RETRIEVE_TOOL = "result.retrieve"
@@ -150,18 +150,20 @@ class Part:
         )
 
 
-def bound(
+def bound(  # noqa: PLR0913 - the call's own facts, each keyword-only: store, tool and arguments
     envelope: Envelope,
     context: CallContext,
     budget: int,
     *,
     store: ResultStore | None = None,
     tool: str | None = None,
+    arguments: JsonObject | None = None,
 ) -> Bounded:
     """The envelope as the MCP surface sends it, cut to ``budget`` bytes when it is over (see the module's
     docstring). ``store`` is the process's store unless a caller passes one. ``tool`` is the name of the tool whose
     result this is, saved with the whole so that a result with no provenance stamp can still be retrieved
-    (FR-045); it defaults to the stamp's. Raises ``ValueError`` when the
+    (FR-045); it defaults to the stamp's. ``arguments`` are the call's own, which the store keeps for a ``read`` tool
+    so that an expired handle can offer the call again (FR-040); None keeps none. Raises ``ValueError`` when the
     builder refuses the envelope, as ``refresh_guidance`` does."""
     if context.surface is not Surface.mcp:
         return Bounded(Fit.whole, envelope)
@@ -170,10 +172,20 @@ def bound(
     if len(data) <= budget:
         return Bounded(Fit.whole, refreshed)
     held = process_store() if store is None else store
-    handle = held.save(context, refreshed, serialised=data, tool=tool or tool_of(refreshed))
+    handle = held.save(
+        context, refreshed, serialised=data, tool=tool or tool_of(refreshed), arguments=arguments
+    )
     result = _cut(_Whole(refreshed), handle, budget)
     held.set_cursor(context, handle, _start(result))
     return result
+
+
+def saves(envelope: Envelope, context: CallContext, budget: int) -> bool:
+    """Whether ``bound`` cuts ``envelope`` to ``budget``, and so saves it whole: it comes through the MCP surface and,
+    refreshed, is over ``budget``. Raises ``ValueError`` when the builder refuses it, as ``bound`` does."""
+    if context.surface is not Surface.mcp:
+        return False
+    return len(serialise_whole(refresh_guidance(envelope))) > budget
 
 
 def tool_of(whole: Envelope) -> str | None:

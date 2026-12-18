@@ -52,6 +52,7 @@ from benchhand_core.storage.inside import (
     PathOutsideRootError,
     inside,
     read_regular,
+    resolve_refusing_loops,
 )
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError
@@ -72,6 +73,7 @@ __all__ = [
     "connect",
     "connect_project_database",
     "open_gate",
+    "read_database",
     "storage_registry",
     "user_folders",
 ]
@@ -339,10 +341,10 @@ def _location(layout: ProjectLayout, state_dir: Path | None) -> _Location:
         folder = database.parent.relative_to(root).parts
         return _Location(root, root, folder, database.name, None, b"")
     try:
-        root = layout.root.resolve()
+        root = resolve_refusing_loops(layout.root)
         # One resolved path for the containment check and the open, so a link followed by `..` can't pass
         # the check as one folder and open as another.
-        anchor = state_dir.resolve()
+        anchor = resolve_refusing_loops(state_dir)
     except (OSError, RuntimeError):
         # The error names host paths, so the finding doesn't carry it (FR-065).
         message = "The project path or the state directory can't be resolved, so no database was opened."
@@ -858,6 +860,31 @@ def connect_project_database(
     if findings is not None:
         findings.extend(finished)
     return connection
+
+
+def read_database(layout: ProjectLayout, state_dir: Path | None = None) -> sqlite3.Connection | None:
+    """The project's existing state database, opened read-only, or None when there is none to read: the file
+    is absent, the folder or the file is refused by the checks of an open, or SQLite can't open it.
+
+    A read creates nothing and writes nothing: no folder, no database, no table, no transaction, and no
+    reset or repair of a damaged file. Schema setup belongs to the open that writes. The caller closes the
+    connection, and a table it needs may be missing: the read then raises `sqlite3.Error`."""
+    try:
+        location = _location(layout, state_dir)
+        folder = _checked_folder(location)
+        _check_files(location, folder)
+        path = folder / location.name
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        return sqlite3.connect(
+            f"file:{quote(os.fsdecode(path))}?mode=ro",
+            uri=True,
+            timeout=StateLimits().busy_timeout_s,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+    except (_Refusal, OSError, sqlite3.Error):
+        return None
 
 
 def _connected(location: _Location, database: Path, limits: StateLimits) -> sqlite3.Connection:

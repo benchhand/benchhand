@@ -9,9 +9,14 @@ skips every inbound step and the body (``dispatch``). The six steps sit in a fix
 audit, provenance, cache, telemetry. Inbound they act in
 that order, and the first envelope a step returns, a refusal or a cache answer, ends the inbound pass and skips
 the body. Outbound every step acts in reverse on whatever envelope the call has, with the cut between
-provenance and audit (FR-063). Then audit, cache and telemetry commit, in that order, on the final envelope; a
+provenance and audit (FR-063). A result the cut saves for retrieval is first checked by outbound validation, so the
+saved whole holds only what passed, with the repairs; the part is checked again after the cut (FR-037). Each body
+is told the chain's store and the bytes its stamped reply may take (``CallState.reply``). Then audit, cache and
+telemetry commit, in that order, on the final envelope; a
 warning a commit adds is placed after the cut, carries ``after_cut: true`` on a call that was cut, and the
-envelope is validated once more.
+envelope is validated once more. After outbound validation and again before telemetry commits, the envelope is
+measured against the run's result bound, and cut again when the steps after the cut made it too large
+(``bounding.refit``), so no result leaves the MCP surface over the bound.
 
 Every step call and the body are isolated (FR-031, FR-061). A step that raises, or that removes the call's
 envelope, has its changes to the call undone, gets the outcome of ``failures.step_failed`` and acts in no later
@@ -29,6 +34,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from pydantic import BaseModel
 
+from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.middleware import bounding, failures
 from benchhand_core.middleware.audit import AuditStep, audit_defaults
 from benchhand_core.middleware.cache import Cache, CacheStep
@@ -36,7 +42,7 @@ from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
 from benchhand_core.middleware.failures import ChainPass, StepFailure
 from benchhand_core.middleware.finaliser import ChainResultFinaliser
-from benchhand_core.middleware.findings import Placement, holds_findings, place_owned
+from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES, Placement, holds_findings, place_owned
 from benchhand_core.middleware.parse import DEFAULT_BOUNDS, ArgumentBounds
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
 from benchhand_core.middleware.provenance import ProvenanceStep
@@ -48,6 +54,7 @@ from benchhand_core.middleware.step import (
     Envelope,
     JsonObject,
     RefusedArgument,
+    ReplyBound,
     Step,
     ToolReport,
     ValidationStep,
@@ -57,6 +64,7 @@ from benchhand_core.middleware.validation import ContractValidation
 from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
+    from benchhand_core.envelope.store import ResultStore
     from benchhand_core.jobs.finalise import ResultFinaliser
     from benchhand_core.middleware.registry import ToolSchemas
 
@@ -92,9 +100,9 @@ class ChainSlots:
     """The policy step's stage check, asked about every ``seal``, ``freeze`` and ``release`` call (FR-040). The
     default refuses each of them (FR-032)."""
     audit: AuditSettings = field(default_factory=audit_defaults, kw_only=True)
-    """The audit's retention and lock wait (FR-047, FR-068), given by keyword only so the positional order stays
-    ``stage_check``, ``cache``, ``telemetry``. STUB(bhn-3ncn): the default stands until spec 009's audit table in
-    ``benchhand.toml`` gives them (plan.md, M9)."""
+    """The audit's retention and rotation size (FR-047), given by keyword only so the positional order stays
+    ``stage_check``, ``cache``, ``telemetry``. The default is for a chain built without a configuration; the
+    edge passes the run's ``[audit]`` table, resolved by spec 009's loader (FR-072)."""
     arguments: ArgumentBounds = field(default=DEFAULT_BOUNDS, kw_only=True)
     """The byte and depth bounds on a call's arguments (FR-069), the values in force for the run: the registry
     defaults unless the user's file, the project's file or ``--limit`` set them (spec 009, FR-072)."""
@@ -102,6 +110,12 @@ class ChainSlots:
     """The cache; None passes every call through (FR-053)."""
     telemetry: Telemetry | None = None
     """The telemetry; None passes every call through (FR-054)."""
+    store: ResultStore | None = field(default=None, kw_only=True)
+    """The store that keeps the whole of each result the cut leaves out of the part it sends (spec 008, FR-048).
+    None is the server process's store (``bounded.process_store``)."""
+    result_bound: int = field(default=RESULT_BOUND_BYTES, kw_only=True)
+    """The bound in bytes on a result the MCP surface sends, the effective ``envelope.result_bound_bytes`` of the run
+    (spec 008 FR-037; spec 009 FR-072). The cut leaves the chain's reserve of it to the steps after the cut."""
 
 
 class ChainSteps(NamedTuple):
@@ -155,17 +169,26 @@ class Chain:
         with no schemas is refused with ``chain.validation.failed`` (FR-032); ``ToolRegistry.chain`` passes them.
         Raises ``InputModelMissing`` when no generated model answers a tool's input contract."""
         chosen = slots or ChainSlots()
-        self._bind(tools, _steps_for(chosen, schemas or {}), chosen.arguments)
+        self._bind(tools, _steps_for(chosen, schemas or {}), chosen)
 
     @classmethod
-    def _with_steps(cls, tools: Mapping[str, BoundTool], steps: ChainSteps) -> Chain:
+    def _with_steps(
+        cls,
+        tools: Mapping[str, BoundTool],
+        steps: ChainSteps,
+        store: ResultStore | None = None,
+        *,
+        result_bound: int = RESULT_BOUND_BYTES,
+    ) -> Chain:
         """For tests only: a chain over ``steps`` in place of the steps the slots build."""
         chain = cls.__new__(cls)
-        chain._bind(tools, steps, DEFAULT_BOUNDS)
+        chain._bind(tools, steps, ChainSlots(store=store, result_bound=result_bound))
         return chain
 
-    def _bind(self, tools: Mapping[str, BoundTool], steps: ChainSteps, arguments: ArgumentBounds) -> None:
-        self._arguments = arguments
+    def _bind(self, tools: Mapping[str, BoundTool], steps: ChainSteps, slots: ChainSlots) -> None:
+        self._arguments: ArgumentBounds = slots.arguments
+        self._store = slots.store
+        self._result_bound = slots.result_bound
         self._tools = {
             name: BoundTool(tool.descriptor.model_copy(deep=True), tool.body) for name, tool in tools.items()
         }
@@ -196,6 +219,7 @@ class Chain:
         else:
             call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context, facts=facts)
         call.make_job_finaliser = self._make_job_finaliser
+        call.reply = self._reply(call)
         run = _Run(call)
         if isinstance(dispatched, DispatchRefused):
             call.envelope = dispatched.envelope.model_copy(deep=True)
@@ -208,6 +232,17 @@ class Chain:
         self._outbound(run)
         self._commit(run)
         return _envelope(call).model_copy(deep=True)
+
+    def _reply(self, call: CallState) -> ReplyBound:
+        """What a body of ``call`` is told of the reply: the chain's store, and the cut's budget less the stamp the
+        provenance step adds, measured when the body asks."""
+        provenance = self._steps.provenance
+
+        def stamp_bytes() -> int:
+            return bounding.stamp_bytes(call, provenance.outbound)
+
+        budget = self._result_bound - CHAIN_RESERVE_BYTES
+        return ReplyBound(store=self._store, budget=budget, stamp_bytes=stamp_bytes)
 
     def _finalise_pass(self, call: CallState) -> Envelope:
         """Run the outbound steps and commit on ``call``, a job's final result, without the cut, and return its
@@ -237,25 +272,55 @@ class Chain:
         # (spec 008 FR-008), so the findings the steps added are appended in the order they came and sorted there.
         refresh = bounding.refreshes(run.call)
         _place_added(run.call, Placement.after_cut if refresh else Placement.before_cut)
-        bounding.cut(run.call, refresh=refresh, send=run.send)
+        if refresh and bounding.saves(run.call, self._result_bound, send=run.send):
+            # The cut saves the whole for retrieval, so the whole is checked against the tool's contract first, and
+            # the saved whole holds only what passed, with the repairs (FR-037). The part is checked again below.
+            _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+            refresh = bounding.refreshes(run.call)
+        bounding.cut(
+            run.call, refresh=refresh, send=run.send, store=self._store, bound_bytes=self._result_bound
+        )
+        # From here on a step only appends: the part shown keeps its order, and each finding added carries
+        # ``after_cut`` (FR-028). Outbound validation's error goes first.
         for name in ("audit", "policy"):
             _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
+            _mark_later(run)
             _place_added(run.call, Placement.after_cut)
-        held = len(run.call.added)
-        _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+        self._validate(run, len(run.call.added))
+        self._fit(run)
+
+    def _validate(self, run: _Run, held: int = 0) -> None:
+        """Run outbound validation once more, remove what it withheld from the saved whole of a cut result
+        (``bounding.withhold``), mark ``after_cut`` on what it adds and writes, and place what it added, with the
+        first ``held`` findings of ``call.added`` behind its error (FR-028, FR-037)."""
+        present = bounding.repairs_present(run.call)
+        before = run.call.envelope
+        _attempt(run, "validation", ChainPass.outbound, _outbound_of(self._steps.validation))
+        bounding.withhold(run.call, before, self._store)
+        bounding.mark_repairs(run.call, present, send=run.send)
+        _mark_later(run)
         _place_validated(run.call, held)
+
+    def _fit(self, run: _Run) -> None:
+        """Keep the envelope inside the run's result bound (FR-063): cut it again when it is over, validate the new
+        part, and send ``chain.result.cut_failed`` in place of anything still over."""
+        if bounding.fits(run.call, self._result_bound, send=run.send):
+            return
+        bounding.refit(run.call, self._result_bound, self._store)
+        self._validate(run)
+        bounding.enforce(run.call, self._result_bound, send=run.send)
 
     def _commit(self, run: _Run) -> None:
         steps = self._steps
         _attempt(run, "audit", ChainPass.commit, _commit_of(steps.audit))
-        warned = _place_committed(run.call, cut=run.send)
+        warned = _place_committed(run)
         _attempt(run, "cache", ChainPass.commit, _commit_of(steps.cache))
-        warned = _place_committed(run.call, cut=run.send) or warned
+        warned = _place_committed(run) or warned
         if warned:
             # A warning added at commit comes after the outbound validation check, so the envelope is checked
             # once more (research R6, "The commit phase").
-            _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
-            _place_added(run.call, Placement.validation_first)
+            self._validate(run)
+        self._fit(run)
         _attempt(run, "telemetry", ChainPass.commit, _commit_of(steps.telemetry))
 
 
@@ -394,12 +459,18 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     return envelope.model_copy(deep=True)
 
 
-def _place_committed(call: CallState, *, cut: bool) -> bool:
-    """Place the findings a commit added after the cut. On a call that was cut, each carries ``after_cut: true``,
-    because it isn't in the saved result (FR-028; plan A9). True when it placed any."""
-    if cut and bounding.cuts(call.context):
-        call.added[:] = [finding.model_copy(update={"after_cut": True}) for finding in call.added]
-    return _place_added(call, Placement.after_cut)
+def _mark_later(run: _Run) -> None:
+    """Mark each finding steps added since the cut with ``after_cut: true``, because the saved result doesn't
+    hold it (FR-028; plan A9). The debug surface and a job's final result carry none."""
+    if bounding.marks_later(run.call, send=run.send):
+        run.call.added[:] = [finding.model_copy(update={"after_cut": True}) for finding in run.call.added]
+
+
+def _place_committed(run: _Run) -> bool:
+    """Place the findings a commit added after the cut, each marked ``after_cut`` (FR-028). True when it placed
+    any."""
+    _mark_later(run)
+    return _place_added(run.call, Placement.after_cut)
 
 
 def _place_validated(call: CallState, held: int) -> None:

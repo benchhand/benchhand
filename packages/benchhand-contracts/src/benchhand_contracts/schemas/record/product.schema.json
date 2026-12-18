@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json",
   "title": "benchhand product record (design/product.yaml)",
   "description": "The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.",
-  "x-version": "1.3.0",
+  "x-version": "1.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -74,7 +74,7 @@
       }
     },
     "identity": {
-      "description": "Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)",
+      "description": "Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms, and legal_owner is who owns the product. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -92,6 +92,10 @@
         },
         "licensor": {
           "description": "Who grants the license terms",
+          "$ref": "common.schema.json#/$defs/line"
+        },
+        "legal_owner": {
+          "description": "The organisation that legally owns the product, the legal owner of an ISO 7200 title block. The owner sets it for each project; it may differ from the maker and the licensor",
           "$ref": "common.schema.json#/$defs/line"
         }
       }
@@ -777,7 +781,8 @@
         "title": "Desk lamp arm",
         "maker": "Example Workshop",
         "contact": "workshop@example.invalid",
-        "licensor": "Example Workshop"
+        "licensor": "Example Workshop",
+        "legal_owner": "Example Workshop B.V."
       },
       "units": "mm",
       "regime": "iso",

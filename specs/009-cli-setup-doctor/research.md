@@ -174,7 +174,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     installed." with the fix "Upgrade benchhand to a version with the <owner>.". The `fea.solver` check has
     its own skip reasons and an `unknown` reason with "Upgrade benchhand to a version with the solver
     provider.". The doctor service's fallback checks use "Run benchhand doctor again; if the check stays
-    unknown, report its id.". No install page exists in the 009 docs, so no fix points to one.  - The envelope: status `ok`, verdict from the report's status, payload the report, and one finding per check
+    unknown, report its id.". No install page exists in the 009 docs, so no fix points to one.
+  - The envelope: status `ok`, verdict from the report's status, payload the report, and one finding per check
     that didn't pass or skip, with the check's fix as its `action`. Spec 008's builder orders them.
 - **Rationale**: FR-019 to FR-031. The table makes each Phase 4 and later check a swap of one source.
 - **Alternatives**: provider-contributed doctor checks through a hook. Spec 010's inspection already reports each

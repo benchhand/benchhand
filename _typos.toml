@@ -28,20 +28,28 @@ extend-exclude = [
   "research/",
   # A copy of the research suite, whose expressions hold string fragments like 'fo' and 'ba'.
   "tests/fixtures/cel/spec-simple/suite.json",
+  # A copy of the test project's record, kept verbatim (tests/record/test_bom_quantity_real_record.py).
+  "packages/benchhand-core/tests/record/real_record_fixtures/",
   "tools/equiv/results/",
 ]
 
 [default]
 # Ledger bead ids (benchhand-<random> and bhn-<random>) and the heading hashes in docs/migration/issue-register.yaml.
 # `sweep.ful` is the flow loader test's misspelt check id, which the loader must refuse.
+# `bend.ba` is flatmat's bend allowance (providers/sheet-flatmat).
 # The eval inventory's edge-case ids, S<spec>-EDGE-<n>-<6 hex digits>, in tools/eval/inventory/bindings/.
 extend-ignore-re = [
   "benchhand-[a-z0-9]+(\\.[0-9]+)*",
   "\\bbhn-[a-z0-9]+(\\.[0-9]+)*",
   "\\b[0-9a-f]{16}\\b",
   "\\bsweep\\.ful\\b",
+  "\\bbend\\.ba\\b",
   "\\bS[0-9]{3}-EDGE-[0-9]+-[0-9a-f]{6}\\b",
 ]
+
+[default.extend-identifiers]
+# typeshed's name for a writable buffer type (_typeshed.WriteableBuffer).
+WriteableBuffer = "WriteableBuffer"
 
 [default.extend-words]
 # PN is a part number, PN-prefixed ids and `pn` as its short name.

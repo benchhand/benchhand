@@ -289,7 +289,10 @@ def test_a_sealed_packet_cannot_override_a_record_decided_bench_or_tool_free_hol
         ("not_applicable", ["record"]),
         ("not_applicable", ["record"]),
     ]
-    assert (found[rows[2]]["result"], found[rows[2]]["sources"]) == ("pass", ["hw/checks/v1/access"])
+    assert (found[rows[2]]["result"], found[rows[2]]["sources"]) == (
+        "pass",
+        [".benchhand/sealed/checks/v1/access"],
+    )
 
 
 def test_no_joint_reason_quotes_a_record_value_apart_from_the_decided_place_rows(lamp_arm: Path) -> None:

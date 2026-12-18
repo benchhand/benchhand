@@ -20,12 +20,15 @@ from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource
 from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import (
+    CORPUS,
     OPEN_REPRODUCERS_VARIABLE,
+    ROUND_DIR_VARIABLE,
     CaseSite,
     FuzzCell,
     FuzzRun,
     Judged,
     first_failure,
+    named_round_dir,
     replay_roots,
     replay_targets,
 )
@@ -61,6 +64,56 @@ def test_a_cell_with_a_recorded_failure_spends_the_rest_of_its_budget(tmp_path: 
     assert (cell.generated, cell.budget.counted, cell.budget.failed, len(cell.failures)) == (25, 25, 1, 1)
     assert cell.budget.spent
     assert [path.parent.name for path in written] == ["F1", "findings"]
+
+
+@pytest.mark.parametrize("round_dir", [CORPUS.parent, CORPUS, CORPUS / "F1", CORPUS.parent / "x" / ".."])
+def test_a_round_folder_that_overlaps_the_committed_corpus_is_refused_before_anything_is_written(
+    round_dir: Path,
+) -> None:
+    before = sorted(p.relative_to(CORPUS) for p in CORPUS.rglob("*"))
+    cell = cell_of(BudgetCounter(), CELL, 25, lambda _value, index: judged(index, failed=True))
+    cell.generate(st.integers())
+
+    with pytest.raises(ValueError, match="committed corpus"):
+        cell.finish(round_dir)
+
+    assert sorted(p.relative_to(CORPUS) for p in CORPUS.rglob("*")) == before
+
+
+@pytest.mark.parametrize("inside", ["F1/round", "F1", ".", "x/../F1/new"])
+def test_a_named_round_folder_inside_the_committed_corpus_is_refused_before_it_is_made(
+    tmp_path: Path, inside: str
+) -> None:
+    committed = tmp_path / "tests" / "fuzz" / "corpus"
+    committed.mkdir(parents=True)
+    named = committed / inside
+
+    with pytest.raises(ValueError, match="committed corpus"):
+        named_round_dir({ROUND_DIR_VARIABLE: str(named)}, committed)
+
+    assert list(committed.rglob("*")) == []
+
+
+def test_a_named_round_folder_outside_the_committed_corpus_is_made(tmp_path: Path) -> None:
+    committed = tmp_path / "tests" / "fuzz" / "corpus"
+    committed.mkdir(parents=True)
+
+    made = named_round_dir({ROUND_DIR_VARIABLE: str(tmp_path / "round" / "rc10")}, committed)
+
+    assert made == (tmp_path / "round" / "rc10").resolve()
+    assert (tmp_path / "round" / "rc10").is_dir()
+    assert named_round_dir({}, committed) is None
+
+
+def test_a_round_folder_named_through_the_corpus_is_made_at_its_resolved_path_only(tmp_path: Path) -> None:
+    committed = tmp_path / "tests" / "fuzz" / "corpus"
+    committed.mkdir(parents=True)
+
+    made = named_round_dir({ROUND_DIR_VARIABLE: str(committed / "new" / ".." / ".." / "round")}, committed)
+
+    assert list(committed.rglob("*")) == []
+    assert made == (tmp_path / "tests" / "fuzz" / "round").resolve()
+    assert made is not None and made.is_dir()
 
 
 def test_a_failing_cell_leaves_the_other_cells_running(tmp_path: Path) -> None:
@@ -324,6 +377,25 @@ def test_the_cap_passing_during_triage_keeps_the_input_as_found_with_no_rerun(tm
     assert len(probes) == 2
     reproducer = json.loads(written[0].read_text())["reproducers"][0]
     assert (reproducer["input"], reproducer["reruns"]) == ([1, 2, 3, 4], None)
+
+
+def test_a_shrink_step_the_cell_can_t_read_leaves_the_original_failure_reported(tmp_path: Path) -> None:
+    """F8's check reads ``value["ordering"]``; the shrinker drops it, and halves ``"random"`` into no ordering."""
+    found = {"ordering": "random", "delay": 0.5}
+
+    def check(value: Any, index: int) -> Judged:
+        ordering = value["ordering"]
+        if ordering not in ("before", "during", "after", "random"):
+            raise ValueError(ordering)
+        return judged(index, failed=True)
+
+    cell = cell_of(BudgetCounter(), CELL, 1, check)
+    cell.generate(st.just(found))
+
+    written = cell.finish(tmp_path)
+
+    reproducer = json.loads(written[0].read_text())["reproducers"][0]
+    assert reproducer["input"] == {"ordering": "random"}
 
 
 # A cell that skips unobserved examples

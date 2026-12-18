@@ -11,6 +11,7 @@ direction: right
   "outputs": "sha256 by key" { constraint: "req" }
   "binaries": "build_output_path[]" { constraint: "req" }
   "parts": "version_part by key" { constraint: "req" }
+  "output_bytes": "integer"
 }
 "stub__record_bundle_manifest__version_part": {
   class: stub

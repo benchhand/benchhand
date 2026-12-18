@@ -12,7 +12,7 @@ from benchhand.flags import RECORD_MIGRATION
 from typer.testing import CliRunner
 
 # FR-001's top-level commands built so far; each later bead adds its own to this set.
-BUILT = {"record", "version"}
+BUILT = {"config", "record", "version"}
 
 
 def test_top_level_commands_are_fr001_commands_built_so_far() -> None:

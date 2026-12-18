@@ -22,7 +22,7 @@ from __future__ import annotations
 import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.common import finding_schema
@@ -33,8 +33,11 @@ from benchhand_contracts.models.provider.protocol_schema import Artifact
 
 from benchhand_core.envelope.order import is_ordered, order_findings
 from benchhand_core.envelope.verdict import weakest
-from benchhand_core.envelope.warm import ProviderUse, warm_report
+from benchhand_core.envelope.warm import warm_report
 from benchhand_core.record.finding import Finding, Severity
+
+if TYPE_CHECKING:  # not at run time: the providers package reaches the middleware, which imports the envelope
+    from benchhand_core.providers.residency import ProviderUse
 
 QUOTE_MAX_CHARS = 200
 """The most characters of one quoted value in guidance, a fixed constant (FR-051; security cut: no setting)."""
@@ -94,8 +97,8 @@ class ResultParts:
     next_actions: Sequence[EnvelopeNextAction] = ()
     job: JobHandle | None = None
     provider_uses: Sequence[ProviderUse] = ()
-    """STUB(bhn-j8x5): tools with no provider pass none; fill it from spec 010's host report once it says, per
-    provider, whether it started for the call."""
+    """The providers the call used, as spec 010's host reports them (``LeasedCall.uses``); a tool with no provider
+    passes none. A provider that ``started`` for the call makes the result cold."""
     reason: str | None = None
     check: Sequence[Verdict] | None = None
     left_out: LeftOut | None = None
@@ -202,14 +205,20 @@ def _next_actions(parts: ResultParts) -> list[EnvelopeNextAction]:
     actions = list(parts.next_actions)
     if parts.status is not EnvelopeStatus.pending or parts.job is None:
         return actions
-    arguments = JobStatusInput(job_id=parts.job.job_id).model_dump(mode="json")
+    follow_up = job_follow_up(parts.job)
+    arguments = dict(follow_up.arguments or {})
     kept = [action for action in actions if not (_polls(action, arguments) and action.needs_user)]
     if any(_polls(action, arguments) for action in kept):
         return kept
-    follow_up = EnvelopeNextAction(
+    return [follow_up, *kept]
+
+
+def job_follow_up(job: JobHandle) -> EnvelopeNextAction:
+    """The call that follows ``job``: ``jobs.status`` with its id, which never waits on the user (FR-006)."""
+    arguments = JobStatusInput(job_id=job.job_id).model_dump(mode="json")
+    return EnvelopeNextAction(
         tool=JOB_FOLLOW_UP_TOOL, arguments=arguments, reason=_JOB_FOLLOW_UP_REASON, needs_user=False
     )
-    return [follow_up, *kept]
 
 
 def _polls(action: EnvelopeNextAction, arguments: dict[str, Any]) -> bool:

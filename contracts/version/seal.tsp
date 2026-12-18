@@ -37,7 +37,7 @@ const VersionSealTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload */
 @summary("version.seal arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/version/seal.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.1")
 @extension("x-status", "provisional")
 @extension("x-tool", VersionSealTool)
 @extension("x-tool-payload", VersionSealPayload)
@@ -76,9 +76,9 @@ model VersionSealPayload {
   @uniqueItems
   staging_removed: Jobs.Job.JobId[];
 
-  /** The bytes that staging still holds after the cleanup */
+  /** The bytes of the build outputs that staging still holds after the cleanup, the sum of the output_bytes that each staged build left there records in its build.json; absent when a folder left in staging records no size or the cleanup stopped, since the seal never walks staging to count them (spec 003, FR-064). A reader takes an absent value as not known, never as 0 */
   @minValue(0)
-  staging_retained_bytes: integer;
+  staging_retained_bytes?: integer;
 
   /** The interrupted seal this seal completed first; absent when there was none */
   recovered?: recovered_seal;
@@ -245,6 +245,5 @@ scalar sealed_check_path extends string;
     not_carried: #[],
     managed_files_restored: #[],
     staging_removed: #["build-01JDQ1"],
-    staging_retained_bytes: 0,
   }
 );

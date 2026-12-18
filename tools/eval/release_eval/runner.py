@@ -18,6 +18,7 @@ a worker and its descendants that O2 judges (lead ruling on bhn-mv7d7)."""
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import queue
 import signal
@@ -166,6 +167,11 @@ class ContainedRun:
     dropped_bytes: int
     returncode: int | None = None
     """None while the child of a session still runs."""
+    deadline_seconds: float = math.inf
+    """The deadline the call was given, so a kill at it can be told from the call's own limit. Infinite when a
+    caller doesn't say, which reads as the call's own limit."""
+    ended_at: float | None = None
+    """The wall time the call ended, before any shutdown grace; None when the runner didn't observe it."""
 
 
 class _BoundedStream:
@@ -244,12 +250,16 @@ class _Watch:
     scratch_root: Path
     group: int
     peak_rss_bytes: int = 0
+    live: int = 1
+    """How many processes of the group the last sample found."""
     _next_scratch: float = field(default=0.0)
 
     def breach(self, now: float, end: float) -> Breach | None:
         if now >= end:
             return Breach.deadline
-        rss = sum(process.rss_bytes for process in launched_processes(process_table(), self.group))
+        launched = launched_processes(process_table(), self.group)
+        self.live = len(launched)
+        rss = sum(process.rss_bytes for process in launched)
         self.peak_rss_bytes = max(self.peak_rss_bytes, rss)
         if rss > self.limits.memory_cap_bytes:
             return Breach.memory
@@ -339,10 +349,14 @@ class ContainedChild:
     ) -> None:
         self.reap()
 
-    def _watch(self, deadline_seconds: float, done: Callable[[], bool]) -> tuple[Breach | None, float, int]:
-        """Sample the child until ``done`` or a breach, then check scratch once more, after a breach too: a child
-        can write past the total between two samples and then exit, hang or blow its cap (FR-050). A breach keeps
-        its kind for O2, and a full scratch stops the lane whatever ended the call."""
+    def _watch(
+        self, deadline_seconds: float, done: Callable[[], bool], settle_seconds: float = 0.0
+    ) -> tuple[Breach | None, float, int, float]:
+        """Sample the child until ``done`` or a breach; with ``settle_seconds``, keep sampling memory and scratch
+        while what the child launched gets up to that long to end by itself, so a breach in the grace is the
+        result too. Scratch is checked once more off the sample schedule before the grace, since a
+        shutdown can remove a file that passed the total between two samples. Gives the breach, the seconds until ``done`` or the breach, the peak RSS, and the wall time
+        then, before any grace, which is when the call ended. The caller reaps, then checks scratch last."""
         watch = _Watch(self._limits, self._scratch_root, self.group)
         start = time.monotonic()
         end = start + deadline_seconds
@@ -351,8 +365,20 @@ class ContainedChild:
             breach = watch.breach(time.monotonic(), end)
             if breach is None:
                 time.sleep(SAMPLE_SECONDS)
-        if breach is not None:
-            self.reap()
+        elapsed, ended_at = time.monotonic() - start, time.time()
+        if breach is None and scratch_bytes(self._scratch_root) > self._limits.scratch_total_bytes:
+            breach = Breach.scratch_total
+        settle_end = time.monotonic() + settle_seconds
+        while breach is None and watch.live and (now := time.monotonic()) < settle_end:
+            breach = watch.breach(now, math.inf)
+            if breach is None and watch.live:
+                time.sleep(SAMPLE_SECONDS)
+        return breach, elapsed, watch.peak_rss_bytes, ended_at
+
+    def _scratch_last(self, breach: Breach | None) -> Breach | None:
+        """Check scratch once more after the reap, after a breach too: a child can write past the total between
+        two samples and then exit, hang or blow its cap (FR-050). A breach keeps its kind for O2, and a full
+        scratch stops the lane whatever ended the call."""
         if (
             breach is Breach.scratch_total
             or scratch_bytes(self._scratch_root) > self._limits.scratch_total_bytes
@@ -360,26 +386,33 @@ class ContainedChild:
             self.reap()
             self._lane.stopped = f"the round's scratch passed {self._limits.scratch_total_bytes} bytes"
             breach = breach or Breach.scratch_total
-        return breach, time.monotonic() - start, watch.peak_rss_bytes
+        return breach
 
-    def run(self, deadline_seconds: float) -> ContainedRun:
-        """Wait for the child to end within ``deadline_seconds``, then reap what it left."""
+    def run(self, deadline_seconds: float, settle_seconds: float = 0.0) -> ContainedRun:
+        """Wait for the child to end within ``deadline_seconds``, then reap what it left. With ``settle_seconds``,
+        what the child launched gets up to that long after a child that ended by itself, to finish its own
+        shutdown first, under the same memory and scratch watch; a breach is reaped at once. Scratch is checked
+        last, after the reap."""
         if self.process.stdin is not None:
             self.process.stdin.close()
-        breach, elapsed, peak = self._watch(deadline_seconds, lambda: self.process.poll() is not None)
+        breach, elapsed, peak, ended_at = self._watch(
+            deadline_seconds, lambda: self.process.poll() is not None, settle_seconds
+        )
         self.reap()
         self._stdout.join(REAP_SECONDS)
         self._stderr.join(REAP_SECONDS)
         stdout, dropped_out = self._stdout.take()
         stderr, dropped_err = self._stderr.take()
         return ContainedRun(
-            breach,
+            self._scratch_last(breach),
             elapsed,
             peak,
             stdout,
             stderr,
             dropped_out + dropped_err,
             returncode=self.process.returncode,
+            deadline_seconds=deadline_seconds,
+            ended_at=ended_at,
         )
 
     def request(
@@ -405,14 +438,23 @@ class ContainedChild:
 
         data = line.rstrip(b"\n") + b"\n"
         threading.Thread(target=_write_all, args=(self.process.stdin, data), daemon=True).start()
-        breach, elapsed, peak = self._watch(deadline_seconds, replied)
-        if not replies:
+        breach, elapsed, peak, ended_at = self._watch(deadline_seconds, replied)
+        if breach is not None or not replies:
             self.reap()
+        breach = self._scratch_last(breach)
         _, dropped_out = self._stdout.take()
         stderr, dropped_err = self._stderr.take()
         reply = replies[0] if replies else b""
         return ContainedRun(
-            breach, elapsed, peak, reply, stderr, dropped_out + dropped_err, returncode=self.process.poll()
+            breach,
+            elapsed,
+            peak,
+            reply,
+            stderr,
+            dropped_out + dropped_err,
+            returncode=self.process.poll(),
+            deadline_seconds=deadline_seconds,
+            ended_at=ended_at,
         )
 
     def _launched(self) -> list[Process]:

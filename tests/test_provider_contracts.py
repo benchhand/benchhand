@@ -296,14 +296,18 @@ def _cli_run_request(params: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": 8, "method": "cli/run", "params": params}
 
 
-def test_the_protocol_contract_is_at_1_2_0_and_protocol_version_1() -> None:
+def test_the_protocol_contract_is_at_1_4_0_and_protocol_version_1() -> None:
     published = json.loads((PACKAGE / "schemas/provider/protocol.schema.json").read_text())
-    assert (published["x-version"], published["x-protocol-version"]) == ("1.2.1", 1)
+    assert (published["x-version"], published["x-protocol-version"]) == ("1.4.0", 1)
 
 
 PROTOCOL_ACCEPTED = {
     "initialize-reply-without-code-digest": (INITIALIZE_RESULT, _initialize_result()),
     "initialize-reply-with-code-digest": (INITIALIZE_RESULT, _initialize_result(codeDigest=DIGEST)),
+    "initialize-reply-with-runtime-report": (
+        INITIALIZE_RESULT,
+        {**_initialize_result(), "runtime": {"name": "freecad", "version": "1.0.2", "addons": []}},
+    ),
     "cli-run-params-without-args": (CLI_RUN_PARAMS, _cli_run_params(command="probe", args=[])),
     "cli-run-params-with-args": (CLI_RUN_PARAMS, _cli_run_params(command="env-sync", args=["--dry-run", ""])),
 }
@@ -342,6 +346,19 @@ PROTOCOL_REFUSED = {
     ),
     "code-digest-too-short": ProtocolRefused(
         INITIALIZE_RESULT, _initialize_result(codeDigest=DIGEST[:63]), "/provider/codeDigest", SHA256_PATTERN
+    ),
+    "runtime-report-addon-commit-of-a-tag": ProtocolRefused(
+        INITIALIZE_RESULT,
+        {
+            **_initialize_result(),
+            "runtime": {
+                "name": "freecad",
+                "version": "1.0.2",
+                "addons": [{"url": "https://github.com/shaise/FreeCAD_SheetMetal", "commit": "v1.4.2"}],
+            },
+        },
+        "/runtime/addons/0/commit",
+        f"{CONTRACTS}common/runtime.schema.json#/$defs/AddonCommit/pattern",
     ),
     "cli-run-command-in-uppercase": ProtocolRefused(
         CLI_RUN_PARAMS,

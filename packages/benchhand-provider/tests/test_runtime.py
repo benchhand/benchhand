@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import IO, Any, ClassVar, cast
 
 import pytest
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import Notification, SuccessResponse
 from benchhand_provider import (
     Artifact,
@@ -837,6 +838,28 @@ def test_a_stream_that_ends_inside_a_split_body_is_a_framing_error() -> None:
         framing.read_frame(stream, lambda: 1024)
 
 
+def test_one_invalid_header_byte_is_a_framing_error_before_any_newline_arrives() -> None:
+    # The write end stays open and nothing follows the byte: a reader that waited for a newline would block,
+    # so the read runs in a thread and the test waits for it with a deadline.
+    read_end, write_end = os.pipe()
+    outcome: list[BaseException] = []
+
+    def read() -> None:
+        with os.fdopen(read_end, "rb", buffering=0) as stream:
+            try:
+                framing.read_frame(cast(IO[bytes], stream), lambda: 1024)
+            except framing.FramingError as exc:
+                outcome.append(exc)
+
+    os.write(write_end, b"{")
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(5)
+    os.close(write_end)  # on the old code this unblocks the reader, which then fails on the missing newline
+    reader.join(5)
+    assert [str(exc) for exc in outcome] == ["byte 0x7b can't begin a header line"]
+
+
 # Process rules ------------------------------------------------------------------------------------------
 
 
@@ -1110,6 +1133,57 @@ def test_the_initialize_reply_omits_the_code_digest_when_the_code_cannot_be_cove
     assert contract.check("InitializeResult", reply["result"]) == []
 
 
+def _freecad_report() -> RuntimeReport:
+    return RuntimeReport.model_validate(
+        {
+            "name": "freecad",
+            "version": "1.0.2",
+            "addons": [
+                {
+                    "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                    "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+                }
+            ],
+        }
+    )
+
+
+def test_the_initialize_reply_carries_the_runtime_report_and_validates(tmp_path: Path) -> None:
+    provider = Provider("freecad-like", "0", code_roots=[tmp_path], runtime=_freecad_report())
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.send(_initialize())
+    reply = wire.until_reply(1)[-1]
+    assert reply["result"]["runtime"] == {
+        "name": "freecad",
+        "version": "1.0.2",
+        "addons": [
+            {
+                "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+            }
+        ],
+    }
+    assert contract.check("InitializeResult", reply["result"]) == []
+
+
+def test_the_initialize_reply_has_no_runtime_report_when_the_provider_has_none(tmp_path: Path) -> None:
+    provider = Provider("plain", "0", code_roots=[tmp_path])
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.send(_initialize())
+    reply = wire.until_reply(1)[-1]
+    assert "runtime" not in reply["result"]
+
+
 def test_a_provider_process_digests_the_folder_of_its_script_and_the_host_env_key() -> None:
     from benchhand_provider.digest import code_digest
 
@@ -1136,9 +1210,9 @@ def test_the_framing_and_the_validator_load_without_the_rest_of_the_runtime() ->
     assert modules.isdisjoint(rest)
 
 
-def test_the_only_runtime_dependency_is_benchhand_contracts() -> None:
+def test_the_only_runtime_dependencies_are_benchhand_contracts_and_the_json_codec() -> None:
     project = tomllib.loads((PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["benchhand-contracts"]
+    assert project["dependencies"] == ["benchhand-contracts", "msgspec>=0.23"]
     assert project["requires-python"] == ">=3.11"
 
 

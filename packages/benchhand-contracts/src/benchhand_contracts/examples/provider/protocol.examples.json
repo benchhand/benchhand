@@ -530,6 +530,44 @@
             "chromium": false,
             "network": false
           }
+        },
+        {
+          "protocolVersion": 1,
+          "provider": {
+            "name": "benchhand-freecad",
+            "version": "0.1.0",
+            "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+          },
+          "hooks": [
+            {
+              "kind": "cad-app",
+              "id": "freecad"
+            }
+          ],
+          "features": {
+            "required": [],
+            "optional": [
+              "progress"
+            ]
+          },
+          "limits": {
+            "maxInFlight": 4
+          },
+          "needs": {
+            "freecad": true,
+            "chromium": false,
+            "network": false
+          },
+          "runtime": {
+            "name": "freecad",
+            "version": "1.0.2",
+            "addons": [
+              {
+                "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+              }
+            ]
+          }
         }
       ],
       "invalid": [
@@ -725,6 +763,135 @@
               "freecad": false,
               "chromium": false,
               "network": false
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/protocolVersion",
+          "instance": {
+            "provider": {
+              "name": "benchhand-freecad",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "freecad"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "runtime": {
+              "name": "freecad",
+              "version": "1.0.2",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "protocolVersion": 1,
+            "provider": {
+              "name": "benchhand-freecad",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "freecad"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "runtime": {
+              "name": "freecad",
+              "version": "1.0.2",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/protocolVersion",
+          "instance": {
+            "protocolVersion": "not-a-number",
+            "provider": {
+              "name": "benchhand-freecad",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "freecad"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "runtime": {
+              "name": "freecad",
+              "version": "1.0.2",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ]
             }
           }
         }
@@ -1272,6 +1439,292 @@
             "pn": 12345,
             "status": "fail",
             "error": "fillet failed"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldInput",
+      "valid": [
+        {
+          "step": "/work/lamp/out/LMP-0007.step",
+          "kFactor": 0.44,
+          "dxf": "/work/lamp/out/LMP-0007.dxf"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/step",
+          "instance": {
+            "kFactor": 0.44,
+            "dxf": "/work/lamp/out/LMP-0007.dxf"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "step": "/work/lamp/out/LMP-0007.step",
+            "kFactor": 0.44,
+            "dxf": "/work/lamp/out/LMP-0007.dxf",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/step",
+          "instance": {
+            "step": 12345,
+            "kFactor": 0.44,
+            "dxf": "/work/lamp/out/LMP-0007.dxf"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldFlatSize",
+      "valid": [
+        {
+          "x": 66.523893,
+          "y": 20
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/x",
+          "instance": {
+            "y": 20
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "x": 66.523893,
+            "y": 20,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/x",
+          "instance": {
+            "x": "not-a-number",
+            "y": 20
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldBend",
+      "valid": [
+        {
+          "kind": "hem",
+          "direction": "down",
+          "angle": 180,
+          "innerRadius": 1,
+          "kFactor": 0.44,
+          "bendAllowance": 4.523893,
+          "bendDeduction": null,
+          "outsideSetback": null
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {
+            "direction": "down",
+            "angle": 180,
+            "innerRadius": 1,
+            "kFactor": 0.44,
+            "bendAllowance": 4.523893,
+            "bendDeduction": null,
+            "outsideSetback": null
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "hem",
+            "direction": "down",
+            "angle": 180,
+            "innerRadius": 1,
+            "kFactor": 0.44,
+            "bendAllowance": 4.523893,
+            "bendDeduction": null,
+            "outsideSetback": null,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345,
+            "direction": "down",
+            "angle": 180,
+            "innerRadius": 1,
+            "kFactor": 0.44,
+            "bendAllowance": 4.523893,
+            "bendDeduction": null,
+            "outsideSetback": null
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldWarning",
+      "valid": [
+        {
+          "code": "SHARP_BEND_ASSUMED_RADIUS",
+          "message": "bend 1 is sharp; an inner radius of 0.5 mm was assumed"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "message": "bend 1 is sharp; an inner radius of 0.5 mm was assumed"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "SHARP_BEND_ASSUMED_RADIUS",
+            "message": "bend 1 is sharp; an inner radius of 0.5 mm was assumed",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "message": "bend 1 is sharp; an inner radius of 0.5 mm was assumed"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldOutput",
+      "valid": [
+        {
+          "thickness": 2,
+          "flatSize": {
+            "x": 66.523893,
+            "y": 20
+          },
+          "flatArea": 1302.203535,
+          "bends": [
+            {
+              "kind": "bend",
+              "direction": "up",
+              "angle": 90,
+              "innerRadius": 2,
+              "kFactor": 0.44,
+              "bendAllowance": 4.523893,
+              "bendDeduction": 3.476107,
+              "outsideSetback": 4
+            }
+          ],
+          "warnings": []
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/thickness",
+          "instance": {
+            "flatSize": {
+              "x": 66.523893,
+              "y": 20
+            },
+            "flatArea": 1302.203535,
+            "bends": [
+              {
+                "kind": "bend",
+                "direction": "up",
+                "angle": 90,
+                "innerRadius": 2,
+                "kFactor": 0.44,
+                "bendAllowance": 4.523893,
+                "bendDeduction": 3.476107,
+                "outsideSetback": 4
+              }
+            ],
+            "warnings": []
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "thickness": 2,
+            "flatSize": {
+              "x": 66.523893,
+              "y": 20
+            },
+            "flatArea": 1302.203535,
+            "bends": [
+              {
+                "kind": "bend",
+                "direction": "up",
+                "angle": 90,
+                "innerRadius": 2,
+                "kFactor": 0.44,
+                "bendAllowance": 4.523893,
+                "bendDeduction": 3.476107,
+                "outsideSetback": 4
+              }
+            ],
+            "warnings": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/thickness",
+          "instance": {
+            "thickness": "not-a-number",
+            "flatSize": {
+              "x": 66.523893,
+              "y": 20
+            },
+            "flatArea": 1302.203535,
+            "bends": [
+              {
+                "kind": "bend",
+                "direction": "up",
+                "angle": 90,
+                "innerRadius": 2,
+                "kFactor": 0.44,
+                "bendAllowance": 4.523893,
+                "bendDeduction": 3.476107,
+                "outsideSetback": 4
+              }
+            ],
+            "warnings": []
           }
         }
       ]

@@ -65,7 +65,7 @@ from benchhand_core.record.impact.sides import (
 )
 from benchhand_core.record.store import load_record, read_record
 
-from ..evidence.conftest import build
+from ..evidence.conftest import build_legacy as build
 from .test_compare import assembly, compared, document, known, part, since_v1
 from .test_sides import SNAPSHOT, tree
 
@@ -575,7 +575,8 @@ def test_a_sealed_copy_its_manifest_lists_and_the_snapshot_lost_is_unread_never_
     tst: Path,
 ) -> None:
     """A guideline copy the sealed version's manifest lists but its snapshot lacks did not read: with the set gone
-    from the current record too, the comparison is incomplete and names the lost copy, never unchanged (FR-070)."""
+    from the current record too, the comparison is incomplete and names the lost copy, never unchanged (FR-070). The
+    seal re-hash finds it first, so no subject of the version is read (ADR-0026, amendment of 2026-12-16)."""
     put(tst / PROJECT_SETS, "pa", guideline("fdm.material.pa", 0.8, material_family=["pa"]))
     build(tst)
     (tst / PROJECT_SETS / "pa.yaml").unlink()
@@ -583,5 +584,22 @@ def test_a_sealed_copy_its_manifest_lists_and_the_snapshot_lost_is_unread_never_
     (tst / lost).unlink()
     found = since_v1(tst)
     assert (found.status, dict(found.changed)) == ("incomplete", {})
-    printed = tuple(sorted({"LMP-0001", "LMP-0004", *TST_PARTS}))
-    assert found.incomplete == (UnreadInput(lost, printed),)
+    every = (
+        *(f"IF-00{n}" for n in range(1, 6)),
+        *(
+            f"LMP-{n:04d}"
+            for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111)
+        ),
+        *(f"REQ-00{n}" for n in range(1, 8)),
+        "op:heat_set_base_bushing",
+        "op:heat_set_head_bushing",
+        "op:heat_set_socket_insert",
+        "op:press_base_pin",
+        "op:press_elbow_pin",
+        "op:press_head_pin",
+        "op:ring_base",
+        "op:ring_elbow",
+        "op:ring_head",
+        "product",
+    )
+    assert found.incomplete == (UnreadInput(lost, every),)

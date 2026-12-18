@@ -222,7 +222,8 @@ class RequestContext:
     `unsealed` holds each item of `scope` whose value the record snapshot of the request's version holds otherwise
     or not at all (`snapshot.unsealed_items`), which refuses a person's approval. It is empty for a version with no
     sealed snapshot that reads and checks: the version's evidence digest is then the transition's to refuse, and
-    the gate view shows the version's items by fingerprint only.
+    the gate view shows the version's items by fingerprint only. `pending` holds the ids of the VOIDs among
+    `decisions` that the caller judges on but hasn't written: a refusal never cites one as a record (FR-017).
 
     STUB(bhn-bdbzh): the transition service fills `intervals` from the decision records' `accepts_unproved_intervals`
     fact once a decision field says it, as `activation._decision_facts` does for the activation."""
@@ -239,6 +240,7 @@ class RequestContext:
     scope: ItemScope | None = None
     listing: Listing | None = None
     unsealed: Sequence[tuple[ApprovedItemKind, str]] = ()
+    pending: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -775,8 +777,15 @@ def _check_to_run(version: str, to_run: Sequence[str]) -> GateDecisionError:
     return _refuse("approval.provisional_check", _CHECK_TO_RUN, "/version", _CHECK_ACTION, calls)
 
 
-def _voided(void: GateDecision, provisional: GateDecision) -> GateDecisionError:
+def _voided(context: RequestContext, void: GateDecision, provisional: GateDecision) -> GateDecisionError:
+    """The refusal of a repeat of `provisional` that `void` withdraws: a VOID on the record by its id, a pending one,
+    which has none yet, as the VOID no record holds."""
     message = f"{void.id} withdrew the provisional decision {provisional.id} of this gate and version"
+    if void.id in context.pending:
+        message = (
+            f"a pending VOID withdraws the provisional decision {provisional.id} of this gate and version; "
+            "no record of that VOID was written"
+        )
     return _refuse("approval.provisional_voided", message, "/version", _VOIDED_ACTION)
 
 
@@ -835,7 +844,7 @@ def _refuse_voided(context: RequestContext, provisional: GateDecision) -> None:
             and (later.gate, later.version) == (provisional.gate, provisional.version)
             and _number(later) > _number(provisional)
         ):
-            raise _voided(later, provisional)
+            raise _voided(context, later, provisional)
 
 
 def _passed_checks(context: RequestContext, version: str) -> list[str]:

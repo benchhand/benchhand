@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **98** | 7 | 6 | 73 | 11 | 1 | 77 | 21 |
 
-MCP tools: 113 (52 planned, 55 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
+MCP tools: 113 (52 planned, 55 proposed, 6 dropped). CLI commands: 35 (5 built, 17 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -123,7 +123,7 @@ MCP tools: 113 (52 planned, 55 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [documentation-set](#documentation-set) | Documentation set | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad`, `providers/render-chromium`, `packages/benchhand-core` | 0 | 0 |
 | [store-provider](#store-provider) | Artifact store provider | providers | `containers.md:store` | planned | baseline | `providers/store-fs` | 0 | 0 |
 | [part-source-provider](#part-source-provider) | Part sources | providers | `containers.md:providers` | planned | baseline | `contracts`, `providers/freecad` | 0 | 0 |
-| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad`, `providers/checks-process` | 0 | 0 |
+| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:sheetProvider` | planned | baseline | `providers/sheet-flatmat`, `providers/checks-process` | 0 | 0 |
 | [standards-parts-data](#standards-parts-data) | Standards and parts data | core | `containers.md:domain` | proposed | deferred | `packages/benchhand-core` | 5 | 2 |
 | [step-import](#step-import) | Supplier STEP import | core | `containers.md:recordOps` | proposed | deferred | `packages/benchhand-core` | 1 | 0 |
 | [product-docs](#product-docs) | Product documents (Typst) | providers | `containers.md:providers` | proposed | deferred | `packages/benchhand-core`, `providers/docs-typst` | 4 | 4 |
@@ -439,7 +439,6 @@ flowchart LR
   part_source_provider -.->|proposed| standards_parts_data
   part_source_provider -.-> freecad_environment_pins
   sheet_metal_unfold -.-> freecad_runtime
-  sheet_metal_unfold -.-> freecad_environment_pins
   sheet_metal_unfold -.-> supplier_calibration
   sheet_metal_unfold -.-> process_checks
   freecad_environment_pins -.-> provider_environments
@@ -639,8 +638,8 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 
 | Command | Capability | Status | Phase | MCP equivalent | Access | Role | Source |
 |---|---|---|---|---|---|---|---|
-| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:29` |
-| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:41` |
+| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:31` |
+| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:43` |
 | `benchhand mcp` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --http` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --container` | [distribution](#distribution) | planned | no phase | – | write | launcher | plan: `docs/design-plan.md:10` |
@@ -651,9 +650,9 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
 | `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:452` |
 | `benchhand setup` | [setup](#setup) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:249` |
-| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:728` |
-| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:728` |
-| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:728` |
+| `benchhand config list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:82` |
+| `benchhand config get` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:93` |
+| `benchhand config set` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:105` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md:250` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:250` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:251` |
@@ -1291,7 +1290,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand record migrate`
 - Depends on: [record-store](#record-store), [record-validate](#record-validate)
 - ADRs: ADR-0015, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:42`, `packages/benchhand/src/benchhand/flags.py:35`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:44`, `packages/benchhand/src/benchhand/flags.py:35`
 - Note: The code exists behind the record-migration feature flag, off by default (owner 2026-11-27: no migration offered at first release). The evidence reader's in-memory upgrade of sealed v2 snapshots uses the same rules and is not behind the flag.
 
 ### evidence-assessment
@@ -1702,7 +1701,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### cli-app
 
-**The benchhand CLI.** A thin Typer launcher and admin tool. On main it has `version` and `record migrate`; Phase 3 adds the launcher and admin subcommands.
+**The benchhand CLI.** A thin Typer launcher and admin tool. On main it has `version`, `record migrate` and `config list|get|set`; Phase 3 adds the launcher and the other admin subcommands.
 
 - Layer and container: cli, `containers.md:cli`
 - Phase and status: P3, partial, baseline
@@ -1712,8 +1711,8 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`
 - Depends on: [record-migrate](#record-migrate)
 - ADRs: ADR-0001
-- Evidence: `packages/benchhand/src/benchhand/cli/app.py:18`
-- Note: Only version and record migrate are on main; the plan's subcommands arrive in Phases 3 to 6.
+- Evidence: `packages/benchhand/src/benchhand/cli/app.py:19`
+- Note: Only version, record migrate and config are on main; the plan's other subcommands arrive in Phases 3 to 6.
 - Open questions: [read-only-cli](#read-only-cli)
 
 ### project-session
@@ -2374,21 +2373,22 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### sheet-metal-unfold
 
-**Sheet-metal unfold.** Unfold a sheet-metal part with the SheetMetal addon through cad-app/unfold into a flat STEP, a DXF and a bend table, with K-factors per thickness from the supplier capability profile, and compare them with the manufacturing build. A trial behind process.sheet_forming.*.
+**Sheet-metal unfold.** Unfold a sheet-metal part with flatmat, pinned exactly, through cad-app/unfold into a DXF and a bend table with the flat size and area, and a flat STEP when the request asks for one, with K-factors per thickness from the supplier capability profile, and compare them with the manufacturing build. A part flatmat refuses is a fail, and a flat it warns about isn't a pass. FreeCAD SheetMetal is the oracle for the golden fixtures. A trial behind process.sheet_forming.*.
 
-- Layer and container: providers, `containers.md:freecadProvider`
+- Layer and container: providers, `containers.md:sheetProvider`
 - Phase and status: P4, planned, baseline
-- Owner: `providers/freecad`, `providers/checks-process`
-- Contracts: `provider/protocol.schema.json#/$defs/CadAppUnfoldParams`, `provider/protocol.schema.json#/$defs/CadAppUnfoldResult`
+- Owner: `providers/sheet-flatmat`, `providers/checks-process`
+- Contracts: `provider/protocol.schema.json#/$defs/CadAppUnfoldParams`, `provider/protocol.schema.json#/$defs/CadAppUnfoldResult`, `provider/protocol.schema.json#/$defs/CadAppUnfoldInput`, `provider/protocol.schema.json#/$defs/CadAppUnfoldOutput`
 - MCP tools: –
 - CLI: –
-- Depends on: [freecad-runtime](#freecad-runtime), [freecad-environment-pins](#freecad-environment-pins), [supplier-calibration](#supplier-calibration), [process-checks](#process-checks)
+- Depends on: [freecad-runtime](#freecad-runtime), [supplier-calibration](#supplier-calibration), [process-checks](#process-checks)
 - ADRs: ADR-0006, ADR-0013
+- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The sheet-flatmat provider runs it, in a uv project of its own so OCP stays out of the root workspace (bhn-1uncx). The host can't start a uv provider yet, and the golden fixtures against SheetMetal and the flat STEP aren't built.
 - Source: plan: `docs/design-plan.md:665`
 
 ### freecad-environment-pins
 
-**FreeCAD addon pins and Python lock.** The provider manifest's environment.freecad gains addons: [{url, commit}] and a hashed lock of pure-Python dependencies, so addon generators and the SheetMetal unfolder (which needs networkx) run pinned.
+**FreeCAD addon pins and Python lock.** The provider manifest's environment.freecad gains addons: [{url, commit}] and a hashed lock of pure-Python dependencies, so addon generators such as Fasteners and FCGear run pinned. The SheetMetal unfolder, which needed networkx, left the production manifest on 2026-12-16 (CAD-libraries D-45 as amended).
 
 - Layer and container: contracts, `containers.md:freecadProvider`
 - Phase and status: P2, built, baseline

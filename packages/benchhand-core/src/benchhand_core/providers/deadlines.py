@@ -29,6 +29,10 @@ reading or on a callback of the caller's, never holds off another timer or a kil
 connection reads the same clock through ``now()`` to check a deadline itself before a request's first byte, so a
 timer whose action runs late can't let an expired request onto the wire. A test may give its own clock, and calls
 ``wake()`` when it moves it on.
+
+Whoever creates a ``Deadlines`` owns its thread and closes it: the host's ``ManagedProvider`` once its connections are
+closed, and a ``Connection`` that was given none at the end of its own close. No scheduler is shared by the process,
+so none outlives the host that used it.
 """
 
 from __future__ import annotations
@@ -238,10 +242,7 @@ class Timer:
 
 class Deadlines:
     """The host's deadline policy and its one timer thread. ``schedule()`` runs an action after a number of
-    seconds on the monotonic clock, on a thread of its own, so no action holds off another."""
-
-    _shared: Deadlines | None = None
-    _shared_lock = threading.Lock()
+    seconds on the monotonic clock, on a thread of its own, so no action holds off another. Its creator closes it."""
 
     def __init__(
         self, policy: DeadlinePolicy | None = None, clock: Callable[[], float] = time.monotonic
@@ -255,13 +256,10 @@ class Deadlines:
         self._thread = threading.Thread(target=self._watch, name="provider-deadlines", daemon=True)
         self._thread.start()
 
-    @classmethod
-    def shared(cls) -> Deadlines:
-        """The host's one instance with the registry's defaults, for a connection that is given none."""
-        with cls._shared_lock:
-            if cls._shared is None:
-                cls._shared = cls()
-            return cls._shared
+    @property
+    def running(self) -> bool:
+        """Whether the timer thread is still alive."""
+        return self._thread.is_alive()
 
     def schedule(self, seconds: float, action: Callable[[], None]) -> Timer:
         """Run ``action`` once ``seconds`` have passed, unless the returned timer is cancelled first. The action
@@ -284,13 +282,15 @@ class Deadlines:
         with self._wake:
             self._wake.notify()
 
-    def close(self) -> None:
-        """Stop the thread; no timer fires after this."""
+    def close(self, timeout: float = 2.0) -> None:
+        """Stop the thread; no timer fires after this. Waits up to `timeout` seconds, at most 2, for the thread
+        to end. Idempotent."""
         with self._wake:
             self._closed = True
             self._queue.clear()
             self._wake.notify()
-        self._thread.join(2.0)
+        if threading.current_thread() is not self._thread:
+            self._thread.join(min(timeout, 2.0))
 
     def _watch(self) -> None:
         while True:

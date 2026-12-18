@@ -1,0 +1,58 @@
+PN: GHA-0107
+rev: X1
+title: Heat-set insert M4, brass, OD 6.0 x 8.0 (generic)
+material: brass
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-005
+- DR-006
+- DR-007
+- DR-060
+procurement:
+  mode: catalog
+  designation: threaded heat-set insert M4, brass, knurled, OD 6.0 mm, length 8.0 mm, for 3D prints; generic, any seller (DR-060)
+  open:
+    manufacturer: no product selected; the user chose a generic M4 x OD 6 x L 8 insert on 2026-11-28 (DR-060)
+    manufacturer_part_number: no product selected
+    supplier_part_number: 'no product selected; check on the listing before ordering: thread M4, outer knurl diameter 6.0 mm, length 8.0
+      mm, brass, and the seller''s recommended hole size (the collars cut 5.4 mm)'
+intent:
+  functions:
+  - function: structural
+    description: Threaded insert in the collar bosses for the thumbscrews
+    requirements:
+    - REQ-002
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-005
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: unknown
+        reason: no product selected; the user chose a generic M4 insert with a 6.0 mm OD and an 8.0 mm length (DR-060, 2026-11-28)
+      specification:
+        status: unknown
+        reason: 'not sourced: the knurl diameter and its tolerance, the length and the recommended hole come from the seller; the model is a
+          plain sleeve 6.0 x 8.0 mm, and the collars cut a 5.4 mm hole, which keeps the 0.3 mm a side of melt-in of the CNC Kitchen
+          guideline (6.3 mm insert in a 5.7 mm hole)'
+      ratings:
+        status: unknown
+        reason: no pull-out, torque-out or temperature rating is known; the REQ-002 insert coupon test before use sets the holding of the
+          insert in ASA
+      availability:
+        status: unknown
+        reason: no seller selected
+model_frame: part_local
