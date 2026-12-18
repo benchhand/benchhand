@@ -205,6 +205,7 @@ QUANTITY_PROPERTIES = {
     "record/part.schema.json": 10,
     "record/product.schema.json": 7,
     "record/manufacturing-capabilities.schema.json": 20,
+    "record/annotations.schema.json": 2,
     "record/assembly.schema.json": 7,
     "record/interfaces.schema.json": 10,
     "record/manufacturing-guideline.schema.json": 4,
@@ -213,7 +214,7 @@ QUANTITY_PROPERTIES = {
     "record/requirements.schema.json": 1,
     "record/selection-assessment.schema.json": 1,
 }
-"""The eleven record contracts that hold a quantity, and how many quantity properties each declares, a list of
+"""The twelve record contracts that hold a quantity, and how many quantity properties each declares, a list of
 quantities or of loads counted once, on its items."""
 
 LOAD = "record/common.schema.json#/$defs/load"
@@ -350,7 +351,7 @@ def test_x_dimension_on_every_quantity_property_of_the_ten_record_contracts() ->
 
 
 def test_x_dimension_sits_only_on_a_quantity_property() -> None:
-    """No contract declares `x-dimension` anywhere else, the eleven contracts' quantity definitions included."""
+    """No contract declares `x-dimension` anywhere else, the twelve contracts' quantity definitions included."""
     declared = {
         f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
     }
