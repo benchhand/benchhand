@@ -27,7 +27,7 @@ from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.snapshot import Sealed, sealed_snapshot
 from benchhand_core.flow.transition import stage_findings, unapproved_edges
 from benchhand_core.record.evidence.built import BundleKind
-from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.evidence.reader import BuiltVersionManifestError, read_built_version
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from record.evidence.conftest import build, build_legacy, host_seal, seal, seal_check
 
@@ -565,3 +565,91 @@ def test_the_sealed_snapshot_reads_each_file_once(lamp_arm: Path, monkeypatch: p
     assert isinstance(sealed_snapshot(lamp_arm, record, "v1", legacy_record=True), Sealed)
 
     assert len(opened) == 1
+
+
+# --- one fail-closed rule for a carried check (review delta1 of bhn-nshgn) ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("check", "state"), [("full", "full_passed"), ("cad", "void")], ids=["own", "another"]
+)
+def test_a_passing_full_check_whose_manifest_names_another_check_is_stale_and_a_pending_void(
+    lamp_arm: Path, flow: LoadedFlow, check: str, state: str
+) -> None:
+    """A carried bundle's manifest that records the check id its run ran as must record the carried subject: a
+    passing bundle at the carried full path that names another check is stale, never credited as the full check
+    (review delta1 of bhn-nshgn, P1). Its own id is credited, as an absent one is."""
+    sha = build(lamp_arm, carried=("full",))
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    bundle = lamp_arm / FULL
+    bundle.mkdir(parents=True)
+    (bundle / "result.json").write_text(json.dumps(_packet(_record(lamp_arm), "pass")), encoding="utf-8")
+    seal_check(bundle, version_manifest_sha256=sha, check=check)
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == state
+    assert _stale_bundles(lamp_arm) == ([] if state == "full_passed" else [(FULL, BundleKind.full)])
+
+
+def _resealed_as_no_packet(root: Path, bundle: Path, sha: str) -> None:
+    (bundle / "result.json").write_text(json.dumps({"result": "pass"}), encoding="utf-8")
+    seal_check(bundle, version_manifest_sha256=sha)
+
+
+def _resealed_breaking_the_packet_contract(root: Path, bundle: Path, sha: str) -> None:
+    data = _packet(_record(root), "pass")
+    data["producer"] = 7
+    (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
+    seal_check(bundle, version_manifest_sha256=sha)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [_resealed_as_no_packet, _resealed_breaking_the_packet_contract],
+    ids=["no-packet", "breaks-the-contract"],
+)
+def test_a_failing_full_check_resealed_with_an_invalid_result_keeps_its_void_and_the_stage_blocker(
+    lamp_arm: Path, flow: LoadedFlow, damage: Callable[[Path, Path, str], None]
+) -> None:
+    """A carried full check's result.json replaced, and the bundle sealed again so every file re-hashes, by valid
+    JSON that is no packet or breaks the packet contract: the bundle is stale, never read as having no full check, so
+    the approval stays void with its stage-order blocker (review delta1 of bhn-nshgn, P1)."""
+    sha = build(lamp_arm, carried=("full",))
+    _at(lamp_arm, "parts")
+    _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
+    blocked = ("void", None, [("flow.stage.unapproved", "layout_freeze")])
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+
+    damage(lamp_arm, lamp_arm / FULL, sha)
+
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+    assert _packet_codes(lamp_arm) == ["packet.invalid"]
+    assert _stale_bundles(lamp_arm) == [(FULL, BundleKind.full)]
+
+
+@pytest.mark.parametrize(
+    "carried",
+    [[{"kind": "checks"}], "full", [{"kind": "checks", "subject": 7}]],
+    ids=["entry-without-subject", "not-a-list", "subject-not-a-string"],
+)
+def test_a_version_manifest_with_a_malformed_carried_list_keeps_the_void_and_the_stage_blocker(
+    lamp_arm: Path, flow: LoadedFlow, carried: object
+) -> None:
+    """A version manifest whose `carried` list breaks its contract is a version that exists, never one not built:
+    each of its check bundles is stale, so the approval stays void with its stage-order blocker (review delta1 of
+    bhn-nshgn, P1)."""
+    sha = build(lamp_arm, carried=("full",))
+    _at(lamp_arm, "parts")
+    _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
+    blocked = ("void", None, [("flow.stage.unapproved", "layout_freeze")])
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+
+    manifest = lamp_arm / ".benchhand/sealed/versions/v1/manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["carried"] = carried
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+    with pytest.raises(BuiltVersionManifestError):
+        read_built_version(lamp_arm, _record(lamp_arm), "v1", shipped_guidelines=None, legacy_record=True)

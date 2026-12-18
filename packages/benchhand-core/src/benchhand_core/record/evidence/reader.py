@@ -12,9 +12,12 @@ bundle's packet counts, it re-hashes the result.json bytes it parsed, and stream
 lists but a binary the clone lacks, against that manifest, and refuses a mismatch as packet.invalid (ADR-0026,
 amendment of 2026-12-16). A check bundle is credited only when the version manifest's `carried` list names it, the
 list the host's seal wrote when it carried the check (audit G2, bhn-nshgn): a bundle sealed by hand, or one under
-the prototype's hw/, whose manifests list no carried check, is refused as packet.invalid. The list is the authority:
-every bundle it names is read whether or not the folder lists it, and one that is gone, holds no manifest.json, or
-whose manifest names another path, kind or version than the list's, is stale, never absent.
+the prototype's hw/, whose manifests list no carried check, is refused as packet.invalid. The list is the authority,
+and one rule decides each bundle it names: it is credited only when it is read, its manifest binds it to this build
+and names its path, kind, version and, when it records one, its check, its files re-hash, and its result.json
+parses and validates as a packet. Any other outcome, an error included, makes it stale, never absent, whatever
+finding explains it. A version manifest that is there but doesn't read or breaks its contract, such as a malformed
+`carried` list, is no absent version either (`BuiltVersionManifestError`).
 `sealed_folder` re-hashes the version folder against its manifest (`version_folder.verified_snapshot`), and the
 record snapshot is parsed from the bytes it hashed. A folder that doesn't match refuses the version as changed
 (`BuiltVersionChangedError`), which no consumer reads as not built (audit G3).
@@ -177,6 +180,12 @@ class BuiltVersionChangedError(BuiltVersionError):
         self.manifest_sha256 = manifest_sha256
 
 
+class BuiltVersionManifestError(BuiltVersionError):
+    """A built version whose manifest.json is there but does not read or breaks its contract, a malformed `carried`
+    list included. Nothing of the version is read, and it is never read as not built: the version exists, so each
+    of its check bundles is stale and an approval on it stays void (review delta1 of bhn-nshgn, P1)."""
+
+
 def _path_refusal(refused: LegacyPathRefusedError, where: str) -> Finding:
     """The `storage.path_refused` finding of `refused`, naming `where` when the refusal named no path."""
     finding = refused.finding
@@ -274,10 +283,14 @@ def _misplaced(data: Mapping[str, Any], bundle: str, version: str) -> str | None
     """Why the manifest `data` of the carried check bundle `bundle` isn't the bundle the version's `carried` list
     names: the seal writes each carried bundle's own project-relative path, its kind and its version into its
     manifest, so a bundle copied or moved to the folder of another carried check, every byte of which still
-    re-hashes, records another path (audit G2, bhn-nshgn; `storage.verify` refuses a moved bundle the same way).
-    None when all three are the list's."""
+    re-hashes, records another path (audit G2, bhn-nshgn; `storage.verify` refuses a moved bundle the same way). A
+    `check` the manifest records is the check id its run ran as (`flow.expected`), so one that isn't the carried
+    subject names another check (review delta1 of bhn-nshgn, P1); an absent one leaves the subject the identity.
+    None when all of them are the list's."""
     expected = {"path": bundle, "kind": "checks", "version": version}
     wrong = [key for key, value in expected.items() if data.get(key) != value]
+    if "check" in data and data["check"] != bundle.rsplit("/", 1)[-1]:
+        wrong.append("check")
     if not wrong:
         return None
     return f"stale: its {MANIFEST} records another {' and '.join(wrong)} than the carried check it stands for"
@@ -408,6 +421,9 @@ class _Collection:
     def is_carried(self, bundle: str) -> bool:
         return bundle.rsplit("/", 1)[-1] in self.carried
 
+    def credited(self, bundle: str) -> bool:
+        return any(packet.bundle == bundle for packet in self.packets)
+
     def refuse_stale(self, bundle: str, problem: str, kind: DigestRefusal, unread: str | None = None) -> None:
         self.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
         self.refuse(_packet_invalid(bundle, problem), kind, unread)
@@ -534,10 +550,11 @@ def _collect(
     a bundle with no result.json or manifest, a manifest that does not read, a bundle bound to another build, a
     bundle whose files no longer match its manifest, a bundle `carried` doesn't name or a path the walk refuses
     (storage.path_refused); MALFORMED for a result.json that does not read or parse, is no packet, or breaks its
-    contract. Each refused bundle that holds a manifest.json is stale (`_Collection.stale`), but one whose sealed
-    packet is no packet or breaks its contract, or that no seal carried: the seal confirms what it holds. Every
-    bundle `carried` names is visited, listed or not, so one that is gone is stale; when the checks folder is
-    refused, each of them is stale unread."""
+    contract. Each refused bundle that holds a manifest.json is stale (`_Collection.stale`), but a sealed one no seal
+    carried, which no gate reads. One rule decides a carried bundle, the only kind a gate credits: it is credited
+    only when its packet is collected, and stale on any other outcome, an error included, whatever finding explains
+    it (review delta1 of bhn-nshgn). Every bundle `carried` names is visited, listed or not, so one that is gone is
+    stale; when the checks folder is refused, each of them is stale unread."""
     checks = f"{root}/checks/{version}"
     found = _Collection(carried)
     names, listed = _listed_bundles(source, checks, found)
@@ -551,11 +568,11 @@ def _collect(
         except LegacyPathRefusedError as error:
             finding = _path_refusal(error, bundle)
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
-            found.stale_if_carried(bundle)
         except (OSError, PathOutsideRootError) as error:
             finding = _packet_invalid(bundle, f"cannot be read: {error}")
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
-            found.stale_if_carried(bundle)
+        if not found.credited(bundle):
+            found.stale_if_carried(bundle)  # a carried check earns credit only as a collected packet
     return found
 
 
@@ -961,8 +978,9 @@ def is_version_label(version: str) -> bool:
 def sealed_folder(tree: FileSource, version: str) -> SealedFolder:
     """The manifest.json of built `version`, read once from the sealed root that holds it (`version_root`), with the
     version folder re-hashed against it (`verified_snapshot`). BuiltVersionError when `version` is no version label,
-    checked before any path is built from it, when it is not built or its manifest does not read;
-    BuiltVersionRefusedError when the walk refuses its path; BuiltVersionChangedError when the folder or its manifest
+    checked before any path is built from it, or when it is not built; BuiltVersionManifestError when its manifest is
+    there but does not read or breaks its contract; BuiltVersionRefusedError when the walk refuses its path;
+    BuiltVersionChangedError when the folder or its manifest
     is a link (`refuse_linked_version`, before the manifest is probed) or the folder doesn't match it."""
     if not is_version_label(version):
         raise BuiltVersionError(f"{SEALED_ROOT}/versions", f"{version!r} is not a version label")
@@ -977,11 +995,11 @@ def sealed_folder(tree: FileSource, version: str) -> SealedFolder:
     except LegacyPathRefusedError as refused:
         raise BuiltVersionRefusedError(where, refused) from None
     except OSError as error:
-        raise BuiltVersionError(
+        raise BuiltVersionManifestError(
             where, f"{version}: cannot read {MANIFEST}: {error}; build it again"
         ) from None
     if manifest is None:
-        raise BuiltVersionError(where, f"{version}: {problem}; build a new version")
+        raise BuiltVersionManifestError(where, f"{version}: {problem}; build a new version")
     verified = confirm_version_folder(tree, rel, manifest.data, manifest.sha256)
     return SealedFolder(version, manifest, verified.snapshot, verified.hashes, root)
 
