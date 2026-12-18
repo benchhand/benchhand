@@ -52,14 +52,20 @@ fork origin field. Both are contract additions, specified with part sourcing.
 
 **Warning: don't commit a supplier's STEP file to a public repository unless the supplier's terms allow redistribution.** Many supplier sites forbid it, and many state no terms at all. A file in `design/` is in git, so committing it republishes it. A restricted vendor file stays out of a public repository.
 
+**Ignoring the file is not enough.** A seal copies all of `design/` into `.benchhand/sealed/versions/<V>/record/` whatever `.gitignore` says (`storage/seal.py`), and the managed ignores make that copy eligible for commit. So a `*.step` line in `.gitignore` followed by a seal and a commit still publishes the file. For a restricted or unverified file:
+
+- keep its bytes outside `design/` and out of commits;
+- record its URL, access date and sha256 without an `artifact` (`contracts/record/part.tsp`, `bought_step`);
+- don't publish a snapshot that already contains the file.
+
 The policy is the owner's decision of 2026-11-27 ([CAD-libraries](cad-libraries-2026-11-27.md) D-6 and D-7, RULE-41 and RULE-42 of the issue register):
 
 - **Record the sha256 always.** Every supplier STEP the project uses is recorded with its sha256, whether or not its bytes are committed.
-- **Commit the bytes only where the terms allow it.** Where they don't, or where they are unread, the project keeps the sha256, the reference and the URL, and the file stays out of git.
+- **Commit the bytes only where the terms allow it.** Where they don't, or where they are unread, the project keeps the sha256, the reference, the URL and the access date, and the file stays outside `design/` and out of git.
 - **A run fails only for required evidence.** `run` fails when a STEP frozen as required evidence is missing or changed. A missing optional STEP never fails it.
 - **The user approves each download** from a site whose terms are unread or restrictive. The agent downloads the file on the user's behalf. benchhand never asks a supplier for permission; that is the user's call.
 
-**Source a part from a library first.** A supplier STEP is the last choice, not the first. For a standard ISO or DIN part the agent takes the geometry in this order (RULE-36):
+**Source a part from a library first.** A supplier STEP is the last choice. For a standard ISO or DIN part the agent takes the geometry in this order (RULE-36):
 
 1. the bd_warehouse data tables, recording the package version and the table row;
 2. the FreeCAD Fasteners workbench, run out of process as a generator, recording its version, the table and row, and the sha256 of the generated STEP;

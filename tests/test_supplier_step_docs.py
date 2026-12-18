@@ -44,3 +44,18 @@ def test_the_design_note_states_the_library_first_sourcing_rule() -> None:
     assert "bd_warehouse" in order[0]
     assert "Fasteners" in order[1]
     assert "supplier datasheet or STEP" in order[3]
+
+
+def test_both_docs_warn_that_ignoring_a_step_in_design_does_not_keep_it_out_of_a_seal() -> None:
+    section = _section(NOTE, "Supplier STEP files")
+    adr_bullet = next(
+        line for line in ADR.splitlines() if line.startswith("- **A supplier STEP in `design/`")
+    )
+    for text in (section, adr_bullet):
+        assert "`.benchhand/sealed/versions/<V>/record/`" in text
+        assert "`storage/seal.py`" in text
+        assert "whatever `.gitignore` says" in text
+        assert "outside `design/` and out of commits" in text
+        assert "without an `artifact`" in text
+        assert "`contracts/record/part.tsp`" in text
+        assert "don't publish a snapshot that already contains the file" in text.lower()
