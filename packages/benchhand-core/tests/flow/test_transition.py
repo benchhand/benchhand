@@ -1738,6 +1738,38 @@ def test_the_human_step_on_the_recorded_edge_writes_its_decision_and_leaves_the_
     assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].approved
 
 
+@pytest.mark.parametrize("step", ["human", "provisional", "staged_human"])
+def test_decision_names_transition(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """Each gate decision the service writes names the edge it approves, in its `from` and `to`."""
+    expected = {
+        "human": ("DR-011", {"from": "intent", "to": "specify"}),
+        "provisional": ("DR-013", {"from": "layout", "to": "parts"}),
+        "staged_human": ("DR-014", {"from": "layout", "to": "parts"}),
+    }[step]
+    if step == "human":
+        _at(lamp_arm, "intent")
+        build(lamp_arm)
+        result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+    else:
+        sha = _staged_record(lamp_arm)
+        _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
+        if step == "staged_human":
+            _provisional_on_v1(lamp_arm)
+            _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+            result = _approve(
+                _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+            )
+        else:
+            result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.ok, expected[0])
+    front = _decision(lamp_arm, expected[0])
+    assert front.transition is not None
+    assert front.transition.model_dump(by_alias=True, mode="json") == expected[1]
+
+
 def _agent_owned_parts(root: Path) -> None:
     """The lamp-arm record at `detail` under the hybrid profile: the gates before `parts` approved, the agent-owned
     `parts` gate provisional on v1 (DR-015) for its edge, and a passing full check on v1."""

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import IO, Any, ClassVar, cast
 
 import pytest
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import Notification, SuccessResponse
 from benchhand_provider import (
     Artifact,
@@ -1130,6 +1131,57 @@ def test_the_initialize_reply_omits_the_code_digest_when_the_code_cannot_be_cove
     reply = wire.until_reply(1)[-1]
     assert reply["result"]["provider"] == {"name": "undigested", "version": "0"}
     assert contract.check("InitializeResult", reply["result"]) == []
+
+
+def _freecad_report() -> RuntimeReport:
+    return RuntimeReport.model_validate(
+        {
+            "name": "freecad",
+            "version": "1.0.2",
+            "addons": [
+                {
+                    "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                    "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+                }
+            ],
+        }
+    )
+
+
+def test_the_initialize_reply_carries_the_runtime_report_and_validates(tmp_path: Path) -> None:
+    provider = Provider("freecad-like", "0", code_roots=[tmp_path], runtime=_freecad_report())
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.send(_initialize())
+    reply = wire.until_reply(1)[-1]
+    assert reply["result"]["runtime"] == {
+        "name": "freecad",
+        "version": "1.0.2",
+        "addons": [
+            {
+                "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+            }
+        ],
+    }
+    assert contract.check("InitializeResult", reply["result"]) == []
+
+
+def test_the_initialize_reply_has_no_runtime_report_when_the_provider_has_none(tmp_path: Path) -> None:
+    provider = Provider("plain", "0", code_roots=[tmp_path])
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.send(_initialize())
+    reply = wire.until_reply(1)[-1]
+    assert "runtime" not in reply["result"]
 
 
 def test_a_provider_process_digests_the_folder_of_its_script_and_the_host_env_key() -> None:

@@ -9,6 +9,33 @@
     "freecad"
   ],
   "$defs": {
+    "AddonCommit": {
+      "description": "A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "RuntimeAddon": {
+      "description": "A FreeCAD addon the runtime loaded, at one commit of its repository",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "commit"
+      ],
+      "properties": {
+        "url": {
+          "description": "The addon's git repository",
+          "$ref": "url.schema.json#/$defs/https_url"
+        },
+        "commit": {
+          "description": "The full commit id, never a branch, a tag or an abbreviated id",
+          "$ref": "#/$defs/AddonCommit"
+        }
+      }
+    },
     "RuntimeReport": {
       "description": "What a provider's runtime reports once per process, such as FreeCAD's version and the commit of each addon it loaded. It reports what is installed and pins nothing: the pins are the manifest's. The provider reports it and the host doesn't verify it",
       "type": "object",
@@ -33,7 +60,7 @@
           "description": "Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none",
           "type": "array",
           "items": {
-            "$ref": "../provider/manifest.schema.json#/$defs/FreecadAddon"
+            "$ref": "#/$defs/RuntimeAddon"
           }
         }
       },

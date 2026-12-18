@@ -4,4 +4,6 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateAddonCommit: ValidateFunction;
+export declare const validateRuntimeAddon: ValidateFunction;
 export declare const validateRuntimeReport: ValidateFunction;
