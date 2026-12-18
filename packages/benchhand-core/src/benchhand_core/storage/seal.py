@@ -138,9 +138,9 @@ _AFTER_COMMIT = ("claim", "carried_checks", "managed_files")
 class SealOutcome:
     """A published version: its label, its project-relative folder, its version digest, the build digest it sealed,
     the managed files restored (project-relative), the record files read for provenance (project-relative), the
-    staged checks carried and those not carried (FR-057), the job ids of the staged builds removed, the bytes that
-    staging still holds when the seal knows them (None: no size is recorded yet, and FR-064 forbids walking staging),
-    and the findings (`ignores.restored`, `storage.durability_unconfirmed`, `storage.cleanup_failed`,
+    staged checks carried and those not carried (FR-057), the job ids of the staged builds removed, the bytes of the
+    build outputs that staging still holds when every folder left there records its size (else None: FR-064 forbids
+    walking staging), and the findings (`ignores.restored`, `storage.durability_unconfirmed`, `storage.cleanup_failed`,
     `storage.build_kept`, `objects.collection_failed`, `objects.collection_deferred`, and from a recovery
     `version.recovered` and `version.carry_lost`). `recovered` is the last interrupted seal this seal completed
     first, None when there was none; when no build was left to seal, the version is that interrupted seal's."""

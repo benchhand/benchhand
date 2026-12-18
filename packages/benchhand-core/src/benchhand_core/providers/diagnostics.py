@@ -47,6 +47,9 @@ EXTERNAL_MISSING = "external-missing"
 REQUEST_CANCELLED = "request-cancelled"
 PROVIDER_UNAVAILABLE = "unavailable"  # a resident provider that crashed twice in the session (FR-027)
 INTERNAL_ERROR = "internal-error"
+FREECAD_UNLISTED = (
+    "freecad-unlisted"  # the verdicts of a FreeCAD not known to be supported or deprecated (FR-077)
+)
 
 INFRA_PREFIX = "infra.provider."
 PROVIDER_PREFIX = "provider."

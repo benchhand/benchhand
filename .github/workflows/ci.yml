@@ -174,8 +174,32 @@ jobs:
       - name: The fuzz targets, serially
         run: just test-fuzz
 
-  typescript:
+  # gh-runner-pool: the org's self-hosted x64 runner (the nightwatch-ci host) takes this one light job when it was idle
+  # at selection time, which frees a GitHub-hosted slot. Otherwise the job runs on ubuntu-latest as before. The choice
+  # is best-effort: another run can take the runner between selection and dispatch, and this job then waits for it.
+  # The host runs one job per org and two across all orgs, so this workflow sends it only this job. Fork pull requests and Dependabot always get
+  # ubuntu-latest, with no API call and no key. A missing key (a `workflow_call` caller that passes no secrets) or
+  # an API error also picks ubuntu-latest.
+  select-runner:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on }}
+    steps:
+      - id: select
+        uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
+        with:
+          app-client-id: Iv23liL0O77mmlrJuQgw # gh-runner-pool-select (Self-hosted runners: read)
+          app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+          labels: self-hosted, linux, x64, pool-x86
+          fallback: ubuntu-latest
+
+  typescript:
+    # Runs on ubuntu-latest when select-runner failed or timed out, so a broken selection never skips the check.
+    needs: select-runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

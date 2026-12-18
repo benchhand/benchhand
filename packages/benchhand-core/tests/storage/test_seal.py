@@ -29,9 +29,16 @@ from unittest import mock
 import pytest
 import yaml
 from benchhand_contracts import Finding
+from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
 from benchhand_contracts.models.record.product_schema import SealedBinaries
+from benchhand_core.jobs.identity import process_identity
+from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOffReason, JournalUnavailable
+from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.jobs.recovery import INTERRUPTED_ERROR
+from benchhand_core.jobs.service import LAUNCH_FAILED
 from benchhand_core.storage import bundles, cleanup, seal, staged_results, staging
+from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.ignores import render_gitattributes, render_gitignore, restore_managed_files
 from benchhand_core.storage.layout import ProjectLayout
@@ -43,6 +50,7 @@ from benchhand_core.storage.staging import BuildWriter
 from benchhand_core.storage.state import _SIDECAR_SUFFIXES, StateUnavailable, storage_registry
 from benchhand_core.storage.verify import verify_bundle
 from benchhand_core.storage.version_verify import verify_versions
+from job_support import Pids, journal_row
 
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 
@@ -1323,17 +1331,40 @@ def test_cleanup_reports_a_state_database_the_seal_found_unavailable_once(layout
     ]
 
 
-def test_cleanup_leaves_out_the_bytes_left_under_staging_since_it_knows_no_size(
+def test_cleanup_reports_the_output_bytes_that_the_build_left_in_staging_records(
     layout: ProjectLayout,
 ) -> None:
-    """FR-064: the seal reports the bytes staging holds only from sizes it knows, and never walks staging; no
-    build records a size yet, so it reports none, with a later build left in staging."""
+    """FR-064: the seal reports the bytes staging still holds from the sizes that each build left there records in
+    its `build.json`: the later build's 23-byte STL and 14-byte report."""
+    _build(layout, "job-1", minute=1)
+
+    outcome = _seal_with_a_build_completing_after_the_claim(layout)
+
+    assert outcome.staging_retained_bytes == 37
+    assert [path.name for path in layout.staging.iterdir()] == ["job-3"]
+
+
+def test_cleanup_reports_no_bytes_retained_once_staging_is_empty(layout: ProjectLayout) -> None:
+    """FR-064: with every build removed, staging holds nothing, which the seal knows."""
+    _build(layout, "job-1")
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert (outcome.staging_removed, outcome.staging_retained_bytes) == (("job-1",), 0)
+
+
+def test_cleanup_leaves_out_the_bytes_retained_while_a_folder_left_in_staging_records_no_size(
+    layout: ProjectLayout,
+) -> None:
+    """FR-064: a folder without `build.json` records no size, and the seal never walks it to count, so the bytes
+    staging holds are not known and the field is left out, never a partial sum."""
+    BuildWriter.start(layout, "job-0").write_output("metrics/report.json", REPORT)
     _build(layout, "job-1", minute=1)
 
     outcome = _seal_with_a_build_completing_after_the_claim(layout)
 
     assert outcome.staging_retained_bytes is None
-    assert [path.name for path in layout.staging.iterdir()] == ["job-3"]
+    assert sorted(path.name for path in layout.staging.iterdir()) == ["job-0", "job-3"]
 
 
 def test_cleanup_keeps_an_interrupted_earlier_seal_build_with_its_intent_and_taken_results(
@@ -1500,6 +1531,230 @@ def test_cleanup_defers_the_collection_while_a_running_build_holds_a_copy_of_an_
             "Garbage collection deferred: a job is running (job-0).",
         )
     ]
+
+
+def _journal_row(layout: ProjectLayout, pids: Pids, job_id: str, status: str, *, owner_runs: bool) -> None:
+    """Commit a journal row for `job_id` with `status`, through the job service's own journal: its owner a live
+    process when `owner_runs`, else one that ended, with a supervisor that ended too."""
+    owner: dict[str, Any] = {}
+    if owner_runs:
+        sleeper = pids.sleeper()
+        owner = {"owner": {"pid": sleeper.pid, "identity": process_identity(sleeper.pid)}}
+    entry = journal_row(layout.root, pids, job_id, **owner)
+    if status == "running":
+        return
+    ended = entry | {"status": status, "finishedAt": entry["startedAt"], "exitCode": 1}
+    journal = JobJournal(JobsStateDatabase(layout.root))
+    try:
+        journal.write(JobJournalEntry.model_validate(ended))
+    finally:
+        journal.close()
+
+
+def _abandoned_build_with_a_copy_of_an_old_orphan(layout: ProjectLayout, job_id: str) -> str:
+    """A build `job_id` that copied an old orphan, where the file system can't link, and stopped without
+    `build.json`: its folder stays in staging. Returns the orphan's sha256."""
+    orphan_sha = _old_orphan(layout)
+    writer = BuildWriter.start(layout, job_id)
+    with mock.patch.object(staging.os, "link", side_effect=OSError(errno.EXDEV, "Cross-device link")):
+        writer.link_binary(orphan_sha, "parts/LMP-0001.stl")
+    two_days_ago = datetime.now(UTC).timestamp() - 2 * 24 * 60 * 60
+    os.utime(layout.object_file(orphan_sha), (two_days_ago, two_days_ago))
+    return orphan_sha
+
+
+def _collection_codes(outcome: SealOutcome) -> list[str]:
+    return [finding.code for finding in outcome.findings if finding.code.startswith("objects.")]
+
+
+def test_cleanup_collects_despite_a_staging_folder_whose_job_the_journal_shows_failed(
+    layout: ProjectLayout, pids: Pids
+) -> None:
+    """FR-022, FR-068: the seal asks the job service's journal, not the folder: a job that ended `failed` without
+    `build.json` runs no more, even while its service still runs, so its leftover folder doesn't defer the
+    collection, which removes the old orphan and refreshes `objects_index`."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _journal_row(layout, pids, "job-0", "failed", owner_runs=True)
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == []
+    assert not layout.object_file(orphan_sha).exists()
+    assert _objects_index(layout) == [STL_SHA]
+    assert sorted(path.name for path in layout.staging.iterdir()) == ["job-0"]
+
+
+def test_cleanup_collects_despite_a_staging_folder_whose_job_owner_and_supervisor_are_gone(
+    layout: ProjectLayout, pids: Pids
+) -> None:
+    """FR-022, FR-068: a job the journal still shows `running`, whose owner and recorded supervisor both ended, has
+    ended: its folder doesn't defer the collection."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _journal_row(layout, pids, "job-0", "running", owner_runs=False)
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == []
+    assert not layout.object_file(orphan_sha).exists()
+
+
+def test_cleanup_defers_the_collection_while_the_journal_shows_the_job_of_a_staging_folder_running(
+    layout: ProjectLayout, pids: Pids
+) -> None:
+    """FR-068: a job whose journal row is `running` with an owner that runs is live, so the seal doesn't collect
+    and the object it copied stays."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _journal_row(layout, pids, "job-0", "running", owner_runs=True)
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == ["objects.collection_deferred"]
+    assert layout.object_file(orphan_sha).is_file()
+
+
+@pytest.fixture
+def live_supervisor(tmp_path: Path) -> Iterator[dict[str, Any]]:
+    """A real job supervisor that still runs its command: the `process` a row records, as the job service starts
+    one. Stopped at the end whatever the test did."""
+    supervisor = SupervisedProcess(
+        [sys.executable, "-c", "import time; time.sleep(600)"],
+        cwd=tmp_path,
+        env=os.environ,
+        output=None,
+        grace_seconds=1,
+    )
+    try:
+        yield {"pid": supervisor.identity.pid, "identity": supervisor.identity.identity}
+    finally:
+        supervisor.terminate()
+
+
+def _final_row(
+    layout: ProjectLayout, pids: Pids, job_id: str, process: dict[str, Any] | None = None, **changes: Any
+) -> None:
+    """Commit a `running` row for `job_id` whose owner ended, its supervisor `process` (one that ended when None),
+    then the final row `changes` make of it, through the job service's own journal: a row recovery or a failed
+    launch left."""
+    recorded = {} if process is None else {"process": process}
+    running = journal_row(layout.root, pids, job_id, **recorded)
+    journal = JobJournal(JobsStateDatabase(layout.root))
+    try:
+        journal.write(
+            JobJournalEntry.model_validate(running | {"finishedAt": running["startedAt"], **changes})
+        )
+    finally:
+        journal.close()
+
+
+@pytest.mark.parametrize(
+    "ended",
+    [
+        {"status": "interrupted", "error": INTERRUPTED_ERROR},
+        {"status": "failed", "error": LAUNCH_FAILED},
+    ],
+    ids=["interrupted", "launch_failed"],
+)
+def test_cleanup_defers_the_collection_while_the_supervisor_of_a_final_row_still_runs(
+    layout: ProjectLayout, pids: Pids, live_supervisor: dict[str, Any], ended: dict[str, str]
+) -> None:
+    """Review r1 of #608, P2: recovery writes `interrupted` once the owner is gone, while its supervisor may still
+    run and end the job's group, and a failed launch may not have stopped its work. Either final row, whose recorded
+    supervisor still runs, is no proof that the build stopped, so the seal doesn't collect the old object it copied
+    and has not yet named in `build.json`."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _final_row(layout, pids, "job-0", process=live_supervisor, **ended)
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == ["objects.collection_deferred"]
+    assert layout.object_file(orphan_sha).is_file()
+
+
+@pytest.mark.parametrize("supervisor", ["unrecorded", "of_another_host"])
+def test_cleanup_defers_the_collection_for_an_interrupted_row_whose_supervisor_cant_be_confirmed_gone(
+    layout: ProjectLayout, pids: Pids, supervisor: str
+) -> None:
+    """An `interrupted` row whose owner died before it recorded the supervisor, or whose supervisor runs on another
+    host and can't be checked from here, may still have a build running: the seal defers the collection."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    if supervisor == "unrecorded":
+        row = journal_row(layout.root, pids, "job-0", status="queued")
+        row |= {"finishedAt": row["createdAt"]}
+    else:
+        row = journal_row(layout.root, pids, "job-0", host="another-host.invalid")
+        row |= {"finishedAt": row["startedAt"]}
+    journal = JobJournal(JobsStateDatabase(layout.root))
+    try:
+        journal.write(
+            JobJournalEntry.model_validate(row | {"status": "interrupted", "error": INTERRUPTED_ERROR})
+        )
+    finally:
+        journal.close()
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == ["objects.collection_deferred"]
+    assert layout.object_file(orphan_sha).is_file()
+
+
+def test_cleanup_collects_despite_an_interrupted_row_whose_supervisor_is_gone(
+    layout: ProjectLayout, pids: Pids
+) -> None:
+    """FR-022, FR-068: an `interrupted` row whose recorded supervisor ended is a job that runs no more."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _final_row(layout, pids, "job-0", status="interrupted", error=INTERRUPTED_ERROR)
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == []
+    assert not layout.object_file(orphan_sha).exists()
+
+
+def test_cleanup_resets_a_damaged_journal_under_the_seals_own_lock(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review r1 of #608, P2: the journal is opened under the seal's project lock, so a confirmed reset of a damaged
+    database runs under that lock rather than waiting on it until it times out. The fresh journal has no row of the
+    folder's job, so the collection is still deferred."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _build(layout, "job-1", minute=1)
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
+    incomplete = cleanup._incomplete_jobs
+
+    def torn_then_listed(layout: ProjectLayout) -> list[str]:
+        (layout.machine / "state.sqlite").write_bytes(b"not a database, torn mid-write " * 64)
+        return incomplete(layout)
+
+    with mock.patch.object(cleanup, "_incomplete_jobs", torn_then_listed):
+        outcome = _sealed(seal.seal(layout))
+
+    assert _collection_codes(outcome) == ["objects.collection_deferred"]
+    assert layout.object_file(orphan_sha).is_file()
+    assert [
+        entry.name for entry in layout.machine.iterdir() if entry.name.startswith("state.sqlite.corrupt-")
+    ]
+
+
+def test_cleanup_defers_the_collection_when_the_journal_is_unavailable(layout: ProjectLayout) -> None:
+    """FR-068, fail closed: with no journal to ask, a staging folder without `build.json` counts as running."""
+    orphan_sha = _abandoned_build_with_a_copy_of_an_old_orphan(layout, "job-0")
+    _build(layout, "job-1", minute=1)
+
+    with mock.patch.object(
+        cleanup.JobsStateDatabase, "connect", side_effect=JournalUnavailable(JournalOffReason.cannot_open)
+    ):
+        outcome = _sealed(seal.seal(layout))
+
+    assert [
+        (f.code, f.severity.value, f.message) for f in outcome.findings if f.code.startswith("objects.")
+    ] == [("objects.collection_deferred", "info", "Garbage collection deferred: a job is running (job-0).")]
+    assert layout.object_file(orphan_sha).is_file()
 
 
 def test_cleanup_reports_an_index_refresh_failure_as_a_collection_warning_and_the_seal_succeeds(
