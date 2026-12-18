@@ -18,7 +18,7 @@ The rules, relative to `.benchhand/` (a `.gitignore` there governs only paths be
   text (`*.json`, `*.yaml`, `*.csv`, `*.md`) and every file of `sealed/versions/*/record/`, whatever its
   extension, are tracked; the record rule comes last, so a top-level `*.step` rule can't drop a supplier STEP
   from a record snapshot (FR-027, plan-review C2). Objects, staging, the database, `rules/`, `work/`, `logs/`,
-  `flow/`, `jobs/` and `migrate-backups/` stay ignored under every choice.
+  `exports/`, `flow/`, `jobs/` and `migrate-backups/` stay ignored under every choice.
 - The generated binaries (FR-032) under `sealed/` follow the storage choice: ignored under `ignored`, tracked
   under `lfs` and `git` (FR-028).
 - `sealed/**` is `linguist-generated -diff` and has every checkout conversion of gitattributes(5) switched off

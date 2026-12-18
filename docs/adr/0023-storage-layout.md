@@ -26,6 +26,7 @@ The measurements were on one Apple M4 Pro with APFS. STEP byte equality across p
      - `sealed/{versions,checks,analysis,motion,drawings,renders,captures,concept,docsets}/`, the immutable bundles that a freeze and a digest name;
      - `objects/sha256/`, the content-addressed binaries (STEP, STL, 3MF, GLB, PNG, PDF, SVG, FCStd), hard-linked into the sealed bundles;
      - `state.sqlite`, the state database;
+     - `exports/<V>/`, the STL and 3MF output of `model.export` (spec 016, FR-065), generated and not sealed;
      - `work/<unit>/`, the scratch copy of a parallel work unit (the prototype's `.cad-work/`);
      - `logs/`;
      - `migrate-backups/`.

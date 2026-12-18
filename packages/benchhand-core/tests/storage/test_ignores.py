@@ -49,6 +49,8 @@ _IGNORED_ZONES = [
     f"{_MACHINE}/rules/rule.yaml",
     f"{_MACHINE}/work/scratch.md",
     f"{_MACHINE}/logs/storage.log",
+    f"{_MACHINE}/exports/v1/part.stl",
+    f"{_MACHINE}/exports/v1/part.3mf",
     f"{_MACHINE}/migrate-backups/b1/hw.tar",
     f"{_MACHINE}/flow/commits/DR-001/commit.json",
     f"{_MACHINE}/flow/.lock",
