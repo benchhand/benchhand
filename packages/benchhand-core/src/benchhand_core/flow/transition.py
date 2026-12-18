@@ -85,7 +85,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -96,7 +96,7 @@ from benchhand_contracts.models.flow.activation_schema import Kind
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, GateTransition, GateView, TransitionRequest
 from benchhand_contracts.models.record.change_impact_schema import RecheckStatus
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
-from benchhand_contracts.models.record.decision_schema import GateDecision, Status
+from benchhand_contracts.models.record.decision_schema import GateDecision
 from pydantic import ValidationError
 
 from benchhand_core.flow.activation import (
@@ -130,7 +130,6 @@ from benchhand_core.flow.files import FlowFileError, root_path
 from benchhand_core.flow.findings import (
     RECHECK_INCOMPLETE,
     REFRESH_FAILED,
-    STAGE_UNAPPROVED,
     TRANSITION_TARGET_AMBIGUOUS,
     VOID_NOT_ACTIVE,
     VOID_UNRECORDED,
@@ -141,13 +140,18 @@ from benchhand_core.flow.gates import (
     STAGES,
     DerivedGate,
     counted_gate_decisions,
-    effective_gate_decisions,
-    judged_on,
 )
 from benchhand_core.flow.item_states import Selector, item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
-from benchhand_core.flow.migration import migrated_gate_approvals
+from benchhand_core.flow.next_actions import (
+    held_question,
+    stage_findings,
+    stage_line,
+    traced_edges,
+    unapproved_edges,
+    withdrawn_decision,
+)
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.snapshot import Sealed, sealed_snapshot, unsealed_items
@@ -164,7 +168,7 @@ from benchhand_core.record.formats import ordered_like, render_yaml
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, refuse_too_large
 from benchhand_core.record.selection.refresh import RefreshPlan
-from benchhand_core.record.store import next_decision_id
+from benchhand_core.record.store import next_decision_id, read_text
 
 __all__ = [
     "GUIDE_TOOL",
@@ -182,8 +186,6 @@ _NO_EVIDENCE = (
     "an approval needs the evidence digest of a built version, and the call names none that forms one"
 )
 _EVIDENCE_UNAVAILABLE_ACTION = "Name a built version in the step; the approval records its evidence digest."
-_UNAPPROVED = "the stage is past a gate that no decision approves"
-_UNAPPROVED_ACTION = "Take the gate's step with flow.transition; the stage stays where it is."
 _TARGET_AMBIGUOUS = "more than one step could take this call, one of them a recorded step, so it needs `to`"
 _TARGET_AMBIGUOUS_ACTION = "Repeat the call with `to` naming the stage of one of the candidate edges."
 _REFRESH_FAILED = "the selection refresh stopped after the advance was committed; the advance stands"
@@ -656,7 +658,7 @@ def _check_destination(call: TransitionState) -> FlowResult | None:
     assert edge is not None and call.context is not None and call.record is not None
     if call.recorded:
         return None
-    traced = _traced_edges(call.record)
+    traced = traced_edges(call.record)
     behind = [
         found
         for found in unapproved_edges(call.flow, call.context.gates, edge.to, traced)
@@ -704,81 +706,30 @@ def _holds_named(call: TransitionState, leaving: Sequence[FlowEdge]) -> str:
     )
 
 
-def _closed(gate: DerivedGate, edge: FlowEdge) -> bool:
-    """Whether the stage may stand past `edge`: a single human gate holds a decision that approves this very edge, and a
-    staged gate has begun, so it isn't open or void, on a decision that names this very edge (FR-063)."""
-    named = (edge.from_.value, edge.to.value)
-    if gate.kind is Kind.provisional_full_human:
-        return gate.state not in ("open", "void") and gate.transition == named
-    return judged_on(gate, named).approved
-
-
-def unapproved_edges(
-    flow: LoadedFlow, gates: Sequence[DerivedGate], stage: Stage, traced: Collection[tuple[str, str]] = ()
-) -> tuple[FlowEdge, ...]:
-    """The gated edges the stage `stage` stands past, in stage order, whose gate no decision closes: the state a hand
-    edit of `flow.stage` leaves (FR-018). A gate on more than one edge is closed by a decision that names any one of
-    them, so the edge the record didn't take needs none; it is reported once, by its first edge. `traced` holds the
-    (from, to) edge each migrated gate approval's trace names (spec 012, FR-053): for this order check only, a trace
-    closes the gate of the very edge it names (lead ruling 2026-12-17, FR-039)."""
-    by_id = {gate.id: gate for gate in gates}
-    behind = [
-        edge
-        for edge in flow.flow.edges
-        if edge.gate is not None and STAGES.index(edge.to) <= STAGES.index(stage)
-    ]
-    closed = {
-        edge.gate
-        for edge in behind
-        if _closed(by_id[edge.gate or ""], edge) or (edge.from_.value, edge.to.value) in traced
-    }
-    behind.sort(key=lambda edge: STAGES.index(edge.to))
-    first: dict[str, FlowEdge] = {}
-    for edge in behind:
-        if edge.gate not in closed:
-            first.setdefault(edge.gate or "", edge)
-    return tuple(first.values())
-
-
-def stage_findings(edges: Sequence[FlowEdge]) -> tuple[Finding, ...]:
-    """One `flow.stage.unapproved` for the gate of each edge of `unapproved_edges`."""
-    return tuple(
-        error(
-            STAGE_UNAPPROVED,
-            PRODUCT,
-            _UNAPPROVED,
-            pointer=pointer("flow", "stage"),
-            subject=edge.gate,
-            action=_UNAPPROVED_ACTION,
-        )
-        for edge in edges
-    )
-
-
-def _traced_edges(record: Record) -> frozenset[tuple[str, str]]:
-    """The (from, to) edge each migrated gate approval of `record` names in its trace, which only `record migrate`
-    writes (FR-053). An approval the trace doesn't find, such as a proposed or rejected one, gives none."""
-    return frozenset(
-        (front.migrated_gate.from_.value, front.migrated_gate.to.value)
-        for front in migrated_gate_approvals(record.decisions)
-        if front.migrated_gate is not None
-    )
-
-
 def _check_order(call: TransitionState) -> FlowResult | None:
     """Refuse a transition from a stage that stands past an unapproved gate, reporting each such gate and naming the
     first one's step (FR-018). Nothing prevents the hand edit itself. A migrated gate approval passes the gate its
     trace names here and nowhere else: it still covers no items and stays unconfirmed (spec 012, FR-039, FR-041)."""
     assert call.context is not None and call.record is not None
     stage = _stage(call)
-    traced = _traced_edges(call.record)
+    traced = traced_edges(call.record)
     behind = unapproved_edges(call.flow, call.context.gates, stage, traced) if stage else ()
     if not behind:
         return None
     first = behind[0]
     edge = f"{first.from_.value} to {first.to.value}"
     reason = f"the stage is past gate {first.gate} with no decision that approves its edge {edge}"
-    return _refused(call, reason, [_step_call(call, first, "Take the missing step")], stage_findings(behind))
+    findings = stage_findings(behind, _product_stage_line(call))
+    return _refused(call, reason, [_step_call(call, first, "Take the missing step")], findings)
+
+
+def _product_stage_line(call: TransitionState) -> int | None:
+    """The line of `flow.stage` in product.yaml, for the findings of the order check (FR-041); None when the file
+    doesn't read now. It locates the findings only: the record the call judges was read once, in `_load`."""
+    try:
+        return stage_line(read_text(root_path(call.boundary.root), PRODUCT))
+    except RecordError:
+        return None
 
 
 def _listing(call: TransitionState, scope: ItemScope, digest: str | None) -> Listing:
@@ -1328,13 +1279,7 @@ def _moved_product(call: TransitionState, stage: Stage) -> str:
 
 def _withdrawn(call: TransitionState, gate: DerivedGate) -> GateDecision | None:
     """The decision the gate's pending VOID withdraws: its latest effective decision on the version it voids."""
-    assert call.record is not None
-    found = [
-        front
-        for front in effective_gate_decisions(call.flow, call.record)
-        if front.gate == gate.id and front.version == gate.version and front.status is not Status.void
-    ]
-    return found[-1] if found else None
+    return withdrawn_decision(call.flow, _record_of(call), gate)
 
 
 def _check_hidden(call: TransitionState) -> FlowResult | None:
@@ -1406,17 +1351,8 @@ def _ask_unrecorded(call: TransitionState, gate: DerivedGate) -> EnvelopeNextAct
 
 
 def _unrecorded_action(call: TransitionState, gate: DerivedGate) -> str:
-    """What the user is told about `gate`'s pending VOID the engine can't record, and what clears it: a VOID of the
-    decision it withdraws on the record, which no transition writes, or the end of the result that voids it."""
-    withdrawn = _withdrawn(call, gate)
-    named = "the decision it withdraws" if withdrawn is None else withdrawn.id
-    return (
-        f"Ask the user how to go on: gate {gate.id} stays void on {gate.version} and takes no step. The engine "
-        f"can't record the VOID of {named}, which holds no evidence digest, and a VOID the user names through "
-        f"flow.transition needs that digest too. The hold ends once a VOID of {named} is on the record or the "
-        f"result that voids {gate.version} no longer stands. Don't take another step, a wrapper or another tool "
-        "to get past this gate."
-    )
+    """What the user is told about `gate`'s pending VOID the engine can't record, and what ends its hold."""
+    return held_question(call.flow, _record_of(call), gate)
 
 
 # The states of a gate that doesn't stand passed or begun: a VOID leaves its own gate `void` and reopens others.

@@ -2788,12 +2788,12 @@ def test_hand_edited_stage(lamp_arm: Path, intent_flow: LoadedFlow) -> None:
     gates = tuple(_derive(lamp_arm, intent_flow, NoLateFacts()).gates)
 
     behind = unapproved_edges(intent_flow, gates, Stage.layout)
-    found = stage_findings(behind)
+    found = stage_findings(behind, 12)  # `flow.stage` is on line 12 of product.yaml (FR-041)
     result = transition(_state(lamp_arm, intent_flow), request=_approval_request(version="v1"))
 
-    assert [(f.code, f.subject, f.pointer) for f in found] == [
-        ("flow.stage.unapproved", "intent", "/flow/stage"),
-        ("flow.stage.unapproved", "variant", "/flow/stage"),
+    assert [(f.code, f.subject, f.pointer, f.line) for f in found] == [
+        ("flow.stage.unapproved", "intent", "/flow/stage", 12),
+        ("flow.stage.unapproved", "variant", "/flow/stage", 12),
     ]
     _refused_with(result, stage="layout")
     assert (
