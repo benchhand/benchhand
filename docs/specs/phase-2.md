@@ -220,6 +220,7 @@ flowchart TD
   MS_6 --> MS_8
   MS_3 --> MS_9
   MS_4 --> MS_9
+  MS_5 --> MS_9
   MS_6 --> MS_9
   MS_7 --> MS_9
   MS_8 --> MS_9
@@ -281,11 +282,11 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 
 - **CP-7** (M, cel-pipeline): Compiling a rule list in the restricted profile. After CP-6.
 - **MS-5** (S, mcp-server): Record resources over record.read. After MS-4.
-- **MS-9** (M, mcp-server): Conformance and the Phase 3 gate. After MS-3, MS-4, MS-6, MS-7, MS-8.
 
 ### Wave 6
 
 - **CP-8** (S, cel-pipeline): Writing the rules bundle. After CP-7.
+- **MS-9** (M, mcp-server): Conformance and the Phase 3 gate. After MS-3, MS-4, MS-5, MS-6, MS-7, MS-8.
 
 ### Wave 7
 

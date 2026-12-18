@@ -55,19 +55,21 @@ blocks:
     title: Conformance and the Phase 3 gate
     size: M
     requirements: [REQ-17]
-    depends_on: [MS-3, MS-4, MS-6, MS-7, MS-8]
+    depends_on: [MS-3, MS-4, MS-5, MS-6, MS-7, MS-8]
 ---
 
 # MCP server
 
 Baseline: pointers checked against `main` at `d5ed596b`.
 
-This is the capability page of Spec Kit spec `specs/014-mcp-server`. Where the two differ, the Spec Kit spec holds the decision. Its blocks B1 to B7 and this page's blocks MS-1 to MS-9 are mapped in `specs/014-mcp-server/plan.md:196-222`. The page lists the two capabilities as specced. Both are Phase 3, so `just specs` checks this page but doesn't index them in `phase-2.md`, and no Phase 2 register entry is joined to them.
+This is the capability page of Spec Kit spec `specs/014-mcp-server`. Where the two differ, the Spec Kit spec holds the decision. Its blocks B1 to B7 and this page's blocks MS-1 to MS-9 are mapped in `specs/014-mcp-server/plan.md:196-222`. The page lists the two capabilities as specced. Both are Phase 3, so they are outside the Phase 2 capability table of `phase-2.md`. That page still lists the spec, its capabilities and its block graph, and no Phase 2 register entry is joined to them.
+
+**Status.** The PR that adds this page ships the `mcp==2.3.0` dependency pin in `packages/benchhand/pyproject.toml` (with `uv.lock`) and documentation only. It ships no server, no session and no `benchhand mcp` launcher. The catalogue marks `mcp-server`, `project-session` and the `benchhand mcp` commands as planned (`docs/architecture/capabilities.md`), and the requirements, interfaces and blocks below describe that planned behaviour, not code on `main`.
 
 ## Capabilities
 
-- [`mcp-server`](../architecture/capabilities.md#mcp-server): `benchhand mcp` on stdio, or loopback streamable HTTP with `--http`, built on the MCP Python SDK v2. It registers each tool's schemas from the contracts, hosts spec 011's chain for every call, and returns the envelope. Contracts: `envelope/envelope.schema.json`, and the MCP tool inputs and outputs.
-- [`project-session`](../architecture/capabilities.md#project-session): resolve the project the server works on, from `--project`, the client's roots or the working directory, or from a `project.open` call. Tool: `project.open`.
+- [`mcp-server`](../architecture/capabilities.md#mcp-server) (planned): `benchhand mcp` on stdio, or loopback streamable HTTP with `--http`, built on the MCP Python SDK v2. It will register each tool's schemas from the contracts, host spec 011's chain for every call, and return the envelope. Contracts: `envelope/envelope.schema.json`, and the MCP tool inputs and outputs.
+- [`project-session`](../architecture/capabilities.md#project-session) (planned): resolve the project the server works on, from `--project`, the client's roots or the working directory, or from a `project.open` call. Tool: `project.open`.
 
 ## Problem and users
 
@@ -85,29 +87,33 @@ The prototype had no MCP server: agents ran skill scripts from prose (`specs/014
 - **REQ-4.** The `instructions` of the `initialize` result are spec 008's server instructions, byte for byte. Source: `specs/014-mcp-server/spec.md:220`, `docs/adr/0011-guidance-from-server.md:1`.
 - **REQ-5.** The listed tools are exactly `ToolRegistry.view(mcp)`, each with its name, title, description, annotations and bundled schemas unchanged. The chain is built once over the whole flag-on registry, so dispatch refuses an `admin` tool, and no server module imports a tool body. Source: `specs/014-mcp-server/spec.md:224-227`, `docs/adr/0017-contracts.md:1`.
 - **REQ-6.** A tool call reaches the chain with the tool name as sent, the original bytes of `arguments` where the transport keeps them, and a call context with surface `mcp` that no client value can set. An unknown or `admin` name goes to the chain, which answers with its audited envelope, not a protocol error. A client's cancel of a synchronous call doesn't interrupt its body. One in-process entry over the same chain, with surface `debug`, serves `debug call`. Source: `specs/014-mcp-server/spec.md:231-242`.
-- **REQ-7.** Every result carries the chain's envelope as structured content and as one text block of compact JSON. It is a tool error exactly when the envelope's status is `error`, and the server doesn't change, cut or re-serialise the envelope. Source: `specs/014-mcp-server/spec.md:246-249`, `docs/adr/0018-baseline-and-no-forms.md:1`.
-- **REQ-8.** Each server process has one session with a random id. The session's project resolves from `--project`, then the one client root that holds a record, then the working directory, and the working directory waits for the client's roots no longer than `server.roots_discovery_timeout_s`. A `--project` folder that holds no record is a start error. Source: `specs/014-mcp-server/spec.md:253-254`, `docs/design-plan.md:573`.
+- **REQ-7.** Every result carries the chain's envelope as structured content and as one text block of compact JSON. It is a tool error exactly when the envelope's status is `error`, and the server doesn't change or cut the envelope. It serialises the one unchanged value twice, as structured content and as the text block. Source: `specs/014-mcp-server/spec.md:246-249`, `docs/adr/0018-baseline-and-no-forms.md:1`.
+- **REQ-8.** Each server process has one session with a random id. The session's project resolves from the first of these that holds a record: `--project`; the client root that holds a record (the one such root, or, when several do, the root equal to the working directory); the working directory. The working directory waits for the client's roots no longer than `server.roots_discovery_timeout_s`. A `--project` folder that holds no record is a start error. Exception: when several client roots hold records and none equals the working directory, the session stays unbound, even if the working directory itself holds a record. Source: `specs/014-mcp-server/spec.md:253-254`, `docs/design-plan.md:573`.
 - **REQ-9.** `project.open` is a `read` tool declared as a descriptor per spec 011. With no argument it reports the bound project, and with an absolute folder it binds an unbound session to a folder that holds a record. With no project bound its payload leaves out `root` and `source`. It is refused, with a reason and a next action, for a folder with no record and for a folder other than the bound project. It reports a read-only project when Codex's sandbox state says so, and the server declares no tool that creates a record. Source: `specs/014-mcp-server/spec.md:260-266`, `specs/014-mcp-server/spec.md:316`.
 - **REQ-10.** `contracts.describe` is a `read` tool declared as a descriptor per spec 011. It returns a published schema for its `$id`, or the accepted values of an enumerated field, from the schemas bundled with the installed package only, and refuses an unpublished `$id` or field with a reason and a next action. Source: `specs/014-mcp-server/spec.md:311`, `docs/adr/0017-contracts.md:1`.
 - **REQ-11.** Each resource and prompt is an enhancement over a baseline tool, listed only while that tool is in the `mcp` view, and served as a call of that tool through the chain. Phase 3 serves `guide://stage/<stage>` and the `stage` prompt over `flow.guide`, the published schemas and accepted values over `contracts.describe`, and the record over `record.read` once it is registered. No guidance step depends on a resource or prompt reaching the model. Source: `specs/014-mcp-server/spec.md:270-274`, `specs/014-mcp-server/spec.md:312`, `specs/014-mcp-server/spec.md:315`, `docs/adr/0018-baseline-and-no-forms.md:1`.
 - **REQ-12.** The server binds `jobs.status`, `jobs.result` and `jobs.cancel` to spec 004's operations and turns each outcome into an envelope. A job keeps running when its call drops, and a later connection fetches its status and result by id. The `jobs.result` call gets its own audit entry, and the kept result inside it keeps its sha256. `jobs.start` is bound only behind the `jobs-start` flag, off until Phase 4. Source: `specs/014-mcp-server/spec.md:278-280`.
-- **REQ-13.** The server refuses a request over `server.max_request_bytes` before parsing it whole and keeps serving. It runs at most `server.max_in_flight_calls` calls at once, queues up to `server.max_waiting_calls` more in arrival order, and answers a call beyond that with `server.busy`. Every `server.*` limit is registered in spec 009's limit registry, and a project's values apply with its binding. Source: `specs/014-mcp-server/spec.md:284-286`, `docs/adr/0024-settings-tunable-limits.md:1`.
+- **REQ-13.** The server refuses a request over `server.max_request_bytes` before parsing it whole and keeps serving. It runs at most `server.max_in_flight_calls` calls at once, queues up to `server.max_waiting_calls` more in arrival order, and answers a call beyond that with `server.busy`. The `server.busy` refusal and a waiting call that its client cancels before admission get no audit entry. Every `server.*` limit is registered in spec 009's limit registry, and a project's values apply with its binding. Source: `specs/014-mcp-server/spec.md:284-286`, `docs/adr/0024-settings-tunable-limits.md:1`.
 - **REQ-14.** With `--http`, the server serves streamable HTTP on a loopback address only, refuses a request with no or a wrong bearer token, a foreign `Host` or a foreign `Origin` before MCP handling, and writes the token only to a private file. Every client of the process shares its one session. Source: `specs/014-mcp-server/spec.md:290-291`, `specs/014-mcp-server/spec.md:313`, `docs/adr/0010-stdio-transport.md:1`.
 - **REQ-15.** The server defines the boundary of spec 011's telemetry slot: it carries only the allowlisted fields, and nothing leaves the machine unless the user's own file enables an exporter. Source: `specs/014-mcp-server/spec.md:300`.
-- **REQ-16.** On end of input, SIGTERM, SIGINT or SIGHUP the server stops taking calls, ends every job and provider, removes the `--http` token file and exits by one exit deadline fixed at the first signal, even with a call or job operation still running. A queued job operation never starts after that signal. Source: `specs/014-mcp-server/spec.md:207-215`, `docs/adr/0004-server-is-runner.md:1`.
-- **REQ-17.** The acceptance calls every tool of the `mcp` view through a scripted stdio client, once valid and once invalid, on each supported protocol revision, and finds a validating envelope, its audit entry and its stamp. It shows that a registry with a body that has no descriptor is refused, and runs the second-connection cases over `--http`. Source: `specs/014-mcp-server/spec.md:304-306`, `specs/014-mcp-server/spec.md:314`.
+- **REQ-16.** On end of input, SIGTERM, SIGINT or SIGHUP the server stops taking calls and HTTP intake, removes the `--http` token file at once and starts no queued job operation. It lets calls in flight finish within `server.shutdown_grace_s`, ends every job through spec 004 and every provider through spec 010, and exits by one exit deadline fixed at the first signal, even with a call, a job operation or a cleanup step still running. A second signal moves the deadline to now. Two guarantees hold, each with its own deadline. Source: `specs/014-mcp-server/spec.md:207-217`, `docs/adr/0004-server-is-runner.md:1`.
+  - **Normal stop:** when cleanup finishes before the exit deadline, no process of the session remains when the server exits.
+  - **Forced stop:** when the server exits at the deadline or on a second signal with a child still running, spec 004's job supervisor and spec 010's provider supervisor end each remaining process group within their own TERM-to-KILL grace after the exit. The server adds no supervisor of its own.
+
+  A call still running when the server exits gets no audit entry.
+- **REQ-17.** The acceptance first checks the `mcp` view against the expected Phase 3 tool inventory, which the phase doc lists: a missing tool and an unexpected one each fail the run. It then calls every tool of the view through a scripted stdio client on each supported protocol revision. Each tool gets one valid call from a named fixture state, with its expected status and payload and never `tool.not_built`, and one invalid variant generated from its input contract, which gives the chain's validation finding and leaves no effect of the body. A call that changes the record runs on its own fresh fixture copy. Each call has an envelope that validates, its audit entry and its stamp, and the named failure outcomes are tested apart. The view holds no tool of a later phase and no tool whose body isn't built: a body not yet built is bound as the registry's hidden placeholder. The acceptance shows that a registry with a body that has no descriptor is refused, and runs the second-connection cases over `--http`. Source: `specs/014-mcp-server/spec.md:307-310`, `specs/014-mcp-server/spec.md:314`, `specs/014-mcp-server/spec.md:336`.
 
 ## Interfaces
 
-- **MCP tools**, Phase 3: `project.open` and `contracts.describe`, both new in this spec, and the bodies of `jobs.status`, `jobs.result` and `jobs.cancel`. Every other registered tool is listed from its descriptor.
-- **MCP resources and prompts:** `guide://stage/<stage>`, the published schemas and accepted values, the record once `record.read` lands, and the `stage` prompt.
-- **CLI:** none. Spec 009 parses `benchhand mcp [--http] [--project DIR]` and hands over to this spec's server entry.
+- **MCP tools**, planned for Phase 3: `project.open` and `contracts.describe`, both new in this spec, and the bodies of `jobs.status`, `jobs.result` and `jobs.cancel`. Every other registered tool is listed from its descriptor.
+- **MCP resources and prompts**, planned: `guide://stage/<stage>`, the published schemas and accepted values, the record once `record.read` lands, and the `stage` prompt.
+- **CLI:** none shipped by this spec. Planned: spec 009 parses `benchhand mcp [--http] [--project DIR]` and hands over to this spec's server entry, which doesn't exist yet.
 - **Contracts:**
   - new: `contracts/server/project-open.tsp`, at `0.1.0` (MS-1);
   - new: `contracts/server/contracts-describe.tsp`, at `0.1.0` (MS-1);
   - new: the `server` table of five limit entries in spec 009's limit registry (MS-1).
 - **Provider methods:** none.
-- **Code:** the server in `packages/benchhand`, with the binding seam `benchhand_core.middleware.build.build_chain` over `benchhand_core.tools.wiring.BODIES`. `packages/benchhand/pyproject.toml` pins `mcp==2.3.0`.
+- **Code:** planned: the server in `packages/benchhand`, with the binding seam `benchhand_core.middleware.build.build_chain` over `benchhand_core.tools.wiring.BODIES`. Shipped with this page: `packages/benchhand/pyproject.toml` pins `mcp==2.3.0`, and no server module exists yet.
 
 ## Issue register
 
@@ -142,7 +148,7 @@ None. The catalogue lists no open question for these capabilities.
 
 Size M. No dependencies.
 
-**Scope.** The TypeSpec sources of `project.open` and `contracts.describe` with their descriptors, the five `server.*` limit entries, and the ports a body takes from its edge (`ProjectSession`, `JobServicePort`) on `RunInputs`, extending `build_chain` without a second seam. The generated models and `registry.json` follow, and each new name is bound to an unbuilt body until MS-3.
+**Scope.** The TypeSpec sources of `project.open` and `contracts.describe` with their descriptors, the five `server.*` limit entries, and the ports a body takes from its edge (`ProjectSession`, `JobServicePort`) on `RunInputs`, extending `build_chain` without a second seam. The generated models and `registry.json` follow, and each new name is bound as the registry's hidden placeholder until MS-3, never as a listed body that answers `tool.not_built`.
 
 **Acceptance.** `just contracts-check` is clean. The registry loads with both names, access `read`, mode `sync`, phase 3 and no flag. The limit tests list the five entries with their defaults, minima and ceilings.
 
@@ -152,7 +158,7 @@ Size L. Depends on MS-1.
 
 **Scope.** The server entry that spec 009's launcher hands over to: transport, negotiation, instructions, listing, the call path with the original `arguments` bytes, the request and in-flight budgets, result delivery, the telemetry boundary and shutdown by the exit deadline.
 
-**Acceptance.** `packages/benchhand/tests/api/test_server_stdio.py`, `test_server_lifecycle.py` and `packages/benchhand/tests/server/test_stdio_reader.py` pass: a scripted client lists exactly the `mcp` view, a call returns the envelope as structured content and equal text, a registry with a body lacking a descriptor exits non-zero, a request one byte over the bound is refused with the server still serving, and end of input, SIGTERM and SIGINT leave no process.
+**Acceptance.** `packages/benchhand/tests/api/test_server_stdio.py`, `test_server_lifecycle.py` and `packages/benchhand/tests/server/test_stdio_reader.py` pass: a scripted client lists exactly the `mcp` view, a call returns the envelope as structured content and equal text, a registry with a body lacking a descriptor exits non-zero, a request one byte over the bound is refused with the server still serving, and each end of input, SIGTERM, SIGINT and SIGHUP is tested for both stops. In a normal stop, cleanup ends before the exit deadline and no process of the session remains when the server exits. In a forced stop, with a blocked call or job operation, or a provider that ignores TERM, still running at the deadline or on a second signal, the server exits by the deadline, and no process of the session remains once the supervisors' TERM-to-KILL grace after the exit has passed.
 
 ### MS-3: Session, project.open and contracts.describe
 
@@ -190,9 +196,9 @@ Size M. Depends on MS-2.
 
 Size S. Depends on MS-6.
 
-**Scope.** The body of `jobs.start`, bound in the same change that first puts its entry in the shipped registry, behind the `jobs-start` flag.
+**Scope.** The real body of `jobs.start`, in `wiring.py` in place of the flagged `_not_built` stub that ships today, behind the `jobs-start` flag. It needs spec 004's descriptor to carry that flag (C10, `bhn-xh0h`).
 
-**Acceptance.** With `jobs-start` off, `jobs.start` is neither listed nor callable, and the call gets the chain's refusal.
+**Acceptance.** With `jobs-start` off, `jobs.start` is neither listed nor callable, and the call gets the chain's refusal. A test with the flag on, in a test fixture that starts a synthetic job kind, shows the body runs.
 
 ### MS-8: Loopback HTTP
 
@@ -206,6 +212,6 @@ Size M. Depends on MS-2, MS-3 and MS-6.
 
 Size M. Depends on MS-3, MS-4, MS-6, MS-7 and MS-8.
 
-**Scope.** The conformance run over every tool of the `mcp` view on each supported protocol revision, the entry-surface check of spec 011, and the Phase 3 checklist of the four named gaps.
+**Scope.** The check of the `mcp` view against the expected Phase 3 tool inventory, the conformance run over every tool of the view on each supported protocol revision, the entry-surface check of spec 011, and the Phase 3 checklist of named gaps: FR-016, FR-038, FR-039 (two cases, the `server.busy` refusal and a waiting call cancelled before admission) and FR-006. The gate waits for MS-5 with the other Phase 3 blocks, so every Phase 3 tool body is registered.
 
-**Acceptance.** `packages/benchhand/tests/api/test_server_conformance.py` passes: each call, valid and invalid, gives an envelope that validates with its audit entry and stamp and no protocol error, and `jobs.start` isn't listed.
+**Acceptance.** `packages/benchhand/tests/api/test_server_conformance.py` passes: the view equals the expected inventory, with no missing tool, no unexpected tool, no later-phase tool and no unbuilt body listed, and `jobs.start` isn't listed. Each valid call, from its named fixture state, gives its expected status and payload, never `tool.not_built`. Each invalid call gives the chain's validation finding with no effect of the body. Every call gives an envelope that validates with its audit entry and stamp and no protocol error. A provenance warning in place of a stamp and a failed audit append are tested apart.
