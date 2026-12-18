@@ -59,7 +59,13 @@ from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, send_hook
-from benchhand_core.providers.connection import CRASHED, Connection, HookRequest, ProgressCallback
+from benchhand_core.providers.connection import (
+    CRASHED,
+    Connection,
+    Dispatch,
+    HookRequest,
+    ProgressCallback,
+)
 from benchhand_core.providers.deadlines import DeadlinePolicy, Deadlines
 from benchhand_core.providers.delivery import inside_callback
 from benchhand_core.providers.diagnostics import (
@@ -145,29 +151,23 @@ class ProviderLease:
         """Why the lease holds no provider, or None when it does."""
         return self._failure
 
-    def remaining_deadline(self, method: str) -> float:
-        """The dispatch seam (FR-019): the seconds that a call of the hook `method` (`<kind>/<id>`) made now has
-        before its deadline, which the host owns. The deadline starts when `call()` is made, so this is the whole
-        deadline of the provider's hook as the host resolves it: the `providers.timeouts` override, else the
-        manifest's `timeouts`, else the class default. Raises the `ProviderFailure` that ends a call with nothing
-        sent: `SettingsRefused` when a setting is refused, the lease's failure when it holds no provider, and the
-        released failure after `release()`. It sends nothing."""
-        with self._lock:
-            if self._released:
-                raise _released_failure()
-            if self._process is None or self._owner is None:
-                assert self._failure is not None
-                raise self._failure
-            owner = self._owner
-        return owner.deadline_seconds(method)
-
     def call(
-        self, method: str, params: dict[str, Any], *, progress: ProgressCallback | None = None
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        progress: ProgressCallback | None = None,
+        dispatch: Dispatch | None = None,
     ) -> LeasedCall:
         """Send the hook `method` (`<kind>/<id>`) with `params`. The call is complete already, UNKNOWN with its
         failure, when the lease was released or holds none, the hook isn't declared or the request is refused
         before it is sent; its `cancel()` also stops a request the provider has, and kills the group when it
-        doesn't stop."""
+        doesn't stop.
+
+        `dispatch` is the dispatch seam (FR-019; `Connection.call`): once the request holds a slot, as it is sent,
+        it gets the seconds left on the request's deadline, which the host owns and which started at this call, so
+        a slot wait has taken its share, and the params, and gives the params to send. A `ProviderFailure` it
+        raises ends the call UNKNOWN with that failure and nothing sent."""
         kind, _, hook_id = method.partition("/")
         request = HookRequest(kind, hook_id, params)
         with self._lock:
@@ -178,7 +178,12 @@ class ProviderLease:
             assert owner is not None and process is not None
             started, self._started = self._started, False
             owner.request_begins(process)  # under the lease's lock: a release after this sees the request
-        return self._send(owner, process, request, progress, started=started)
+        return self._send(
+            owner,
+            process,
+            lambda connection: send_hook(connection, request, progress, dispatch),
+            started=started,
+        )
 
     def _refusal(self, kind: str, hook_id: str) -> LeasedCall | None:
         """The finished call of a request that isn't sent, or None when it may be. The caller holds the lock."""
@@ -197,16 +202,16 @@ class ProviderLease:
     def _send(
         owner: ManagedProvider,
         process: _Process,
-        request: HookRequest,
-        progress: ProgressCallback | None,
+        send: Callable[[Connection], Future[HookOutcome]],
         *,
         started: bool,
     ) -> LeasedCall:
-        """Send a request whose in-flight slot is reserved; the slot is given back once the call is over."""
+        """Send a request whose in-flight slot is reserved, with `send` on the process's connection; the slot is
+        given back once the call is over."""
         connection = process.connection
         use = owner.use_of(connection, started=started)
         try:
-            future = send_hook(connection, request, progress)
+            future = send(connection)
         except ProviderFailure as failure:
             owner.request_ends(process)
             return LeasedCall((use,), outcome=failed(failure))
@@ -398,11 +403,6 @@ class ManagedProvider:
             connection.negotiated.code_digest,
             started,
         )
-
-    def deadline_seconds(self, method: str) -> float:
-        """The deadline of the hook `method` (`<kind>/<id>`) on this provider: the one `Connection.call` gives."""
-        kind, _, hook_id = method.partition("/")
-        return self._deadlines.policy.hook_seconds(self.name, kind, hook_id, self._manifest.timeouts)
 
     def request_begins(self, process: _Process) -> None:
         with self._lock:

@@ -34,6 +34,7 @@ from benchhand_core.providers import sinks, unfold
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.connection import (
     Connection,
+    Dispatch,
     HookRequest,
     McpLogSink,
     ProgressCallback,
@@ -211,17 +212,44 @@ def call_hook(
     return PendingCall(outcome=missing_hook(request.kind, request.hook_id))
 
 
+class _Dispatched:
+    """A caller's dispatch seam (`Connection.call`), whose params the host checks as it checks a call's: the request
+    it last gave is the one the result's artifacts are verified against."""
+
+    def __init__(self, request: HookRequest, dispatch: Dispatch) -> None:
+        self.request = request
+        self._dispatch = dispatch
+
+    def __call__(self, seconds: float, params: dict[str, Any]) -> dict[str, Any]:
+        sent = replace(self.request, params=snapshot_params(self._dispatch(seconds, params)))
+        refusal = unfold.input_refusal(sent)
+        if refusal is not None:
+            raise refusal
+        self.request = sent
+        return sent.params
+
+    def outcome(self, result: Any) -> HookOutcome:
+        return outcome_of(result, self.request)
+
+
 def send_hook(
-    connection: Connection, request: HookRequest, progress: ProgressCallback | None
+    connection: Connection,
+    request: HookRequest,
+    progress: ProgressCallback | None,
+    dispatch: Dispatch | None = None,
 ) -> Future[HookOutcome]:
     """`connection.call` with the host's outcome as the future's value. Raises a `ProviderFailure`, with nothing
     sent, for a request the connection refuses or whose body the host's check refuses (`unfold.py`). One snapshot
-    of the params is what is checked, what is sent and what the result's artifacts are verified against."""
+    of the params is what is checked, what is sent and what the result's artifacts are verified against: with
+    `dispatch`, the snapshot of the params it gives as the request is sent."""
     sent = replace(request, params=snapshot_params(request.params))
     refusal = unfold.input_refusal(sent)
     if refusal is not None:
         raise refusal
-    return connection.call(sent, progress=progress, on_result=lambda result: outcome_of(result, sent))
+    if dispatch is None:
+        return connection.call(sent, progress=progress, on_result=lambda result: outcome_of(result, sent))
+    dispatched = _Dispatched(sent, dispatch)
+    return connection.call(sent, progress=progress, on_result=dispatched.outcome, dispatch=dispatched)
 
 
 def _send(connection: Connection, request: HookRequest, progress: ProgressCallback | None) -> PendingCall:

@@ -249,14 +249,22 @@ class EnvironmentWarmer:
         self, provider: DiscoveredProvider, *, cancel: threading.Event | None = None
     ) -> ResolvedBuild | None:
         """The resolved build of ``provider``'s environment, or None for a provider whose kind builds none here.
-        It resolves on the caller's thread, under the builder's time limit, and builds, installs and downloads
-        nothing, so the key is known before the environment exists. Raises ``ProviderFailure``: the job's
-        ``provider-environment-failed``, which a close also gives."""
+        It resolves a locked request on the caller's thread, under the builder's time limit, and builds, installs,
+        downloads and compiles nothing, so the key is known before the environment exists. A request with no lock
+        is refused: only the pool, under its bound, runs the resolution that would give its key. Raises
+        ``ProviderFailure``: the job's ``provider-environment-failed``, which a close also gives."""
         with self._lock:
             if self._closed:
                 raise _closed_failure()
         request = self._request_of(provider)
-        return None if request is None else self._builder.resolve(request, cancel=cancel)
+        if request is None:
+            return None
+        if request.lock is None:
+            raise EnvironmentBuildFailure(
+                f"{provider.name} has no lock, so its environment key is known only once its build resolves it",
+                state="finished",
+            )
+        return self._builder.resolve(request, cancel=cancel)
 
     # ---- a lease's wait
 

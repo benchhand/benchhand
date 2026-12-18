@@ -38,9 +38,9 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.jobs.process import SupervisedProcess
-from benchhand_core.providers import ProviderHost, SettingsRefused
+from benchhand_core.providers import PinnedDistribution, ProviderHost
 from benchhand_core.providers.calls import start_provider
-from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.diagnostics import ProviderFailure, provider_failure
 from benchhand_core.providers.discovery import Discovery, Source, check_launch, discover
 from benchhand_core.providers.environments.builder import (
     BuildRequest,
@@ -48,7 +48,6 @@ from benchhand_core.providers.environments.builder import (
     EnvironmentBuildFailure,
     ResolvedBuild,
 )
-from benchhand_core.providers.environments.key import IndexSource, ResolvedDistribution
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
 from benchhand_core.providers.manifests import load_manifest
@@ -1614,8 +1613,8 @@ def test_preflight_gives_a_locked_providers_key_and_resolved_distributions_and_b
     assert (beta.provider, gamma.provider) == ("beta", "gamma")
     assert len(beta.key.digest) == 64
     assert beta.key != gamma.key  # equal versions and another wheel hash: another key (FR-030)
-    assert beta.distributions == (ResolvedDistribution("synthpkg", "1.0", (WHEEL_ONE,), IndexSource(INDEX)),)
-    assert gamma.distributions == (ResolvedDistribution("synthpkg", "1.0", (WHEEL_TWO,), IndexSource(INDEX)),)
+    assert beta.distributions == (PinnedDistribution("synthpkg", "1.0", (WHEEL_ONE,)),)
+    assert gamma.distributions == (PinnedDistribution("synthpkg", "1.0", (WHEEL_TWO,)),)
     assert list(environments_folder(tmp_path / "cache").iterdir()) == []  # no folder, partial or lock
 
 
@@ -1631,7 +1630,9 @@ def test_preflight_key_is_the_key_the_builder_resolves_for_the_same_request(
     builder = EnvironmentBuilder(str(shutil.which("uv")), tmp_path / "other-cache")
     resolved = builder.resolve(BuildRequest("beta", ">=3.12", ("synthpkg",), lock_of(WHEEL_ONE)))
     assert asked.key == resolved.key
-    assert asked.distributions == resolved.distributions
+    assert asked.distributions == tuple(
+        PinnedDistribution(each.name, each.version, each.sha256) for each in resolved.distributions
+    )
 
 
 def test_preflight_of_a_provider_the_host_builds_no_environment_for_gives_no_key(
@@ -1694,73 +1695,162 @@ def test_preflight_of_a_provider_whose_interpreter_cant_be_found_raises_and_give
     assert failed.value.code == "infra.provider.environment_failed"
 
 
+@pytest.mark.usefixtures("offline_uv")
+def test_preflight_gives_no_source_location_of_a_distribution(tmp_path: Path, site: Path) -> None:
+    private = "https://reader:s3cret@private.test/simple"
+    lock = (
+        f"--index-url {private}\n--find-links /home/someone/wheels\n"
+        f"synthpkg==1.0 \\\n    --hash=sha256:{WHEEL_ONE}\n"
+        f"directpkg @ https://token@files.test/directpkg-2.0-py3-none-any.whl \\\n    --hash=sha256:{WHEEL_TWO}\n"
+    )
+    host = locked_host(tmp_path, site, {"beta": lock})
+    try:
+        asked = host.preflight("beta")
+    finally:
+        host.close()
+    assert asked.distributions == (
+        PinnedDistribution("directpkg", "", (WHEEL_TWO,)),
+        PinnedDistribution("synthpkg", "1.0", (WHEEL_ONE,)),
+    )
+    shown = repr(asked)
+    for secret in ("s3cret", "private.test", "/home/someone", "token@", "files.test"):
+        assert secret not in shown
+
+
+def test_preflight_of_a_provider_with_no_lock_refuses_and_resolves_nothing(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=UV)
+
+    def request_of(provider: discovery_module.DiscoveredProvider) -> BuildRequest:
+        return BuildRequest(
+            provider.name, ">=3.12", ("synthpkg",), None
+        )  # no lock: a compile would resolve it
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("the preflight resolved a provider that has no lock outside the build pool")
+
+    monkeypatch.setattr(EnvironmentBuilder, "resolve", forbidden)
+    warmer = EnvironmentWarmer(EnvironmentBuilder(str(shutil.which("uv")), tmp_path / "cache"), request_of)
+    host = host_of(tmp_path, site, settings_text(("beta/benchhand-provider.toml",)), warmer=warmer)
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.preflight("beta")
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.environment_failed"
+    assert "beta has no lock" in refused.value.message
+
+
 def seam_host(
-    tmp_path: Path, site: Path, *, manifest_timeout: int | None, project: str | None = None
+    tmp_path: Path, site: Path, *, project: str | None = None, manifest_timeout: int = 600
 ) -> ProviderHost:
-    """A host of the synthetic ``synth`` provider, which declares ``kernel/build``."""
-    config = {"log": str(tmp_path / "received.log")}
+    """A host of the synthetic ``synth`` provider, which declares ``kernel/build`` and has one slot. A request whose
+    ``input.hold`` names a file is answered once that file is in the ``release`` folder."""
+    one_slot = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": 1}}
+    (tmp_path / "release").mkdir()
+    config = {"log": str(tmp_path / "received.log"), "release": str(tmp_path / "release"), "reply": one_slot}
     command = (sys.executable, str(SYNTHETIC), json.dumps(config))
     path = write_manifest(tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command)
-    if manifest_timeout is not None:
-        path.write_text(path.read_text() + f'\n[timeouts]\n"kernel/build" = {manifest_timeout}\n')
+    path.write_text(path.read_text() + f'\n[timeouts]\n"kernel/build" = {manifest_timeout}\n')
     return host_of(tmp_path, site, listed("synth/benchhand-provider.toml"), project)
 
 
-def test_remaining_deadline_is_the_class_default_when_no_setting_or_manifest_names_the_hook(
+def received_builds(tmp_path: Path) -> list[dict[str, Any]]:
+    """The params of each ``kernel/build`` request the provider read, in order."""
+    log = tmp_path / "received.log"
+    lines = log.read_text().splitlines() if log.exists() else []
+    messages = [json.loads(line) for line in lines]
+    return [message["params"] for message in messages if message.get("method") == "kernel/build"]
+
+
+LOWERED = '[providers.timeouts]\n"kernel/build" = 8\n'
+HELD_SECONDS = 2.0
+
+
+def queue_behind_a_held_request(tmp_path: Path, lease: Any, dispatch: Any) -> Any:
+    """Take the one slot with a held request, queue a second one with ``dispatch``, hold the slot ``HELD_SECONDS``
+    and free it. The queued call."""
+    base = {"projectRoot": "/project", "outDir": "/project/out/held", "input": {"hold": "held"}}
+    held = lease.call("kernel/build", base)
+    assert wait_until(lambda: len(received_builds(tmp_path)) == 1, WAIT_SECONDS)
+    queued = lease.call(
+        "kernel/build", {**base, "outDir": "/project/out/queued", "input": {}}, dispatch=dispatch
+    )
+    assert not queued.done()  # it waits for the one slot
+    time.sleep(HELD_SECONDS)
+    (tmp_path / "release" / "held").touch()
+    assert held.result(WAIT_SECONDS).coverage == "pass"
+    return queued
+
+
+def test_dispatch_gives_the_time_left_on_a_lowered_deadline_after_the_slot_wait(
     tmp_path: Path, site: Path
 ) -> None:
-    host = seam_host(tmp_path, site, manifest_timeout=None)
+    seen: list[float] = []
+
+    def dispatch(seconds: float, params: dict[str, Any]) -> dict[str, Any]:
+        seen.append(seconds)
+        return {**params, "input": {"budget_s": seconds - 1.0}}
+
+    host = seam_host(tmp_path, site, project=LOWERED)
     try:
         with host.lease("synth") as lease:
-            assert lease.remaining_deadline("kernel/build") == 300.0
+            outcome = queue_behind_a_held_request(tmp_path, lease, dispatch).result(WAIT_SECONDS)
     finally:
         host.close()
+    assert outcome.coverage == "pass", outcome.failure
+    (left,) = seen
+    assert 0 < left <= 8.0 - HELD_SECONDS  # the project's 8 s, not the manifest's 600 s, less the slot wait
+    sent = received_builds(tmp_path)[1]
+    assert sent["outDir"] == "/project/out/queued"
+    assert sent["input"] == {"budget_s": left - 1.0}
 
 
-def test_remaining_deadline_is_the_manifests_timeout_for_the_hook(tmp_path: Path, site: Path) -> None:
+def test_dispatch_that_refuses_ends_the_call_with_its_failure_and_sends_no_frame(
+    tmp_path: Path, site: Path
+) -> None:
+    seen: list[float] = []
+
+    def dispatch(seconds: float, _params: dict[str, Any]) -> dict[str, Any]:
+        seen.append(seconds)
+        raise provider_failure("provider-timeout", "no budget is left above the reply headroom")
+
+    host = seam_host(tmp_path, site, project=LOWERED)
+    try:
+        with host.lease("synth") as lease:
+            outcome = queue_behind_a_held_request(tmp_path, lease, dispatch).result(WAIT_SECONDS)
+            params = {"projectRoot": "/project", "outDir": "/project/out/next", "input": {}}
+            after = lease.call("kernel/build", params).result(WAIT_SECONDS)
+            assert after.coverage == "pass", after.failure  # the refused request gave its slot back
+    finally:
+        host.close()
+    assert len(seen) == 1 and seen[0] <= 8.0 - HELD_SECONDS
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert outcome.failure.message == "no budget is left above the reply headroom"
+    assert [params["outDir"] for params in received_builds(tmp_path)] == [
+        "/project/out/held",
+        "/project/out/next",
+    ]
+
+
+def test_dispatch_of_a_request_admitted_at_once_gives_the_manifests_deadline(
+    tmp_path: Path, site: Path
+) -> None:
+    seen: list[float] = []
+
+    def dispatch(seconds: float, params: dict[str, Any]) -> dict[str, Any]:
+        seen.append(seconds)
+        return params
+
     host = seam_host(tmp_path, site, manifest_timeout=600)
     try:
         with host.lease("synth") as lease:
-            assert lease.remaining_deadline("kernel/build") == 600.0
+            params = {"projectRoot": "/project", "outDir": "/project/out/one", "input": {}}
+            outcome = lease.call("kernel/build", params, dispatch=dispatch).result(WAIT_SECONDS)
     finally:
         host.close()
-
-
-def test_remaining_deadline_follows_a_lowered_override_of_the_projects_benchhand_toml(
-    tmp_path: Path, site: Path
-) -> None:
-    project = '[providers.timeouts]\n"kernel/build" = 8\n'
-    host = seam_host(tmp_path, site, manifest_timeout=600, project=project)
-    try:
-        with host.lease("synth") as lease:
-            assert lease.remaining_deadline("kernel/build") == 8.0
-    finally:
-        host.close()
-
-
-def test_remaining_deadline_over_the_class_ceiling_raises_the_refusal(tmp_path: Path, site: Path) -> None:
-    host = seam_host(tmp_path, site, manifest_timeout=4801)
-    try:
-        with host.lease("synth") as lease:
-            assert lease.failure is None
-            with pytest.raises(SettingsRefused) as refused:
-                lease.remaining_deadline("kernel/build")
-    finally:
-        host.close()
-    assert refused.value.code == "settings.limit_out_of_range"
-
-
-def test_remaining_deadline_of_a_released_lease_or_one_that_holds_no_provider_raises(
-    tmp_path: Path, site: Path
-) -> None:
-    host = seam_host(tmp_path, site, manifest_timeout=None)
-    try:
-        lease = host.lease("synth")
-        lease.release()
-        with pytest.raises(ProviderFailure, match="the provider lease was released"):
-            lease.remaining_deadline("kernel/build")
-        nothing = host.lease("nobody")
-        with pytest.raises(ProviderFailure, match="no runnable provider is named nobody"):
-            nothing.remaining_deadline("kernel/build")
-    finally:
-        host.close()
+    assert outcome.coverage == "pass", outcome.failure
+    (left,) = seen
+    assert 590.0 < left <= 600.0
