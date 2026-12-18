@@ -805,6 +805,10 @@ def _human_approval(call: TransitionState, gate: DerivedGate) -> FlowResult | No
     digest = _digest(call) if sealed is not None else None
     context = _request_context(call, digest, sealed)
     call.listing = context.listing
+    if gate.kind is Kind.provisional_full_human:  # a staged gate's human step cites the packets it decided on
+        found = call.sealed.get(call.request.version or "")
+        evidence = () if found is None else (*found.evidence, *found.full_evidence)
+        context = dataclasses.replace(context, evidence=evidence)
     try:  # without a digest the rules still judge the approval first; no decision built here is ever written
         call.decision = decision_for_request(context, call.request)
     except GateDecisionError as refusal:

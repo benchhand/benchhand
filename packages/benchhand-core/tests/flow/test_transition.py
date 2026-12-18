@@ -29,6 +29,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     ConceptHandoffFacts,
     CritiqueFacts,
     CritiqueFindings,
+    DrawingFacts,
     LightReviewFacts,
     LightReviewFinding,
     LightReviewFindings,
@@ -1298,12 +1299,15 @@ def _derived_checks(
     *,
     sweep_proved: bool = False,
     failed: tuple[str, ...] = (),
+    drawings_published: bool = False,
 ) -> None:
     """Derive `required` as the version's provisional_checks, and mark each check of `stale` as no longer current,
     on what the transition reads of each sealed version. No producer derives the set yet (STUB(bhn-bdbzh)), and
     every fast check reads current (STUB(bhn-2pbd)), as test_provisional_step.py sets them too. `sweep_proved` gives
     a full check's sweep no unproved interval, which no producer assesses yet either (STUB(bhn-2pbd)). `failed`
-    is the version's permanent failed checks, which no producer fills yet either (STUB(bhn-bmzl))."""
+    is the version's permanent failed checks, which no producer fills yet either (STUB(bhn-bmzl)).
+    `drawings_published` gives the version one published drawing, which no producer assesses yet either
+    (STUB(bhn-2pbd))."""
     read = transition_module.read_sealed_version
 
     def derived(
@@ -1321,6 +1325,7 @@ def _derived_checks(
                 "provisional_checks": ProvisionalChecks(items=required),
                 "fast_checks": fast,
                 "failed": list(failed),
+                **({"drawings": [DrawingFacts(id="drawing", published=True)]} if drawings_published else {}),
             }
         )
         full = sealed.full_check
@@ -1808,6 +1813,80 @@ def test_an_agent_owned_staged_human_step_with_an_approval_records_an_auto_decis
     )
     assert front.transition is not None
     assert (front.transition.from_.value, front.transition.to.value) == ("parts", "detail")
+
+
+# --- the key-gates policy (FR-027, FR-032; bhn-ice) --------------------------------------------------------------
+
+KEY_GATES_POLICY = {"policy_version": 1, "default": "auto", "decision": "DR-010"}
+FULL_PACKET = "hw/checks/v1/full/result.json"
+
+
+def _detail_provisional(root: Path) -> None:
+    """The lamp-arm record at `bom` under the hybrid profile and a key-gates policy: every gate before `detail`
+    approved, `detail` provisional on v1 (DR-016), and a passing full check on v1."""
+    (root / POLICY_FILE).write_text(yaml.safe_dump(KEY_GATES_POLICY), encoding="utf-8")
+    _decide(root, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
+    _decide(root, 12, "brief", "approved", stage="specify", transition={"from": "specify", "to": "concept"})
+    _decide(root, 13, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"})
+    _decide(root, 14, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _decide(root, 15, "parts", "approved", transition={"from": "parts", "to": "detail"})
+    _decide(root, 16, "detail", "provisional", transition={"from": "detail", "to": "bom"})
+    _at(root, "bom")
+    sha = build(root)
+    _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
+
+
+def test_under_a_key_gates_policy_the_detail_gate_closes_on_its_passing_full_check_without_the_user(
+    lamp_arm: Path, hybrid_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hybrid = _edited_flow(hybrid_folder)
+    _detail_provisional(lamp_arm)
+    _derived_checks(monkeypatch, [], sweep_proved=True, drawings_published=True)
+    state = replace(_state(lamp_arm, hybrid), facts=_Synthetic())
+    before = _project(lamp_arm)
+
+    result = transition(state, to=Stage.bom, version="v1")
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-017")
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-017-detail-approved-on-v1.md",
+        "design/decisions/index.md",
+    ]
+    front = _decision(lamp_arm, "DR-017")
+    assert (front.status.value, front.gate, front.version) == ("approved", "detail", "v1")
+    assert front.approval is not None and front.approval.channel.value == "auto"
+    assert front.relaxation == "DR-010"
+    assert front.evidence == [FULL_PACKET]
+
+
+def test_under_a_key_gates_policy_the_approach_commitment_still_needs_the_user(
+    lamp_arm: Path, hybrid_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hybrid = _edited_flow(hybrid_folder)
+    _detail_provisional(lamp_arm)
+    (lamp_arm / "design/decisions/DR-014-layout-freeze-approved.md").unlink()
+    _decide(lamp_arm, 14, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
+    _derived_checks(monkeypatch, [], sweep_proved=True)
+    before = _project(lamp_arm)
+
+    result = transition(replace(_state(lamp_arm, hybrid), facts=_Synthetic()), to=Stage.parts, version="v1")
+
+    _refused_with(result, stage="bom")
+    assert [f.code for f in result.findings] == ["decision.approval_missing"]
+    assert _project(lamp_arm) == before
+
+
+@pytest.mark.parametrize("name", ["flow.yaml", "hybrid.yaml", "hybrid-2.yaml"])
+def test_the_variant_gate_of_every_shipped_profile_is_the_concept_stages_gate_on_the_concept_to_layout_edge(
+    name: str,
+) -> None:
+    flow = _shipped(name).flow
+
+    gates = {gate.id: gate.stage for gate in flow.gates}
+    edges = [(edge.from_, edge.to) for edge in flow.edges if edge.gate == "variant"]
+
+    assert gates["variant"] is Stage.concept
+    assert edges == [(Stage.concept, Stage.layout)]
 
 
 def test_an_alternate_edge_that_would_skip_an_open_gate_is_refused(
