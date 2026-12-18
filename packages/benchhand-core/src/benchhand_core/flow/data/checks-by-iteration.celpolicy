@@ -36,7 +36,7 @@ rule:
         + (record.requirements.exists(r, r.binds_visibility)
         ? ["render.visibility"] : [])
         + (unit.role == "cad-analyst" ? ["fea.smoke_coarse"] : [])
-      explanation: '"the inner loop runs no check that needs an independent movable joint"'
+      explanation: '"the inner loop runs the scratch checks of the unit"'
     # "Commit (batch vN)", in the fail-fast order: build and validate, the
     # form check, static --changed-only, the smoke sweep, the renders; then
     # the record checks, and the stamp at a git commit of hw/.
@@ -98,7 +98,9 @@ rule:
       explanation: >-
         version.has_independent_joint
         ? "motion.default_render runs, and sweep.full from layout to analysis: the version has an independent movable joint"
-        : "motion.default_render and sweep.full are skipped: no independent movable joint"
+        : stage in ["layout", "parts", "detail", "analysis"]
+        ? "motion.default_render and sweep.full are skipped: no independent movable joint"
+        : "motion.default_render is skipped: no independent movable joint"
     # "Design freeze". build_guide.py may preview; it is not a check.
     - condition: iteration == "design_freeze"
       output: >-
@@ -109,8 +111,10 @@ rule:
         + (stale.items.exists(s, s.family == "drawing") ? ["drawings.all"] : [])
         + (stale.items.exists(s, s.family == "fea") ? ["fea.stale_cases"] : [])
       explanation: >-
-        version.has_independent_joint
-        ? "sweep.full runs when sweep evidence is stale: the version has an independent movable joint"
+        !stale.items.exists(s, s.family == "sweep")
+        ? "the design freeze runs the record checks and the stale evidence"
+        : version.has_independent_joint
+        ? "sweep.full runs for the stale sweep evidence: the version has an independent movable joint"
         : "sweep.full is skipped: no independent movable joint"
     # "Release": the guide and the seal run only after the user approved the
     # RELEASE gate ("After approval, seal"), so before it nothing runs;

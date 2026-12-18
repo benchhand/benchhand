@@ -226,7 +226,25 @@ def test_a_step_that_doesnt_apply_reports_its_reason(
             {"stale": {"items": [{"family": "sweep", "changed_part": False}]}},
             "sweep.full is skipped: no independent movable joint",
         ),
-        ("inner", "layout", {}, "the inner loop runs no check that needs an independent movable joint"),
+        (
+            "full",
+            "reconcile",
+            {},
+            "motion.default_render is skipped: no independent movable joint",
+        ),
+        (
+            "design_freeze",
+            "design_freeze",
+            {"stale": {"items": [{"family": "sweep", "changed_part": False}]}, **JOINT},
+            "sweep.full runs for the stale sweep evidence: the version has an independent movable joint",
+        ),
+        (
+            "design_freeze",
+            "design_freeze",
+            {},
+            "the design freeze runs the record checks and the stale evidence",
+        ),
+        ("inner", "layout", {}, "the inner loop runs the scratch checks of the unit"),
         ("release", "release", {}, "nothing runs before the RELEASE gate is approved"),
     ],
 )
