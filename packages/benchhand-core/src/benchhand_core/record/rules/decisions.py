@@ -141,6 +141,30 @@ def unknown_decision(
     )
 
 
+def unapproved_basis(
+    result: object, reason: object, decision: object, decisions: Mapping[str, Decision], row: int
+) -> Finding | None:
+    """The finding for the verification.csv data row `row` (from 0) when it is a not_applicable row whose only
+    basis is its decision (no reason) and that decision, one of the readable `decisions`, doesn't approve
+    (`cites_approval`): a recheck record or a decision not accepted makes no row not_applicable (spec 013, FR-043).
+    A decision id that names none of `decisions` is `unknown_decision`'s; a row with a reason stands on it."""
+    has_reason = isinstance(reason, str) and reason.strip() != ""
+    if result != "not_applicable" or has_reason or not isinstance(decision, str) or decision not in decisions:
+        return None
+    try:
+        if cites_approval(decision, decisions):
+            return None
+        named = described(decisions[decision].front)
+    except UNREADABLE:
+        named = "decision whose status cannot be read"
+    message = (
+        f"the row is not_applicable on {decision} alone, a {named}; a row without a reason needs a decision "
+        "that approves: a gate approved or a design decision accepted"
+    )
+    at = pointer(row, "decision")
+    return error("decision.not_approving", documents.VERIFICATION.path, message, pointer=at, subject=decision)
+
+
 def _anchor_finding(where: Where, rule: str, ref: str, decisions: Mapping[str, Decision]) -> Finding | None:
     """The finding for the decision a product.yaml entry at `where` cites as its approval (a flow anchor or a stored
     commitment) when it doesn't approve (`cites_approval`), or when its status can't be read."""
@@ -400,9 +424,14 @@ def _eligible(policy: Policy | None, asks_user: Mapping[str, bool]) -> Policy | 
     return None if policy is not None and undeclared_gates(policy, asks_user) else policy
 
 
-def _gate_modes(policy: Policy | None, asks_user: Mapping[str, bool]) -> GateModes:
+def _gate_modes(
+    policy: Policy | None, asks_user: Mapping[str, bool], decisions: Mapping[str, Decision]
+) -> GateModes:
+    """Each gate's mode as the decision writer resolves it: a relaxation whose decision doesn't approve takes no
+    effect (`cites_approval`), so a step under it needs the approval here too."""
+
     def mode(gate: str) -> GateMode:
-        return effective_gate_mode(gate, asks_user.get(gate, True), policy)
+        return effective_gate_mode(gate, asks_user.get(gate, True), policy, decisions)
 
     return mode
 
@@ -429,7 +458,7 @@ def check(
     modes = (
         None
         if documents.POLICY.path in read.refused_paths
-        else _gate_modes(_eligible(read.policy, asks), asks)
+        else _gate_modes(_eligible(read.policy, asks), asks, read.decisions)
     )
     if modes is None:
         message = f"{GATE_APPROVAL_CHECK} skipped: {documents.POLICY.path} is past a work bound, so no gate's mode is known"

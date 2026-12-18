@@ -75,7 +75,7 @@ from benchhand_core.record.evidence.reader import (
     label_of,
     read_built_version,
 )
-from benchhand_core.record.model import Record
+from benchhand_core.record.model import Record, cites_approval
 
 __all__ = [
     "FULL_CHECK_BUNDLE",
@@ -129,9 +129,18 @@ def answer_facts(request: TransitionRequest, provisional: ProvisionalFacts | Non
 
 
 def _selection_decided(record: Record) -> bool:
+    """Whether the selection's assessment cites an approving decision (`cites_approval`): an id that names no
+    decision, or one that approves nothing such as a recheck record, gives the gate no credit (spec 013, FR-043)."""
     selection = record.manufacturing.get("selection")
     assessment = getattr(selection, "assessment", None)
-    return assessment is not None and assessment.decision is not None
+    return assessment is not None and cites_approval(assessment.decision, record.decisions)
+
+
+def _frozen(record: Record) -> bool:
+    """Whether the record holds a freeze whose decision approves (`cites_approval`), the same check record
+    validation reports a non-approving freeze citation by (spec 013, FR-043)."""
+    frozen = record.product.flow.frozen
+    return frozen is not None and cites_approval(frozen.decision, record.decisions)
 
 
 def record_facts(record: Record, facts: FactReader) -> RecordFacts:
@@ -159,7 +168,7 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
             MadePartFacts(pn=pn, manufacturing_outputs=ManufacturingOutputsFacts(complete=False))
             for pn in made
         ],
-        frozen=Presence(present=record.product.flow.frozen is not None),
+        frozen=Presence(present=_frozen(record)),
         # STUB(bhn-bdbzh): the approved profile's settings.
         flow=RecordFlowFacts(profile=[]),
         profile=ProfileFacts(findings=[_PROFILE_UNAVAILABLE]),

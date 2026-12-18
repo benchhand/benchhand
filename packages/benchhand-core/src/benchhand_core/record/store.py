@@ -805,6 +805,16 @@ def read_inconsistent() -> RecordTransactionError:
     return RecordTransactionError(TXN_GENERATION, message, code=READ_INCONSISTENT)
 
 
+def read_decisions(root: Path) -> dict[str, Decision]:
+    """Every decision record under `root/design/decisions` that reads and meets its contract, by id, as one pass of
+    the record reader reads them: a file that doesn't read is left out, so a citation of it approves nothing
+    (`cites_approval`). It takes no lock and writes nothing; a caller that needs one committed state samples the
+    transaction state around it."""
+    reader = _Reader(root)
+    reader.decisions()
+    return reader.read.decisions
+
+
 def _read_once(root: Path, *, from_legacy: bool) -> RecordRead:
     reader = _Reader(root, from_legacy=from_legacy)
     read = reader.read

@@ -63,7 +63,7 @@ _OWN: Mapping[str, str] = {
     "decision.intervals_version": "a decision accepts intervals of a decision on another version",
     "decision.key_gate_auto": "a gate that needs a person, design freeze or release, is recorded through channel auto",
     "decision.migrated_gate": "a save adds, changes or removes a migrated_gate trace, which only the migration writes",
-    "decision.not_approving": "a decision cites a decision that doesn't approve",
+    "decision.not_approving": "a decision, an anchor, a selection or a verification row cites a decision that doesn't approve",
     "decision.policy_scope": "a change of design/policy.yaml has no decision that names it",
     "decision.reference": "a decision reference names no decision, itself, or a value that isn't a decision id",
     "decision.recheck_not_lower": "a recheck decision doesn't lower recheck_from, the only change it records",

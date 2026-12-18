@@ -330,7 +330,7 @@ def test_a_policy_file_that_is_a_link_is_refused_through_the_boundary(
 def test_default_auto_leaves_the_commitment_gates_at_ask_and_relaxes_every_other(
     lamp_arm: Path, legacy: Flow
 ) -> None:
-    _write_policy(lamp_arm, {"policy_version": 1, "default": "auto", "decision": "DR-003"})
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "auto", "decision": "DR-005"})
 
     policy = _loaded(lamp_arm, legacy)
 
@@ -339,16 +339,16 @@ def test_default_auto_leaves_the_commitment_gates_at_ask_and_relaxes_every_other
         assert (mode.mode, mode.source, mode.decision) == (Mode.ask, Source.key_gate, None)
     for gate in ("intent", "variant", "parts", "detail", "analysis"):
         mode = policy.mode(gate)
-        assert (mode.mode, mode.source, mode.decision) == (Mode.auto, Source.default, "DR-003")
+        assert (mode.mode, mode.source, mode.decision) == (Mode.auto, Source.default, "DR-005")
 
 
 def test_default_chat_applies_to_a_commitment_gate(lamp_arm: Path, legacy: Flow) -> None:
     """Only auto is kept off a commitment gate: chat still asks the user, in the conversation."""
-    _write_policy(lamp_arm, {"policy_version": 1, "default": "chat", "decision": "DR-003"})
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "chat", "decision": "DR-005"})
 
     mode = _loaded(lamp_arm, legacy).mode("design_freeze")
 
-    assert (mode.mode, mode.source, mode.decision) == (Mode.chat, Source.default, "DR-003")
+    assert (mode.mode, mode.source, mode.decision) == (Mode.chat, Source.default, "DR-005")
 
 
 def test_a_legacy_key_gates_policy_keeps_intent_and_variant_at_ask_and_relaxes_only_the_middle_gates(
@@ -361,7 +361,7 @@ def test_a_legacy_key_gates_policy_keeps_intent_and_variant_at_ask_and_relaxes_o
         {
             "policy_version": 1,
             "default": "auto",
-            "decision": "DR-003",
+            "decision": "DR-005",
             "gates": {"intent": {"mode": "ask"}, "variant": {"mode": "ask"}},
         },
     )
@@ -378,7 +378,7 @@ def test_a_legacy_key_gates_policy_keeps_intent_and_variant_at_ask_and_relaxes_o
     }
     for gate in ("parts", "detail", "analysis"):
         mode = policy.mode(gate)
-        assert (mode.mode, mode.source, mode.decision) == (Mode.auto, Source.default, "DR-003")
+        assert (mode.mode, mode.source, mode.decision) == (Mode.auto, Source.default, "DR-005")
 
 
 def test_a_gate_entry_sets_its_own_mode_and_cites_its_own_decision(lamp_arm: Path, legacy: Flow) -> None:
@@ -387,7 +387,7 @@ def test_a_gate_entry_sets_its_own_mode_and_cites_its_own_decision(lamp_arm: Pat
         {
             "policy_version": 1,
             "default": "auto",
-            "decision": "DR-003",
+            "decision": "DR-005",
             "gates": {"layout_freeze": {"mode": "chat", "decision": "DR-004"}, "parts": {"mode": "ask"}},
             "rigor": "regulated",
         },
@@ -423,7 +423,7 @@ def test_a_gate_entry_makes_an_agent_owned_step_ask_and_the_default_does_not(
 
 def test_a_gate_requirement_reads_the_gates_mode(lamp_arm: Path, legacy: Flow) -> None:
     """FR-029: the policy facts a requirement sees are the gate's effective mode and the rigor."""
-    _write_policy(lamp_arm, {"policy_version": 1, "default": "auto", "decision": "DR-003"})
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "auto", "decision": "DR-005"})
     policy = _loaded(lamp_arm, legacy)
     cel = SyntaxOnlyCel()
     program = cel.check(
@@ -482,7 +482,7 @@ def test_no_policy_field_sets_a_mode_for_tests(lamp_arm: Path, legacy: Flow) -> 
 def test_each_change_writes_one_decision_record_that_holds_it(lamp_arm: Path, legacy: Flow) -> None:
     service = _service(lamp_arm, legacy)
     changes: list[PolicyChange] = [
-        GateModeChange("parts", Mode.auto, "Let parts close on a passing check.", decision="DR-003"),
+        GateModeChange("parts", Mode.auto, "Let parts close on a passing check.", decision="DR-005"),
         DefaultChange(Mode.chat, "Ask me in the chat.\nUnless it's a freeze.", decision="DR-004"),
         RigorChange(Rigor.regulated, "We ship to a regulated market."),
     ]
@@ -506,7 +506,7 @@ def test_each_change_writes_one_decision_record_that_holds_it(lamp_arm: Path, le
     assert "> Ask me in the chat.\n> Unless it's a freeze." in written[1]
     assert "DR-004" in written[1]
     policy = _loaded(lamp_arm, legacy)
-    assert (policy.mode("parts").mode, policy.mode("parts").decision) == (Mode.auto, "DR-003")
+    assert (policy.mode("parts").mode, policy.mode("parts").decision) == (Mode.auto, "DR-005")
     assert (policy.mode("detail").mode, policy.mode("detail").decision) == (Mode.chat, "DR-004")
     assert policy.rigor is Rigor.regulated
 
@@ -530,7 +530,7 @@ def test_a_change_keeps_every_other_field_of_the_policy(lamp_arm: Path, legacy: 
     ("change", "code", "subject"),
     [
         (
-            GateModeChange("release", Mode.auto, "Release on its own.", decision="DR-003"),
+            GateModeChange("release", Mode.auto, "Release on its own.", decision="DR-005"),
             KEY_GATE_AUTO,
             "release",
         ),
@@ -631,7 +631,7 @@ def test_a_rigor_list_that_fails_to_evaluate_never_holds() -> None:
 def test_default_auto_leaves_all_four_commitment_gates_at_ask_under_the_hybrid_profile(
     lamp_arm: Path, hybrid: Flow
 ) -> None:
-    _write_policy(lamp_arm, {"policy_version": 1, "default": "auto", "decision": "DR-003"})
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "auto", "decision": "DR-005"})
 
     policy = _loaded(lamp_arm, hybrid)
 
@@ -690,7 +690,7 @@ def test_a_save_after_the_session_read_never_persists_a_mode_that_no_decision_re
 def test_a_policy_file_that_cannot_be_read_is_refused_never_read_as_absent(
     lamp_arm: Path, legacy: Flow
 ) -> None:
-    _write_policy(lamp_arm, {"policy_version": 1, "default": "chat", "decision": "DR-003"})
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "chat", "decision": "DR-005"})
     (lamp_arm / POLICY).chmod(0)
     try:
         load = _service(lamp_arm, legacy).load()

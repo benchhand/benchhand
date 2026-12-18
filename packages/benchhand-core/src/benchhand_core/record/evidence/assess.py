@@ -17,7 +17,7 @@ that does not read; bead bhn-cv54 fixes both (FR-039).
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -54,10 +54,10 @@ from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
 from benchhand_core.record.evidence.waivers import WaiverScope, waiver_problem
 from benchhand_core.record.finding import Finding
-from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory, refuse_too_large
 from benchhand_core.record.rules.assembly_steps import Placement, build_facts, placements
-from benchhand_core.record.rules.decisions import unknown_decision
+from benchhand_core.record.rules.decisions import unapproved_basis, unknown_decision
 
 FINDINGS = f"{documents.MANUFACTURING_DIR}/findings.yaml"
 EVIDENCE = f"{documents.MANUFACTURING_DIR}/evidence.yaml"
@@ -597,7 +597,8 @@ def _facets(state: _State, statuses: list[dict[str, Any]]) -> dict[str, dict[str
 
 def _unsupported(stated: str, shown: str) -> bool:
     """A stated pass, waiver or not_assessed that the evidence does not show; a not_applicable row is accepted
-    as stated, since the row contract makes it carry its reason or decision."""
+    as stated, since the row contract makes it carry its reason or decision, and one on its decision alone needs one
+    that approves (`unapproved_basis`)."""
     return (
         (stated == "pass" and shown != "pass")
         or (stated == "waived" and shown not in ("pass", "waived"))
@@ -605,10 +606,13 @@ def _unsupported(stated: str, shown: str) -> bool:
     )
 
 
-def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisions: Collection[str]) -> None:
+def _verification(
+    state: _State, table: Mapping[str, Mapping[str, str]], decisions: Mapping[str, Decision]
+) -> None:
     """A stated pass, waiver or not_assessed in verification.csv that the evidence does not show is a
     finding: a CSV result alone is not evidence (evidence.py:1069-1102). A not_applicable or waived row whose
-    decision id names none of the record's `decisions` is a finding, by the rule validate shares (FR-008)."""
+    decision id names none of the record's `decisions` is a finding, and so is a not_applicable row without a reason
+    whose decision doesn't approve, by the rules validate shares (FR-008; spec 013, FR-043)."""
     for index, row in enumerate(state.record.verification):
         req = str(row.get("requirement") or "")
         levels = [result for result in (table.get(req) or {}).values() if result != NOT_REQUIRED]
@@ -625,7 +629,10 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisio
                     "evidence.csv_unsupported", "error", documents.VERIFICATION.path, message, pointer=pointer
                 )
             )
-        unknown = unknown_decision(stated, row.get("decision"), decisions, index)
+        decision = row.get("decision")
+        unknown = unknown_decision(stated, decision, decisions, index) or unapproved_basis(
+            stated, row.get("reason"), decision, decisions, index
+        )
         if unknown is not None:
             state.findings.append(unknown)
 

@@ -280,6 +280,9 @@ class TransitionState:
     read_stage: Stage | None = None
     # Every gate that read `void` on a pending VOID as the call read the record, recordable or not, earliest first.
     reopening: tuple[DerivedGate, ...] = ()
+    # The policy load's warnings (`flow.policy.relaxation_not_approving`, a relaxation it ignored), which the
+    # call's result carries whatever its outcome.
+    notes: tuple[Finding, ...] = ()
 
 
 # --- results ------------------------------------------------------------------------------------------------
@@ -453,7 +456,7 @@ def _load(call: TransitionState) -> FlowResult | None:
         for label in sorted(_labels(call, read.record))
         if (found := _sealed_version(call, root, read.record, label))
     }
-    call.policy, call.sealed = loaded.policy, sealed
+    call.policy, call.sealed, call.notes = loaded.policy, sealed, loaded.findings
     call.read_stage = read.record.product.flow.stage
     _derive(call)
     call.reopening = call.pending
@@ -1549,11 +1552,14 @@ def _once(
         voids=(),
         read_stage=None,
         reopening=(),
+        notes=(),
     )
     try:
         with call.boundary.write([PRODUCT]) as session:
             call.session = session
-            return dataclasses.replace(_run(call), records=session.state.records)
+            result = _run(call)
+            findings = (*call.notes, *result.findings)
+            return dataclasses.replace(result, findings=findings, records=session.state.records)
     except JournalRefusedError as refusal:
         return FlowResult(EnvelopeStatus.error, None, findings=tuple(refusal.findings()))
     except (FlowFileError, RecordTooLargeError) as failure:

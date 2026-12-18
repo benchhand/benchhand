@@ -9,7 +9,8 @@ record/decision stays an additive 2.2.0. The record refuses each pairing instead
 every decision write through the record store (`save_decision`, and the flow engine's writer for a new decision and
 an update) refuses it and writes nothing, and record validation reports a file written by hand. A stored
 `flow.commitments[]` entry that cites a recheck record is `decision.not_approving`, through the same check
-(`cites_approval`) the migration judges a commitment state by."""
+(`cites_approval`) the migration judges a commitment state by, and so is a not_applicable verification row that
+stands on a recheck record alone, in validation and the evidence assessment (fix r3)."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from benchhand_contracts.models.record.decision_schema import DecisionFrontMatter
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record.errors import RecordError
@@ -26,7 +28,7 @@ from benchhand_core.record.store import save_decision
 from benchhand_core.record.validate import validate
 
 from .test_record_commitments import commitment, set_flow, write_freeze_decision
-from .test_record_validate import write_decision
+from .test_record_validate import MATRIX, assessed, on_matrix, set_row, shown, write_decision
 
 RECHECK = {
     "from": "layout",
@@ -130,3 +132,44 @@ def test_a_stored_commitment_citing_a_recheck_record_is_not_approving(lamp_arm: 
     assert _found(lamp_arm, "decision.not_approving", "decision.reference") == [
         ("decision.not_approving", "design/product.yaml", "/flow/commitments/1/decision")
     ]
+
+
+@pytest.mark.parametrize(
+    ("reason", "decision", "found"),
+    [
+        ("", "DR-030", True),
+        ("", "DR-004", False),
+        ("The lamp has no mains inlet.", "DR-030", False),
+    ],
+    ids=["a recheck record alone", "an accepted decision alone", "a reason beside a recheck record"],
+)
+def test_a_not_applicable_row_on_a_recheck_record_alone_is_not_approving_in_validate_and_the_assessment(
+    lamp_arm: Path, reason: str, decision: str, found: bool
+) -> None:
+    """The row contract lets a decision stand in for a reason; a recheck record approves nothing, so it can't."""
+    save_decision(lamp_arm, _decision())
+    set_row(lamp_arm, 2, "not_applicable", reason, decision)
+    expected = [("decision.not_approving", "error", MATRIX, None, "/2/decision", "DR-030")] if found else []
+
+    assert [shown(f) for f in validate(lamp_arm) if f.path == MATRIX] == expected
+    assert on_matrix(assessed(lamp_arm)) == [(code, at, subject) for code, _, _, _, at, subject in expected]
+
+
+@pytest.mark.parametrize(("cited", "blocks"), [("DR-010", False), ("DR-030", True)])
+def test_validation_takes_no_auto_mode_from_a_relaxation_on_a_recheck_record(
+    lamp_arm: Path, cited: str, blocks: bool
+) -> None:
+    """Validation resolves a gate's mode as the decision writer does (`effective_gate_mode`): an `auto` entry on a
+    recheck record takes no effect, so the gate's approved decision needs its approval."""
+    save_decision(lamp_arm, _decision())
+    policy = {"policy_version": 1, "gates": {"parts": {"mode": "auto", "decision": cited}}}
+    (lamp_arm / "design/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
+    gate = {"kind": "gate", "status": "approved", "gate": "parts", "stage": "parts"}
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Parts", "date": "2026-11-21", **gate})
+
+    missing = ("decision.approval_missing", "design/decisions/DR-021-test.md", "/approval")
+    assert [
+        (f.code, f.path, f.pointer)
+        for f in validate(lamp_arm, asks_user={"parts": True})
+        if f.code == "decision.approval_missing"
+    ] == ([missing] if blocks else [])
