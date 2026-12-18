@@ -174,7 +174,7 @@ This spec closes no register entry yet; its blocks' tests are still to be writte
 
 | Entry | Deferred to | Why |
 |---|---|---|
-| IR-130 | `step-import` | A part whose model is a supplier STEP is an import, not a build. |
+| IR-130 | `step-import` | A part whose model is a supplier STEP is an import that the kernel never builds. |
 | IR-160 | `assembly-steps-and-coupons` | A flexible member's attachment is a joint of the record. |
 | IR-162 | `product-scene-structure` | Assembly structure findings are spec 006's resolver's. |
 | IR-202 | `job-journal` | Spec 004 removes a staging folder whose job ended without `build.json`. |
@@ -215,7 +215,7 @@ Size M. No dependencies.
 
 **Scope.** The kernel hook bodies in `contracts/provider/protocol.tsp` as protocol 1.4.0: the build input and output as a union on `stage`, with the part request and result, the part geometry and the export trees; the export input and output; and the inspect input and output as a union on `operation`, `diff` included. New provisional contracts: `record/part-build`, `kernel/settings` and `model/diff`. Later tasks of the block add the tool contracts, `sdk/describe` and `kernel/build-jobs`.
 
-**Acceptance.** `just contracts-check` is clean and records the bumps. `tests/test_kernel_contracts.py`: every example validates; `kernel/build` accepts a `parts` and an `assemble` example and refuses an unknown stage; `kernel/inspect` accepts each operation and refuses an unknown one; an export or inspect request without geometry or with a version, a STEP query without `select` or with a bare path, a diff pair of bare STEP files, a provider reply that names pins, and every diff row off the data model's table are refused; a STEP distance to a point, and a part whose agreement abstained, passing with its record and a `kernel.agreement_unknown` finding, are accepted; a nested tree at its stated depth and node bounds and a two-field GLB layout are accepted; every output names a destination the host made; and an oversized string, list, tree node or report is refused, with the report's byte bound stated in its schema.
+**Acceptance.** `just contracts-check` is clean and records the bumps. `tests/test_kernel_contracts.py` checks the following. Every example validates. `kernel/build` accepts a `parts` and an `assemble` example and refuses an unknown stage. `kernel/inspect` accepts each operation and refuses an unknown one. The contracts refuse an export or inspect request without geometry or with a version. They refuse a STEP query without `select` or with a bare path, and a diff pair of bare STEP files. They refuse a provider reply that names pins, and every diff row off the data model's table. The contracts accept a STEP distance to a point. They accept a part whose agreement abstained, passing with its record and a `kernel.agreement_unknown` finding. They accept a nested tree at its stated depth and node bounds, and a two-field GLB layout. Every output names a destination the host made. The contracts refuse an oversized string, list, tree node or report, and the report's byte bound is stated in its schema.
 
 ### BK-2: The part SDK
 
@@ -229,7 +229,7 @@ Size L. After BK-1.
 
 Size L. After BK-1, and spec 010's runtime.
 
-**Scope.** `providers/kernel/` as `benchhand-kernel`, with two manifests and two locks; the inline header parser and the kernel adapters; the worker pool with results in request order; each part's scratch folder, `outDir/scratch/<pn>/`, as its worker's working directory, removed before the reply (amended FR-066); quiet OCCT logs; the stdout and stderr capture; the pins and the `bd_warehouse` row audit; the conformance kit in CI.
+**Scope.** `providers/kernel/` as `benchhand-kernel`, with two manifests and two locks. The inline header parser and the kernel adapters. The worker pool, with results in request order. Each part's scratch folder, `outDir/scratch/<pn>/`, is its worker's working directory and is removed before the reply (amended FR-066). Quiet OCCT logs and the stdout and stderr capture. The pins and the `bd_warehouse` row audit. The conformance kit in CI.
 
 **Acceptance.** `test_header.py` refuses a script with no header block or two. `test_pool.py` ports the prototype's parallel-runner cases, with the default of 4 capped by the CPUs and the parts. A STEP write leaves no banner byte and no ANSI escape on stderr. Both providers pass the conformance kit.
 
@@ -245,7 +245,7 @@ Size L. After BK-2 and BK-3.
 
 Size L. After BK-1 and BK-4, and the host, job, storage, resolver and chain work of specs 010, 004, 003, 006 and 011.
 
-**Scope.** The descriptor; the budget and completeness checks before dispatch; the part key and the assembly key on spec 010's environment key, and reuse; the tree message; the build coordinator with its child jobs, aggregated progress, cancel-all and all-or-nothing staging; the three own-tool job kinds (amended FR-061); the `PARAMS` comparison; the limits; the slot count in `docs/contract/kernel.md`.
+**Scope.** The descriptor. The budget and completeness checks before dispatch. The part key and the assembly key on spec 010's environment key, and reuse. The tree message. The build coordinator, with its child jobs, aggregated progress, cancel-all and all-or-nothing staging. The three own-tool job kinds (amended FR-061). The `PARAMS` comparison. The limits. The slot count in `docs/contract/kernel.md`.
 
 **Acceptance.** `test_coordinator.py` and `test_keys.py` with the cases the plan lists, and `tests/api/test_model_tools.py`: a mixed-kernel build stages one product and one scene file, an unchanged build sends no request, and a cancelled two-kernel build stages nothing.
 

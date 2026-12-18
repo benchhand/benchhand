@@ -38,6 +38,8 @@ const AREAS = [
   { dir: "recheck", title: "Recheck", intro: "The arguments and payloads of `recheck.stamp` and `recheck.verify`: the stamp that binds a gate decision to its evidence, and the verdict that checks it against the tree." },
   { dir: "validation", title: "Validation", intro: "The arguments and payload of `record.validate`, `evidence.assess` and `evidence.digest`: the record's validation, a sealed version's evidence assessment and its acceptance digest." },
   { dir: "version", title: "Version", intro: "The arguments and payloads of `version.parts`, `version.seal` and `version.verify`: a sealed version's parts, the seal that writes it, and the check that re-hashes its bundles." },
+  { dir: "kernel", title: "Kernel", intro: "The `kernel` settings table of the user's and the project's `benchhand.toml`: the build worker count and the diff time budget and reply headroom, each with a default, a minimum and a ceiling from the limit registry." },
+  { dir: "model", title: "Model", intro: "The payload of `model.diff`, the version diff result: one row per part in either version, with its shared, A-only and B-only volumes, the budget in force and whether the diff is complete." },
   { dir: "common", title: "Common", intro: "Shapes that every area uses, including the CEL expression types." },
 ];
 
