@@ -7,7 +7,8 @@ FR-060, FR-061, FR-064, SC-013; research R6 steps 1 and 8 and its publish bounda
 
 Each boundary test kills a seal in a process of its own (`fixtures/seal_in_process.py`) at one boundary, reads the
 store there with the evidence reader and verification, then runs the next seal, with the state database kept and
-with it deleted before that seal, `RUNS` times on a fresh project each."""
+with it deleted before that seal, `RUNS` times on a fresh project each. The evidence reader says what a reader may use; verification says
+whether a missing claim or carried check is ever read as a pass."""
 
 from __future__ import annotations
 
@@ -33,6 +34,9 @@ import pytest
 import yaml
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
 from benchhand_contracts.models.version.seal_schema import RecoveredSeal, RecoveryStep
+from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.reader import BuiltVersionError, collect_packets, sealed_folder
+from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.storage import atomic, bundles, carry, seal
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.layout import ProjectLayout
@@ -42,7 +46,6 @@ from benchhand_core.storage.seal import SealOutcome, SealRefused
 from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
 from benchhand_core.storage.state import _SIDECAR_SUFFIXES
-from benchhand_core.storage.verify import verify_bundle
 from benchhand_core.storage.version_verify import verify_versions
 
 SEAL_IN_PROCESS = Path(__file__).parent.parent / "fixtures/seal_in_process.py"
@@ -189,20 +192,16 @@ def _version_folders_without_manifest(layout: ProjectLayout) -> list[str]:
 
 
 def _bound_checks(layout: ProjectLayout, label: str) -> list[str] | None:
-    """What a reader may use of version `label`: None when no published version folder verifies there, else the
-    subjects of the check bundles that verify and are bound to that version's digest. A check that isn't there is
-    not assessed. (The evidence reader still reads only `hw/`, bead bhn-9rr9, so the storage readers stand in.)"""
-    version = f".benchhand/sealed/versions/{label}"
-    if not (layout.root / version / "manifest.json").is_file() or verify_bundle(layout, version):
+    """What the evidence reader reads of version `label`: None when it isn't built, else the subjects of the check
+    bundles whose packets it binds to the version; a check that isn't there is not assessed."""
+    tree = WorkingTree(layout.root)
+    try:
+        folder = sealed_folder(tree, label)
+    except BuiltVersionError:
         return None
-    digest = hashlib.sha256((layout.root / version / "manifest.json").read_bytes()).hexdigest()
-    bound = []
-    for subject in _check_folders(layout, label):
-        bundle = f".benchhand/sealed/checks/{label}/{subject}"
-        manifest = json.loads((layout.root / bundle / "manifest.json").read_bytes())
-        if not verify_bundle(layout, bundle) and manifest["version_manifest_sha256"] == digest:
-            bound.append(subject)
-    return bound
+    _, findings, bound, _ = collect_packets(tree, SEALED_ROOT, label, folder.manifest.sha256)
+    assert findings == ()
+    return sorted(bundle.rsplit("/", 1)[1] for bundle in bound)
 
 
 @dataclass(frozen=True)
@@ -262,13 +261,11 @@ def _read_at_kill(layout: ProjectLayout, boundary: Boundary, landed: int) -> Non
 
 
 def _assert_v1_complete(layout: ProjectLayout) -> None:
-    """Version v1 stands with its claim and exactly the three checks its intent listed, each a verified bundle
-    holding the staged packet, and every version verifies."""
+    """Version v1 stands with its claim and exactly the three checks its intent listed, each holding the staged
+    packet, which the evidence reader binds to v1, and every version verifies, its claim included."""
     assert _check_folders(layout, "v1") == list(SUBJECTS)
     for subject in SUBJECTS:
-        bundle = f".benchhand/sealed/checks/v1/{subject}"
-        assert verify_bundle(layout, bundle) == ()
-        assert (layout.root / bundle / "result.json").read_bytes() == PACKET
+        assert (layout.sealed(BundleKind.checks) / "v1" / subject / "result.json").read_bytes() == PACKET
     assert _bound_checks(layout, "v1") == list(SUBJECTS)
     assert verify_versions(layout) == ()
 
@@ -383,7 +380,7 @@ def test_a_full_disk_after_the_commit_point_is_seal_incomplete_and_a_retry_witho
             "The version v1 is published and stands, but these steps are left: carried_checks, managed_files.",
         )
     ]
-    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+    assert _bound_checks(layout, "v1") == []  # the evidence reader reads v1 as built; no check has landed
     _delete_state(layout)
 
     outcome = _sealed(seal.seal(layout))
