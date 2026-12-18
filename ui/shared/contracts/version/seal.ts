@@ -90,9 +90,9 @@ export interface VersionSealPayload {
    */
   staging_removed: string[];
   /**
-   * The bytes that staging still holds after the cleanup
+   * The bytes that staging still holds after the cleanup, from sizes the seal already knows; absent when it knows none, since the seal never walks staging to count them (spec 003, FR-064)
    */
-  staging_retained_bytes: number;
+  staging_retained_bytes?: number;
   recovered?: RecoveredSeal;
 }
 /**

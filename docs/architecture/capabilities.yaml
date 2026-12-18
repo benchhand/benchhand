@@ -2679,19 +2679,21 @@ capabilities:
       is the oracle for the golden fixtures. A trial behind
       process.sheet_forming.*.
     layer: providers
-    container: containers.md:freecadProvider
+    container: containers.md:sheetProvider
     phase: 4
     status: planned
     scope: baseline
     note: The engine moved from the SheetMetal addon to flatmat on
-      2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). No
-      provider runs flatmat yet; the container and owner stay the FreeCAD
-      provider's until the provider that runs it is chosen.
+      2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The
+      sheet-flatmat provider runs it, in a uv project of its own so OCP stays
+      out of the root workspace (bhn-1uncx). The host can't start a uv
+      provider yet, and the golden fixtures against SheetMetal and the flat
+      STEP aren't built.
     source:
       kind: plan
       ref: docs/design-plan.md:665
     owner:
-      - providers/freecad
+      - providers/sheet-flatmat
       - providers/checks-process
     contracts:
       - provider/protocol.schema.json#/$defs/CadAppUnfoldParams

@@ -41,6 +41,7 @@ from benchhand_core.providers import (
     ProviderLease,
     ProviderProcess,
 )
+from benchhand_core.providers.connection import HookRequest
 from benchhand_core.providers.diagnostics import PROVIDER_SPAWN_FAILED, host_failure
 from benchhand_core.providers.process import Cancellation
 from job_support import Pids, running, wait_until
@@ -647,7 +648,7 @@ def test_residency_close_waits_for_an_idle_shutdown_under_way_and_leaves_no_prov
         provider detached and its closer not yet started."""
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
-            if sys._getframe(1).f_globals["__name__"] == residency_module.__name__ and not reached.is_set():
+            if kwargs.get("name") == "provider-stop" and not reached.is_set():
                 reached.set()
                 assert go.wait(WAIT_SECONDS)
             super().__init__(*args, **kwargs)
@@ -745,6 +746,9 @@ def test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_inclu
     stuck = threading.Event()
 
     class SlowKill:
+        def signal_kill(self) -> None:
+            pass
+
         def kill(self, timeout: float | None = None) -> int:  # noqa: ARG002 - the Cancellation signature
             time.sleep(1.5)  # a supervisor slow to die: the kill uses up the deadline
             return -9
@@ -869,6 +873,9 @@ def test_residency_the_kill_and_the_scheduler_close_get_what_is_left_of_the_one_
     stuck = threading.Event()
 
     class SlowKill:
+        def signal_kill(self) -> None:
+            pass
+
         def kill(self, timeout: float | None = None) -> int:
             given["kill"] = timeout
             time.sleep(1.0)
@@ -1097,3 +1104,58 @@ def test_residency_a_leased_unfold_dxf_outside_its_out_dir_is_refused_before_it_
     assert outcome.failure.code == "provider.invalid_params"
     assert outcome.failure.pointer == "/input/dxf"
     assert outcome.coverage == "unknown"
+
+
+def test_residency_a_start_that_raises_after_its_spawn_is_a_named_failure_and_its_group_is_gone(
+    tmp_path: Path, pids: Pids
+) -> None:
+    spawned: list[ProviderProcess] = []
+
+    def start(
+        *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
+    ) -> Connection | ProviderFailure:
+        sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+        spawned.append(ProviderProcess(sleeper, project_root=tmp_path, on_spawn=on_spawn))
+        pids.known.append(spawned[0].pid)
+        raise RuntimeError("the handshake thread can't start")
+
+    managed = ManagedProvider(manifest(resident=True), start)
+    lease = managed.lease()
+    managed.close()
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.spawn_failed",
+        "the provider synthetic failed to start: the handshake thread can't start",
+    )
+    pids.assert_gone(spawned[0].pid)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(spawned[0].pid, 0)
+
+
+def test_residency_close_from_a_raw_futures_done_callback_hands_off_and_returns_at_once(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 4.0)
+    starter, managed = starter_for(resident=True)
+    lease = managed.lease()
+    assert serve(lease, 1).coverage == "pass"
+    lease.release()
+    connection = managed._process.connection  # type: ignore[union-attr]  # noqa: SLF001 - the raw connection
+    _, params = build(2, hold="held")
+    future = connection.call(HookRequest("kernel", "build", params))
+    seen: dict[str, Any] = {}
+    closed = threading.Event()
+
+    def close_from_the_future(_: Any) -> None:
+        began = time.monotonic()
+        managed.close()
+        seen["elapsed"] = time.monotonic() - began
+        seen["threads"] = [thread.name for thread in threading.enumerate()]
+        closed.set()
+
+    future.add_done_callback(close_from_the_future)
+    starter.release("held")
+    assert closed.wait(WAIT_SECONDS)
+    assert seen["elapsed"] < 1.0, f"the callback's close took {seen['elapsed']:.1f} s"
+    assert "provider-host-close" in seen["threads"]
+    assert wait_until(lambda: not alive(starter.processes[0]), WAIT_SECONDS)

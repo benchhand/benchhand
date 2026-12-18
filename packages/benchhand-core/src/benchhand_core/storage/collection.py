@@ -25,7 +25,7 @@ same. There are no pins and no fence: collection holds the project lock (FR-069)
 (FR-068), and spec 004's job-service start doesn't call it.
 
 `objects_index` and `object_uses` are rewritten from what the scan found, when the state database opens. They are
-derived and never read here.
+derived and never read here. A rewrite that fails is the warning `objects.collection_failed`.
 """
 
 from __future__ import annotations
@@ -55,6 +55,7 @@ from benchhand_core.storage.staging import judge_manifest
 from benchhand_core.storage.state import StateDatabase, storage_registry
 
 MANIFEST_UNREADABLE = "objects.manifest_unreadable"  # spec 003, data-model.md, Finding codes
+COLLECTION_FAILED = "objects.collection_failed"
 MIN_AGE_SECONDS = 24 * 60 * 60  # FR-035: an unreferenced object younger than this stays
 
 _OBJECT_NAME = re.compile(r"[0-9a-f]{64}")
@@ -294,16 +295,30 @@ def _refresh_index(
     survivors: dict[str, os.stat_result],
     uses: dict[str, set[str]],
 ) -> tuple[Finding, ...]:
-    """Rewrite `objects_index` and `object_uses` from the scan. A database that doesn't open, or a write that
-    fails, leaves them as they were: they are derivable, and nothing here reads them."""
+    """Rewrite `objects_index` and `object_uses` from the scan. A database that doesn't open leaves them as they
+    were: they are derivable, and nothing here reads them. A write that fails leaves them as they were too, and is
+    the warning `objects.collection_failed`, since objects may already be gone that the old index still lists."""
     opening = storage_registry().open(layout, project_lock=lock)
-    if isinstance(opening.state, StateDatabase):
-        try:
-            with contextlib.suppress(sqlite3.Error):
-                _write_index(opening.state.connection, survivors, uses)
-        finally:
-            opening.state.close()
+    if not isinstance(opening.state, StateDatabase):
+        return opening.findings
+    try:
+        _write_index(opening.state.connection, survivors, uses)
+    except sqlite3.Error as error:
+        return (*opening.findings, _index_not_refreshed(error))
+    finally:
+        opening.state.close()
     return opening.findings
+
+
+def _index_not_refreshed(error: sqlite3.Error) -> Finding:
+    return Finding(
+        code=COLLECTION_FAILED,
+        severity=Severity.warning,
+        subject="collection",
+        message=f"Garbage collection couldn't refresh objects_index ({type(error).__name__}); it lists what it "
+        "listed before.",
+        action="Collect again later; the index is derived and is rewritten then.",
+    )
 
 
 def _write_index(

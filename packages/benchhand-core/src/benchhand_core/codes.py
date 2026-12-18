@@ -217,6 +217,8 @@ _OWN: Mapping[str, str] = {
     "bundle.exists": "something already stands at a bundle's path, so it wasn't published",
     "objects.absent": "a version cites an object whose bytes are absent, so its binaries aren't there",
     "objects.changed": "an object in the store no longer matches its name",
+    "objects.collection_deferred": "a seal didn't collect, because a job in staging is running (info)",
+    "objects.collection_failed": "garbage collection stopped, or couldn't refresh its index, after the version was published; nothing is lost (warning)",
     "objects.manifest_unreadable": "garbage collection can't read a manifest, so it removed nothing",
     "staging.build_complete": "a staged build is complete, so it takes no more steps",
     "staging.build_exists": "the staging folder of a job already exists",
@@ -232,8 +234,10 @@ _OWN: Mapping[str, str] = {
     "state.reset": "a state database was moved aside and replaced by a fresh one",
     "state.unavailable": "the state database can't be used, so the work runs without it",
     "storage.budget_exceeded": "a bundle's manifest would pass the byte limit that every reader applies",
+    "storage.build_kept": "a seal's cleanup kept a staged build that an interrupted seal left for recovery (info)",
     "storage.busy": "another step holds the project lock",
     "storage.cancelled": "a bundle was cancelled before it was published",
+    "storage.cleanup_failed": "a seal's cleanup of staging stopped, but the version is published (warning)",
     "storage.disk_full": "the disk is full, so nothing was written",
     "storage.durability_unconfirmed": "a bundle is published, but its folder couldn't be synced to disk",
     "storage.object_unusable": "an object a bundle names isn't in the object store, so it wasn't linked",
@@ -538,15 +542,13 @@ _OWN: Mapping[str, str] = {
 CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 
 # Registered codes with no emission site that names them. A constant of the chain's findings
-# (`middleware/findings.py`) that spec 011 names, and nothing raises. A provider host diagnostic that nothing raises
-# yet (`infra.provider.environment_failed`). The `provider.<name>` of a
+# (`middleware/findings.py`) that spec 011 names, and nothing raises. The `provider.<name>` of a
 # protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
 # no site names it. When one gets a site, take it out of this list.
 UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
         "chain.provenance.failed",
-        "infra.provider.environment_failed",
         "provider.external_missing",
         "provider.input_unsupported",
         "provider.invalid_request",

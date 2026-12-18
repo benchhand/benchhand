@@ -75,6 +75,8 @@ _INSTALL_FIX = (
     "install the provider into the same environment as benchhand (uv tool install --with <provider> benchhand) "
     "or use a non-editable build"
 )
+NAME_COLLISION = "provider.name_collision"
+"""The one finding every manifest of a shared name carries; every other finding belongs to one manifest."""
 _TRUST_FIX = "add the location to providers.manifests in the user's benchhand.toml"
 _CORRECT_FIX = "correct the location in providers.manifests of the user's benchhand.toml"
 
@@ -105,6 +107,9 @@ class DiscoveredProvider:
     """For a listed manifest, the location as the file wrote it."""
     holder: Path | None = None
     """For a listed manifest, the directory of the file that lists it."""
+    findings: tuple[Finding, ...] = ()
+    """The findings about this manifest itself, such as a repeated ``cli`` name; ``Discovery.findings`` lists them
+    too."""
 
     @property
     def name(self) -> str:
@@ -130,13 +135,15 @@ class Discovery:
     """What ``discover()`` found. ``providers`` are the runnable ones: authorized and selected. ``unselected`` are
     discovered and inert. ``unauthorized`` is the loader's read-only list, never read. ``findings`` hold every
     refusal. ``settings`` are the merged ``providers`` table the loader gave, the project's values over the
-    user's, or the defaults when no file sets it."""
+    user's, or the defaults when no file sets it. ``refused`` are the valid manifests a name collision refused:
+    the inspection lists them, and nothing warms, builds or starts them (FR-043, FR-045)."""
 
     providers: tuple[DiscoveredProvider, ...]
     unselected: tuple[DiscoveredProvider, ...]
     unauthorized: tuple[UnauthorizedLocation, ...]
     findings: tuple[Finding, ...]
     settings: ProviderSettings = field(default_factory=ProviderSettings)
+    refused: tuple[DiscoveredProvider, ...] = ()
 
     def serving(self, kind: str, hook_id: str) -> tuple[DiscoveredProvider, ...]:
         """The runnable providers that declare the hook."""
@@ -161,8 +168,18 @@ def _unselected(provider: DiscoveredProvider, kind: str, hook_id: str) -> Provid
         "unselected",
         f"no runnable provider serves {kind}/{hook_id}: {provider.name} serves it, but providers.select "
         "doesn't name it",
-        detail={"fix": f"add {provider.name} to providers.select in the project's benchhand.toml"},
+        detail={"fix": select_fix(provider.name)},
     )
+
+
+def select_fix(name: str) -> str:
+    """The fix that makes the unselected provider ``name`` runnable (FR-074)."""
+    return f"add {name} to providers.select in the project's benchhand.toml"
+
+
+def unauthorized_fix(item: UnauthorizedLocation) -> str:
+    """The fix of one location the loader didn't authorize: name it in the user's file, or correct it there."""
+    return _TRUST_FIX if item.reason is UnauthorizedReason.PROJECT_ONLY else _CORRECT_FIX
 
 
 def _unauthorized(listed: Sequence[UnauthorizedLocation], kind: str, hook_id: str) -> ProviderFailure:
@@ -359,7 +376,7 @@ def _collision(name: str, group: list[DiscoveredProvider]) -> tuple[DiscoveredPr
         what = f"{group[0].label} is used and the others are refused"
         winner = group[0]
     finding = _finding(
-        "provider.name_collision",
+        NAME_COLLISION,
         "warning" if winner else "error",
         f"the provider name {name} is used by {sources}: {what}",
         subject=name,
@@ -368,11 +385,15 @@ def _collision(name: str, group: list[DiscoveredProvider]) -> tuple[DiscoveredPr
     return winner, finding
 
 
-def _by_precedence(candidates: list[DiscoveredProvider]) -> tuple[list[DiscoveredProvider], list[Finding]]:
+def _by_precedence(
+    candidates: list[DiscoveredProvider],
+) -> tuple[list[DiscoveredProvider], list[DiscoveredProvider], list[Finding]]:
+    """The winner of each name, the providers a collision refused, and the collision findings."""
     groups: dict[str, list[DiscoveredProvider]] = {}
     for candidate in _distinct(candidates):
         groups.setdefault(candidate.name, []).append(candidate)
     winners: list[DiscoveredProvider] = []
+    refused: list[DiscoveredProvider] = []
     findings: list[Finding] = []
     for name, group in groups.items():
         if len(group) == 1:
@@ -382,7 +403,8 @@ def _by_precedence(candidates: list[DiscoveredProvider]) -> tuple[list[Discovere
         findings.append(finding)
         if winner:
             winners.append(winner)
-    return winners, findings
+        refused.extend(item for item in group if item is not winner)
+    return winners, refused, findings
 
 
 def _with_cli_names(provider: DiscoveredProvider) -> tuple[DiscoveredProvider, list[Finding]]:
@@ -400,7 +422,7 @@ def _with_cli_names(provider: DiscoveredProvider) -> tuple[DiscoveredProvider, l
         for name in repeated
     ]
     kept = tuple(item for item in provider.cli if counts[item.name] == 1)
-    return replace(provider, cli=kept), findings
+    return replace(provider, cli=kept, findings=tuple(findings)), findings
 
 
 def _select(
@@ -442,13 +464,13 @@ def discover(
     scan.builtin(builtin_root or Path(builtin.__file__).parent)
     scan.settings(loaded.providers.authorized)
     scan.entry_points([root.resolve() for root in (roots if roots is not None else provider_roots())])
-    winners, findings = _by_precedence(scan.candidates)
+    winners, refused, findings = _by_precedence(scan.candidates)
     findings = [*scan.findings, *findings]
     named: list[DiscoveredProvider] = []
     for winner in winners:
-        provider, refused = _with_cli_names(winner)
+        provider, cli_refused = _with_cli_names(winner)
         named.append(provider)
-        findings.extend(refused)
+        findings.extend(cli_refused)
     runnable, inert, not_selectable = _select(named, loaded.providers.selected)
     return Discovery(
         tuple(runnable),
@@ -456,4 +478,5 @@ def discover(
         loaded.providers.unauthorized,
         tuple([*findings, *not_selectable]),
         loaded.config.providers or ProviderSettings(),
+        tuple(refused),
     )

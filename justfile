@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel provider-conformance test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -336,6 +336,11 @@ test-wheel:
 # when one fails, 2 when one is incomplete or a provider can't be run.
 provider-conformance:
     PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance
+
+# The sheet-flatmat provider's tests, in its own uv project: flatmat brings OCP, which stays out of the root
+# workspace (providers/sheet-flatmat/README.md). They start the provider and drive it with the conformance kit.
+provider-sheet-flatmat:
+    uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4
 
 # The release gate's command items, as CI runs them (docs/release/readiness-gate.md): every pinned command is
 # configured as trusted, the tag names a configured candidate, and each candidate's acceptance passes. `tag` is
