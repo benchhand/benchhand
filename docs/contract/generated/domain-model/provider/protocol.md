@@ -37,6 +37,7 @@ Relationships in diagram 2:
 | InitializeResult | composition via `features` | InitializeResult.features | 1 |
 | InitializeResult | composition via `limits` | Limits | 1 |
 | InitializeResult | composition via `needs` | Needs | 1 |
+| InitializeResult | association via `runtime` | RuntimeReport (common/runtime) | 0..1 |
 
 ### 3. `CadAppUnfoldOutput`
 
@@ -70,6 +71,8 @@ Relationships in diagram 4:
 ![Diagram 5 of provider/protocol, KernelBuildPart: the table below lists its relationships](protocol/05-kernelbuildpart.svg)
 
 Diagram 5 has no relationships.
+
+Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md).
 
 ## Types
 
@@ -181,6 +184,7 @@ In diagram 2.
 | `features` | `object` | yes |  |
 | `limits` | `Limits` | yes |  |
 | `needs` | `Needs` | yes |  |
+| `runtime` | `RuntimeReport` | no | The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport. |
 
 ### `InitializeResult.provider`
 

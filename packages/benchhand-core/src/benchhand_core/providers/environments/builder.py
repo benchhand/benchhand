@@ -66,7 +66,12 @@ from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, ProviderFailure
 from benchhand_core.providers.environments.downloads import DownloadFailed, DownloadOverCap, download_pinned
-from benchhand_core.providers.environments.key import EnvironmentKey, PinnedFileRef, environment_key
+from benchhand_core.providers.environments.key import (
+    EnvironmentKey,
+    PinnedFileRef,
+    ResolvedDistribution,
+    environment_key,
+)
 from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
 from benchhand_core.providers.environments.runner import (
     POLL_SECONDS,
@@ -158,13 +163,14 @@ class BuiltEnvironment:
 
 @dataclass(frozen=True)
 class ResolvedBuild:
-    """A request resolved to its environment key: the resolved set as the text ``uv pip sync`` reads, and the
-    interpreter. ``build_resolved`` builds it."""
+    """A request resolved to its environment key: the resolved set as the text ``uv pip sync`` reads, the same set
+    parsed into ``distributions``, and the interpreter. ``build_resolved`` builds it."""
 
     request: BuildRequest
     key: EnvironmentKey
     text: str
     interpreter: str
+    distributions: tuple[ResolvedDistribution, ...]
     files: tuple[PinnedFile, ...] = ()
     files_only: bool = False
     """A ``freecad`` environment: a folder for the pinned files and the marker, with no uv environment in it."""
@@ -272,7 +278,7 @@ class EnvironmentBuilder:
             key = environment_key(FILES_ONLY_INTERPRETER, sysconfig.get_platform(), (), request.file_refs())
         except ValueError as error:
             raise EnvironmentBuildFailure(f"the files can't be keyed: {error}", state="finished") from None
-        return ResolvedBuild(request, key, "", "", request.files, files_only=True)
+        return ResolvedBuild(request, key, "", "", (), request.files, files_only=True)
 
     def found(self, resolved: ResolvedBuild) -> BuiltEnvironment | None:
         """The finished folder of ``resolved`` when the cache holds one, found without its lock, or None. Builds
@@ -335,7 +341,7 @@ class EnvironmentBuilder:
             raise EnvironmentBuildFailure(
                 f"the resolved set can't be keyed: {error}", state="finished"
             ) from None
-        return ResolvedBuild(request, key, text, interpreter, request.files)
+        return ResolvedBuild(request, key, text, interpreter, resolved, request.files)
 
     def _run(self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False) -> bytes:
         """A build tool's output once it succeeds. A tool that fails, or can't start, is a failed build."""

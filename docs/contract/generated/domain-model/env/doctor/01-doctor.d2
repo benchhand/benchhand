@@ -32,6 +32,7 @@ direction: right
     "reason": "string"
     "fix": "string"
     "facts": "DoctorFact[]"
+    "warm": "warm-state"
   }
   "env_doctor__DoctorFact": {
     class: owned
@@ -41,6 +42,12 @@ direction: right
     "value": "string" { constraint: "req" }
   }
 }
+"stub__provider_warm_state": {
+  class: stub
+  label: "warm-state\n(provider/warm-state)"
+  link: "../../provider/warm-state/01-warm-state.svg"
+}
 
 "aggregate__env_doctor__DoctorReport"."env_doctor__DoctorCheck"."facts" -> "aggregate__env_doctor__DoctorReport"."env_doctor__DoctorFact": "facts [0..*]" { class: composition }
+"aggregate__env_doctor__DoctorReport"."env_doctor__DoctorCheck"."warm" -> "stub__provider_warm_state": "warm [0..1]" { class: association }
 "aggregate__env_doctor__DoctorReport"."env_doctor__DoctorReport"."checks" -> "aggregate__env_doctor__DoctorReport"."env_doctor__DoctorCheck": "checks [0..*]" { class: composition }
