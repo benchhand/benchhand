@@ -21,6 +21,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.flow.guide_schema import GuideRequest
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.codes import CODES
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.guide.fragments import GuidePackage, GuideReader
 from benchhand_core.guide.service import FlowState, NoProject, RecordItem, guide, render_fragment
@@ -152,6 +153,11 @@ class _Inputs:
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    home: Path | None = None
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
