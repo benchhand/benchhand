@@ -40,7 +40,7 @@ from benchhand_core.flow.item_states import item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.transition import TransitionState, transition
 from benchhand_core.record.evidence.reader import version_digest
-from record.evidence.conftest import build
+from record.evidence.conftest import build_legacy as build
 
 from .test_approval_scope import INSERT, _record
 from .test_evidence_binding import FREEZE_REQUIRES, GATED_EDGES, _add_source, _flip_a_byte

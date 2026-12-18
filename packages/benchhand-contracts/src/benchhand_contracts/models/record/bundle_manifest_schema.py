@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from typing import Annotated
-from pydantic import ConfigDict, Field, StringConstraints
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 
@@ -23,6 +23,13 @@ class BundleKind(Enum):
     captures = "captures"
     concept = "concept"
     docsets = "docsets"
+
+
+class SealedBundlePath(RootModel[str]):
+    root: Annotated[str, Field(pattern="^\\.benchhand/sealed/[^\\\\]+$")]
+    """
+    A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment
+    """
 
 
 class CarriedBundle(ContractModel):

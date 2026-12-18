@@ -157,7 +157,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json",
-        "version": "1.2.0"
+        "version": "2.0.0"
       },
       "input_schema": "evidence.assess.input.schema.json",
       "output_schema": "evidence.assess.output.schema.json"

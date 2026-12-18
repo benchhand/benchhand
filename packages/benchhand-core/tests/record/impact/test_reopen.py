@@ -57,7 +57,7 @@ from benchhand_core.record.rules.stage_documents import HYBRID_2, shipped_flow
 from benchhand_core.record.selection.digest import is_current
 from benchhand_core.record.store import load_record, read_record
 
-from ..evidence.conftest import build
+from ..evidence.conftest import build_legacy as build
 from .test_compare import (
     SELECTION,
     Change,
