@@ -2469,7 +2469,7 @@ def _unrecordable_layout(root: Path, monkeypatch: pytest.MonkeyPatch, *, design_
 _HELD = (
     "Ask the user how to go on: gate layout_freeze stays void on v1 and takes no step. The engine can't record the "
     "VOID of DR-013, which holds no evidence digest, and a VOID the user names through flow.transition needs that "
-    "digest too. The gate clears once a VOID of DR-013 is on the record or the result that voids v1 no longer "
+    "digest too. The hold ends once a VOID of DR-013 is on the record or the result that voids v1 no longer "
     "stands. Don't take another step, a wrapper or another tool to get past this gate."
 )
 
@@ -2547,10 +2547,37 @@ def test_a_refusal_never_recommends_a_step_through_a_gate_whose_pending_void_the
     result = transition(_state(lamp_arm, intent_flow), to=Stage.detail, version="v2")
 
     # No edge leaves layout for detail; the one that leaves it is layout_freeze's, which takes no step, so the next
-    # action asks the user rather than naming it.
+    # action asks the user rather than naming it, and the reason names the hold, never the held step.
     _refused_with(result, stage="layout")
+    assert result.reason == (
+        "no edge leaves layout for detail; a pending VOID the engine can't record holds gate layout_freeze, "
+        "so no step goes through it until the hold ends"
+    )
     assert [(a.tool, a.arguments, a.needs_user, a.reason) for a in result.next_actions] == [
         ("flow.guide", None, True, _HELD)
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_an_ambiguous_refusal_names_only_the_steps_that_no_pending_void_holds(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two edges leave layout: layout_freeze's, which its pending VOID holds, and a plain one to detail. The reason
+    # names the plain step and the hold, as the next actions do, and never the step through the held gate.
+    _unrecordable_layout(lamp_arm, monkeypatch, design_freeze=False)
+    two_ways = _with_edge(intent_flow, {"from": "layout", "to": "detail"})
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, two_ways), version="v2")
+
+    _refused_with(result, stage="layout")
+    assert result.reason == (
+        "more than one edge leaves layout: layout to detail; name `to`; a pending VOID the engine can't record "
+        "holds gate layout_freeze, so no step goes through it until the hold ends"
+    )
+    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+        ("flow.guide", None, True),
+        ("flow.transition", {"to": "detail"}, False),
     ]
     assert _project(lamp_arm) == before
 

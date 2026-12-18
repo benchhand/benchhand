@@ -673,16 +673,35 @@ def _check_destination(call: TransitionState) -> FlowResult | None:
 
 
 def _unreached(call: TransitionState, leaving: Sequence[FlowEdge], ambiguous: bool) -> str:
-    """Why no one edge out of the stage is the call's, naming each step that does leave it."""
+    """Why no one edge out of the stage is the call's, naming each step that does leave it. A step through a gate
+    whose pending VOID the engine can't record is never named: the gate takes no step, so the reason names the
+    gate's hold instead, as its next action does (`_step_call`)."""
     stage = _stage(call)
     at = stage.value if stage else "the stage"
-    steps = "; ".join(_describe(edge) for edge in leaving)
     if not leaving:
         return f"no edge leaves {at}"
+    steps = "; ".join(_describe(edge) for edge in leaving if _held(call, edge.gate) is None)
     if ambiguous:
-        return f"more than one edge leaves {at}: {steps}; name `to`"
-    target = call.request.to.value if call.request.to else "that target"
-    return f"no edge leaves {at} for {target}; the next step is {steps}"
+        named = (
+            f"more than one edge leaves {at}: {steps}; name `to`"
+            if steps
+            else f"more than one edge leaves {at}"
+        )
+    else:
+        target = call.request.to.value if call.request.to else "that target"
+        named = f"no edge leaves {at} for {target}" + (f"; the next step is {steps}" if steps else "")
+    return named + _holds_named(call, leaving)
+
+
+def _holds_named(call: TransitionState, leaving: Sequence[FlowEdge]) -> str:
+    """The clause that names each gate of `leaving` a pending VOID the engine can't record holds, or nothing."""
+    held = list(dict.fromkeys(edge.gate for edge in leaving if _held(call, edge.gate) is not None))
+    if not held:
+        return ""
+    return (
+        f"; a pending VOID the engine can't record holds gate {', '.join(str(gate) for gate in held)}, "
+        "so no step goes through it until the hold ends"
+    )
 
 
 def _closed(gate: DerivedGate, edge: FlowEdge) -> bool:
@@ -1394,7 +1413,7 @@ def _unrecorded_action(call: TransitionState, gate: DerivedGate) -> str:
     return (
         f"Ask the user how to go on: gate {gate.id} stays void on {gate.version} and takes no step. The engine "
         f"can't record the VOID of {named}, which holds no evidence digest, and a VOID the user names through "
-        f"flow.transition needs that digest too. The gate clears once a VOID of {named} is on the record or the "
+        f"flow.transition needs that digest too. The hold ends once a VOID of {named} is on the record or the "
         f"result that voids {gate.version} no longer stands. Don't take another step, a wrapper or another tool "
         "to get past this gate."
     )
