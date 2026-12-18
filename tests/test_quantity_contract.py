@@ -81,6 +81,53 @@ def test_record_common_aliases_give_the_same_verdicts_in_ajv() -> None:
     assert ajv_calls(calls) == [valid for _, _, valid in ALIAS_CASES]
 
 
+PART_ID = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json"
+
+
+def _part_with_thickness(units: str) -> dict[str, Any]:
+    """A part that validated before `x-dimension` was applied: its purchased operation has a thickness of 2, in
+    `units`."""
+    source = {
+        "kind": "datasheet",
+        "reference": "Beneri DIN 471 datasheet",
+        "revision": "undated, retrieved 2026-10-27",
+        "url": "https://www.beneri.com/files/schedetecniche/7f91c971879a15a58dd911afa79f2fba.pdf",
+        "accessed": "2026-10-27",
+    }
+
+    def known(value: Any) -> dict[str, Any]:
+        return {"status": "known", "value": value, "sources": [source], "basis": "measured"}
+
+    cases = json.loads((EXAMPLES / "record/part.examples.json").read_text())["cases"]
+    part = copy.deepcopy(cases[0]["valid"][1])
+    purchase = {
+        "identity": known("M3 A2 washer"),
+        "specification": known("DIN 125"),
+        "ratings": known("none"),
+        "thickness": known({"value": 2, "units": units}),
+    }
+    part["intent"]["route"].append({"id": "buy_washer", "kind": "purchased", "purchase": purchase})
+    return part
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
+    reason="needs node and `pnpm install` in ui/",
+)
+def test_a_thickness_in_newtons_is_one_finding_in_python_and_valid_in_ajv() -> None:
+    """FR-086, critique C1: the Python validator is the authority for `x-dimension`. The generated Ajv validator
+    registers it as an annotation, so a part whose thickness is in N, which validated before the keyword, is still
+    valid there."""
+    in_newtons, in_mm = _part_with_thickness("N"), _part_with_thickness("mm")
+    python = [
+        [(found.pointer, found.schema_path.rpartition("/")[2]) for found in violations(PART_ID, part)]
+        for part in (in_newtons, in_mm)
+    ]
+    assert python == [[("/intent/route/2/purchase/thickness", "x-dimension")], []]
+    module = UI_SHARED / "contracts/record/part.validate.js"
+    assert ajv_verdicts(module, [in_newtons, in_mm]) == [True, True]
+
+
 @pytest.mark.parametrize(
     "fixture",
     sorted((EXAMPLES / "record").glob("*.examples.json")),
