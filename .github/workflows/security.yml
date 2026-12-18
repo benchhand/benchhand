@@ -6,9 +6,10 @@
 # which zizmor and Dependabot read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: security
-# The vulnerability audit queries osv.dev, so a new advisory can fail it without a change in this repository:
-# it runs weekly as well as on a pull request that changes a lockfile. A lockfile reaches `main` only through such a
-# pull request, so there is no push run. The secret scan is in secrets.yml.
+# The vulnerability audit queries osv.dev, so a new advisory can fail it without a change in this repository. It
+# runs nightly, on demand, and on a pull request that changes a lockfile, so a pull request that adds a vulnerable
+# dependency is caught before it merges (bead bhn-3ea2p). A lockfile reaches `main` only through such a pull
+# request, so there is no push run. The secret scan is in secrets.yml.
 on:
   pull_request:
     paths:
@@ -20,7 +21,7 @@ on:
       - mise.lock
       - .github/workflows/security.yml
   schedule:
-    - cron: "23 4 * * 1"
+    - cron: "41 4 * * *"
   workflow_dispatch:
 
 concurrency:
