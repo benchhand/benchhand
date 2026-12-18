@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from benchhand_core.record.evidence.reader import BuiltVersionError, SealedFolder
+    from benchhand_core.record.evidence.reader import SealedFolder
 
 __all__ = ["FrozenFolder"]
 
@@ -31,11 +31,12 @@ class FrozenFolder:
         self._version = version
         self._legacy_record = legacy_record
         self._folder: SealedFolder | None = None
-        self._refusal: BuiltVersionError | None = None
+        self._refusal: Exception | None = None
 
     def get(self) -> SealedFolder:
         """The checked folder. BuiltVersionError (or a subclass) when the version is not built, is refused or
-        doesn't match its manifest, as `read_sealed_folder`, the same one on every ask."""
+        doesn't match its manifest, as `read_sealed_folder`; OSError, ValueError or RecursionError when it doesn't
+        read. A failure is the same one on every ask."""
         from benchhand_core.record.evidence.reader import BuiltVersionError, read_sealed_folder
 
         if self._refusal is not None:
@@ -45,7 +46,7 @@ class FrozenFolder:
                 self._folder = read_sealed_folder(
                     self._root, self._version, legacy_record=self._legacy_record
                 )
-            except BuiltVersionError as refusal:
+            except (BuiltVersionError, OSError, ValueError, RecursionError) as refusal:
                 self._refusal = refusal
                 raise
         return self._folder

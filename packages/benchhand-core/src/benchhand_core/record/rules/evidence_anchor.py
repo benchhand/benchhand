@@ -39,8 +39,9 @@ from pathlib import Path
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
-from benchhand_core.record.evidence.built import DigestRefusal
+from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
 from benchhand_core.record.finding import Finding, error, info, pointer
+from benchhand_core.record.model import Record
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError
 from benchhand_core.record.rules.frozen_folder import FrozenFolder
 from benchhand_core.record.store import RecordRead
@@ -119,6 +120,22 @@ def _refused(refusal: DigestRefusal, missing: tuple[str, ...]) -> Finding:
     return _anchor_error(message, action)
 
 
+def _digest(
+    root: Path, record: Record, version: str | FrozenFolder, *, legacy_record: bool, from_legacy: bool
+) -> VersionDigest:
+    """The acceptance digest of `version`: a label, or the folder `validate()` hashed once for every rule. A
+    folder that doesn't read is refused as `version_digest` refuses a read that fails."""
+    from benchhand_core.record.evidence.reader import version_digest
+
+    try:
+        checked = version.get() if isinstance(version, FrozenFolder) else version
+    except OSError:
+        return VersionDigest(refusal=DigestRefusal.UNFORMED)
+    except (ValueError, RecursionError):
+        return VersionDigest(refusal=DigestRefusal.MALFORMED)
+    return version_digest(root, record, checked, legacy_record=legacy_record, from_legacy=from_legacy)
+
+
 def check(
     root: Path,
     read: RecordRead,
@@ -136,7 +153,6 @@ def check(
     from benchhand_core.record.evidence.reader import (
         BuiltVersionChangedError,
         BuiltVersionError,
-        version_digest,
     )  # see the module notes
 
     frozen = read.product.flow.frozen if read.product is not None else None
@@ -147,8 +163,13 @@ def check(
     except RecordError:
         return [_unassessed()]
     try:
-        version = frozen.version if folder is None else folder.get()
-        result = version_digest(root, record, version, legacy_record=legacy_record, from_legacy=from_legacy)
+        result = _digest(
+            root,
+            record,
+            frozen.version if folder is None else folder,
+            legacy_record=legacy_record,
+            from_legacy=from_legacy,
+        )
     except AssemblyTooLargeError:
         return [_unassessed()]  # FR-055: the size budget refuses the record; it is never read as empty
     except BuiltVersionChangedError as changed:

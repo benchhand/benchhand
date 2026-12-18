@@ -49,7 +49,7 @@ def _waived_obligations(earlier: RecordView, current: RecordView) -> tuple[str, 
         if not waiver:
             continue
         for target in entry_targets(entry, list(obligations.values())):
-            if target_refusal(entry, obligations[target]) is not None:
+            if target_refusal(entry, 0, obligations[target]) is not None:
                 continue
             asked = waiver_scope(entry, obligations[target])
             standing = waiver_problem(waiver, asked, current, date.min) is None

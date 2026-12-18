@@ -49,7 +49,7 @@ def check(
         return []  # a document that didn't read has its own finding (FR-026)
     try:
         version = frozen.version if folder is None else folder.get()
-    except BuiltVersionError:
+    except (BuiltVersionError, OSError, ValueError, RecursionError):
         return []  # no baseline: the anchor check reports why the version doesn't read
     baseline = version_side(root, record, version, legacy_record=legacy_record)
     if isinstance(baseline, NoSide):

@@ -191,9 +191,9 @@ def test_a_downgrade_lists_only_a_waiver_that_assessment_credits_to_the_target(
         _with_class(misplaced, "safety_critical"), _with_class(misplaced, "production")
     )
     assert found == ServiceClassDowngrade("safety_critical", "production", ())
-    refused = target_refusal(misplaced.evidence[0], _route_obligation(misplaced))
+    refused = target_refusal(misplaced.evidence[0], 0, _route_obligation(misplaced))
     assert refused is not None
-    assert refused[0] == finding
+    assert [found.code for found in refused.findings] == [finding]
 
 
 def test_validate_hashes_the_frozen_version_once_for_the_anchor_and_the_downgrade(
