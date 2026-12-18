@@ -498,7 +498,7 @@ def _open_major_free(activation: dict[str, Any]) -> bool:
         pytest.param("DR-099", "open", False, id="no-such-decision"),
         pytest.param(APPROVED, "resolved", True, id="approving-decision"),
         pytest.param(("EV-001", "pass"), "resolved", True, id="passing-replacement"),
-        pytest.param(("EV-999", "pass"), "open", False, id="missing-replacement"),
+        pytest.param(("EV-001 EV-999", "pass"), "open", False, id="missing-replacement"),
         pytest.param(("EV-001", "fail"), "open", False, id="failing-replacement"),
     ],
 )
@@ -508,13 +508,14 @@ def test_a_resolution_clears_the_open_major_requirement_only_on_an_approval_or_r
     """r2 P1: a `resolved` disposition whose only backing is a recheck record, or any decision that approves
     nothing, leaves its finding open in the routed activation, so the gate requirement still fails (FR-043).
     r3 P1: one citing replacement evidence stands only when the cited ledger entry earns a pass, as the evidence
-    assessor judges it; a missing id or a failing entry beside the recheck record leaves the finding open."""
+    assessor judges it. A failing entry, or a missing id cited beside a passing one, leaves the finding open:
+    every cited replacement must pass."""
     sha = build(lamp_arm)
     bundle = _failed_route(lamp_arm, sha)
     if isinstance(backing, tuple):
         cited, result = backing
         write_ledger(lamp_arm, ledger_entry(lamp_arm, sha, result=result))
-        _resolve(lamp_arm, bundle, decision=_recheck(lamp_arm), replacement_evidence=[cited])
+        _resolve(lamp_arm, bundle, decision=_recheck(lamp_arm), replacement_evidence=cited.split())
     else:
         _resolve(lamp_arm, bundle, decision=_recheck(lamp_arm) if backing == "recheck" else backing)
 
