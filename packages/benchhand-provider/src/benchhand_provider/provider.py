@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, NoReturn
 
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import (
     ErrorResponse,
     HookDecl,
@@ -160,8 +161,13 @@ class Provider:
         options: ProviderOptions | None = None,
         *,
         code_roots: Sequence[Path | str] | None = None,
+        runtime: RuntimeReport | None = None,
     ) -> None:
         self.name, self.version = name, version
+        self.runtime = runtime
+        """The runtime report ``initialize`` sends once per process, such as FreeCAD's version and its addons'
+        commits; ``None`` sends none. A provider whose runtime is known only after it starts sets it before
+        :meth:`run` (spec 010, FR-029; spec 015, FR-033)."""
         self.code_roots = tuple(Path(r) for r in code_roots) if code_roots is not None else None
         """The folders the code digest covers; ``None`` is the package of the entry module (FR-029)."""
         self._code_digest: str | None = None
@@ -403,6 +409,7 @@ class Provider:
         identity = {"name": self.name, "version": self.version}
         if self._code_digest is not None:
             identity["codeDigest"] = self._code_digest
+        reported = {} if self.runtime is None else {"runtime": contract.to_wire(self.runtime)}
         result = InitializeResult.model_validate(
             {
                 "protocolVersion": version,
@@ -414,6 +421,7 @@ class Provider:
                 },
                 "limits": contract.to_wire(self._limits(limit)),
                 "needs": contract.to_wire(self.options.needs),
+                **reported,
             }
         )
         reply = self._checked_result(request_id, "InitializeResult", contract.to_wire(result))

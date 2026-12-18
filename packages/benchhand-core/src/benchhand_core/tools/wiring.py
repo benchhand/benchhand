@@ -128,8 +128,8 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
         "project.open": _placeholder("project.open"),  # STUB(bhn-mzzfr)
-        "provider.cli": _not_built("provider.cli"),  # STUB(bhn-mol-psm3.3)
-        "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
+        "provider.cli": _placeholder("provider.cli"),  # STUB(bhn-mol-psm3.3)
+        "provider.cli_admin": _placeholder("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
         "recheck.stamp": _recheck_stamp,
         "recheck.verify": _recheck_verify,
         "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)
