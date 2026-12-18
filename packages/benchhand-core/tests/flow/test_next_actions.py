@@ -10,8 +10,9 @@ refusal run `transition` first, so the gate state is the one the refused call le
 
 Every case is also replayed: each step its next actions name is taken with `transition` on a fresh copy of the
 record, and none may be refused. So is each step a refusal names, for every call a caller can make in the case's
-gate state (`_refusal_actions`). A step that needs the user is taken with the user's approval of the gate view its first call
-shows, as a chat caller takes it (FR-073)."""
+gate state (`_refusal_actions`), on the case's own version and one other. Each step is taken with exactly the
+arguments it carries; one that needs the user is taken with the user's approval added, of the gate view its digest
+names, or of the fresh view when it carries none, as a chat caller takes it (FR-073)."""
 
 from __future__ import annotations
 
@@ -343,22 +344,30 @@ def test_each_gate_state_names_its_next_actions(
 
 
 def _take(root: Path, flow: LoadedFlow, reader: FactReader, action: EnvelopeNextAction) -> None:
-    """Take the step `action` names with `transition` on the record at `root`: one that needs the user with the
-    user's approval of the gate view its first call shows, if it shows one; it must not be refused."""
+    """Take the step `action` names with `transition` on the record at `root`, with exactly the arguments it
+    carries, none replaced: one that needs the user with the user's approval added, of the gate view its
+    `listing_sha256` names, or of the fresh view an approval that names none is shown when it carries none
+    (FR-073). It must not be refused."""
     state = replace(_state(root, flow), facts=reader)
     request = TransitionRequest.model_validate(action.arguments)
-    result = transition(state, request=request)
     if action.needs_user:
-        assert [finding.code for finding in result.findings] == ["decision.approval_missing"], result.reason
-        view = result.gate_view
-        approved = request.model_copy(
-            update={
-                "approval": TransitionRequest.model_validate({"approval": APPROVAL}).approval,
-                "listing_sha256": request.listing_sha256 if view is None else view.listing_sha256,
-            }
+        request = request.model_copy(
+            update={"approval": TransitionRequest.model_validate({"approval": APPROVAL}).approval}
         )
-        result = transition(state, request=approved)
-    assert result.status is EnvelopeStatus.ok, (action.arguments, result.reason, result.findings)
+    if action.needs_user and request.listing_sha256 is None:
+        shown = transition(state, request=request)
+        if shown.status is EnvelopeStatus.ok:
+            return
+        assert [finding.code for finding in shown.findings] == ["approval.view_stale"], shown.reason
+        assert shown.gate_view is not None
+        request = request.model_copy(update={"listing_sha256": shown.gate_view.listing_sha256})
+    result = transition(state, request=request)
+    assert result.status is EnvelopeStatus.ok, (
+        action.arguments,
+        action.needs_user,
+        result.reason,
+        result.findings,
+    )
 
 
 def _replay(
@@ -371,16 +380,34 @@ def _replay(
         _take(copy, flow, reader, action)
 
 
-@pytest.mark.parametrize("case", list(CASES))
+def _version(case: str, which: str) -> str | None:
+    """The case's own version, or one other: v2 beside v1, else v1."""
+    own = CASES[case].version
+    if which == "own":
+        return own
+    return "v2" if own == "v1" else "v1"
+
+
+# Each case on its own version and one other: `case`, then `own` or `other`.
+_MATRIX = [pytest.param((case, which), id=f"{case}-{which}") for case in CASES for which in ("own", "other")]
+
+
+@pytest.mark.parametrize("probe", _MATRIX)
 def test_every_step_the_next_actions_name_is_one_the_transition_takes(
-    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
+    lamp_arm: Path,
+    intent_flow: LoadedFlow,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    probe: tuple[str, str],
 ) -> None:
-    flow, reader, actions = _actions(case, lamp_arm, intent_flow, monkeypatch)
+    case, which = probe
+    flow, reader = CASES[case].setup(lamp_arm, intent_flow, monkeypatch)
+    actions = _next(lamp_arm, flow, _version(case, which), reader)
 
     _replay(lamp_arm, flow, reader, actions, tmp_path)
 
 
-# The requests a caller can make in a gate state, beside `to` and the case's version: a plain step, one with an
+# The requests a caller can make in a gate state, beside `to` and the probe's version: a plain step, one with an
 # approval that names no gate view, and a VOID the user names.
 _REQUESTS: tuple[dict[str, object], ...] = (
     {},
@@ -420,20 +447,41 @@ def _refusal_actions(
     return tuple(found)
 
 
-@pytest.mark.parametrize("case", list(CASES))
+@pytest.mark.parametrize("probe", _MATRIX)
 def test_every_step_a_refusal_names_is_one_the_transition_takes(
-    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
+    lamp_arm: Path,
+    intent_flow: LoadedFlow,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    probe: tuple[str, str],
 ) -> None:
+    case, which = probe
     # Every refusal names only steps the transition takes, as the gate state's next actions do: the refusal's next
     # actions are judged by the same preflight before they are given (FR-010, FR-039).
     found = CASES[case]
     flow, reader = found.setup(lamp_arm, intent_flow, monkeypatch)
 
-    actions = _refusal_actions(lamp_arm, flow, reader, found.version, tmp_path)
+    actions = _refusal_actions(lamp_arm, flow, reader, _version(case, which), tmp_path)
 
     assert actions
     _valid(actions)
     _replay(lamp_arm, flow, reader, actions, tmp_path)
+
+
+def test_a_human_step_on_another_version_names_the_provisional_version_only_once_its_approval_is_taken(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The human step on v2, with an approval, is refused for the provisional version v1. On v1 a call without an
+    # approval replays the provisional step, but one with an approval waits for the full check: the refusal names
+    # the human step on v1 only if the call with the approval is taken, and here it names the full check instead.
+    flow, reader = CASES["a provisional gate"].setup(lamp_arm, intent_flow, monkeypatch)
+    request = TransitionRequest.model_validate({"to": "parts", "version": "v2", "approval": APPROVAL})
+
+    refused = transition(replace(_state(lamp_arm, flow), facts=reader), request=request)
+
+    assert refused.status is EnvelopeStatus.refused
+    assert [a for a in refused.next_actions if a.tool == "flow.transition"] == []
+    assert _calls(refused.next_actions) == [("checks.run", {"version": "v1", "check": "full"}, False)]
 
 
 # --- the reasons -------------------------------------------------------------------------------------------------

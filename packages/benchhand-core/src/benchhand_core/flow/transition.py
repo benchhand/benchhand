@@ -151,6 +151,7 @@ from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.next_actions import (
     Preflight,
+    asks_user,
     decision_line,
     held_question,
     next_actions,
@@ -374,14 +375,8 @@ def _describe(edge: FlowEdge) -> str:
 
 
 def _asks(call: TransitionState, edge: FlowEdge) -> bool:
-    """Whether the step on `edge` waits for the user: only a gate step that needs an approval does. A staged gate's
-    provisional step, its next step while it is open or void, never takes one (FR-014, FR-040)."""
-    if edge.gate is None or call.policy is None:
-        return False
-    gate = _gate(call, edge.gate)
-    if gate is not None and gate.kind is Kind.provisional_full_human and gate.state in ("open", "void"):
-        return False
-    return call.policy.needs_approval(edge.gate)
+    """Whether the step on `edge` waits for the user (`asks_user`); none does before the gate state is derived."""
+    return call.context is not None and asks_user(call.context, edge)
 
 
 def _gate(call: TransitionState, gate_id: str) -> DerivedGate | None:
