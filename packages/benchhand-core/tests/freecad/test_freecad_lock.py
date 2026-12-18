@@ -27,9 +27,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.freecad import python_tags
 from benchhand_core.freecad.lock import AddonArchive, FreecadLock, read_lock
-from benchhand_core.freecad.python_tags import PythonTags, read_python_tags
-from benchhand_core.freecad.site_packages import LockAbiMismatch, install_packages
+from benchhand_core.freecad.python_tags import InstallerTarget, PythonTags, read_python_tags
+from benchhand_core.freecad.site_packages import LockAbiMismatch, install_packages, installer_command
 from benchhand_core.providers.environments.builder import EnvironmentBuildFailure
 from benchhand_core.providers.environments.runner import Bounds
 
@@ -38,7 +39,7 @@ ARCHIVE_SHA = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
 SHEETMETAL = "https://github.com/shaise/FreeCAD_SheetMetal"
 CODELOAD = f"https://codeload.github.com/shaise/FreeCAD_SheetMetal/tar.gz/{COMMIT}"
 LINUX = {"platform": "linux-x86_64", "libc": "glibc 2.35"}
-MACOS = {"platform": "macosx-11.0-arm64", "libc": None}
+MACOS = {"platform": "macosx-11.0-arm64", "libc": None, "macos": "15.1"}
 STAND_IN = """\
 #!{python}
 import ast, json, re, sys
@@ -210,7 +211,11 @@ def test_freecads_python_tags_are_read_by_running_its_interpreter(tmp_path: Path
     )
     freecad = freecad_tags(tmp_path, LINUX)
     assert freecad == PythonTags("cp", (3, 11), "linux-x86_64", (2, 35))
-    assert (freecad.tag, freecad.installer_platform()) == ("cp311", "x86_64-manylinux_2_35")
+    assert (freecad.tag, freecad.installer_target()) == (
+        "cp311",
+        InstallerTarget(("--python-platform", "x86_64-manylinux_2_35")),
+    )
+    assert freecad_tags(tmp_path, MACOS).macos == (15, 1)
 
 
 def test_an_interpreter_that_fails_gives_no_tags(tmp_path: Path) -> None:
@@ -227,28 +232,92 @@ def test_an_interpreter_that_fails_gives_no_tags(tmp_path: Path) -> None:
     [
         ("linux-x86_64", (2, 35), "x86_64-manylinux_2_35"),
         ("linux-aarch64", (2, 17), "aarch64-manylinux_2_17"),
-        ("linux-x86_64", (2, 41), "x86_64-manylinux_2_40"),
-        ("macosx-11.0-arm64", None, "aarch64-apple-darwin"),
+        ("linux-x86_64", (2, 40), "x86_64-manylinux_2_40"),
     ],
 )
 def test_the_installer_target_follows_freecads_platform(
     platform: str, glibc: tuple[int, int] | None, target: str
 ) -> None:
-    assert PythonTags("cp", (3, 11), platform, glibc).installer_platform() == target
+    assert PythonTags("cp", (3, 11), platform, glibc).installer_target() == InstallerTarget(
+        ("--python-platform", target)
+    )
+
+
+def test_the_macos_target_keeps_the_running_macos_version() -> None:
+    """FR-061: a Python built for macOS 11 on macOS 15 takes macosx_15_0 wheels, beyond uv's default target."""
+    tags = PythonTags("cp", (3, 11), "macosx-11.0-arm64", macos=(15, 1))
+    assert tags.installer_target() == InstallerTarget(
+        ("--python-platform", "aarch64-apple-darwin"), {"MACOSX_DEPLOYMENT_TARGET": "15.0"}
+    )
+
+
+@pytest.mark.skipif(
+    sysconfig.get_platform() != "linux-x86_64", reason="installs a linux-x86_64 wheel for the host"
+)
+def test_a_glibc_past_uvs_newest_target_reads_the_hosts_own(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-061: glibc 2.41 takes manylinux_2_41 wheels, which no named uv target does, so the installer reads the
+    host's platform, which FreeCAD's Python shares on Linux, from benchhand's own interpreter."""
+    monkeypatch.setattr(python_tags, "host_platform", lambda: "linux-x86_64")
+    monkeypatch.setattr(python_tags, "host_glibc", lambda: (2, 41))
+    tags = PythonTags("cp", (3, 11), "linux-x86_64", (2, 41))
+    assert tags.installer_target() == InstallerTarget(("--python", sys.executable))
+    command = installer_command("uv", tags, Path("site"), Path("requirements.txt"))
+    assert command[command.index("--python-version") :] == [
+        "--python-version",
+        "3.11",
+        "--python",
+        sys.executable,
+        "-r",
+        "requirements.txt",
+    ]
+    assert "--python-platform" not in command
+    ours = f"cp{sys.version_info[0]}{sys.version_info[1]}"
+    freecads = make_wheel(wheels, "fastcore", "1.0", "cp311-cp311-manylinux_2_17_x86_64")
+    hosts = make_wheel(wheels, "fastcore", "1.0", f"{ours}-{ours}-manylinux_2_17_x86_64")
+    text = f"--find-links {wheels}\nfastcore==1.0 --hash=sha256:{freecads} --hash=sha256:{hosts}\n"
+    site = install(tmp_path, text, {"platform": "linux-x86_64", "libc": "glibc 2.41"})
+    assert installed_tag(site, "fastcore") == "cp311-cp311-manylinux_2_17_x86_64", "FreeCAD's 3.11, not ours"
+
+
+def test_a_glibc_past_uvs_newest_target_off_the_host_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(python_tags, "host_platform", lambda: "linux-x86_64")
+    monkeypatch.setattr(python_tags, "host_glibc", lambda: (2, 34))
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        PythonTags("cp", (3, 11), "linux-x86_64", (2, 41)).installer_target()
+    assert "linux-x86_64 with glibc 2.41, which has no installer target" in refused.value.message
 
 
 @pytest.mark.parametrize(
     ("platform", "glibc"),
-    [("macosx-10.13-x86_64", None), ("linux-x86_64", (2, 12)), ("linux-x86_64", None), ("win-amd64", None)],
+    [
+        ("macosx-10.13-x86_64", None),
+        ("macosx-11.0-arm64", None),
+        ("linux-x86_64", (2, 12)),
+        ("linux-x86_64", None),
+        ("win-amd64", None),
+    ],
 )
 def test_a_platform_without_an_installer_target_is_refused(
     platform: str, glibc: tuple[int, int] | None
 ) -> None:
     with pytest.raises(EnvironmentBuildFailure):
-        PythonTags("cp", (3, 11), platform, glibc).installer_platform()
+        PythonTags("cp", (3, 11), platform, glibc).installer_target()
 
 
 # ------------------------------------------------------------------------------------------------ the install
+
+
+def test_a_wheel_for_the_running_macos_installs(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-061: FreeCAD's Python on macOS 15 takes a macosx_15_0 wheel, which uv's default macOS target leaves out.
+    The user's own MACOSX_DEPLOYMENT_TARGET doesn't narrow it."""
+    monkeypatch.setenv("MACOSX_DEPLOYMENT_TARGET", "12.0")
+    recent = make_wheel(wheels, "fastcore", "1.0", "cp311-cp311-macosx_15_0_arm64")
+    site = install(tmp_path, f"--find-links {wheels}\nfastcore==1.0 --hash=sha256:{recent}\n", MACOS)
+    assert installed_tag(site, "fastcore") == "cp311-cp311-macosx_15_0_arm64"
 
 
 def test_mixed_lock_with_universal_wheel_builds(tmp_path: Path, wheels: Path) -> None:

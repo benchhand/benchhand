@@ -6,7 +6,7 @@
 FR-061; research R6).
 
 The installer is ``uv pip install --require-hashes --no-deps --only-binary :all: --target site/`` with FreeCAD's
-``--python-version`` and ``--python-platform``, so it picks, for each pinned distribution, a wheel whose tags
+``--python-version`` and the target ``PythonTags.installer_target`` gives, so it picks, for each pinned distribution, a wheel whose tags
 FreeCAD's Python accepts, and checks its sha256. It reads only ``FreecadLock.installer_requirements``, so no addon
 archive reaches it.
 
@@ -78,10 +78,11 @@ def install_packages(  # noqa: PLR0913 - one install's inputs, each keyword-only
 def installer_command(
     uv: str, tags: PythonTags, site: Path, requirements: Path, *, dry_run: bool = False
 ) -> list[str]:
-    """The installer's argument list for ``requirements``, installing into ``site`` for FreeCAD's Python."""
+    """The installer's argument list for ``requirements``, installing into ``site`` for FreeCAD's Python. It runs
+    with ``tags.installer_target().env`` over the inherited environment."""
+    target = tags.installer_target()
     command = [uv, "pip", "install", "--require-hashes", "--no-deps", "--only-binary", ":all:"]
-    command += ["--target", str(site), "--python-version", tags.python_version]
-    command += ["--python-platform", tags.installer_platform()]
+    command += ["--target", str(site), "--python-version", tags.python_version, *target.options]
     return [*command, *(["--dry-run"] if dry_run else []), "-r", str(requirements)]
 
 
@@ -94,7 +95,11 @@ def _run(  # noqa: PLR0913 - one installer run's inputs
         command = installer_command(uv, tags, site, requirements, dry_run=dry_run)
         try:
             return run_tool(
-                command, cwd=cwd, bounds=bounds, tail_bytes=DIAGNOSIS_TAIL_BYTES if dry_run else TAIL_BYTES
+                command,
+                cwd=cwd,
+                bounds=bounds,
+                tail_bytes=DIAGNOSIS_TAIL_BYTES if dry_run else TAIL_BYTES,
+                env=tags.installer_target().env,
             )
         except OSError as error:
             raise EnvironmentBuildFailure(f"can't run {uv!r}: {error}", state="finished") from None
