@@ -11,7 +11,7 @@ registry, which hands a body only to the chain, and the chain."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from typing import TYPE_CHECKING, Protocol
 
 from benchhand_core.middleware.chain import Chain, ChainSlots, ToolBody
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from importlib.resources.abc import Traversable
     from pathlib import Path
 
+    from benchhand_contracts import Finding
     from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
     from benchhand_core.config.limits import ResolvedLimits
@@ -57,6 +58,18 @@ class RunInputs(Protocol):
     @property
     def home(self) -> Path | None:
         """The home folder, which a report shows the user's configuration file below as ``~`` (FR-065)."""
+        ...
+
+    @property
+    def config_findings(self) -> tuple[Finding, ...]:
+        """Each finding the loader made about a configuration file, which ``doctor`` reports as its ``config``
+        check (spec 009, FR-063)."""
+        ...
+
+    @property
+    def environ(self) -> Mapping[str, str]:
+        """The process environment the edge read, which ``doctor`` looks up programs in. A body reads no other
+        variable."""
         ...
 
     def config(self) -> BenchhandConfig:

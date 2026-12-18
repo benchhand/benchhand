@@ -197,6 +197,10 @@ class EdgeInputs:
     """Each registered limit's value in force, ``--limit`` values included (``config.list`` and ``config.get``)."""
     home: Path | None
     """The home folder the user's file is shown below as ``~`` (FR-065)."""
+    config_findings: tuple[Finding, ...]
+    """Each finding the loader made about a configuration file, which ``doctor`` reports as its ``config`` check."""
+    environ: Mapping[str, str]
+    """The process environment the host gave, which ``doctor`` looks programs up in."""
     _config: BenchhandConfig
 
     def config(self) -> BenchhandConfig:
@@ -445,6 +449,8 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         yaml_max_bytes=limits.values["record.yaml_max_bytes"].value,
         limits=limits,
         home=paths.home,
+        config_findings=tuple(loaded.findings),
+        environ=host.environ,
         _config=loaded.config,
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits))

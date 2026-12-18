@@ -15,8 +15,8 @@ import functools
 import json
 import re
 import shutil
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1255,6 +1255,8 @@ class _RunInputs:
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
     home: Path | None = None
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def limits(self) -> ResolvedLimits:

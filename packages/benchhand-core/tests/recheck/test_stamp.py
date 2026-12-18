@@ -20,8 +20,8 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -1041,6 +1041,8 @@ class _RunInputs:
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
     home: Path | None = None
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def limits(self) -> ResolvedLimits:

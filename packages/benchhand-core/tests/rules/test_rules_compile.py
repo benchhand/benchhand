@@ -13,11 +13,13 @@ import json
 import shutil
 import sys
 import textwrap
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
@@ -51,6 +53,8 @@ class Inputs:
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
     home: Path | None = None
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def limits(self) -> ResolvedLimits:
