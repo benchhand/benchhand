@@ -4,10 +4,10 @@
 
 // The runtime report (spec 015, FR-033 and FR-050; research R13; lead ruling D2). It is the one shape of what a
 // provider's runtime reports about itself. Spec 010's initialize result and tool/provenance's ProvenanceProvider
-// both refer to it, so no contract holds a copy.
+// both refer to it, so no contract holds a copy of the report.
 
 import "@typespec/json-schema";
-import "../provider/manifest.tsp";
+import "./url.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -24,6 +24,24 @@ union Runtime {
   unknown,
 }
 
+/** A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines */
+@pattern("^[0-9a-f]{40}$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
+scalar AddonCommit extends string;
+
+// The addon has the manifest's FreecadAddon fields (url and commit), declared here because provider/manifest
+// refers to provider/protocol, which refers to this file: a reference back to the manifest would close a cycle.
+// tests/test_runtime_contract.py holds the two shapes equal.
+
+/** A FreeCAD addon the runtime loaded, at one commit of its repository */
+model RuntimeAddon {
+  /** The addon's git repository */
+  url: Common.Url.https_url;
+
+  /** The full commit id, never a branch, a tag or an abbreviated id */
+  commit: AddonCommit;
+}
+
 /** What a provider's runtime reports once per process, such as FreeCAD's version and the commit of each addon it loaded. It reports what is installed and pins nothing: the pins are the manifest's. The provider reports it and the host doesn't verify it */
 model RuntimeReport {
   /** The runtime's name, such as freecad */
@@ -35,7 +53,7 @@ model RuntimeReport {
   version: string;
 
   /** Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none */
-  addons: Provider.Manifest.FreecadAddon[];
+  addons: RuntimeAddon[];
 }
 
 @@example(Runtime, "freecad");

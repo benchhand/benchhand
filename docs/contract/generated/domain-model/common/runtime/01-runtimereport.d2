@@ -1,18 +1,24 @@
 ...@../../classes
 direction: right
 
-"common_runtime__RuntimeReport": {
-  class: owned
-  label: "RuntimeReport  «type»"
-  shape: sql_table
-  "name": "string" { constraint: "req" }
-  "version": "string" { constraint: "req" }
-  "addons": "FreecadAddon[]" { constraint: "req" }
-}
-"stub__provider_manifest__FreecadAddon": {
-  class: stub
-  label: "FreecadAddon\n(provider/manifest)"
-  link: "../../provider/manifest/01-manifest.svg"
+"aggregate__common_runtime__RuntimeReport": {
+  class: aggregate
+  label: "RuntimeReport"
+  "common_runtime__RuntimeAddon": {
+    class: owned
+    label: "RuntimeAddon  «type»"
+    shape: sql_table
+    "url": "https_url" { constraint: "req" }
+    "commit": "AddonCommit" { constraint: "req" }
+  }
+  "common_runtime__RuntimeReport": {
+    class: owned
+    label: "RuntimeReport  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "version": "string" { constraint: "req" }
+    "addons": "RuntimeAddon[]" { constraint: "req" }
+  }
 }
 
-"common_runtime__RuntimeReport"."addons" -> "stub__provider_manifest__FreecadAddon": "addons [0..*]" { class: association }
+"aggregate__common_runtime__RuntimeReport"."common_runtime__RuntimeReport"."addons" -> "aggregate__common_runtime__RuntimeReport"."common_runtime__RuntimeAddon": "addons [0..*]" { class: composition }

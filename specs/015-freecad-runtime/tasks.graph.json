@@ -1,0 +1,846 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Contracts: env/freecad-versions, env/freecad-install and env/freecad-probe at 0.1.0",
+      "description": "F1, the first deliverable: specs 009 and 010 read these shapes (plan.md, Contracts and F1; data-model.md; research R2, R5). Port `contracts/env/freecad-versions.tsp`, `freecad-install.tsp` and `freecad-probe.tsp` from the prior branch `aa7591cd`, minus Windows, the Intel Mac and the `7z` and `zip` kinds, and import them from `contracts/main.tsp`.\n\n- Supported-version list: data-model.md `FreecadVersions.versions`, `FreecadVersion.version`, `FreecadVersion.status`, `FreecadVersion.release_url`, `FreecadVersion.platforms`, `FreecadPlatform.name`, `FreecadPlatform.kind`, `FreecadPlatform.url`, `FreecadPlatform.sha256` (FR-001, FR-003, FR-004).\n- Install record: data-model.md `FreecadInstall.version`, `.platform`, `.kind`, `.url`, `.sha256`, `.freecadcmd`, `.installed_at`. No ownership or ancestry rule (FR-012 removed, ADR-0026).\n- Probe report: data-model.md `FreecadProbeReport.verdict`, `.executable`, `.found_via`, `.version`, `.version_status`, `.modules`, `.facts`, `.fix`. `facts` and `fix` reuse `env/doctor`'s `DoctorFact` and fix text, not the prior branch's own finding model (ruling D3, FR-037).\n- Examples for each; all three provisional at 0.1.0 with entries in `docs/contract/versioning.md`.\n- Regenerate the bindings and reference docs (`just contracts`).\n- The catalogue's `freecad-runtime` owner field gains `packages/benchhand-core` (plan.md, Decisions).\n\nTests (contract kind, `tests/test_freecad_contracts.py`): the examples validate; a list with a platform twice, an unknown platform or kind, a non-https url and an upper-case sha256 are each refused.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b1",
+        "contract",
+        "first-deliverable",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`just contracts-check` passes with the three new env schemas; `uv run pytest -q tests/test_freecad_contracts.py` passes, including the refusals of a duplicate platform, an unknown platform (`macos-x86_64`), an unknown kind (`7z`), a non-https url, a status outside `candidate`, `supported`, `deprecated` and `removed`, and an entry without an https `checksums_url`; an entry with status `candidate` validates (FR-054, FR-063); `docs/contract/versioning.md` lists all three at 0.1.0 provisional; `uv run pytest -q tests/test_capability_catalogue.py` passes with the updated owner field.",
+      "metadata": {
+        "batch": "f1-list",
+        "phase": "4",
+        "task_key": "T001",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 2,
+      "title": "The shipped list: freecad-versions.toml with 1.1.4 and versions.py",
+      "description": "F1 (FR-001 to FR-004, FR-014's offer rule; data-model.md, Supported-version list; research R5). Add `packages/benchhand-core/src/benchhand_core/freecad/freecad-versions.toml` as package data with FreeCAD 1.1.4 `supported` for each of `macos-arm64`, `linux-x86_64` and `linux-aarch64` that FreeCAD's release has a download for, the url and sha256 from the release's own checksums. Add `versions.py`: load, validate against `env/freecad-versions` (T001), and select by platform and status; the newest `supported` version for the platform is the one offered (data-model.md, rules beyond the schema). A list that fails its contract gives a finding, not a crash. Port `versions.py` and `test_freecad_versions.py` from `aa7591cd`, minus Windows and the Intel Mac.\n\nThe file's entries keep the shape `renovate.json`'s pinned-download manager matches, so `just pins-check` checks their hashes (bead `bhn-5sk5`, closed; spec A-9).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b1",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/freecad/test_freecad_versions.py` passes: the shipped list loads with 1.1.4 as `candidate` and its `checksums_url`; `test_candidate_is_not_offered` (a `candidate` entry is never offered); with a fixture list where 1.1.4 is `supported` it is offered on each platform it lists; no `deprecated` or `removed` entry is offered; a `removed` entry is named; a list with a platform twice or a bad sha256 gives a finding instead of raising; `test_list_matches_published_checksums` exists, is marked for the freecad-compat workflow only, and compares each entry's sha256 with the asset at `checksums_url` (FR-063); `just pins-check` passes on the new file; the built wheel of `benchhand-core` contains `freecad-versions.toml`.",
+      "metadata": {
+        "batch": "f1-list",
+        "phase": "4",
+        "task_key": "T002",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 2,
+      "title": "The freecad limits table: four registry entries and the config contract minor",
+      "description": "F1 (FR-040; research R12, superseded in part by ADR-0026; data-model.md, Limits). Add a limits module `benchhand_core.freecad.limits` with a `LIMITS` tuple of the four entries `freecad.version_read_timeout_s`, `freecad.probe_timeout_s`, `freecad.addon_fetch_timeout_s` and `freecad.addon_fetch_max_bytes`, with the defaults and ceilings of data-model.md, Limits, and list it in `benchhand_core.config.limit_owners`. Add the `freecad` table to `contracts/config/benchhand.tsp` as an additive minor (spec 009 FR-062, ADR-0024 decision 2), with its examples and the version bump. The download and extraction bounds are not here: they stay spec 009's fixed constants in `benchhand_core.env.limits` (FR-017, security cut S24).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b1",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`tests/test_limit_owners.py` passes with `benchhand_core.freecad.limits` listed and its three entries `freecad.version_read_timeout_s`, `freecad.probe_timeout_s` and `freecad.addon_fetch_timeout_s`; `ADDON_FETCH_MAX_BYTES` is a module constant of 536,870,912 and no registry entry (FR-070); resolving limits with no file gives the three defaults, a project `benchhand.toml` setting `freecad.probe_timeout_s` below its ceiling is used, and a value above its ceiling is refused with its key; `freecad.addon_fetch_max_bytes` is not a key of the `freecad` table; `tests/test_config_contract.py` and `tests/test_config_limits_contract.py` pass with the `freecad` table; `just contracts-check` passes with the config contract's minor bump.",
+      "metadata": {
+        "batch": "f1-list",
+        "phase": "4",
+        "task_key": "T003",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "Lookup: host facts, candidates, version read and selection in benchhand_core.freecad",
+      "description": "F2 (FR-005 to FR-009, FR-011, FR-034, FR-042, FR-044; SC-001, SC-002; data-model.md, Lookup: `Host`, `Candidate`, `LookupResult`; research R3, R4, R11). Add `host.py` (platform name, home folder, environment and the managed root `platformdirs.user_data_path(\"benchhand\")/freecad`, replaced by `BENCHHAND_FREECAD_ROOT`), `lookup.py` and `findings.py` (the `freecad.*` codes of data-model.md, Finding codes).\n\n- A set `FREECADCMD` is the only candidate and never falls back; managed (newest first), PATH (`freecadcmd`, `FreeCADCmd`), the macOS bundle, then the AppImage location otherwise.\n- Each version read is one headless `--version` run under `freecad.version_read_timeout_s` (T003), starting no provider and using no network.\n- The first supported or deprecated candidate is `Selected`; with none, the first found is `Refused` with its version and a fix naming the supported versions and the managed download; with no candidate, `Absent` with the fix `benchhand setup`. A present but unsupported FreeCAD is never reported absent.\n- `--allow-unsupported` selects an unlisted or unreadable version with status `unlisted`, never a `removed` one. An explicit `FREECADCMD` naming an unlisted build under `--allow-unsupported` follows bead `bhn-ro6f`'s reading (FR-006 and FR-009 agree); `bhn-ro6f` carries that case's tests and the spec wording.\n- No ownership, ancestry or writable-folder check runs (FR-012 removed, ADR-0026).\n- The lookup takes an injectable `Host`, so spec 009's `test_freecad_check_uses_spec28_lookup` (bead `bhn-mfw8`) runs it on a fixture machine and shows the place with `~` for home (FR-011).\n- `test_import_boundary.py` scans `benchhand_core.freecad` too (FR-034).\n\nPort the lookup and version judgement of `aa7591cd`'s `probe.py`, and the prototype cases of research R11 by their new names.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b2",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/freecad/test_freecad_lookup.py` passes with stand-in `freecadcmd` scripts, including `test_freecadcmd_wins_over_every_place`, `test_unusable_freecadcmd_is_refused_without_fallback`, `test_managed_then_path_then_bundle_then_appimage`, `test_freecad_outside_the_searched_places_is_not_found` and `test_absent_freecad_fix_names_setup`; a supported managed install beats an unsupported PATH FreeCAD; with no supported candidate the first found is refused with its version (FR-042); an unlisted version is refused without `--allow-unsupported` and selected as `unlisted` with it, and a `removed` one is refused either way; a `candidate` entry is treated as unlisted (FR-054); `test_deprecated_selection_warns` (a deprecated FreeCAD is selected with a warning, FR-003); `test_timed_out_version_read_counts_as_unreadable` (a stand-in that hangs is stopped at `freecad.version_read_timeout_s` and counts as unreadable); `test_version_read_environment` (the read runs with stdin from /dev/null and a fixture `PYTHONPATH` in the server's environment doesn't reach it, FR-067); `Selected` carries the place and the version (FR-057); a managed install in a folder others can write is still used; on a fixture machine without FreeCAD the lookup answers within 2 s with zero provider processes and zero sockets opened (SC-002); `BENCHHAND_FREECAD_ROOT` replaces the managed root; `test_import_boundary.py` scans `benchhand_core.freecad`, so a planted `import FreeCAD` there fails it.",
+      "metadata": {
+        "batch": "f2-lookup",
+        "phase": "4",
+        "task_key": "T004",
+        "external_dependency": "consumer: spec 009 B12 bhn-mfw8 (doctor check swap, 009 FR-028) runs this lookup",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 2,
+      "title": "Locator: FreeCADPython.find() over the lookup, with the selection status",
+      "description": "F2 (FR-010, FR-052; plan X1; data-model.md, Lookup). Add `benchhand_core/freecad/locator.py`, implementing spec 010's `FreeCADPython` protocol (`benchhand_core.providers.environments.freecad`, bead `bhn-1jr5`, landed) over T004's lookup: `Selected` gives the interpreter with its status (`supported`, `deprecated` or `unlisted`) in the status field that spec 010's `bhn-dfpt` adds to the seam; `Refused` and `Absent` give `FreeCADNotFound` with the lookup's reason and fix. The provider only reports the status; the host's downgrade to UNKNOWN is `bhn-dfpt`'s.\n\nWiring the host's default to this locator is spec 010's swap `bhn-k9ib`; this task does not touch `STUB(bhn-k9ib)`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b2",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "Local: a test runs `find()` on fixture machines for each outcome: a supported FreeCAD gives its executable with status `supported` and the lookup's place and version, an unlisted one under `--allow-unsupported` gives status `unlisted`, a refused one and an absent one give `FreeCADNotFound` whose reason and fix equal the lookup's; pyright passes with `FreeCADLocator` assigned to a `FreeCADPython` variable; `uv run pytest -q packages/benchhand-core/tests/api/test_provider_environments.py -k freecad` still passes. Integration, checked before close: `bhn-dfpt` and the FR-057 seam request are merged on main, and `FreeCADInterpreter` carries `status`, `place` and `version` that this locator fills.",
+      "metadata": {
+        "batch": "f2-lookup",
+        "phase": "4",
+        "task_key": "T005",
+        "external_dependency": "spec 010 B8 (bhn-dfpt, in progress): the selection status on FreeCADPython (015 FR-052); consumer: spec 010 B8 bhn-k9ib (locator swap, 010 FR-032)",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "Unpack: dmg and AppImage extraction inside staging, by 009 FR-068's rules and fixed caps",
+      "description": "F3 (FR-015 to FR-017; SC-004; research R5; data-model.md, Download step). Add `benchhand_core/freecad/unpack.py`, ported from `aa7591cd`: extraction inside a staging folder only, the `dmg` extractor (`hdiutil` mount on macOS, copy out, detach on every path) and the AppImage extractor (its own `--appimage-extract` into staging). Archive members follow spec 009 FR-068: a tar with the stdlib `data` filter, a zip refusing an escaping member name, and extraction stopping at the fixed caps `EXTRACT_MAX_BYTES` and `EXTRACT_MAX_ENTRIES` of `benchhand_core.env.limits`. A refusal gives `freecad.extract_refused`. The addon fetch (T009) reuses the same archive rules.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b3",
+        "rc.9",
+        "release:0.3.0",
+        "security",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/freecad/test_freecad_install.py -k 'extract or dmg or appimage'` passes: `test_extract_escape_refused`, `test_extract_filter_refused` (a special or escaping tar member, and an escaping zip member name) and `test_extract_fixed_caps` (the caps patched small) for the addon archive rules; `test_dmg_copy_stops_at_caps` (a stand-in `hdiutil` mounts read-only a tree past the patched byte cap and then one past the entry cap, and the copy stops at each while it writes); `test_dmg_link_out_of_bundle_refused`; `test_dmg_detach_on_every_path` (detach runs after a good copy, a refused copy and a timed-out copy, a forced detach follows a detach that times out); `test_appimage_extract_stops_at_caps` (a stand-in AppImage that keeps writing is ended by the monitor once the patched byte cap and then the entry cap pass, and its process group is gone); `test_appimage_extract_deadline` (one that hangs is ended at the deadline); a link out of an extracted AppImage tree is refused; after each refusal nothing exists outside the staging folder.",
+      "metadata": {
+        "batch": "f3-download",
+        "phase": "4",
+        "task_key": "T006",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 2,
+      "title": "Download step: consent, offer, sha256, bounded transfer, atomic publish and cleanup",
+      "description": "F3 (FR-013 to FR-019, FR-044; SC-004; data-model.md, Download step, and `FreecadInstall`). Add `benchhand_core/freecad/install.py`, ported from `aa7591cd` with three changes: the managed root follows research R4 (T004's `host.py`), the transfer bounds are the fixed constants `DOWNLOAD_TIMEOUT_S` and `DOWNLOAD_MAX_BYTES` of `benchhand_core.env.limits` (security cut S24), and the step takes consent as an argument for spec 009.\n\n- Offer only the `supported` versions with a download for this platform (T002); fetch nothing without consent.\n- Stream through sha256 and check it before T006 unpacks anything; a mismatch leaves no usable FreeCAD.\n- Publish `freecad/<version>` with one atomic rename into a destination resolved again just before it, writing `install.json` last; a failed or interrupted step cleans its staging and leaves an existing install as it was.\n- Never write into a FreeCAD it didn't install, nor remove a managed version (FR-018).\n- Only spec 009's `setup` calls the step: no MCP tool reaches it (FR-019).\n\nThe producer tests that spec 009's swap `bhn-unr7` names (plan.md, F3) keep these names.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b3",
+        "rc.9",
+        "release:0.3.0",
+        "security",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/freecad/test_freecad_install.py` passes all eleven producer tests of `bhn-unr7` against a local transport: `test_select_platform_version`, `test_install_location`, `test_sha256_refused`, `test_extract_escape_refused`, `test_extract_filter_refused`, `test_failure_cleans_staging`, `test_transfer_deadline`, `test_fetch_limit`, `test_extract_fixed_caps`, `test_publish_destination_link_refused` and `test_interrupted_publish_keeps_install`; and the FR-065 tests: `test_same_version_install_is_a_noop` (a valid `install.json` with the same sha256 gives `already_installed` and no transfer), `test_unrecorded_version_folder_refused` (`freecad.install_conflict`, the folder kept), `test_two_installers_one_version` (two processes, one install, the second a no-op) and `test_kill_before_and_after_publish` (a kill before the rename leaves the earlier state and a kill after it leaves a usable install; each is followed by a lookup and a rerun that removes the abandoned staging); staging lies inside the managed root; the suite's install path takes a `candidate` entry with consent and is not reachable from the setup offer (FR-054); a call without consent opens no connection; a test fails when a module under `benchhand_core.tools` or the MCP server imports `benchhand_core.freecad.install`.",
+      "metadata": {
+        "batch": "f3-download",
+        "phase": "4",
+        "task_key": "T007",
+        "external_dependency": "consumer: spec 009 B12 bhn-unr7 (setup download swap, 009 FR-033, FR-034, FR-068)",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 2,
+      "title": "Provider lock: hash-pinned entries, addon archive entries and the ABI check",
+      "description": "F4 (FR-022, FR-046; ruling D1; data-model.md, Provider lock). Add the lock reader for a FreeCAD provider's `requirements.lock`: refuse it unless its bytes match the manifest's `lock.sha256`; require a hash on every package; read each addon's commit-archive entry (url, commit, SHA-256) for T009, and keep those entries out of what reaches the installer. Compare each wheel's ABI tag with the Python ABI of the FreeCAD in use and refuse with one `freecad.lock_abi_mismatch` finding that names both (`cp311` for 1.1.4).\n\nContract patch (spec 005 owns the file; ruling D1 accepted it): the description of the `freecad` branch's `lock` in `contracts/provider/manifest.tsp` changes from \"the pure-Python dependencies the addons need\" to cover the provider's own packages with compiled wheels too; patch bump, description only.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "Tests pass: a lock with one byte changed is refused before any install; a package line without a hash is refused; FreeCAD's Python tags are read by running its interpreter; `test_mixed_lock_with_universal_wheel_builds` (a `py3-none-any` wheel beside `cp311` ones); `test_cp312_only_lock_refused` (exactly one `freecad.lock_abi_mismatch` naming FreeCAD's tag and the distribution); `test_lock_for_two_platforms_installs_the_hosts` (the installer picks the host platform's wheel); the addon entries are returned with url, commit and SHA-256 and are absent from the installer's requirement list; `just contracts-check` passes with the manifest contract's patch bump and its new description.",
+      "metadata": {
+        "batch": "f4-env",
+        "phase": "4",
+        "task_key": "T008",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 2,
+      "title": "Addon fetch: the HTTPS commit archive, checked by the lock's SHA-256, no git",
+      "description": "F4 (FR-020, FR-021, FR-035; research R7; data-model.md, FreeCAD environment `Mod/<addon>/`). In `benchhand_core/freecad/addons.py`, fetch each manifest addon as the HTTPS archive of its pinned commit (such as GitHub's codeload tarball), bounded by `freecad.addon_fetch_timeout_s` and `freecad.addon_fetch_max_bytes` (T003). Check the archive's SHA-256 against T008's lock entry for that url and commit before extracting; a mismatch or a missing entry refuses the environment. Extract with the standard library inside staging by T006's rules. No git runs. Findings: `freecad.addon_digest_mismatch`, `freecad.addon_fetch_failed`, `freecad.addon_extract_refused`. Fetch error text reaches a sink only through spec 010's disclosure filter (FR-035). An addon host with no archive endpoint is a stated limit in the module docstring.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b4",
+        "rc.9",
+        "release:0.3.0",
+        "security",
+        "spec-015"
+      ],
+      "acceptance_criteria": "With a local fixture server: two addon archives at their commits extract under `Mod/<addon>/`; the fetch goes through spec 010's streaming fetch in `providers/environments/downloads.py` (FR-059); an archive served with other bytes gives `freecad.addon_digest_mismatch` and nothing is extracted; an addon missing from the lock is refused; an archive with an escaping member gives `freecad.addon_extract_refused` and nothing is written outside staging; a transfer past the patched `ADDON_FETCH_MAX_BYTES` gives `freecad.addon_fetch_failed`; a stalled transfer ends at the earlier of `freecad.addon_fetch_timeout_s` and the build deadline, and a cancelled build ends the fetch, each leaving no ready marker (FR-070); a test with `git` removed from PATH passes; a fetch failure gives a typed finding with its kind and the addon's url and commit, and its text reaches each sink as written, cut at the sink's limit (spec 010 FR-073; FR-067).",
+      "metadata": {
+        "batch": "f4-env",
+        "phase": "4",
+        "task_key": "T009",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 2,
+      "title": "The freecad environment build: site/, Mod/, the private user folder and the key, called by spec 010",
+      "description": "F4 (FR-022 to FR-025, FR-041; SC-005; plan X2; data-model.md, FreeCAD environment: key, `site/`, `Mod/<addon>/`, `user/`, marker; research R6). Add the build step that spec 010's `freecad` branch (bead `bhn-5lyd`) calls with the key's folder and its builder policy: install the lock's packages for FreeCAD's Python as hash-pinned packages into `site/` under spec 010's builder policy (FR-076), place T009's addons, and build the private FreeCAD user folder that the job points `FREECAD_USER_HOME`, data and temp at. The key covers the FreeCAD version, platform and ABI, each addon's url and commit, the lock's SHA-256 and each pinned file's SHA-256; a changed key rebuilds. A failure leaves no marker and gives `provider-environment-failed` for that provider; its hooks give UNKNOWN and other providers keep working. Built when the environment is warmed or first needed, never a `setup` step.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b4",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/freecad/test_freecad_environment.py` passes, running the FreeCAD steps through spec 010's `providers/environments/builder.py` with a fixture policy: the built environment holds both fixture addons at their commits and the locked packages; the key is spec 010's canonical key with the FreeCAD inputs added, and changing one addon commit, the lock's SHA-256, or only a pinned file's name with equal bytes gives a new key and a rebuild (FR-059); a failed addon gives `provider-environment-failed` and no marker, and the provider's hooks give UNKNOWN while a second fixture provider still answers; two concurrent jobs with one key get their own user, data and temp folders and leave the ready tree unchanged (FR-069); a fixture FreeCAD install and a fixture user FreeCAD folder are byte for byte unchanged after every build (SC-005). Integration with the host's `freecad` branch is `bhn-5lyd`'s acceptance (related), and T021 runs it.",
+      "metadata": {
+        "batch": "f4-env",
+        "phase": "4",
+        "task_key": "T010",
+        "external_dependency": "spec 010 B8 (bhn-5lyd, in progress): the freecad environment kind in the host calls this build (010 FR-032, FR-076)",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: provider/freecad-job (JobSpec and JobResult) at 0.1.0",
+      "description": "F5 (FR-048; data-model.md, FreeCAD job: `JobSpec.run_id`, `JobSpec.hook`, `JobSpec.params`, `JobSpec.result_path`, `JobSpec.deadline`, `JobResult.run_id`, `JobResult.status`, `JobResult.result`, `JobResult.finding`). Add `contracts/provider/freecad-job.tsp` (namespace `Provider.FreecadJob`), imported from `contracts/main.tsp`. `params` and `result` reference the hook params and result models that each hook's own spec adds to `provider/protocol`; this contract adds no hook payload. Closed objects. Examples for an `ok` and a `failed` result; provisional at 0.1.0 with its entry in `docs/contract/versioning.md`; regenerate the bindings.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b5",
+        "contract",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`just contracts-check` passes with the new schema; `test_job_spec_and_result_validate` passes: the examples validate, a result with an unknown field is refused, an `ok` result without `result` and a `failed` one without `finding` are refused; `JobSpec` has no `deadline` field (FR-062) and the `result_path` description says it lies in the call's scratch folder outside `outDir` (FR-068); `docs/contract/versioning.md` lists `provider/freecad-job` at 0.1.0 provisional.",
+      "metadata": {
+        "batch": "f5-package",
+        "phase": "4",
+        "task_key": "T011",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "providers/freecad: the benchhand-freecad package, its manifest, its cp311 lock and the entry point",
+      "description": "F5 (FR-026, FR-032, FR-034, FR-043, FR-046; ruling D1; owner decision 2026-12-03). Add `providers/freecad` as the package `benchhand-freecad`, MPL-2.0, with PyPI metadata and `requires-python >=3.11`; the entry point `benchhand_cad_app_freecad/__main__.py` on `benchhand-provider`; an empty `hooks/` (the hook specs add drawing, assembly and unfold, so no `cad-app` params or results are defined here). The manifest declares kind `cad-app`, environment `freecad`, the `probe` cli entry, `needs.freecad`, and is not resident (FR-043). `requirements.lock` hash-pins `benchhand-provider`, `benchhand-contracts` and their compiled wheels such as `pydantic-core` as `cp311` wheels for the three platforms.\n\nJoin the uv workspace as `providers/freecad` only: `providers/sheet-flatmat` is deliberately its own uv project (`justfile`, `provider-sheet-flatmat`), so the plan's `providers/*` glob would pull it in. The manifest must reach spec 010's built-in discovery, which reads `benchhand_core.providers.builtin/<provider>/benchhand-provider.toml`.\n\nPublishing at each release is list item 42's; the first PyPI publish is an owner action (bead `bhn-ktmb.speckit.implement.1`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b5",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`uv sync --all-packages` installs `benchhand-freecad` from `providers/freecad`, listed by name in the root workspace, and leaves `providers/sheet-flatmat` outside it; the one manifest is `packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml`, kinds `[\"cli\"]`, environment `freecad`, the `probe` cli entry, `needs.freecad`, not resident (FR-056, FR-060); spec 010's built-in discovery lists it inertly from an installed `benchhand-core` wheel; `test_manifest_pins_the_workspace_version` fails when the manifest's pinned `benchhand-freecad` version and the workspace member's differ; `test_locked_contracts_wheel_imports_under_freecad_python` installs the exact locked `benchhand-contracts` wheel into an environment's `site/` and imports `provider/freecad-job`'s bindings with `uv run --python 3.11` (verifies `bhn-vmsq`); `uv build` of the package gives a wheel with license MPL-2.0; `test_import_boundary.py` fails when core code imports `benchhand_cad_app_freecad`.",
+      "metadata": {
+        "batch": "f5-package",
+        "phase": "4",
+        "task_key": "T012",
+        "external_dependency": "owner action: spec 016 bhn-ktmb.speckit.implement.1 (first PyPI publish of benchhand-freecad)",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 2,
+      "title": "Job runner and job_main: one headless job per hook call, an atomic result for this run only",
+      "description": "F5 (FR-027 to FR-030, FR-035; SC-003; data-model.md, FreeCAD job; research R8, R11). Add `runner.py` and `job_main.py` in `providers/freecad`. The runner writes a `JobSpec` (T011) with a fresh `run_id` and a result path inside `outDir`, starts the job through the watchdog of T014 under the hook's deadline, and accepts only a complete `JobResult` that validates and carries this run's id; it reads the result again after the job exits, so a job ending between two reads isn't lost; a stale, partial or invalid result fails the hook with `freecad.job_result_invalid`. It returns as soon as a valid result exists and ends the job's own group, including a lingering child, and never signals the provider's group. `job_main.py` runs inside FreeCAD, reads the spec, and writes its result atomically (temp file and rename). Job output reaches a sink only through spec 010's disclosure filter.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b5",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`uv run pytest -q providers/freecad/tests` passes the five ported cases `test_stale_or_invalid_result_is_refused`, `test_valid_result_returns_and_reaps_the_group`, `test_result_written_at_exit_is_read_again`, `test_partial_result_is_read_again_after_exit` and `test_interrupted_job_leaves_no_partial_result`, plus `test_provider_answers_after_a_lingering_job_is_reaped` and `test_reaping_one_job_leaves_a_sibling_running`, through spec 010's host with a test manifest under `providers/freecad/tests` that declares a test-only `cad-app` hook (FR-056); `just provider-conformance` passes against that test manifest with a stand-in `freecadcmd`; `test_cancel_after_admission_wait` (a request that waited for admission is cancelled at the host's deadline with no fresh full timeout, and the runner answers `request-cancelled` after the group is reaped, FR-062); `test_cancel_leaves_sibling_running`; `test_result_with_listed_artifact_passes_host_verification` (the job's spec and result live in the call's scratch folder, removed before the answer, and `outDir` holds only the listed artifact, FR-068); `test_fifo_result_refused` and `test_oversized_result_refused` (each fails with `freecad.job_result_invalid` without hanging); `test_job_environment` (a fixture `PYTHONPATH` or `FREECAD_USER_HOME` in the server's environment doesn't reach the job, FR-067); `test_noisy_job_stdout_keeps_protocol_valid` (on success, timeout and cancel); a job that segfaults fails its hook while the provider answers the next request and its restart count is unchanged (FR-043); over 20 runs zero processes of a job's group remain 5 s after its hook returns (SC-003).",
+      "metadata": {
+        "batch": "f5-runner",
+        "phase": "4",
+        "task_key": "T013",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 2,
+      "title": "Job watchdog: job_guard leads the job group, ends it at the provider pipe's EOF, and on deadline or cancel",
+      "description": "F5 (FR-031, FR-043, FR-047, FR-051; data-model.md, FreeCAD job state diagram; research R8). Add `job_guard.py`, a small program in `providers/freecad` that imports nothing from FreeCAD. It leads the job's process group and session, holds the read end of a pipe from the provider from before FreeCAD starts, then starts `freecadcmd` in its group; at the pipe's end-of-file it ends the whole group, whether FreeCAD has reached `job_main.py` or not. A job past its deadline or cancelled is stopped with its group, and the hook answers with spec 010's timeout or cancel outcome. On shutdown the provider ends every running job's group before it exits. A crashed job fails only its hook and is not a provider crash under spec 010's restart rule. Spec 010's reaping of descendants in their own group (bead `bhn-arv0`, landed) still holds.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b5",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`uv run pytest -q providers/freecad/tests -k guard` passes against the watchdog alone, with no runner: `test_job_ends_when_the_provider_is_killed` (the pipe's writer process killed outright mid-job, no process of the job's group 5 s later); `test_job_ends_when_the_provider_dies_before_job_main` (a stand-in `freecadcmd` that hangs before the script, with a helper that keeps ordinary child pipes open; no process left 5 s later); `test_guard_stop_request` (a stop ends the group with TERM, the fixed grace and KILL, and reaps it); `test_guard_start_failure` (a missing executable makes the watchdog exit non-zero with the reason on stderr); `test_pipe_write_end_not_inherited` (the FreeCAD child holds neither end of the pipe); `test_stopping_one_job_leaves_a_sibling_running`; a test fails when `job_guard.py` imports `FreeCAD` or `benchhand_cad_app_freecad.job_main`.",
+      "metadata": {
+        "batch": "f5-runner",
+        "phase": "4",
+        "task_key": "T014",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 2,
+      "title": "Unlisted and missing status give UNKNOWN on a successful hook, through spec 010's host",
+      "description": "F5 (FR-009, FR-052; plan, the unlisted downgrade ruling). With T005's locator and T013's runner, run the FreeCAD provider under spec 010's host with a stand-in `freecadcmd` whose job succeeds, and check the host's downgrade. The provider only reports; the downgrade and its fail-closed rule are spec 010's `bhn-dfpt`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b5",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "Readiness, checked before work starts: `bhn-dfpt` is merged on main. Then `test_unlisted_selection_gives_unknown_on_hook_success` passes: a hook whose job succeeds under an `unlisted` selection gives UNKNOWN, never PASS; `test_missing_status_gives_unknown` passes: a selection with no status, or one the host doesn't know, gives UNKNOWN; a `supported` selection keeps the hook's own verdict; the hook is T013's test-only `cad-app` hook.",
+      "metadata": {
+        "batch": "f5-report",
+        "phase": "4",
+        "task_key": "T015",
+        "external_dependency": "spec 010 B8 (bhn-dfpt, in progress): the host's unlisted downgrade (015 FR-052)",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T016",
+      "type": "task",
+      "priority": 2,
+      "title": "Runtime report: FreeCAD's version and addon commits once per process, as a provider-side stub",
+      "description": "F5 (FR-033; ruling D2; research R13; data-model.md, Runtime report). The provider builds a `Common.Runtime.RuntimeReport` (`contracts/common/runtime.tsp`, landed with `bhn-jo67`) once per process: name `freecad`, the version FreeCAD reports, and each addon's url and commit sorted by url. Until spec 010's protocol minor puts `runtime` in the `initialize` result, the provider sends it in a field of its own marked `STUB(bhn-5jsi2)`, which the host ignores.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b5",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015",
+        "stub"
+      ],
+      "acceptance_criteria": "A provider test builds the report in process and finds `name` `freecad`, the stand-in's version and both fixture addons sorted by url, validated against `Common.Runtime.RuntimeReport`; the report is built once per process (a second hook call doesn't rerun the version read); the `initialize` reply carries no extra field and validates against `provider/protocol` (FR-058); `just provider-conformance` still passes; `git grep -n 'STUB(' providers/freecad` names `bhn-5jsi2` at the place that will send the report.",
+      "metadata": {
+        "batch": "f5-report",
+        "phase": "4",
+        "task_key": "T016",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T017",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: the runtime report into initialize and the provenance stamp",
+      "description": "F5 swap (FR-033, FR-050, FR-053; research R13). Move T016's report from its `STUB` field into the `runtime` field of the `initialize` result once spec 010's `provider/protocol` minor lands, with the host keeping it per process as it keeps `codeDigest` and handing it to spec 011's stamp through `ProviderUse`, and spec 011's provenance step copying it into `ProvenanceProvider.runtime` (contract landed with `bhn-jo67`).\n\nProducers: spec 010's protocol minor and host change (ruling D2), and spec 011's provenance step for the `runtime` field. `bhn-jo67` landed only the `tool/provenance` contract; no bead for the code side was found at the tasks step (see notes).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b5",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015",
+        "stub"
+      ],
+      "acceptance_criteria": "Readiness, checked before work starts: `bhn-mol-psm3.12` is merged on main, and the `initialize` result's `runtime` is `Common.Runtime.RuntimeReport`. Then `test_runtime_report_reaches_the_stamp` passes: the FreeCAD provider with a stand-in `freecadcmd` and two addons, called through spec 011's chain, emits a stamp whose provider entry holds FreeCAD's version and both commits; `test_stamp_follows_the_runtime_report` passes: with the arguments, input bytes and provider code fixed, equal reports give equal stamps, changing only one addon commit gives a different stamp, and changing only the FreeCAD version gives a different stamp (FR-053, FR-058); a non-FreeCAD provider's stamp is unchanged; `git grep 'STUB(bhn-5jsi2)'` returns nothing.",
+      "metadata": {
+        "phase": "4",
+        "task_key": "T017",
+        "external_dependency": "spec 010 and 011, bhn-mol-psm3.12: initialize `runtime` (RuntimeReport), the host's per-process copy, and spec 011's provenance step (015 FR-033, FR-050, FR-053, FR-058); contract landed in bhn-jo67",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T018",
+      "type": "task",
+      "priority": 2,
+      "title": "Probe subcommand: benchhand freecad probe reports the verdict, facts and module imports",
+      "description": "F6 (FR-036 to FR-038, FR-052; ruling D3; data-model.md, Probe report `FreecadProbeReport.*`; research R9). Add `probe.py` and the manifest's `probe` cli entry with access `read`, mounted by spec 010 as `benchhand freecad probe`. It runs one headless job (T013) that imports each needed module and lists the TechDraw templates while FreeCAD runs, under `freecad.probe_timeout_s`, and reports the verdict, executable, place, version, listed status and one boolean per module; `supported` and `deprecated` need a clean exit and every module; a failed import or a non-zero exit gives `unsupported` with `freecad.module_missing`. The report validates against `env/freecad-probe`. With no FreeCAD or a refused one, the answer is the lookup's refusal, printed by the mount as its `infra.provider.*` finding with the fix. Port `aa7591cd`'s `in_freecad.py` marker-line report and module list.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b6",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "Readiness, checked before work starts: `bhn-07u5`, `bhn-mol-psm3.3` and `bhn-dfpt` are merged on main, with the FR-057 seam request. Then: the shipped manifest negotiates through spec 010's host from installed wheels (FR-056); `test_probe_exit_statuses` runs the mounted `benchhand freecad probe` for a supported, a deprecated, an unlisted (under `--allow-unsupported`, handed to the host's locator), a refused and an absent selection: exit 0 for a clean `supported` or `deprecated`, exit 1 with `unsupported` naming the module for a failed import, exit 2 with the lookup's refusal and its fix for refused and absent, and verdict `unknown` for unlisted or a missing status, never a pass (FR-057); a probe that times out exits 2 with an `infra.` finding; the report's place, version and status come from the host's selection; the marker line is read from FreeCAD's own stdout pipe, and noise on that pipe leaves the protocol stream valid (FR-067); `test_appimage_paths_are_read_during_the_run` and `test_probe_unlisted_gives_unknown` pass; a mktemp copy of a project's record, sealed output, releases and flow state is byte for byte unchanged after each run (FR-038).",
+      "metadata": {
+        "batch": "f6-probe",
+        "phase": "4",
+        "task_key": "T018",
+        "external_dependency": "spec 010 B11 (bhn-07u5 CLI mount, bhn-mol-psm3.3 provider CLI tool body, 010 FR-051 to FR-054); spec 010 B8 (bhn-dfpt): probe verdict downgrade (015 FR-052)",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T019",
+      "type": "task",
+      "priority": 2,
+      "title": "Compatibility suite: the harness, the base cases and inputs.toml",
+      "description": "F7 (FR-039, FR-045; research R10; Constitution IX). Add `tests/freecad_compat/` with a `--freecad-version` option that downloads the listed archive through T007, and the base cases: a headless start and the version read, the imports Part, TechDraw and Assembly, the TechDraw templates, and the private user folder of research R6. No FEM case. The harness gives hook specs one documented place to add a golden case (drawings, assembly solve and motion, sheet-metal unfold). `tests/freecad_compat/inputs.toml` lists the paths of research R10 (the list, `benchhand_core/freecad/`, `providers/freecad/` with its lock, the suite, the shared host under `benchhand_core/providers/`, `packages/benchhand-provider/`, `packages/benchhand-contracts/`, `contracts/`, the limit registry, `uv.lock` and the workflow file). The suite's import check fails when a repository module it loads is missing from `inputs.toml`. The suite stays out of the PR job (`docs/testing.md`, \"Keep the PR job fast\").\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b7",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`uv run pytest -q tests/freecad_compat --freecad-version 1.1.4` passes on a machine with network on each listed platform's runner, installing the `candidate` entry through T007's suite-only install path, never the setup offer (FR-054); each job gets its own user, data and temp folders (FR-069); `test_list_matches_published_checksums` runs here (FR-063); `just test` collects no test from `tests/freecad_compat`; removing one shared-host path from `inputs.toml` makes the import check fail naming that module; the harness's golden-case entry point is shown by a sample case under `tests/freecad_compat/` that a hook spec copies.",
+      "metadata": {
+        "batch": "f7-compat",
+        "phase": "4",
+        "task_key": "T019",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T020",
+      "type": "task",
+      "priority": 2,
+      "title": "freecad-compat workflow: per-platform evidence keyed by four inputs, and the gate job",
+      "description": "F7 (FR-039, FR-049; SC-007; research R10; data-model.md, Qualification evidence). Add `.github/workflows/freecad-compat.yml` on `ubuntu-24.04`, `ubuntu-24.04-arm` and `macos-14`. It always starts; a first job decides from the changed files against `inputs.toml` whether to qualify, and reports a skip as a pass. It runs on a PR or push to `main` that changes a listed path, and nightly on `main` with the archives refetched. Each platform job writes one evidence record with its key (the archive's SHA-256 from the list, the host runtime's code digest over `inputs.toml` by spec 010 FR-029's digest, the lock's SHA-256, the suite revision), its result and the run's URL. A final gate job computes the head commit's key and fails unless each `supported` entry has a passing record with that key on each listed platform. The records are CI artifacts outside `contracts/` (plan, ADR-0017 exception). One record per platform and key for two supported versions is bead `bhn-ro6f`.\n\nMaking the gate a required status check is a repository setting the owner applies; the PR names it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b7",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "`just lint-workflows` passes with the new workflow; it triggers on `pull_request`, `merge_group`, `workflow_call` and a nightly `schedule`; PR-job tests without FreeCAD pass: `test_gate_refuses_stale_evidence` (a passing record for the same archive with an older lock SHA-256 fails the gate), `test_shared_host_change_requires_qualification` and `test_contract_only_change_requires_qualification`, `test_ci_digest_is_path_and_content_sorted` (the digest is the SHA-256 of the sorted path and file-SHA-256 list over `inputs.toml`, changes with one byte or one renamed file, and isn't spec 010's `codeDigest`, FR-055), `test_gate_refuses_missing_platform_leg`, `test_failed_candidate_cannot_be_promoted` (a `supported` entry whose run failed one case fails the gate), `test_release_call_runs_full_matrix` (under `workflow_call` no path skip applies, and a missing leg fails), and `test_merge_group_qualifies_listed_changes` (a merge group touching a listed path qualifies; one touching none passes with a skip); a workflow run on a PR that changes no listed path ends green with the qualify job skipped.",
+      "metadata": {
+        "batch": "f7-compat",
+        "phase": "4",
+        "task_key": "T020",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T021",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 015 review gate: the FreeCAD runtime against a copy of a real record",
+      "description": "F8 (plan.md, Build order; `AGENTS.md` review gates; SC-006). With every swap in place (spec 010's `bhn-k9ib`, spec 009's `bhn-mfw8` and `bhn-unr7`, and T017), run the built code against a mktemp copy of a real record: `benchhand doctor` shows the FreeCAD check from the lookup; `benchhand setup` plans the download and fetches nothing without consent; the FreeCAD provider's environment builds and a hook runs one job; `benchhand freecad probe` reports. Check the record copy is byte for byte unchanged. Write `docs/phases/phase-4-freecad-runtime.md` with the runs and their output, then stop for the owner's approval.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "rc.9",
+        "release:0.3.0",
+        "review-gate",
+        "spec-015"
+      ],
+      "acceptance_criteria": "Admission, checked before the run: `bhn-k9ib`, `bhn-mfw8`, `bhn-unr7` and `bhn-5jsi2` are closed and merged in the candidate `rc/v0.3.0-rc.9`. Then: the candidate's wheels are installed from its GitHub prerelease (`gh release download rc/v0.3.0-rc.9 -p '*.whl'`, docs/release/candidates.md) and run against a mktemp copy of `benchhand-test-project`; `pytest -m rc9` passes; the swapped tests of `bhn-k9ib`, `bhn-mfw8` and `bhn-unr7` pass in the candidate against this spec's real lookup and download step (SC-006); the runs cover `benchhand doctor` (the FreeCAD check from the lookup), `benchhand setup` (the download planned, nothing fetched without consent), the FreeCAD environment build through the host's `freecad` branch (`bhn-5lyd`), the real `benchhand freecad probe`, and a test-only job through the runner, because no CAD hook ships (FR-056); the record, sealed output, releases and flow state are byte for byte equal before and after; `docs/phases/phase-4-freecad-runtime.md` records the candidate, each command and its output, and the owner's setting of the freecad-compat gate as a required check (FR-055), and is merged; then the run stops for the owner's approval, recorded on this bead before it closes.",
+      "metadata": {
+        "phase": "4",
+        "task_key": "T021",
+        "external_dependency": "swaps in other specs: spec 010 B8 bhn-k9ib, spec 009 B12 bhn-mfw8 and bhn-unr7 (SC-006)",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T022",
+      "type": "task",
+      "priority": 2,
+      "title": "Promote FreeCAD 1.1.4 from candidate to supported under the qualification gate",
+      "description": "F7 (FR-002, FR-054, FR-055; research R10). Promote FreeCAD 1.1.4 from `candidate` to `supported` in `packages/benchhand-core/src/benchhand_core/freecad/freecad-versions.toml`, in a change of its own whose freecad-compat run qualifies it on every listed platform under the full FR-049 key. It is the first release's version, so it meets the same gate as any later one (critique C2).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-ynwu.speckit.implement",
+      "spec_id": "015-freecad-runtime",
+      "labels": [
+        "b7",
+        "rc.9",
+        "release:0.3.0",
+        "spec-015"
+      ],
+      "acceptance_criteria": "The promotion PR's freecad-compat gate passes with an evidence record for 1.1.4's full key on each listed platform; the merge group's gate passes on the merge-queue tree; after merge, the shipped list offers 1.1.4 on each listed platform and `test_select_platform_version` selects it from the shipped list; a revert of the evidence (a record for an older lock SHA-256 only) makes the gate fail on the same tree.",
+      "metadata": {
+        "batch": "f7-compat",
+        "phase": "4",
+        "task_key": "T022",
+        "execution_agent_type": "worker"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from_key": "T002",
+      "type": "blocks",
+      "to_key": "T001"
+    },
+    {
+      "from_key": "T004",
+      "type": "blocks",
+      "to_key": "T002"
+    },
+    {
+      "from_key": "T004",
+      "type": "related",
+      "to_id": "bhn-mfw8"
+    },
+    {
+      "from_key": "T004",
+      "type": "blocks",
+      "to_key": "T003"
+    },
+    {
+      "from_key": "T005",
+      "type": "related",
+      "to_id": "bhn-dfpt"
+    },
+    {
+      "from_key": "T005",
+      "type": "related",
+      "to_id": "bhn-k9ib"
+    },
+    {
+      "from_key": "T005",
+      "type": "blocks",
+      "to_key": "T004"
+    },
+    {
+      "from_key": "T007",
+      "type": "blocks",
+      "to_key": "T002"
+    },
+    {
+      "from_key": "T007",
+      "type": "blocks",
+      "to_key": "T006"
+    },
+    {
+      "from_key": "T007",
+      "type": "related",
+      "to_id": "bhn-unr7"
+    },
+    {
+      "from_key": "T007",
+      "type": "blocks",
+      "to_key": "T004"
+    },
+    {
+      "from_key": "T009",
+      "type": "blocks",
+      "to_key": "T008"
+    },
+    {
+      "from_key": "T009",
+      "type": "blocks",
+      "to_key": "T003"
+    },
+    {
+      "from_key": "T009",
+      "type": "blocks",
+      "to_key": "T006"
+    },
+    {
+      "from_key": "T010",
+      "type": "related",
+      "to_id": "bhn-5lyd"
+    },
+    {
+      "from_key": "T010",
+      "type": "blocks",
+      "to_key": "T008"
+    },
+    {
+      "from_key": "T010",
+      "type": "blocks",
+      "to_key": "T005"
+    },
+    {
+      "from_key": "T010",
+      "type": "blocks",
+      "to_key": "T009"
+    },
+    {
+      "from_key": "T012",
+      "type": "blocks",
+      "to_key": "T010"
+    },
+    {
+      "from_key": "T012",
+      "type": "blocks",
+      "to_key": "T011"
+    },
+    {
+      "from_key": "T012",
+      "type": "related",
+      "to_id": "bhn-ktmb.speckit.implement.1"
+    },
+    {
+      "from_key": "T013",
+      "type": "blocks",
+      "to_key": "T012"
+    },
+    {
+      "from_key": "T013",
+      "type": "blocks",
+      "to_key": "T014"
+    },
+    {
+      "from_key": "T014",
+      "type": "blocks",
+      "to_key": "T012"
+    },
+    {
+      "from_key": "T015",
+      "type": "blocks",
+      "to_key": "T013"
+    },
+    {
+      "from_key": "T015",
+      "type": "related",
+      "to_id": "bhn-dfpt"
+    },
+    {
+      "from_key": "T015",
+      "type": "blocks",
+      "to_key": "T005"
+    },
+    {
+      "from_key": "T016",
+      "type": "blocks",
+      "to_key": "T012"
+    },
+    {
+      "from_key": "T017",
+      "type": "related",
+      "to_id": "bhn-jo67"
+    },
+    {
+      "from_key": "T017",
+      "type": "related",
+      "to_id": "bhn-mol-psm3.12"
+    },
+    {
+      "from_key": "T017",
+      "type": "blocks",
+      "to_key": "T016"
+    },
+    {
+      "from_key": "T018",
+      "type": "related",
+      "to_id": "bhn-07u5"
+    },
+    {
+      "from_key": "T018",
+      "type": "blocks",
+      "to_key": "T013"
+    },
+    {
+      "from_key": "T018",
+      "type": "related",
+      "to_id": "bhn-dfpt"
+    },
+    {
+      "from_key": "T018",
+      "type": "related",
+      "to_id": "bhn-mol-psm3.3"
+    },
+    {
+      "from_key": "T018",
+      "type": "blocks",
+      "to_key": "T004"
+    },
+    {
+      "from_key": "T019",
+      "type": "blocks",
+      "to_key": "T007"
+    },
+    {
+      "from_key": "T019",
+      "type": "blocks",
+      "to_key": "T018"
+    },
+    {
+      "from_key": "T020",
+      "type": "blocks",
+      "to_key": "T019"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_id": "bhn-0r86"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T007"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T001"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T002"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T017"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T010"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T008"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T018"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T013"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T012"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T020"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T011"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T015"
+    },
+    {
+      "from_key": "T021",
+      "type": "related",
+      "to_id": "bhn-k9ib"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T019"
+    },
+    {
+      "from_key": "T021",
+      "type": "related",
+      "to_id": "bhn-mfw8"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T003"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T006"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_id": "bhn-ro6f"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T005"
+    },
+    {
+      "from_key": "T021",
+      "type": "related",
+      "to_id": "bhn-unr7"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T004"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T009"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T016"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T022"
+    },
+    {
+      "from_key": "T021",
+      "type": "blocks",
+      "to_key": "T014"
+    },
+    {
+      "from_key": "T022",
+      "type": "blocks",
+      "to_key": "T020"
+    },
+    {
+      "from_key": "T022",
+      "type": "blocks",
+      "to_key": "T019"
+    }
+  ]
+}

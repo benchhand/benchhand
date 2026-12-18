@@ -1295,17 +1295,20 @@ def test_cleanup_and_collection_run_under_the_seal_lock_which_is_released_after_
     """FR-060, FR-068, FR-069: the seal holds the project lock through its staging cleanup and its collection."""
     _build(layout, "job-1")
     free: list[tuple[str, bool]] = []
-    real_remove, real_collect = cleanup._remove, cleanup.collect
+    real_remove, real_collect = cleanup.remove_staged_build, cleanup.collect
 
-    def remove(*arguments: Any) -> None:
+    def remove(*arguments: Any, **options: Any) -> None:
         free.append(("remove", _lock_is_free(layout)))
-        real_remove(*arguments)
+        real_remove(*arguments, **options)
 
     def collect(*arguments: Any) -> Any:
         free.append(("collect", _lock_is_free(layout)))
         return real_collect(*arguments)
 
-    with mock.patch.object(cleanup, "_remove", remove), mock.patch.object(cleanup, "collect", collect):
+    with (
+        mock.patch.object(cleanup, "remove_staged_build", remove),
+        mock.patch.object(cleanup, "collect", collect),
+    ):
         _sealed(seal.seal(layout))
 
     assert free == [("remove", False), ("collect", False)]
@@ -1368,20 +1371,21 @@ def test_cleanup_keeps_an_interrupted_earlier_seal_build_with_its_intent_and_tak
     layout: ProjectLayout,
 ) -> None:
     """FR-060: a seal interrupted after its claim and before its carried check is published leaves its build for
-    recovery; the next seal keeps it, and names it."""
+    recovery; a cleanup that finds it keeps it, and names it. Step 1 is left out here, so that step 13 meets it."""
     first = _build(layout, "job-1", minute=1, result=False)
     _check(layout, first, "LMP-0001")
     with mock.patch.object(seal.carry, "publish_carried", side_effect=OSError(errno.EIO, "I/O error")):
         interrupted = _refused(seal.seal(layout))
     assert [f.code for f in interrupted.findings] == ["version.seal_incomplete"]
-    layout.seal_intent("job-1").write_bytes(b"{}")  # the intent that step 8 (bead bhn-mol-9jv.3) will write
+    intent = layout.seal_intent("job-1").read_bytes()
     second = _build(layout, "job-2", minute=2, result=False)
     _check(layout, second, "LMP-0001", job_id="job-2")
 
-    outcome = _sealed(seal.seal(layout))
+    with mock.patch.object(seal, "recover", return_value=()):
+        outcome = _sealed(seal.seal(layout))
 
     assert (outcome.version, outcome.staging_removed) == ("v2", ("job-2",))
-    assert layout.seal_intent("job-1").read_bytes() == b"{}"
+    assert layout.seal_intent("job-1").read_bytes() == intent
     assert sorted(path.name for path in layout.taken_results("job-1").rglob("*")) == [
         "LMP-0001",
         "checks",
@@ -1410,7 +1414,7 @@ def test_cleanup_removes_a_later_build_that_a_label_claim_names(layout: ProjectL
     sealed = next(build for build in staging.completed_builds(layout) if build.digest == digest)
 
     with mock.patch.object(cleanup, "claimed_build_digests", return_value=frozenset({digest})):
-        result = cleanup.clean_staging(layout, sealed, claim, [])
+        result = cleanup.clean_staging(layout, sealed.job_id, claim, [])
 
     assert result.removed == ("job-2",)
     assert not layout.staged_build("job-2").exists()
@@ -1423,8 +1427,7 @@ def test_cleanup_keeps_the_intent_of_the_sealed_build_until_the_claim_and_bundle
     goes before the build's results and folder."""
     digest = _build(layout, "job-1", minute=1, result=False)
     _check(layout, digest, "LMP-0001")
-    intent = layout.seal_intent("job-1")
-    intent.write_bytes(b"{}")
+    intent = layout.seal_intent("job-1")  # step 8 writes it
     events: list[str] = []
     real_sync_file, real_sync_folder, real_rename = cleanup.sync_file, cleanup.sync_folder, cleanup.os.rename
 
@@ -1843,14 +1846,13 @@ def test_cleanup_reports_a_staging_failure_as_its_own_warning_apart_from_a_colle
 def test_cleanup_failure_leaves_the_intent_when_the_claim_cannot_be_synced(layout: ProjectLayout) -> None:
     """FR-060: with the claim not durable, the intent stays, and so does every build."""
     _build(layout, "job-1")
-    intent = layout.seal_intent("job-1")
-    intent.write_bytes(b"{}")
+    intent = layout.seal_intent("job-1")  # step 8 writes it
 
     with mock.patch.object(cleanup, "sync_file", side_effect=OSError(errno.EIO, "I/O error")):
         outcome = _sealed(seal.seal(layout))
 
     assert _warnings(outcome) == [("storage.cleanup_failed", "warning")]
-    assert intent.read_bytes() == b"{}"
+    assert json.loads(intent.read_bytes())["version"] == "v1"
     assert outcome.staging_removed == ()
 
 

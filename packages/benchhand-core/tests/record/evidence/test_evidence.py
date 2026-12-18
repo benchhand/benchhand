@@ -1194,6 +1194,11 @@ def test_a_citation_of_another_versions_stale_check_bundle_credits_nothing(
         f"EV-001 cites {shown}, a check bundle of v2: only the built v1's check bundles are re-hashed against "
         "their seal"
     )
+    assert result["acceptance"] == {
+        "status": "refused",
+        "reason": f"EV-001 cites {shown}, a check of v2, not the built v1",
+    }
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is DigestRefusal.UNFORMED
 
 
 # A ledger pass citing a check is held to the check's packet (audit bhn-wg954 G6)

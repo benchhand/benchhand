@@ -1115,7 +1115,7 @@ def _version_digest(
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
     files = _acceptance_files(source, record, collected, strict=True, sealed=checked, from_legacy=from_legacy)
-    found, _ = acceptance_inventory(record, collected.bound, files, from_legacy=from_legacy)
+    found, _ = acceptance_inventory(record, collected.bound, files, label=version, from_legacy=from_legacy)
     place = documents.legacy if from_legacy else str
     missing = tuple(sorted(place(path) for path, state in files.items() if state.problem == MISSING))
     if collected.refusals:

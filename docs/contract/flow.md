@@ -138,7 +138,7 @@ The flow loader checks what refers across the file. It refuses a stage in no pha
 
 ## Activations
 
-[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.7.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `ReapprovalScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
+[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.8.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `ReapprovalScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
 
 Spec 002's scopes in [`contracts/cel/scopes.yaml`](../../contracts/cel/scopes.yaml) point at these models. Each scope declares one CEL variable per top-level field of its model and omits no field:
 

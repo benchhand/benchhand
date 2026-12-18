@@ -359,7 +359,7 @@ def test_closing_a_session_keeps_the_last_of_the_log_a_slow_stderr_reader_has_no
 def test_the_kit_judges_exactly_the_invalid_examples_of_the_published_schema() -> None:
     judged = {invalid.key for invalid, _ in refusals()}
     assert judged == _published_invalid()
-    assert len(judged) == 98
+    assert len(judged) == 101
 
 
 def test_every_invalid_example_is_refused_with_its_schema_path() -> None:
@@ -379,7 +379,7 @@ def test_the_schema_refusals_case_passes_without_a_provider(capsys: pytest.Captu
     status = command.main(["conformance", "--only", "schema-refusals", "--", "/nonexistent/provider"])
     out = capsys.readouterr().out
     assert status == EXIT_PASSED
-    assert "98 invalid examples refused, 27 of them also sent to the provider" in out
+    assert "101 invalid examples refused, 27 of them also sent to the provider" in out
 
 
 # What the kit writes to a provider: every frame, read back off the wire ---------------------------------

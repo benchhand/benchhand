@@ -6,7 +6,7 @@
  */
 export type DoctorStatus = "pass" | "fail" | "unknown";
 /**
- * One check of one owner. A skip and an unknown say why in reason; a warn, a fail and an unknown carry the fix that resolves them, which never names mise (FR-010, FR-020, FR-021). The fields of environment checks don't yet hold the warm-up state: spec 010's state model hasn't merged, and a minor version adds warm as a reference to it (STUB(bhn-84ii))
+ * One check of one owner. A skip and an unknown say why in reason; a warn, a fail and an unknown carry the fix that resolves them, which never names mise (FR-010, FR-020, FR-021). An environment check (provider.environment.<name>) also holds the environment's warm-up state in warm (FR-024)
  */
 export type DoctorCheck = {
   /**
@@ -38,6 +38,7 @@ export type DoctorCheck = {
    * What the check found, from the check's own list of named facts, such as the FreeCAD version, its location and the supported versions. A location under the home folder shows it as ~ (FR-028, FR-065)
    */
   facts?: DoctorFact[];
+  warm?: WarmState;
 };
 /**
  * A check's status. unknown never counts as a pass (FR-020)
@@ -81,4 +82,20 @@ export interface DoctorReport {
 export interface DoctorFact {
   name: string;
   value: string;
+}
+/**
+ * The environment's warm-up state, for an environment check (FR-024). It is spec 010's WarmState, which owns its shape
+ */
+export interface WarmState {
+  /**
+   * A warm-up value: missing (no warm-up recorded for this environment, which implies nothing about the cache), running (a warm-up builds it), stopped (a bound passed or the server ended, and the partial files were removed) or finished (the warm-up ended, built or failed)
+   *
+   * This interface was referenced by `WarmState`'s JSON-Schema
+   * via the `definition` "WarmUpValue".
+   */
+  state: "missing" | "running" | "stopped" | "finished";
+  /**
+   * The build tool's last output line, truncated to 512 bytes by the producer and on one line, or resolving while the key resolves. Only for a running warm-up
+   */
+  progress?: string;
 }
