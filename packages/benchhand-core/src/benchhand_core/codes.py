@@ -559,7 +559,6 @@ UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
         "chain.provenance.failed",
-        "provider.external_missing",
         "provider.input_unsupported",
         "provider.invalid_request",
         "provider.method_not_found",

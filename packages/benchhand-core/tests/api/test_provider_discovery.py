@@ -1036,21 +1036,33 @@ def test_inspect_then_host_close_leaves_no_provider_process_running(
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")
-def test_host_lease_on_a_uv_or_freecad_provider_starts_nothing_and_its_calls_are_unknown(
+def test_host_lease_on_a_uv_provider_starts_nothing_and_its_calls_are_unknown(
     tmp_path: Path, site: Path
 ) -> None:
     user = install_synthetic_providers(tmp_path, site)
     host = host_of(tmp_path, site, user)
     try:
-        for name, kind in (("beta", "uv"), ("gamma", "freecad")):
-            outcome = host.lease(name).call("solver/solve", {}).result(WAIT_SECONDS)
-            assert outcome.coverage == "unknown"
-            assert outcome.failure is not None
-            assert outcome.failure.code == "infra.provider.environment_failed"
-            assert (
-                outcome.failure.message
-                == f"the host can't start a {kind} provider yet, so {name} isn't started"
-            )
+        outcome = host.lease("beta").call("solver/solve", {}).result(WAIT_SECONDS)
+        assert outcome.coverage == "unknown"
+        assert outcome.failure is not None
+        assert outcome.failure.code == "infra.provider.environment_failed"
+        assert outcome.failure.message == "the host can't start a uv provider yet, so beta isn't started"
+    finally:
+        host.close()
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_host_lease_on_a_freecad_provider_with_no_freecad_starts_nothing_and_its_calls_are_unknown(
+    tmp_path: Path, site: Path
+) -> None:
+    user = install_synthetic_providers(tmp_path, site)
+    host = host_of(tmp_path, site, user)
+    try:
+        outcome = host.lease("gamma").call("solver/solve", {}).result(WAIT_SECONDS)
+        assert outcome.coverage == "unknown"
+        assert outcome.failure is not None
+        assert outcome.failure.code == "provider.external_missing"
+        assert outcome.failure.message.startswith("FreeCAD can't be located")
     finally:
         host.close()
 
@@ -1226,18 +1238,15 @@ def test_host_lease_after_close_runs_no_discovery(tmp_path: Path, site: Path) ->
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")
-def test_host_lease_on_a_uv_or_freecad_provider_starts_no_thread(tmp_path: Path, site: Path) -> None:
+def test_host_lease_on_a_uv_provider_starts_no_thread(tmp_path: Path, site: Path) -> None:
     host = host_of(tmp_path, site, install_synthetic_providers(tmp_path, site))
     host.discover()
     before = set(threading.enumerate())
-    leases = [host.lease("beta"), host.lease("gamma")]
+    lease = host.lease("beta")
     started = set(threading.enumerate()) - before
     host.close()
     assert started == set()
-    assert [(lease.identity, lease.failure.code) for lease in leases] == [  # type: ignore[union-attr]
-        (None, "infra.provider.environment_failed"),
-        (None, "infra.provider.environment_failed"),
-    ]
+    assert (lease.identity, lease.failure.code) == (None, "infra.provider.environment_failed")  # type: ignore[union-attr]
 
 
 @pytest.mark.parametrize("thread", ["provider-deadlines", "provider-reader"])
