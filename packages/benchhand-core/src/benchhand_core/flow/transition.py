@@ -75,8 +75,6 @@ What this call leaves to later beads, refusing each fail closed rather than gues
 
 - STUB(bhn-9fbb): the release step: a request with a `decision` other than a VOID the user names on a staged
   gate's recorded step is refused, on a plain edge too, so a declined request never moves the stage.
-- STUB(bhn-bnny): a gate decision names the one edge through its gate as its transition (research R8) until
-  spec 16's decision names the transition it approves.
 - A gate decision carries the evidence digest of the built version it names (spec 012, FR-032, FR-068), so an
   approval with no built version is refused; spec 007 gives no digest of a call with none.
 """
@@ -615,8 +613,8 @@ def _resolve_edge(call: TransitionState) -> FlowResult | None:
     if len(chosen) == 1:
         call.edge_index, call.edge = chosen[0]
         call.recorded = chosen[0] in recorded or chosen[0] in settled
-        # STUB(bhn-bnny): the gate decision's transition is the one edge through its gate, until spec 16's decision
-        # names the transition it approves; the request carries the target, so the decision takes this edge.
+        # The request now carries the resolved target, so the decision writer names this edge as the decision's
+        # `transition` (AP-2).
         call.request = call.request.model_copy(update={"to": call.edge.to})
         return None
     actions = [_step_call(call, edge, "The next valid step") for _, edge in leaving]
