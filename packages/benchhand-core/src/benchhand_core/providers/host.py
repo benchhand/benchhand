@@ -21,8 +21,10 @@ A ``freecad`` provider runs its command under the interpreter the ``FreeCADPytho
 the command's first word, with ``FREECADCMD`` set to it (FR-032). With no FreeCAD its start fails with
 ``provider.external_missing``, naming FreeCAD and the fix, and starts nothing. A manifest that lists pinned files
 first gets its files-only environment from the builder, which downloads each file and keeps it only on a sha256
-match, and checks them again before every launch: a failure is ``provider-environment-failed`` and starts nothing.
-The addons and the lock are installed into that folder by spec 015's build.
+match, and checks them again before every launch: a failure, a cache folder the builder can't use among them, is
+``provider-environment-failed`` naming the manifest and starts nothing. The launch check runs before the FreeCAD
+search and the download (FR-074), and the host's close cancels a download under way: the start then spawns
+nothing. The addons and the lock are installed into that folder by spec 015's build.
 
 A ``uv`` provider isn't started yet: its lease holds no provider, and its calls are UNKNOWN with
 ``infra.provider.environment_failed``, starting nothing, not even a timer thread.
@@ -32,6 +34,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
@@ -49,7 +52,13 @@ from benchhand_core.providers.diagnostics import (
     host_failure,
     provider_failure,
 )
-from benchhand_core.providers.discovery import DiscoveredProvider, Discovery, discover, select_fix
+from benchhand_core.providers.discovery import (
+    DiscoveredProvider,
+    Discovery,
+    check_launch,
+    discover,
+    select_fix,
+)
 from benchhand_core.providers.environments.builder import (
     BuildRequest,
     BuiltEnvironment,
@@ -141,9 +150,11 @@ class ProviderHost:
                 refusal = _not_runnable(discovery, name) if provider is None else _unstartable(provider)
                 if provider is None or refusal is not None:
                     return ProviderLease(None, None, refusal)
-                managed = ManagedProvider(
-                    provider.manifest, _starter(provider, self._project_root, self._freecad, self._builder)
+                closing = threading.Event()
+                start = _starter(
+                    provider, self._project_root, _Preparation(self._freecad, self._builder, closing)
                 )
+                managed = ManagedProvider(provider.manifest, start, closing=closing)
                 self._managed[name] = managed
         return managed.lease()
 
@@ -185,32 +196,40 @@ def _unstartable(provider: DiscoveredProvider) -> ProviderFailure | None:
     kind = provider.manifest.environment.kind
     if kind in ("system", "freecad"):
         return None
-    # STUB(bhn-5lyd): the uv kind starts once the host builds and finds its environment.
+    # STUB(bhn-5lyd-uv): the uv kind starts once the host builds and finds its environment.
     return host_failure(
         PROVIDER_ENVIRONMENT_FAILED,
         f"the host can't start a {kind} provider yet, so {provider.name} isn't started",
     )
 
 
-def _starter(
-    provider: DiscoveredProvider,
-    project_root: Path,
-    freecad: FreeCADPython,
-    builder: EnvironmentBuilder | None,
-) -> Starter:
+@dataclass(frozen=True)
+class _Preparation:
+    """What a ``freecad`` start needs before its spawn: the locator, the builder of its files, and the event the
+    provider's close sets, which cancels a build under way and any spawn after it."""
+
+    freecad: FreeCADPython
+    builder: EnvironmentBuilder | None
+    closing: threading.Event
+
+
+def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Preparation) -> Starter:
     """How the host starts ``provider``: a ``system`` provider's command as written, found on ``PATH``, or a
     ``freecad`` provider's under the interpreter of a supported FreeCAD."""
 
     def start(
         *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
     ) -> Connection | ProviderFailure:
-        command = list(provider.manifest.command)
-        variables: dict[str, str] = {}
+        prepared: tuple[list[str], dict[str, str]] | ProviderFailure = (list(provider.manifest.command), {})
         if provider.manifest.environment.kind == "freecad":
-            prepared = _freecad_launch(provider, freecad, builder)
-            if isinstance(prepared, ProviderFailure):
-                return prepared
-            command, variables = prepared
+            prepared = _freecad_launch(provider, preparation)
+        if (
+            preparation.closing.is_set()
+        ):  # the close came while the start prepared, or cancelled it: spawn nothing
+            return closed_failure(provider.name)
+        if isinstance(prepared, ProviderFailure):
+            return prepared
+        command, variables = prepared
         return start_provider(
             provider.manifest,
             command,
@@ -225,19 +244,20 @@ def _starter(
 
 
 def _freecad_launch(
-    provider: DiscoveredProvider, freecad: FreeCADPython, builder: EnvironmentBuilder | None
+    provider: DiscoveredProvider, preparation: _Preparation
 ) -> tuple[list[str], dict[str, str]] | ProviderFailure:
     """The command and the host-set variables of a ``freecad`` provider's launch, or why it can't launch. Nothing
-    is downloaded on a platform that can't run providers, and nothing is started on any failure here (FR-032)."""
-    if (refusal := platform_refusal()) is not None:
+    is looked for or downloaded on a platform that can't run providers or for a provider the launch check refuses,
+    and nothing is started on any failure here (FR-032, FR-074). ``start_provider`` checks the launch again."""
+    if (refusal := platform_refusal() or check_launch(provider)) is not None:
         return refusal
-    found = freecad.find()
+    found = preparation.freecad.find()
     if isinstance(found, FreeCADNotFound):
         return provider_failure(EXTERNAL_MISSING, found.reason, detail={"fix": found.fix})
     interpreter = str(found.path)
     variables = {FREECAD_VARIABLE: interpreter}
     if pinned_files(provider.manifest):
-        built = _files_environment(provider, builder)
+        built = _files_environment(provider, preparation)
         if isinstance(built, ProviderFailure):
             return built
         variables[ENV_KEY_VARIABLE] = built.key.digest
@@ -246,10 +266,13 @@ def _freecad_launch(
 
 
 def _files_environment(
-    provider: DiscoveredProvider, builder: EnvironmentBuilder | None
+    provider: DiscoveredProvider, preparation: _Preparation
 ) -> BuiltEnvironment | ProviderFailure:
     """The finished files-only environment of ``provider``: each pinned file there and hashed again, or the
-    failure of the build, which is also the refusal of a file that doesn't match its sha256."""
+    failure of the build, which is also the refusal of a file that doesn't match its sha256. The close of the
+    provider cancels the build. A cache folder the builder can't use is ``provider-environment-failed`` naming the
+    manifest, as any other failed build is, never a spawn failure."""
+    builder = preparation.builder
     if builder is None:
         return host_failure(
             PROVIDER_ENVIRONMENT_FAILED,
@@ -258,6 +281,12 @@ def _files_environment(
     files = tuple(getattr(provider.manifest.environment, "files", None) or ())
     try:
         resolved = builder.resolve_files_only(BuildRequest(provider.name, "", (), None, files))
-        return builder.build_resolved(resolved)
+        return builder.build_resolved(resolved, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure
+    except OSError as error:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
+            f"{error.strerror or error}",
+        )
