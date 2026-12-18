@@ -1289,9 +1289,9 @@ def test_cleanup_and_collection_run_under_the_seal_lock_which_is_released_after_
     free: list[tuple[str, bool]] = []
     real_remove, real_collect = cleanup.remove_staged_build, cleanup.collect
 
-    def remove(*arguments: Any) -> None:
+    def remove(*arguments: Any, **options: Any) -> None:
         free.append(("remove", _lock_is_free(layout)))
-        real_remove(*arguments)
+        real_remove(*arguments, **options)
 
     def collect(*arguments: Any) -> Any:
         free.append(("collect", _lock_is_free(layout)))
