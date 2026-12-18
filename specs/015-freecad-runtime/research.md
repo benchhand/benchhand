@@ -66,6 +66,7 @@ The spec has no open clarification. Each entry records a design decision, the re
   - a venv on FreeCAD's Python with system site packages. That breaks on AppImages, as above;
   - installing into FreeCAD's own `Mod` or site folders. FR-018 and FR-023 forbid it.
 - **Lock (ruling D1)**: the lock holds the addons' packages and the provider's own, with compiled wheels such as `pydantic-core` built for FreeCAD's bundled ABI, `cp311` for 1.1.4, on each of the three platforms. It also records each addon archive's SHA-256. Before any install, F4 reads FreeCAD's ABI tag from `freecadcmd` and compares it with the lock's. A mismatch refuses the build with `freecad.lock_abi_mismatch`, naming both (FR-046).
+- **Amended at analyze (2026-12-18)**: `user/` is a template, and each job gets its own user, data and temp folders in its call's scratch folder, because equal keys share the environment and spec 010 FR-039 forbids changing it after the build (FR-069). The job's environment drops the server's `PYTHON*` and FreeCAD path variables before these are set (FR-067). F4 reads FreeCAD's Python tags and lets the installer pick compatible wheels rather than compare one ABI tag (FR-061). The steps run inside spec 010's builder (FR-059).
 
 ## R7. Fetching an addon at its commit
 
@@ -93,12 +94,18 @@ The spec has no open clarification. Each entry records a design decision, the re
   - the pipe watched by a thread in `job_main.py`, as round 1 had it. A FreeCAD that hangs before the script runs never reads it (review round 2, P1);
   - a parent-death signal. It is Linux only;
   - the provider reporting each job's group to the host for the host to kill. It puts this spec's process tree into spec 010's protocol.
+- **Amended at analyze (2026-12-18)**:
+  - the job spec and result go in a scratch folder private to the call, outside `outDir`, removed before the provider answers, because spec 010's host refuses any unlisted file in `outDir` (FR-068). The decision above wrote them to `outDir`;
+  - the runner has no deadline of its own. The host's `$/cancelRequest` stops the job, and the runner answers `request-cancelled` after the group is reaped (FR-062);
+  - the provider holds the only write end of the pipe, opened non-inheritable, and the watchdog stops its group with TERM, a grace and KILL, and is reaped by the provider (FR-066);
+  - FreeCAD's stdout and stderr go to pipes of their own, never to the protocol stream (FR-067).
 
 ## R9. The probe
 
 - **Decision**: the probe is the provider's `cli/run` hook `probe`. It runs `job_main.py` in probe mode, which prints one marker line with the version and the result of each module import. It returns an `Env.FreecadProbe` report. Where the host refuses to start the provider, the lookup's refusal is the answer (ruling D3, FR-037).
 - **Rationale**: FR-036 and FR-037. The marker line is from the prior branch's `in_freecad.py`.
 - **Alternatives**: an in-process CLI entry point in the core, which could report every verdict. The lead kept FR-036's provider route.
+- **Amended at analyze (2026-12-18)**: the marker line is read from FreeCAD's own stdout pipe, not the provider's protocol stdout (FR-067). The place, version and status come from the host's selection, handed to the provider process (FR-057). The probe's `cli` entry is the shipped provider's only hook until a `cad-app` hook lands (FR-056).
 
 ## R10. The compatibility suite in CI
 
@@ -119,6 +126,11 @@ The spec has no open clarification. Each entry records a design decision, the re
   - evidence keyed by the archive's SHA-256 alone, as the plan first had it. A host change could break FreeCAD while an old pass still satisfied the gate;
   - the suite in the end-to-end job. It couldn't gate a list change on its own.
 - **Windows**: no Windows runner in this spec. It belongs to the epic `bhn-7z0z`.
+- **Amended at analyze (2026-12-18)** (FR-054, FR-055, FR-063):
+  - **Triggers**: four. On `merge_group` the gate is the required check, and it qualifies the merge-queue tree when a listed path changes. `release-candidate.yml` calls it (`workflow_call`), and it runs the whole matrix on the candidate's commit with no skip. Pull requests run it for early feedback, and the nightly run covers `main`. The earlier triggers, pull requests, pushes to `main` and the nightly run, all run before or after the tree that lands or ships;
+  - **The host runtime's digest** is this spec's CI digest: the SHA-256 of the sorted list of each file's repository-relative path and the SHA-256 of its bytes, over the files under `inputs.toml`'s paths. It isn't spec 010's provider `codeDigest` (010 R14), which hashes a provider's code roots and an environment-key trailer;
+  - **Candidates**: the suite installs a `candidate` entry's pinned archive through the download step's install path. A promotion to `supported` is a change of its own that passes the gate;
+  - **Checksums**: the nightly run and each list change compare each entry's sha256 with the release's published checksum asset (`checksums_url`).
 
 ## R11. The prototype oracles ported as tests
 
@@ -157,6 +169,7 @@ Not ported:
 - **Decision**: F1 registers the four entries of FR-040 in spec 009's registry, with `project may raise` false and ceilings of 16 times the default (ADR-0024 decision 7). F3 holds the download and extraction bounds as the fixed constants of spec 009 (`benchhand_core.env.limits`; 009 FR-068; ADR-0026; security cut S24). The keys `setup.download_timeout_s` and `setup.download_max_bytes` are retired and no registry entry holds them (earlier text read them from spec 009's registry, `bhn-9ljy`). F5 registers no limit of its own, because the hook deadlines are spec 010's.
 - **Rationale**: ADR-0024 decisions 2, 5 and 7.
 - **Alternatives**: hook-level deadlines for each job. They would double spec 010's timers.
+- **Amended at analyze (2026-12-18)**: `freecad.addon_fetch_max_bytes` is the fixed constant `ADDON_FETCH_MAX_BYTES`, 512 MiB, because ADR-0026 replaces tunable work caps with constants (FR-070). The three remaining entries are waits.
 
 ## R13. The runtime report in the provenance stamp
 

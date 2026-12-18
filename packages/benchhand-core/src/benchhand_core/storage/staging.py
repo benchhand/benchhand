@@ -409,15 +409,25 @@ def judge_manifest(document: object, size: int, job_id: str) -> StagedBuildManif
     return manifest
 
 
-def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
-    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`."""
+def completed_build_from(layout: ProjectLayout, job_id: str, raw: bytes) -> CompletedBuild | None:
+    """The completed build in the folder `job_id` whose `build.json` holds `raw`, None when that isn't a valid
+    `build.json` of its own job. The seal's recovery reads the bytes itself, strictly (`strict_read`)."""
     try:
-        raw = read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)
         data = json.loads(raw)
         manifest = judge_manifest(data, len(raw), job_id)
-    except (OSError, ValueError):  # a ValidationError is a ValueError
+    except ValueError:  # a ValidationError is a ValueError
         return None
     return CompletedBuild(job_id, layout.staged_build(job_id), manifest, canonical_sha256(data))
+
+
+def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
+    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`: a build
+    that can't be read is never listed, so nothing that lists builds removes or seals it."""
+    try:
+        raw = read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)
+    except OSError:
+        return None
+    return completed_build_from(layout, job_id, raw)
 
 
 def build_digest(layout: ProjectLayout, job_id: str) -> str:
@@ -467,14 +477,22 @@ def latest_staged_build(layout: ProjectLayout) -> CompletedBuild | None:
     return ordered[-1] if ordered else None
 
 
-def take_results(build: CompletedBuild) -> None:
+def _project_root(build: CompletedBuild) -> Path:
+    """The project folder of `build`, whose folder is `<root>/.benchhand/staging/<job-id>/`."""
+    return build.folder.parents[2]
+
+
+def take_results(build: CompletedBuild, lock: ProjectLock) -> None:
     """Rename `results/` to `results.taken/`: the cutoff for late check writers, whose rename into `results/`
-    fails from here on."""
+    fails from here on. `lock` is the seal's held project lock, checked to be this project's (FR-060, FR-061)."""
+    lock.check(_project_root(build))
     os.rename(build.folder / "results", build.folder / "results.taken")
     sync_folder(build.folder)
 
 
-def hand_back(build: CompletedBuild) -> None:
-    """Rename `results.taken/` back to `results/`, for a refused seal."""
+def hand_back(build: CompletedBuild, lock: ProjectLock) -> None:
+    """Rename `results.taken/` back to `results/`, for a refused seal or the recovery of a dead one, under the held
+    project `lock`."""
+    lock.check(_project_root(build))
     os.rename(build.folder / "results.taken", build.folder / "results")
     sync_folder(build.folder)
