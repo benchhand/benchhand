@@ -17,7 +17,12 @@ from benchhand_core.record.validate import validate
 
 PLATE = "design/parts/LMP-0001/part.yaml"
 CODES = ("part.print_modifier_duplicate", "part.tradeoff_duplicate")
-MODIFIER = {"id": "boss_solid", "target": {"feature": "boss"}, "reason": "the boss carries the pivot", "walls": 5}
+MODIFIER = {
+    "id": "boss_solid",
+    "target": {"feature": "boss"},
+    "reason": "the boss carries the pivot",
+    "walls": 5,
+}
 SETTINGS = {
     "infill": {"pattern": "gyroid", "percentage": {"value": 20, "units": "percent"}},
     "walls": 3,
@@ -56,7 +61,8 @@ def test_modifiers_with_distinct_ids_and_tradeoffs_with_distinct_regions_pass(la
     print_with(
         lamp_arm,
         print_settings=SETTINGS | {"modifiers": [MODIFIER, other]},
-        supports=SUPPORTS | {"tradeoffs": [TRADEOFF, TRADEOFF | {"region": {"feature": "rim", "region": "edge"}}]},
+        supports=SUPPORTS
+        | {"tradeoffs": [TRADEOFF, TRADEOFF | {"region": {"feature": "rim", "region": "edge"}}]},
     )
     assert found(lamp_arm) == []
 
