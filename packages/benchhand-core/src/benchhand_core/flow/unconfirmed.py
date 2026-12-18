@@ -49,10 +49,10 @@ from benchhand_contracts.models.record.decision_schema import DesignDecision, Ga
 
 from benchhand_core.flow.evidence_binding import EvidenceBinding, current_evidence_binding
 from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, human_approvals
-from benchhand_core.flow.migration import migrated_gate_approvals
+from benchhand_core.flow.migration import migrated_gate_approvals, owner_confirms, unscoped_acceptances
 from benchhand_core.record.model import Record
 
-__all__ = ["UnconfirmedItems", "current_unconfirmed_items", "unconfirmed_items"]
+__all__ = ["UnconfirmedItems", "current_unconfirmed_items", "unconfirmed_decision_ids", "unconfirmed_items"]
 
 Key = tuple[ApprovedItemKind, str]
 
@@ -127,6 +127,39 @@ def _migrated(record: Record, approvals: list[GateDecision]) -> tuple[GateViewMi
         for front in migrated_gate_approvals(record.decisions)
         if front.migrated_gate is not None and front.id not in confirmed
     )
+
+
+def _owner_confirmations(
+    record: Record, approvals: list[GateDecision]
+) -> list[GateDecision | DesignDecision]:
+    """The effective decisions that are the project owner's confirmations: a person's approved gate decision whose
+    approval the owner gave, and an accepted design decision whose decision makers name the owner. A record that
+    names no owner has none."""
+    owner = record.product.owner
+    if not owner:
+        return []
+    gates = [front for front in approvals if front.approval is not None and front.approval.by == owner]
+    designs = [
+        decision.front
+        for decision in record.decisions.values()
+        if isinstance(decision.front, DesignDecision) and owner_confirms(decision.front, owner)
+    ]
+    return [*gates, *designs]
+
+
+def unconfirmed_decision_ids(record: Record) -> tuple[str, ...]:
+    """The decisions of `record` that the owner hasn't confirmed, in id order, once each: the migrated gate
+    approvals and the accepted design decisions with no `accepts` scope (FR-069, FR-071), which block freeze and issue
+    (the activation's `unconfirmed_decisions`). Only an effective owner confirmation clears one: a decision that
+    lists it in `confirms` and that someone else made, or made in a record that names no owner, leaves it listed. An
+    owner confirmation that confirms others accepts no result, so it is never listed as an acceptance itself; a
+    confirmation that isn't the owner's is an acceptance like any other."""
+    confirmations = _owner_confirmations(record, human_approvals(record))
+    confirmed = {ident for front in confirmations for ident in front.confirms or ()}
+    confirming = {front.id for front in confirmations if front.confirms}
+    unscoped = set(unscoped_acceptances(record.decisions, record.product.owner)) - confirmed - confirming
+    migrated = {front.id for front in migrated_gate_approvals(record.decisions) if front.id not in confirmed}
+    return tuple(sorted(migrated | unscoped, key=_number))
 
 
 def unconfirmed_items(record: Record, states: ItemStates, binding: EvidenceBinding) -> UnconfirmedItems:

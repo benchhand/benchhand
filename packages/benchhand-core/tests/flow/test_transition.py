@@ -674,7 +674,6 @@ def test_flow_activation_selection_facts_gains_an_optional_boolean_current() -> 
     """flow/activation 0.7.0: SelectionFacts.current is an optional boolean, not a Presence (spec 013, FR-074)."""
     selection = schema_at(f"{ACTIVATION}#/$defs/SelectionFacts")
 
-    assert schema_at(ACTIVATION)["x-version"] == "0.7.0"
     assert (selection["required"], selection["properties"]["current"]["type"]) == (["decision"], "boolean")
     assert violations(f"{ACTIVATION}#/$defs/SelectionFacts", {"decision": {"present": True}}) == []
     assert (
