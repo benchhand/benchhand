@@ -35,6 +35,9 @@ runs:
       uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       with:
         package_json_file: ui/package.json
+        # On the self-hosted pool the action installs a standalone pnpm binary, so it doesn't depend on the image's
+        # corepack or npm prefix.
+        standalone: ${{ runner.environment == 'self-hosted' }}
     - if: inputs.node == 'true'
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:

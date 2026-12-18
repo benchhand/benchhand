@@ -186,8 +186,10 @@ lint-go: (_need "go") (_need "golangci-lint")
     cd {{celcheck}} && GOTOOLCHAIN=local golangci-lint run ./...
 
 # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
-reuse: (_need "reuse")
-    reuse lint
+# `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is
+# not a mise tool: mise's pipx backend failed on the self-hosted pool. The extra is the encoding detector reuse needs.
+reuse:
+    uvx --from 'reuse[charset-normalizer]==6.3.0' reuse lint
 
 # Spelling in source, docs and config (_typos.toml lists what is left out and why).
 spell: (_need "typos")
