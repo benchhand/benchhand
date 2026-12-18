@@ -7,6 +7,7 @@ from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field
 from enum import Enum
 from typing import Annotated
+from ..provider import warm_state_schema
 
 
 class DoctorInput(ContractModel):
@@ -62,7 +63,7 @@ class DoctorFact(ContractModel):
 
 class DoctorCheck(ContractModel):
     """
-    One check of one owner. A skip and an unknown say why in reason; a warn, a fail and an unknown carry the fix that resolves them, which never names mise (FR-010, FR-020, FR-021). The fields of environment checks don't yet hold the warm-up state: spec 010's state model hasn't merged, and a minor version adds warm as a reference to it (STUB(bhn-84ii))
+    One check of one owner. A skip and an unknown say why in reason; a warn, a fail and an unknown carry the fix that resolves them, which never names mise (FR-010, FR-020, FR-021). An environment check (provider.environment.<name>) also holds the environment's warm-up state in warm (FR-024)
     """
 
     model_config = ConfigDict(
@@ -97,6 +98,10 @@ class DoctorCheck(ContractModel):
     facts: list[DoctorFact] | None = None
     """
     What the check found, from the check's own list of named facts, such as the FreeCAD version, its location and the supported versions. A location under the home folder shows it as ~ (FR-028, FR-065)
+    """
+    warm: warm_state_schema.WarmState | None = None
+    """
+    The environment's warm-up state, for an environment check (FR-024). It is spec 010's WarmState, which owns its shape
     """
 
 
