@@ -287,6 +287,8 @@ class Connection:
         self._lock = threading.Lock()
         self._slot_freed = threading.Condition(self._lock)  # a slot freed, or the connection ended
         self._write_lock = threading.Lock()  # held from a request's id to the end of its write
+        # A frame's first bytes went out and the rest never will. Read and set under the write lock.
+        self._cut_short = False
         self._close_lock = threading.Lock()  # one close at a time: a second waits for the first
         self._handoffs: deque[_Waiter] = deque()  # given a slot and not yet sent, in the order they queued
         self._sending = False  # a sender thread drains the handoffs
@@ -942,9 +944,7 @@ class Connection:
         try:
             self._take_write_lock(entry.waiter)
             try:
-                request_id = self._next_id
-                body = self._encode(make(request_id))
-                self._write_locked(body, lambda view: self._start_frame(view, request_id, entry, make))
+                self._write_request(entry, make)
             finally:
                 self._write_lock.release()
         except ProviderFailure as failure:
@@ -955,16 +955,43 @@ class Connection:
         except Exception as exc:
             raise self._give_up_unexpected(entry) from exc
 
+    def _write_request(self, entry: _Pending, make: Callable[[int], dict[str, Any]]) -> None:
+        """Write the request `make` makes, for the next id; the caller holds the write lock. A frame a request
+        with a reply headroom carries is made again at its write (`_fresh_frame`), so the size limit binds that
+        one, not the frame made here. A failure the host didn't expect, once the first bytes are out, marks the
+        stream cut short before the write lock is free: no other frame's bytes may follow them."""
+        self._refuse_after_cut()
+        request_id = self._next_id
+        body = self._encode(make(request_id), sized=not _remade(entry))
+        try:
+            self._write_locked(body, lambda view: self._start_frame(view, request_id, entry, make))
+        except ProviderFailure:
+            raise
+        except Exception:
+            if entry.request_id is not None:
+                self._cut_short = True
+            raise
+
+    def _refuse_after_cut(self) -> None:
+        """Raise, with nothing written, once a frame was cut short; the caller holds the write lock."""
+        if self._cut_short:
+            raise self._terminal or provider_failure(
+                INTERNAL_ERROR, "the connection is ending: the host cut a frame short"
+            )
+
     def _give_up_unexpected(self, entry: _Pending) -> ProviderFailure:
         """A request that failed in a way the host didn't expect gives its slot and `outDir` back like any other
         that didn't go out whole. When its first bytes were out, the frame is cut short, so the connection ends
-        too. The failure to raise."""
+        too, as a cancel grace that runs out ends it: each request it fails completes on a thread of its own, so
+        a callback that waits for another of them can't hold that one back. The failure to raise."""
         log.exception("the host failed to send a request")
         failure = provider_failure(INTERNAL_ERROR, "the host failed to send a request")
-        cut_short = entry.request_id is not None
-        if cut_short:
-            failure = self._stop(failure)
-        self._give_up(entry, failure)
+        if entry.request_id is None:
+            self._give_up(entry, failure)
+            return failure
+        failure, settles = self._end_owing(failure, kill=True, settle=True)
+        self._give_up(entry, failure)  # the end took the request out of the table and fails it
+        _each_on_its_own_thread(settles)
         return failure
 
     def _take_write_lock(self, waiter: _Waiter | None) -> None:
@@ -986,7 +1013,7 @@ class Connection:
         """The frame to write now. A request with a reply headroom carries a send budget, read off the clock as
         it is made, so it is made again here, at each try for its first byte: a frame that waited for the write
         or for room in the pipe would carry a budget that is out of date. The caller holds no lock."""
-        if entry.waiter is None or entry.waiter.headroom is None:
+        if not _remade(entry):
             return view
         return memoryview(framing.encode_frame(self._encode(make(request_id))))
 
@@ -1040,13 +1067,15 @@ class Connection:
     def _answer(self, message: dict[str, Any], envelope: str) -> None:
         self._write(envelope, message, None)
 
-    def _encode(self, message: dict[str, Any]) -> bytes:
-        """The checked body of a request, within the negotiated limit."""
-        return self._body("Request", message, wire.params_payload(message["method"]))
+    def _encode(self, message: dict[str, Any], *, sized: bool = True) -> bytes:
+        """The checked body of a request, within the negotiated limit unless not `sized`."""
+        return self._body("Request", message, wire.params_payload(message["method"]), sized=sized)
 
-    def _body(self, envelope: str, message: dict[str, Any], payload: wire.Payload | None) -> bytes:
+    def _body(
+        self, envelope: str, message: dict[str, Any], payload: wire.Payload | None, *, sized: bool = True
+    ) -> bytes:
         body = wire.encode(message, envelope, payload)
-        if len(body) > self._limit:
+        if sized and len(body) > self._limit:
             raise provider_failure(
                 "message-too-large", f"the message is {len(body)} bytes, over the limit of {self._limit}"
             )
@@ -1057,6 +1086,7 @@ class Connection:
 
     def _write_body(self, body: bytes) -> None:
         with self._write_lock:
+            self._refuse_after_cut()
             self._write_locked(body)
 
     def _write_locked(self, body: bytes, start: Callable[[memoryview], memoryview] | None = None) -> None:
@@ -1338,6 +1368,12 @@ class Connection:
         settles += [functools.partial(_fail_unsent, [waiter], failure) for waiter in handed + waiting]
         settles += [functools.partial(_fail, item.future, failure) for item in pending.values()]
         return failure, settles
+
+
+def _remade(entry: _Pending) -> bool:
+    """Whether the frame of `entry` is made again at its write: a hook request with a reply headroom, whose send
+    budget is read off the clock then."""
+    return entry.waiter is not None and entry.waiter.headroom is not None
 
 
 def _message_maker(method: str, params: Any) -> Callable[[int], dict[str, Any]]:
