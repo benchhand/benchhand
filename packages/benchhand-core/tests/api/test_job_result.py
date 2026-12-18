@@ -65,6 +65,7 @@ from api.chain_jobs import (
     call_audit,
     completion_entry,
     start_job,
+    waiting_call,
 )
 
 Pids = Any  # tests/conftest.py's Pids fixture, which tests/api can't import by name
@@ -678,6 +679,40 @@ def test_a_failed_jobs_report_reaches_jobs_result_while_the_job_stays_failed(
         outcome = job_result(fresh, failed)
         assert delivered(outcome) == counted.returned[failed]
         assert outcome.payload.job.status is JobStatus.failed  # type: ignore[union-attr]
+
+
+def test_a_waiting_call_returns_the_failed_jobs_report_as_jobs_result_keeps_it(
+    project: Path, services: ExitStack
+) -> None:
+    """Spec 011 FR-062, spec 016 FR-016: the call that waits for a failed job returns the job's finalised result,
+    so what it sends is what jobs.result serves for the same job. The report's findings are in severity order, the
+    chain's ``chain.job.not_succeeded`` among its errors, and the worker's own ``after_cut`` is gone from both."""
+    service = open_service(project, services)
+    counted = Counted()
+    warning = {**REPORTED_FINDING, "code": "kernel.part.slow", "severity": "warning", "after_cut": True}
+    report = {"findings": [warning, {**REPORTED_FINDING, "after_cut": True}], "payload": REPORTED_DETAIL}
+    worker = python(
+        "import json, os, sys\n"
+        f"open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write(json.dumps({report!r}))\n"
+        "sys.exit(3)"
+    )
+
+    answered, failed = waiting_call(service, start_of(worker), wrap=counted)
+
+    served = json.loads(delivered(job_result(service, failed)))
+    sent = answered.to_wire()
+    assert service.status(failed).status is JobStatus.failed
+    assert [finding["code"] for finding in served["findings"]] == [
+        "kernel.part.failed",
+        "chain.job.not_succeeded",
+        "kernel.part.slow",
+        "chain.provenance.not_stamped",  # the job ended before the waiting call's body returned
+    ]
+    assert all("after_cut" not in finding for finding in served["findings"])
+    assert {key: sent[key] for key in ("status", "findings", "payload", "guidance")} == {
+        key: served[key] for key in ("status", "findings", "payload", "guidance")
+    }
+    assert served["payload"] == REPORTED_DETAIL
 
 
 def test_a_keyed_retry_of_a_job_that_failed_with_a_report_starts_fresh(

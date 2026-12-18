@@ -273,8 +273,16 @@ DEEP_ARRAY = b"[" * 600 + b"]" * 600
 
 @pytest.mark.parametrize(
     "output",
-    [b"{", b"NaN", b"[1e999]", b"null", DEEP_ARRAY],
-    ids=["not JSON", "NaN", "infinity", "null", "nested 600 levels"],
+    [
+        b"{",
+        b"NaN",
+        b"[1e999]",
+        b"null",
+        DEEP_ARRAY,
+        b'{"pairs": 1, "pairs": 30}',
+        b'{"pairs": 30, "detail": [{"a": 1, "a": 1}]}',
+    ],
+    ids=["not JSON", "NaN", "infinity", "null", "nested 600 levels", "repeated member", "nested repeat"],
 )
 def test_output_that_is_not_a_payload_gives_output_invalid(project: Path, output: bytes) -> None:
     started = _start(project)
@@ -375,6 +383,7 @@ def test_a_failure_report_without_a_payload_keeps_its_findings(project: Path) ->
         {"findings": [REPORT_FINDING], "extra": 1},
         {"payload": REPORT_PAYLOAD},
         PAYLOAD,
+        {"findings": [REPORT_FINDING], "payload": None},
     ],
     ids=[
         "no findings",
@@ -383,6 +392,7 @@ def test_a_failure_report_without_a_payload_keeps_its_findings(project: Path) ->
         "extra key",
         "no findings key",
         "a payload",
+        "a null payload",
     ],
 )
 def test_output_that_is_not_a_failure_report_is_still_unused(project: Path, report: dict[str, Any]) -> None:
@@ -392,6 +402,55 @@ def test_output_that_is_not_a_failure_report_is_still_unused(project: Path, repo
 
     assert _codes(result) == [findings.JOB_NOT_SUCCEEDED]
     assert "payload" not in result
+
+
+def test_a_failure_report_with_a_repeated_member_is_not_used(project: Path) -> None:
+    started = _start(project)
+    findings_json = json.dumps([REPORT_FINDING])
+    output = f'{{"findings": {findings_json}, "payload": {{"pairs": 3}}, "payload": {{"pairs": 4}}}}'
+
+    result = started.end(JobStatus.failed, output.encode())
+
+    assert _codes(result) == [findings.JOB_NOT_SUCCEEDED]
+    assert "payload" not in result
+
+
+def test_a_failure_report_never_keeps_a_chain_owned_after_cut_marker(project: Path) -> None:
+    started = _start(project)
+    marked = {**REPORT_FINDING, "after_cut": True}
+
+    result = started.end(JobStatus.failed, json.dumps({"findings": [marked]}).encode())
+
+    assert _codes(result) == ["kernel.part.failed", findings.JOB_NOT_SUCCEEDED]
+    assert all("after_cut" not in finding for finding in result["findings"])
+
+
+def test_a_failure_reports_findings_are_in_severity_order_with_the_workers_order_within_each(
+    project: Path,
+) -> None:
+    """The builder sorts by severity and keeps the order within one, so ``chain.job.not_succeeded``, an error
+    added after the worker's, follows the worker's errors and comes before its warnings and infos."""
+    started = _start(project)
+    reported = [
+        {**REPORT_FINDING, "severity": "info", "code": "kernel.note.a"},
+        {**REPORT_FINDING, "severity": "warning", "code": "kernel.warn.a"},
+        {**REPORT_FINDING, "severity": "error", "code": "kernel.err.a"},
+        {**REPORT_FINDING, "severity": "warning", "code": "kernel.warn.b"},
+        {**REPORT_FINDING, "severity": "error", "code": "kernel.err.b"},
+        {**REPORT_FINDING, "severity": "info", "code": "kernel.note.b"},
+    ]
+
+    result = started.end(JobStatus.failed, json.dumps({"findings": reported}).encode())
+
+    assert _codes(result) == [
+        "kernel.err.a",
+        "kernel.err.b",
+        findings.JOB_NOT_SUCCEEDED,
+        "kernel.warn.a",
+        "kernel.warn.b",
+        "kernel.note.a",
+        "kernel.note.b",
+    ]
 
 
 def test_a_failure_reports_payload_that_breaks_the_output_schema_is_withheld_and_its_findings_kept(

@@ -17,12 +17,16 @@ against the tool's output schema. The finaliser refuses these cases, each with s
 
 - a job whose tool or arguments digest differs from the start's, with ``chain.job.mismatch``;
 - a job with no output, or output that isn't a payload, with ``chain.job.output_invalid``. A payload is one JSON
-  value with an RFC 8785 form, isn't ``null``, and nests no deeper than ``MAX_OUTPUT_DEPTH``;
+  value with an RFC 8785 form, isn't ``null``, repeats no member name in any object, and nests no deeper than
+  ``MAX_OUTPUT_DEPTH``;
 - a failed or cancelled job that has output, with ``chain.job.not_succeeded``. When the output is a *failure
   report*, one JSON object that holds only ``findings``, a non-empty array of contract findings, and optionally
-  ``payload``, an object, the envelope keeps both: the job's findings come first, in the worker's order, and the
-  payload is the tool's detail (spec 016's part outcomes). ``chain.job.not_succeeded`` follows them, so the first
-  actionable error is the job's own. Any other output is not used.
+  ``payload``, an object (``null`` is not one, and a missing ``payload`` is not ``null``), the envelope keeps
+  both, and the payload is the tool's detail (spec 016's part outcomes). The findings are in severity order, as
+  the builder sorts any envelope, with the worker's order kept within a severity. ``chain.job.not_succeeded`` is
+  an error added after the worker's own, so it follows the worker's errors and comes before its warnings and
+  infos. The chain owns ``after_cut``, so it is removed from the worker's findings. Any other output is not
+  used.
 
 Every refusal still takes the outbound and commit passes, so it is validated, stamped and audited with the job id.
 A step that fails in those passes gives the outcome of FR-061's table, as on any call, so ``finalise`` doesn't
@@ -141,7 +145,8 @@ def _envelope_of(finished: FinishedJob) -> Envelope:
 
 def _failed(finished: FinishedJob, output: JsonValue | _NotPayload) -> Envelope:
     """The ``error`` envelope of a failed or cancelled job with output. A failure report keeps the job's findings
-    and payload, with ``chain.job.not_succeeded`` after them; any other output isn't used."""
+    and payload, with ``chain.job.not_succeeded`` added after them for the builder to sort by severity; any other
+    output isn't used."""
     report = None if isinstance(output, _NotPayload) else _failure_report(output)
     status = finished.status.value
     if report is None:
@@ -167,12 +172,22 @@ def _failure_report(output: JsonValue) -> tuple[list[Finding], JsonValue] | None
         return None
     listed = output.get("findings")
     detail = output.get("payload")
-    if not isinstance(listed, list) or not listed or not (detail is None or isinstance(detail, dict)):
+    if not isinstance(listed, list) or not listed:
+        return None
+    # ``null`` is not an object, and is not a missing payload either
+    if "payload" in output and not isinstance(detail, dict):
         return None
     try:
-        return [Finding.model_validate(item) for item in listed], detail
+        return [_reported(item) for item in listed], detail
     except ValueError:  # a ContractRefusal: an item isn't a contract finding
         return None
+
+
+def _reported(item: JsonValue) -> Finding:
+    """The contract finding a worker reported, without ``after_cut``, which only the chain sets."""
+    if isinstance(item, dict):
+        item = {name: value for name, value in item.items() if name != "after_cut"}
+    return Finding.model_validate(item)
 
 
 class _NotPayload:
@@ -183,13 +198,21 @@ class _NotPayload:
 def _payload_of(output: bytes) -> JsonValue | _NotPayload:
     """The JSON value of ``output``. Every tool's payload is an object, so ``null`` is not one."""
     try:
-        value = json.loads(output)
+        value = json.loads(output, object_pairs_hook=_unique_members)
         if value is None or not _within_depth(value):
             return _NotPayload()
         canonical_json(value)  # refuses NaN, an infinity, an integer past 2^53 and a lone surrogate
     except (ValueError, RecursionError):
         return _NotPayload()
     return value
+
+
+def _unique_members(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
+    """An object of ``pairs``, refusing a repeated member name, which a plain decode would collapse."""
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise ValueError("an object repeats a member name")
+    return members
 
 
 def _within_depth(value: JsonValue) -> bool:
