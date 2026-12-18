@@ -176,7 +176,7 @@ export interface FreecadAddon {
   commit: string;
 }
 /**
- * The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package
+ * The hashed lock of the packages FreeCAD's Python needs, the addons' and the provider's own, compiled wheels included, for FreeCAD's bundled Python (cp311 for FreeCAD 1.1.4), and of each addon's commit archive: a requirements file with a hash for every entry
  */
 export interface EnvironmentLock1 {
   /**

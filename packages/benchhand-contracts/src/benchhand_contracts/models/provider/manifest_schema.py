@@ -159,7 +159,7 @@ class Environment1(ContractModel):
     """
     lock: EnvironmentLock | None = None
     """
-    The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package
+    The hashed lock of the packages FreeCAD's Python needs, the addons' and the provider's own, compiled wheels included, for FreeCAD's bundled Python (cp311 for FreeCAD 1.1.4), and of each addon's commit archive: a requirements file with a hash for every entry
     """
     files: Annotated[list[PinnedFile] | None, Field(min_length=1)] = None
     """
