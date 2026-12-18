@@ -158,7 +158,27 @@ def test_every_runtime_field_refers_to_the_one_runtime_report() -> None:
         for path in schema_files
         if (fields := list(_properties_named(json.loads(path.read_text()), "runtime")))
     }
-    assert runtime_fields == {"tool/provenance.schema.json": [RUNTIME_REPORT_REF]}
-    assert _schema("common/runtime")["$defs"]["RuntimeReport"]["properties"]["addons"]["items"] == {
-        "$ref": "../provider/manifest.schema.json#/$defs/FreecadAddon"
+    assert runtime_fields == {
+        "provider/protocol.schema.json": [RUNTIME_REPORT_REF],
+        "tool/provenance.schema.json": [RUNTIME_REPORT_REF],
     }
+    assert _schema("common/runtime")["$defs"]["RuntimeReport"]["properties"]["addons"]["items"] == {
+        "$ref": "#/$defs/RuntimeAddon"
+    }
+
+
+def test_the_runtime_addon_is_the_manifests_freecad_addon() -> None:
+    """RuntimeAddon is declared in common/runtime because the manifest refers to the protocol, which refers to the
+    runtime report: a reference back to the manifest would close a cycle. The two shapes stay equal."""
+    runtime = _schema("common/runtime")["$defs"]
+    manifest = _schema("provider/manifest")["$defs"]
+    addon, pinned = runtime["RuntimeAddon"], manifest["FreecadAddon"]
+    assert addon["required"] == pinned["required"] == ["url", "commit"]
+    assert addon["additionalProperties"] is pinned["additionalProperties"] is False
+    assert addon["properties"]["url"]["$ref"] == "url.schema.json#/$defs/https_url"
+    assert manifest["HttpsUrl"] == {"$ref": "../common/url.schema.json#/$defs/https_url"}
+    assert addon["properties"]["commit"] == {
+        "description": pinned["properties"]["commit"]["description"],
+        "$ref": "#/$defs/AddonCommit",
+    }
+    assert runtime["AddonCommit"] == manifest["GitCommitId"]

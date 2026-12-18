@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
+from ..common import runtime_schema
 
 
 class RequestId(RootModel[int]):
@@ -753,3 +754,7 @@ class InitializeResult(ContractModel):
     features: Features
     limits: Limits
     needs: Needs
+    runtime: runtime_schema.RuntimeReport | None = None
+    """
+    The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport.
+    """

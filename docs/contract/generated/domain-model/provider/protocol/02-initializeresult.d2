@@ -29,6 +29,7 @@ direction: right
     "features": "object" { constraint: "req" }
     "limits": "Limits" { constraint: "req" }
     "needs": "Needs" { constraint: "req" }
+    "runtime": "RuntimeReport"
   }
   "provider_protocol__InitializeResult__provider": {
     class: owned
@@ -53,9 +54,15 @@ direction: right
   "maxMessageBytes": "integer"
   "maxInFlight": "integer"
 }
+"stub__common_runtime__RuntimeReport": {
+  class: stub
+  label: "RuntimeReport\n(common/runtime)"
+  link: "../../common/runtime/01-runtimereport.svg"
+}
 
 "aggregate__provider_protocol__InitializeResult"."provider_protocol__InitializeResult"."provider" -> "aggregate__provider_protocol__InitializeResult"."provider_protocol__InitializeResult__provider": "provider [1]" { class: composition }
 "aggregate__provider_protocol__InitializeResult"."provider_protocol__InitializeResult"."hooks" -> "aggregate__provider_protocol__InitializeResult"."provider_protocol__HookDecl": "hooks [1..*]" { class: composition }
 "aggregate__provider_protocol__InitializeResult"."provider_protocol__InitializeResult"."features" -> "aggregate__provider_protocol__InitializeResult"."provider_protocol__InitializeResult__features": "features [1]" { class: composition }
 "aggregate__provider_protocol__InitializeResult"."provider_protocol__InitializeResult"."limits" -> "provider_protocol__Limits": "limits [1]" { class: composition }
 "aggregate__provider_protocol__InitializeResult"."provider_protocol__InitializeResult"."needs" -> "aggregate__provider_protocol__InitializeResult"."provider_protocol__Needs": "needs [1]" { class: composition }
+"aggregate__provider_protocol__InitializeResult"."provider_protocol__InitializeResult"."runtime" -> "stub__common_runtime__RuntimeReport": "runtime [0..1]" { class: association }
