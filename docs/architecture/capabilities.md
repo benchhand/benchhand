@@ -649,13 +649,13 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand doctor` | [env-doctor](#env-doctor) | planned | P3 | `env.doctor` | read | admin | plan: `docs/design-plan.md:249` |
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
 | `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:452` |
-| `benchhand setup` | [setup](#setup) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/setup.py:93` |
+| `benchhand setup` | [setup](#setup) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/setup.py:101` |
 | `benchhand config list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:82` |
 | `benchhand config get` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:93` |
 | `benchhand config set` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:105` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md:250` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:250` |
-| `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/rules.py:45` |
+| `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/rules.py:46` |
 | `benchhand debug call` | [mcp-server](#mcp-server) | planned | P3 | – | write | dev | plan: `docs/design-plan.md:252` |
 | `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | provider | plan: `docs/design-plan.md:254` |
 | `benchhand <provider> <admin-cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | admin | admin | plan: `docs/design-plan.md:254` |

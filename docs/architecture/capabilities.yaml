@@ -5007,13 +5007,13 @@ cli:
     capability: setup
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/setup.py:93
+      - packages/benchhand/src/benchhand/cli/setup.py:101
     phase: 3
     access: admin
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/setup.py:93
+      ref: packages/benchhand/src/benchhand/cli/setup.py:101
   - name: config list
     descriptor: config.list
     capability: cli-app
@@ -5076,13 +5076,13 @@ cli:
     capability: cel-rule-pipeline
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/rules.py:46
+      - packages/benchhand/src/benchhand/cli/rules.py:47
     phase: 3
     access: admin
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/rules.py:45
+      ref: packages/benchhand/src/benchhand/cli/rules.py:46
     open_questions:
       - user-bundle-location
   - name: debug call

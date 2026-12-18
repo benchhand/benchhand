@@ -494,11 +494,12 @@ def test_bundle_write_stays_in_the_root(tmp_path: Path, selected: Path) -> None:
     envelope = run(provider)
 
     assert victim.read_text() == "not a bundle"
+    assert (provider / "dispatch.celbundle.json").is_symlink()
     assert envelope.status == EnvelopeStatus.error
-    assert findings_of(envelope) == [
-        ("cel.compile.failed", "provider:dispatch.celpolicy", None, None),
-        ("cel.path.outside_root", "provider:dispatch.celpolicy", None, None),
-    ]
+    # the tool writes into its staging folder, so it never meets the link; the host's publish refuses the
+    # destination by the one write rule, with no place, as the message names the path (FR-043)
+    assert findings_of(envelope) == [("cel.path.outside_root", None, None, None)]
+    assert "dispatch.celbundle.json isn't a regular file" in envelope.findings[0].message
     assert bundles_of(envelope) == []
 
 
