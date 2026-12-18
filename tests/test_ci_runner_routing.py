@@ -26,7 +26,6 @@ SELECT_RUNNER = "meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29"
 # consumer job -> (selector job, labels, min-idle: one idle runner per job of the class)
 ROUTED = {
     "tests": ("select-runner-tests", HEAVY, "${{ steps.plan.outputs.splits }}"),
-    "fuzz": ("select-runner-fuzz", HEAVY, 1),
     "lint": ("select-runner-lint", LIGHT, 1),
 }
 
@@ -146,9 +145,7 @@ def test_every_other_shard_count_reads_the_plan() -> None:
 
 
 def test_the_other_classes_fit_the_runners_of_an_org() -> None:
-    # fuzz is one heavy job and lint one light job; the shards and fuzz together may exceed the heavy runners of an org
-    # (7 > 6): the job that finds no free slot waits for one, which routing says it may.
-    assert select_step("select-runner-fuzz")["with"]["min-idle"] == 1 <= HEAVY_RUNNERS_PER_ORG
+    # lint is one light job; fuzz runs hosted, so the six shards are the only heavy class.
     assert select_step("select-runner-lint")["with"]["min-idle"] == 1 <= LIGHT_RUNNERS_PER_ORG
 
 
@@ -242,6 +239,16 @@ def test_the_coverage_step_passes_with_every_shard_file_and_fails_without_a_shar
 
     assert unknown.returncode == 1
     assert "shard count is unknown" in unknown.stdout
+
+
+def test_fuzz_runs_hosted_and_the_gate_still_needs_it() -> None:
+    # fuzz runs on a hosted runner on purpose: on the pool, test_f02_record_cell[assembly] fails its
+    # oracle check in every merge-queue run (#667). The gate must still require it.
+    job = JOBS["fuzz"]
+
+    assert job["runs-on"] == "ubuntu-latest"
+    assert "needs" not in job
+    assert "fuzz" in JOBS["check"]["needs"]
 
 
 def test_reuse_is_not_a_mise_tool_because_the_pipx_backend_failed_on_the_pool() -> None:
