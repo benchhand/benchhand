@@ -207,11 +207,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json#/$defs/GuidePayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "flow.guide.input.schema.json",
       "output_schema": "flow.guide.output.schema.json"

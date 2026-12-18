@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, RootModel
 from benchhand_contracts.base import ContractModel
 from ..record import common_schema
@@ -27,6 +27,10 @@ class GuideRequest(ContractModel):
     unit: Annotated[str | None, Field(min_length=1)] = None
     """
     One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold
+    """
+    stage: common_schema.Stage | None = None
+    """
+    A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions
     """
 
 
@@ -75,6 +79,10 @@ class GuideProjectPayload(ContractModel):
     ]
     """
     The fragment rendered, which shows when the lead's fragment stood in
+    """
+    reference: Literal[True] | None = None
+    """
+    True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage
     """
     unit: Annotated[str | None, Field(min_length=1)] = None
     """

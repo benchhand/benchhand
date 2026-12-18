@@ -65,10 +65,10 @@ def test_flow_guide_is_read_only_not_destructive_idempotent_and_closed_world() -
 def test_flow_guide_takes_the_guide_request_and_returns_the_guide_payload() -> None:
     entry = _entry()
 
-    assert entry["input"] == {"id": f"{CONTRACTS}flow/guide.schema.json", "version": "0.2.0"}
+    assert entry["input"] == {"id": f"{CONTRACTS}flow/guide.schema.json", "version": "0.3.0"}
     assert entry["payload"] == {
         "id": f"{CONTRACTS}flow/guide.schema.json#/$defs/GuidePayload",
-        "version": "0.2.0",
+        "version": "0.3.0",
     }
     assert (entry["input_schema"], entry["output_schema"]) == (
         "flow.guide.input.schema.json",
@@ -95,7 +95,7 @@ def test_the_flow_guide_descriptor_passes_spec_011s_descriptor_check() -> None:
         entry["payload"]["id"],
     )
 
-    assert list(input_schema["properties"]) == ["role", "unit"]
+    assert list(input_schema["properties"]) == ["role", "unit", "stage"]
     assert check_descriptors([declared], defined_flags(FLAGS_FILE)) == []
 
 

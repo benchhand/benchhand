@@ -4,7 +4,7 @@
   "title": "benchhand guide request, provisional",
   "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -17,6 +17,10 @@
       "description": "One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold",
       "type": "string",
       "minLength": 1
+    },
+    "stage": {
+      "description": "A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions",
+      "$ref": "../record/common.schema.json#/$defs/stage"
     }
   },
   "examples": [
@@ -24,6 +28,9 @@
     {
       "role": "cad-part-designer",
       "unit": "PN-0001"
+    },
+    {
+      "stage": "layout"
     }
   ],
   "$defs": {
@@ -94,6 +101,10 @@
         "fragment": {
           "description": "The fragment rendered, which shows when the lead's fragment stood in",
           "$ref": "flow.schema.json#/$defs/FlowGuideFragment"
+        },
+        "reference": {
+          "description": "True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage",
+          "const": true
         },
         "unit": {
           "description": "The unit asked for",

@@ -40,7 +40,7 @@ const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source */
 @summary("benchhand guide request, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", flowGuideTool)
 @extension("x-tool-payload", GuidePayload)
@@ -52,6 +52,9 @@ model GuideRequest {
   /** One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold */
   @minLength(1)
   unit?: string;
+
+  /** A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions */
+  stage?: Records.Common.stage;
 }
 
 /** A tool relevant now, with its note */
@@ -85,6 +88,9 @@ model GuideProjectPayload {
 
   /** The fragment rendered, which shows when the lead's fragment stood in */
   fragment: global.Flow.Flow.FlowGuideFragment;
+
+  /** True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage */
+  reference?: true;
 
   /** The unit asked for */
   @minLength(1)
@@ -124,6 +130,7 @@ model GuideNoProjectPayload {
 
 @@example(GuideRequest, #{});
 @@example(GuideRequest, #{ role: "cad-part-designer", unit: "PN-0001" });
+@@example(GuideRequest, #{ stage: Records.Common.stage.layout });
 @@example(
   GuideTool,
   #{

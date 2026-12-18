@@ -18,6 +18,23 @@ export interface GuideRequest {
    * One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold
    */
   unit?: string;
+  /**
+   * A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions
+   */
+  stage?:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
 }
 /**
  * A tool relevant now, with its note
@@ -65,6 +82,10 @@ export interface GuideProjectPayload {
    * The fragment rendered, which shows when the lead's fragment stood in
    */
   fragment: string;
+  /**
+   * True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage
+   */
+  reference?: true;
   /**
    * The unit asked for
    */
