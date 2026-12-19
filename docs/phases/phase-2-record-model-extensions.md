@@ -10,7 +10,7 @@ The run used a copy of the local test project in a `mktemp -d` folder, deleted a
 
 - **No new finding comes from spec 005.** On the real record, `validate()` at this branch and at the commit just before spec 005's first Phase 2 merge give the same finding codes with the same counts, on every copy tried. No `record.unit_dimension_mismatch` and no `decision.manifest_unverified` appears.
 - **The real record needs a migration to be judged at all.** It is a prototype record, `record_version 2`, and the current layout reads `record_version 3`. FR-046 holds for a record that validates now. This one doesn't validate now, so SC-009 isn't tested by it unless it is migrated first. The run migrated a copy with migrate's dry run, which writes nothing to the project. See [G1](#gate-findings).
-- **FR-079's decision manifest rules are not in the code.** No `decision.manifest_*` code and no `SealedManifests` exist on `main`. The swap bead `bhn-xwfx` is closed. See [G2](#gate-findings).
+- **FR-079's decision manifest rules are out of this release by decision.** No `decision.manifest_*` code and no `SealedManifests` exist on `main`, because the owner's security cut of 2026-12-06 closed `bhn-sqtk` and its swap `bhn-xwfx` as won't-do. See [G2](#gate-findings).
 - **Two on-demand checks speak on the real record.** `fidelity.check` and `check_profile` give findings on it. Neither is part of `validate()`, and each is what the spec expects of a record that predates these fields. See [New findings](#new-findings).
 - **Timing is unchanged.** `validate()` takes 402 ms on the migrated copy at this branch and at the base.
 - **`just check` did not run**, by the lead's override. Its CI is the merge queue. The record test folder ran instead and exited 0.
@@ -83,7 +83,7 @@ None of the findings below comes from `validate()`. Each class is named against 
 | Finding | Count on the migrated copy | From | Class |
 | --- | --- | --- | --- |
 | `record.unit_dimension_mismatch` | 0 | `validate()` | FR-060's one allowed exception: none on this record |
-| `decision.manifest_unverified` | 0 | `validate()` | FR-079: the rule isn't built (G2) |
+| `decision.manifest_unverified` | 0 | `validate()` | FR-079: cut from this release (G2) |
 | `part.dimension_source_missing` (error) | 14 | `fidelity.check` | FR-012 to FR-017's decision table, and FR-085 for the envelope |
 | `profile.not_asked` (error) | 1 | `check_profile` | FR-008, the first rule of its list |
 | `profile.storage_superseded` (warning) | 1 | `check_profile` | FR-087 |
@@ -113,7 +113,7 @@ All three are closed, per the brief. Each one's merge commit was looked up by it
 | --- | --- | --- |
 | `bhn-z9pz` | B9 swap: the profile decision through AP-1's writer inside the `RecordTransaction` | #704, `f955eb841` |
 | `bhn-0hfs` | B10 swap: annotation references through spec 006's resolver | #709, `a9ecb9598` |
-| `bhn-xwfx` | B6 swap: `SealedManifests` over spec 003's sealed versions | no commit found, see G2 |
+| `bhn-xwfx` | B6 swap: `SealedManifests` over spec 003's sealed versions | closed won't-do: owner security cut, 2026-12-06 (G2) |
 
 `bhn-qmve`, the whole-change check against Base, merged as #698 (`92cd97372`).
 
@@ -122,7 +122,7 @@ All three are closed, per the brief. Each one's merge commit was looked up by it
 Each is a finding of this gate run. None is fixed here.
 
 - **G1: the real record can't be judged without a migration.** The brief expects the record to validate on a copy as it stands. It doesn't: it is `record_version 2` in the prototype layout, so `validate()` reports `record.version_unsupported` and 198 schema findings, and the matrix and BOM don't read. FR-046 and SC-009 talk about a record that validates now, so this record falls outside them until it is migrated. Migrate is deprecated (owner answer 003-Q4): only its dry run exists, and nothing applies it. The run therefore used the dry run's own validation copy. That copy is what a future apply would write. The base can't read it, because spec 006's assembly keys and the decision gate shape aren't in its contracts, so the comparison to Base 2 is the one that counts. The owner may want a before-and-after record that validates at both ends. The lamp-arm example and the fixtures do, and the compatibility test of `bhn-qmve` covers them.
-- **G2: FR-079's rules and SC-006 have no code.** `git grep` finds no `decision.manifest_unverified`, `decision.manifest_mismatch`, `decision.manifest_integrity` or `SealedManifests` in `packages/`, and no `test_manifest_hash.py` exists. `rules/decisions.py` reads no `manifest_sha256`. The task's acceptance (`tasks.graph.json`, B6 swap) names all four. `git log` finds no commit for `bhn-xwfx`, and `STUB(bhn-sqtk)` still stands in `rules/trials.py`. Either the bead closed without its change, or the change took another form that I couldn't find. This is the one result that needs the owner's answer before Phase 2 is accepted: SC-006 ("a manifest hash that differs in one hex digit gives 1 blocking finding") isn't met on `main`.
+- **G2: FR-079's rules and SC-006 are out of this release by decision.** `git grep` finds no `decision.manifest_unverified`, `decision.manifest_mismatch`, `decision.manifest_integrity` or `SealedManifests` in `packages/`, and no `test_manifest_hash.py`. That matches the ledger: the owner's security cut of 2026-12-06 closed `bhn-sqtk` won't-do, and `bhn-xwfx`, which would swap its stub, closed won't-do with it. So SC-006 ("a manifest hash that differs in one hex digit gives 1 blocking finding") isn't met on `main`, and isn't meant to be in this release. `STUB(bhn-sqtk)` in `rules/trials.py` stays as the marker. Spec 005's FR-079 and SC-006 text still reads as required, so a wording follow-up should mark them deferred.
 - **G3: a migrated record doesn't show the parameters, annotations or print-setting rules at work.** The real record holds none of the new fields, so those rules found nothing to judge. This gate shows they don't reject an old record. It doesn't show they fire on one. The tests of B8 to B12 do that.
 
 ## Suites run
