@@ -108,6 +108,11 @@ _OWN: Mapping[str, str] = {
     "part.step_changed": "a part's STEP file changed since its fidelity was recorded",
     "part.step_missing": "a part's fidelity needs a STEP file, and the part has none",
     "part.tradeoff_duplicate": "two support trade-offs of an operation name one surface and one contact region",
+    # profile: recording the project profile
+    "profile.answer_conflict": "a project-start question is both answered and accepted as its default",
+    "profile.answer_missing": "a project-start question is neither answered nor accepted as its default",
+    "profile.layout_unsupported": "product.yaml has a layout the profile can't be recorded into as text",
+    "profile.option_skipped": "an answer is given for a question that doesn't apply to the product",
     # record: reading, validating and writing the record
     "record.busy": "another process holds the record's lock",
     "record.check_skipped": "a check didn't run, because a document it needs can't be used",

@@ -85,3 +85,44 @@ def test_an_unshared_anchor_elsewhere_does_not_refuse_a_rename() -> None:
         "hw/interfaces.yaml", text
     )
     assert rewrite.text == text.replace("hole_d", "hole_diameter_mm")
+
+
+def _set(text: str, key: str, value: object, path: tuple[str, ...] = A) -> str:
+    document = yaml_edit.Document.parse(text)
+    [target] = list(document.mappings_at(path))
+    document.set_entry(target, key, value)  # type: ignore[arg-type]
+    return document.result()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a: {x: 1}\n", 'a: {x: 1, k: {n: "v", b: true}}\n'),  # a new flow entry goes last
+        ("a: {x: 1,}\n", 'a: {x: 1, k: {n: "v", b: true},}\n'),  # a trailing comma stays last
+        ("a: {}\n", 'a: {k: {n: "v", b: true}}\n'),
+        ("a:\n  x: 1 # note\nb: 2\n", 'a:\n  x: 1 # note\n  k:\n    n: "v"\n    b: true\nb: 2\n'),  # block
+        ("a:\n  x: 1", 'a:\n  x: 1\n  k:\n    n: "v"\n    b: true\n'),  # no final line break
+        ("a:\r\n  x: 1\r\n", 'a:\r\n  x: 1\r\n  k:\r\n    n: "v"\r\n    b: true\r\n'),  # CRLF
+    ],
+)
+def test_a_new_entry_is_appended_in_the_style_of_its_mapping(text: str, expected: str) -> None:
+    assert _set(text, "k", {"n": "v", "b": True}) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a: {k: 1, x: 2}\n", 'a: {k: {n: "v"}, x: 2}\n'),
+        ("a:\n  k: 1 # note\n  x: 2\n", 'a:\n  k:\n    n: "v" # note\n  x: 2\n'),
+        ("a:\n  k:\n    old: 1\n    # gone\n  x: 2\n", 'a:\n  k:\n    n: "v"\n    # gone\n  x: 2\n'),
+        ('a:\n  "k": {old: 1}\n  x: 2\n', 'a:\n  "k": {n: "v"}\n  x: 2\n'),  # a quoted key, a flow value
+    ],
+)
+def test_an_entry_the_mapping_has_is_replaced_whole_and_once(text: str, expected: str) -> None:
+    assert _set(text, "k", {"n": "v"}) == expected
+
+
+@pytest.mark.parametrize("text", ["a: &m {x: 1}\n", "a: &m\n  x: 1\n", "a: {k: &m 1}\n"])
+def test_an_entry_in_a_shared_mapping_or_holding_an_anchor_is_refused(text: str) -> None:
+    with pytest.raises(yaml_edit.LayoutError):
+        _set(text, "k", {"n": "v"})

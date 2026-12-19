@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import bisect
 import json
-from collections.abc import Iterator
+import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
@@ -274,6 +276,44 @@ class Document:
         at = mapping.value[0][0].start_mark.index if mapping.value else mapping.start_mark.index
         self.splices.append(Splice(at, at, lines.replace("\n", newline)))
 
+    def set_entry(
+        self, target: Target, key: str, value: Mapping[str, Any] | str | float | bool | None
+    ) -> None:
+        """Set `key` of the mapping `target` to `value`, a JSON scalar or a mapping of them, written as the text of
+        JSON scalars: every string quoted, since a bare on, off, yes or no is a boolean in YAML 1.1. An entry the
+        mapping has is replaced whole; a new one goes last. The value is written in flow style when `target` is a
+        flow mapping or the replaced value was one, and in block style otherwise. A mapping that is shared through
+        an anchor, or an entry that holds one, refuses the edit (`LayoutError`)."""
+        index = self._locate(target, key)
+        mapping = target.mapping
+        if index is not None:
+            self._replace_entry(target, index, value)
+        elif mapping.flow_style:
+            self._check_braces(target)
+            self._refuse_shared(target, key)
+            self.splices.append(_flow_append(self.text, mapping, key, value))
+        else:
+            self._refuse_shared(target, key)
+            self.splices.append(_block_append(self.text, mapping, key, value))
+
+    def _replace_entry(
+        self, target: Target, index: int, value: Mapping[str, Any] | str | float | bool | None
+    ) -> None:
+        name, old = target.mapping.value[index]
+        end = _content_end(old)
+        if self._anchors_in(name.start_mark.index, end):
+            raise LayoutError(
+                (*target.steps, str(name.value)), f"{name.value} holds a YAML anchor", SHARED_FIX
+            )
+        key = self.text[name.start_mark.index : name.end_mark.index]
+        flowed = target.mapping.flow_style or bool(getattr(old, "flow_style", False))
+        if flowed:
+            rendered = f"{key}: {_flow_text(value)}"
+        else:
+            column = name.start_mark.column
+            rendered = f"{key}:{_block_text(value, column + 2, _newline(self.text))}"
+        self.splices.append(Splice(name.start_mark.index, end, rendered))
+
     def remove_entries(self, target: Target, keys: tuple[str, ...]) -> None:
         """Remove the entries of `keys` from `target`; a mapping left empty becomes {}. An anchor inside a
         removed entry refuses the edit, since an alias elsewhere may name it."""
@@ -290,6 +330,60 @@ class Document:
             self.splices.extend(_flow_removal(self.text, target.mapping, removed))
         else:
             self.splices.extend(_block_removal(self.text, target.mapping, removed))
+
+
+_PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_/]*")
+
+
+def _newline(text: str) -> str:
+    return "\r\n" if "\r\n" in text else "\n"
+
+
+def _key_text(key: str) -> str:
+    return key if _PLAIN_KEY.fullmatch(key) else json.dumps(key, ensure_ascii=False)
+
+
+def _flow_text(value: Any) -> str:
+    """`value` as a YAML flow node: a mapping as `{key: value, ...}`, a scalar as its JSON text."""
+    if isinstance(value, Mapping):
+        return "{" + ", ".join(f"{_key_text(key)}: {_flow_text(item)}" for key, item in value.items()) + "}"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _block_text(value: Any, indent: int, newline: str) -> str:
+    """`value` as the text that follows `key:` in a block mapping whose keys sit at column `indent - 2`: a scalar
+    after a space, a mapping on the lines below, each indented to `indent`, with no final line break."""
+    if not isinstance(value, Mapping) or not value:
+        return " " + ("{}" if isinstance(value, Mapping) else json.dumps(value, ensure_ascii=False))
+    lines = [
+        f"{' ' * indent}{_key_text(key)}:{_block_text(item, indent + 2, newline)}"
+        for key, item in value.items()
+    ]
+    return newline + newline.join(lines)
+
+
+def _flow_append(text: str, mapping: MappingNode, key: str, value: Any) -> Splice:
+    """The insertion of `key: value` as the last entry of the flow mapping `mapping`."""
+    entry_text = f"{_key_text(key)}: {_flow_text(value)}"
+    if not mapping.value:
+        at = mapping.start_mark.index + 1
+        return Splice(at, at, entry_text)
+    end = _content_end(mapping.value[-1][1])
+    after = _next_token(text, end)
+    if text[after : after + 1] == ",":  # a trailing comma stays last
+        return Splice(after + 1, after + 1, f" {entry_text},")
+    return Splice(end, end, f", {entry_text}")
+
+
+def _block_append(text: str, mapping: MappingNode, key: str, value: Any) -> Splice:
+    """The insertion of `key: value` as the last entry of the block mapping `mapping`, on the lines after its last
+    entry (past that entry's trailing comment)."""
+    newline = _newline(text)
+    column = mapping.value[0][0].start_mark.column
+    at = _after_line(text, _content_end(mapping.value[-1][1]))
+    lead = "" if at == 0 or text[at - 1] == "\n" else newline
+    entry_text = f"{' ' * column}{_key_text(key)}:{_block_text(value, column + 2, newline)}{newline}"
+    return Splice(at, at, lead + entry_text)
 
 
 def _scalar_splice(node: ScalarNode, plain: str) -> Splice:
