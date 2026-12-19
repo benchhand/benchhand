@@ -74,8 +74,10 @@ def test_limits_mm_is_refused_by_a_finding_that_names_the_hand_edit(tmp_path: Pa
         "IF-001",
     )
     assert refusal.action == (
-        "Copy the hole and shaft limits and the decision id from limits_mm into this fit's note, then delete "
-        "the limits_mm key; the fit keeps its fit text. Then migrate again."
+        "Set this fit's note to \"pin journal 5 f7 in the SPIROL CL8000 bore 5.05/5.15 (vendor limits, not ISO 286): "
+        "diametral clearance 0.060/0.172 (cad-fits STK-101, DR-004); limits_mm hole 5.05/5.15, shaft 4.97/4.99 "
+        '(DR-004)", which holds its limits and decision after any note it had, then delete the limits_mm key; the '
+        "fit keeps its fit text. A sealed version that holds this fit reads it with that note. Then migrate again."
     )
     interfaces.write_text(interfaces.read_text(encoding="utf-8").replace(WITH_LIMITS, RUNNING_FIT, 1))
     assert migrate(root).status == MigrationStatus.ready  # the documented hand edit clears the refusal

@@ -32,7 +32,8 @@ from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild
 from benchhand_core.record.evidence.reader import read_built_version, read_snapshot
 from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.evidence.view import view
-from benchhand_core.record.migrate.sealed import upgrade_snapshot_document
+from benchhand_core.record.formats import parse_yaml
+from benchhand_core.record.migrate.sealed import UpgradeError, upgrade_snapshot_document
 from benchhand_core.record.model import Record
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
@@ -46,6 +47,7 @@ from .digest_case import SEALED, build_version, write_case
 
 TODAY = date(2026, 6, 1)
 REPLAY_HW = Path(__file__).resolve().parents[5] / "tests/fixtures/replay/hw"
+FIT_LIMITS_HW = Path(__file__).resolve().parents[1] / "migrate_fixtures/fit-limits-mm/before/hw"
 PACKET = "hw/checks/v1/cad"
 VERSION = "hw/versions/v1"
 SEALED_PACKET = f"{SEALED}/checks/v1/cad"
@@ -529,3 +531,38 @@ def test_the_upgrade_opens_no_path_however_the_text_names_one(monkeypatch: pytes
         upgraded = upgrade_snapshot_document("product.yaml", text)
     assert "record_version: 3" in upgraded
     assert "../outside.yaml" in upgraded
+
+
+def test_a_sealed_fits_limits_mm_is_read_in_its_note_as_the_hand_edit_writes_it() -> None:
+    """The test project's fit shape (px53.3 G3): sealed history can't be given the hand edit, so the read makes it."""
+    text = (FIT_LIMITS_HW / "interfaces.yaml").read_text(encoding="utf-8")
+    interfaces = parse_yaml(upgrade_snapshot_document("interfaces.yaml", text))["interfaces"]
+
+    limits = [entry.get("limits") for entry in interfaces]
+
+    assert limits[0]["running_fit"] == {
+        "fit": "pin journal in the bushing bore",
+        "hole": {"PN": "LMP-0008", "feature": "bore"},
+        "shaft": {"PN": "LMP-0005", "feature": "journal"},
+        "note": "limits_mm hole 5.05/5.15, shaft 4.97/4.99 (DR-004)",
+    }
+    assert limits[1]["locating_fit"] == {
+        "fit": "locating",
+        "pair": ["LMP-0003", "LMP-0006"],
+        "note": "limits_mm hole 5.0/5.012, shaft 4.978/4.99 (DR-003)",
+    }
+    assert limits[2] is None
+    assert interfaces[2]["description"] == "limits_mm stays in this text"
+    assert "limits_mm" in text  # the bytes read are left as they are
+
+
+def test_a_sealed_limits_mm_its_note_cant_carry_stays_an_upgrade_gap() -> None:
+    text = (FIT_LIMITS_HW / "interfaces.yaml").read_text(encoding="utf-8")
+    text = text.replace("decision: DR-004}", "decision: DR-004, gauge: go-no-go}", 1)
+
+    with pytest.raises(UpgradeError) as refused:
+        upgrade_snapshot_document("interfaces.yaml", text)
+
+    assert [(gap.code, gap.path, gap.pointer) for gap in refused.value.gaps] == [
+        ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/0/limits/running_fit/limits_mm")
+    ]

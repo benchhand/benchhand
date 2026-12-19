@@ -10,7 +10,9 @@ FR-034, FR-066; research R5).
 `legacy_record`, one the prototype sealed under hw/. The side reads only a version whose manifest reads as a
 bundle manifest, and re-hashes the version folder against it before any value is used, parsing the snapshot from
 the bytes it hashed (`version_folder.verified_snapshot`). A version that fails any of these holds no snapshot
-values, and the reason says why (FR-034: the view then shows fingerprints only).
+values, and the reason says why (FR-034: the view then shows fingerprints only). `read_sealed` gives the reason
+with each upgrade gap of a prototype snapshot that migrate's rules refuse (`Unread.gaps`), which a refused
+approval names (px53.3 G3).
 
 A snapshot gives each item's value (`record_values`) and its fingerprint, formed as the approval scope forms it
 (`approval_scope.side_scope`) over the side. A person's approval is the baseline of each item its scope records,
@@ -42,11 +44,22 @@ from benchhand_core.flow.approval_scope import ItemScope, side_scope
 from benchhand_core.flow.basis import scope_values
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.reader import VersionRef, label_of
+from benchhand_core.record.finding import Finding
 from benchhand_core.record.impact.sides import NoSide, version_side
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.storage.verify import FILE_CHANGED
 
-__all__ = ["ABSENT", "Key", "Sealed", "record_values", "sealed_record", "sealed_snapshot", "unsealed_items"]
+__all__ = [
+    "ABSENT",
+    "Key",
+    "Sealed",
+    "Unread",
+    "read_sealed",
+    "record_values",
+    "sealed_record",
+    "sealed_snapshot",
+    "unsealed_items",
+]
 
 Key = tuple[ApprovedItemKind, str]
 
@@ -64,6 +77,20 @@ class Sealed:
     fingerprints: Mapping[Key, str]
     # PN -> the model source sha256 the version's manifest records for the part (`source_sha256`), None for none.
     geometry: Mapping[str, str | None] = field(default_factory=dict)
+
+
+# The code prefix of migrate's own findings: in a snapshot that doesn't read, each one names a rule that refused to
+# upgrade one of its documents, at its path and pointer (`reader.SnapshotUpgradeError`).
+_UPGRADE_GAP = "migrate."
+
+
+@dataclass(frozen=True)
+class Unread:
+    """Why a sealed version holds no snapshot values (`reason`), and the findings of each upgrade gap of its
+    prototype snapshot, the migrate rule's own, with its path under the version folder; none for any other reason."""
+
+    reason: str
+    gaps: tuple[Finding, ...] = ()
 
 
 def record_values(record: Record) -> dict[Key, Any]:
@@ -97,20 +124,30 @@ def _no_side(version: str, side: NoSide) -> str:
     return f"the sealed record snapshot of {version} doesn't read: {named or 'no reason is given'}"
 
 
-def sealed_snapshot(
+def read_sealed(
     root: Path, record: Record, version: VersionRef, *, legacy_record: bool = False
-) -> Sealed | str:
+) -> Sealed | Unread:
     """The record snapshot of sealed `version` of the project at `root`, whose current record is `record`, once
     its manifest reads and its folder matches it (`version_side` re-hashes it, and parses the bytes it hashed);
-    else why there is none. `legacy_record` reads a version the prototype sealed under hw/, as the
-    record-migration flag decides; `version` may be that folder as another read of the same call checked it."""
+    else why there is none, with each upgrade gap. `legacy_record` reads a version the prototype sealed under hw/,
+    as the record-migration flag decides; `version` may be that folder as another read of the same call checked
+    it."""
     side = version_side(root, record, version, legacy_record=legacy_record)
     label = label_of(version)
     if isinstance(side, NoSide):
-        return _no_side(label, side)
+        gaps = tuple(found for found in side.findings if found.code.startswith(_UPGRADE_GAP))
+        return Unread(_no_side(label, side), gaps)
     scope = side_scope(side.record, side)
     fingerprints = {(item.kind, item.id): item.fingerprint for item in scope.items}
     return Sealed(label, record_values(side.record), fingerprints, dict(side.geometry))
+
+
+def sealed_snapshot(
+    root: Path, record: Record, version: VersionRef, *, legacy_record: bool = False
+) -> Sealed | str:
+    """`read_sealed`, with only the reason when the version holds no snapshot values."""
+    found = read_sealed(root, record, version, legacy_record=legacy_record)
+    return found.reason if isinstance(found, Unread) else found
 
 
 def sealed_record(root: Path, record: Record, version: str, *, legacy_record: bool = False) -> Record | None:

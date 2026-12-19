@@ -186,6 +186,18 @@ class BuiltVersionManifestError(BuiltVersionError):
     of its check bundles is stale and an approval on it stays void (review delta1 of bhn-nshgn, P1)."""
 
 
+class SnapshotUpgradeError(RecordReadError):
+    """A sealed snapshot document that migrate's rules refuse to upgrade (`migrate.sealed`): its read error, then
+    each rule finding that refused it (`gaps`), at its pointer in the document, which names the upgrade gap."""
+
+    def __init__(self, path: str, message: str, gaps: tuple[Finding, ...]) -> None:
+        super().__init__(path, message)
+        self.gaps = tuple(gap.model_copy(update={"path": path}) for gap in gaps)
+
+    def findings(self) -> list[Finding]:
+        return [*super().findings(), *self.gaps]
+
+
 def _path_refusal(refused: LegacyPathRefusedError, where: str) -> Finding:
     """The `storage.path_refused` finding of `refused`, naming `where` when the refusal named no path."""
     finding = refused.finding
@@ -666,13 +678,13 @@ def _snapshot_document(
     snapshot: _Snapshot, rel: str, contract: str, model: type[ContractModel], *, upgrade: bool = False
 ) -> Any:
     """One document of a sealed snapshot, upgraded in memory by migrate's rules when the snapshot was built
-    at the prototype's record version. RecordReadError when the rules cannot upgrade it."""
+    at the prototype's record version. SnapshotUpgradeError when the rules cannot upgrade it."""
     text = snapshot.text(rel)
     if upgrade:
         try:
             text = upgrade_snapshot_document(rel, text)
         except UpgradeError as failure:
-            raise RecordReadError(rel, str(failure)) from failure
+            raise SnapshotUpgradeError(rel, str(failure), failure.gaps) from failure
     return document_from_text(documents.DocumentSpec(rel, contract, "yaml", model), text)
 
 
