@@ -656,7 +656,7 @@
 - id: S006-FR-016
   kind: cited
   test: tests/test_assembly_contract.py
-  bound_sha256: 50493bf48254029d139a65558093eecfd7496a3946a38bc697c10aa4252c1e8e
+  bound_sha256: a89a363fa4aa8c3a32679a86c090765f8937bba5e4496b779c419fb6d9d065d8
 
 - id: S006-FR-017
   kind: cited
@@ -743,7 +743,7 @@
       and `assembly.access` for every step and `assembly.joint`
       for every joining step, with the `not_applicable` rows of
       FR-020, FR-021 and FR-026.
-  bound_sha256: 76dceaa605757623192d2f3f4fe5dac3fb27781afe210e258f8a2eb8234a630e
+  bound_sha256: 9fd35288b8e50c01f1eabe97a750be098dcabe1dd013f823eea1c53eb3717868
 
 - id: S006-FR-030
   kind: simple
@@ -958,7 +958,7 @@
 - id: S006-FR-054
   kind: cited
   test: tests/test_assembly_contract.py::test_the_published_descriptions_name_each_frame
-  bound_sha256: bd6ff31e79a44a63730209767f6e92aa0ad96c2cbeaaa882a765e1457a96e256
+  bound_sha256: 6ebb6eacf3a3aefa81bcbde4d4d46a051b1cb3e9230c3fecc71b3c96a5fadc7e
 
 - id: S006-FR-055
   kind: cited
