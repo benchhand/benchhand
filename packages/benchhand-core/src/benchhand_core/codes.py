@@ -101,8 +101,10 @@ _OWN: Mapping[str, str] = {
     "part.duplicate": "two parts have the same part number",
     "part.envelope_missing": "a part's fidelity needs an envelope, and has none",
     "part.fidelity_envelope": "a part's declared envelope doesn't fit its fidelity",
+    "part.print_modifier_duplicate": "two modifier regions of an FDM operation's print settings share an id",
     "part.step_changed": "a part's STEP file changed since its fidelity was recorded",
     "part.step_missing": "a part's fidelity needs a STEP file, and the part has none",
+    "part.tradeoff_duplicate": "two support trade-offs of an operation name one surface and one contact region",
     # record: reading, validating and writing the record
     "record.busy": "another process holds the record's lock",
     "record.check_skipped": "a check didn't run, because a document it needs can't be used",

@@ -36,6 +36,7 @@ from benchhand_core.record.rules import (
     interfaces,
     nesting,
     policy_scope,
+    print_settings,
     role_checks,
     stage_documents,
     trials,
@@ -109,6 +110,7 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     findings.extend(margins_check(read))
     findings.extend(visibility_check(read, placed))
     findings.extend(completeness_check(read, placed, resolved))
+    findings.extend(print_settings.check(read.parts))
     if read.bom is not None:
         findings.extend(bom.check(read.bom, read.parts, placed, read.refused_parts, resolved))
     elif documents.BOM.path in read.refused_paths:
