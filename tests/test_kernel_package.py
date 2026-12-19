@@ -43,9 +43,9 @@ def test_the_workspace_installs_benchhand_kernel_without_a_kernel() -> None:
     locked = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
     package = next(entry for entry in locked["package"] if entry["name"] == "benchhand-kernel")
     assert package["source"] == {"editable": "providers/kernel"}
-    assert package["dependencies"] == [{"name": "benchhand-provider"}]
+    assert package["dependencies"] == [{"name": "benchhand-provider"}, {"name": "benchhand-sdk"}]
     project = tomllib.loads((KERNEL_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["benchhand-provider"]
+    assert project["dependencies"] == ["benchhand-provider", "benchhand-sdk"]
     assert importlib.util.find_spec("benchhand_kernel") is not None
     for kernel in ("OCP", "build123d", "cadquery", "vtk"):
         assert importlib.util.find_spec(kernel) is None, kernel
@@ -127,7 +127,8 @@ def test_the_wheel_of_benchhand_kernel_says_mpl_2_0_and_names_no_kernel(tmp_path
     assert "License-Expression: MPL-2.0" in headers
     assert "License-File: LICENSE" in headers
     assert [line for line in headers if line.startswith("Requires-Dist:")] == [
-        "Requires-Dist: benchhand-provider"
+        "Requires-Dist: benchhand-provider",
+        "Requires-Dist: benchhand-sdk",
     ]
     assert "benchhand_kernel-0.0.0.dist-info/licenses/LICENSE" in names
     assert "benchhand_kernel/__init__.py" in names
