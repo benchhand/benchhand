@@ -1655,11 +1655,12 @@ def test_a_human_step_on_another_version_binds_its_replacement_to_the_provisiona
     v2 = build(lamp_arm, "v2")
     _bundle(lamp_arm, "v2", "full", _packet(_record(lamp_arm), "pass"), v2)
 
-    on_v2 = transition(
-        _state(lamp_arm, intent_flow), to=Stage.parts, version="v2", request=_approval_request()
-    )
+    # The unvetted refusal, as the engine gives it before the preflight judges its next action.
+    state = _state(lamp_arm, intent_flow)
+    on_v2 = transition_module._bare_preflight(state)(Stage.parts, "v2", _approval_request())
 
-    assert [a.arguments for a in on_v2.next_actions] == [{"version": "v1", "check": "full"}]
+    assert on_v2 is not None
+    assert [a.arguments for a in on_v2.next_actions] == [{"to": "parts", "version": "v1"}]
     assert on_v2.bindings == ("v1",)
 
 
