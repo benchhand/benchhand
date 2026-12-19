@@ -1036,21 +1036,33 @@ def test_inspect_then_host_close_leaves_no_provider_process_running(
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")
-def test_host_lease_on_a_uv_or_freecad_provider_starts_nothing_and_its_calls_are_unknown(
+def test_host_lease_on_a_uv_provider_starts_nothing_and_its_calls_are_unknown(
     tmp_path: Path, site: Path
 ) -> None:
     user = install_synthetic_providers(tmp_path, site)
     host = host_of(tmp_path, site, user)
     try:
-        for name, kind in (("beta", "uv"), ("gamma", "freecad")):
-            outcome = host.lease(name).call("solver/solve", {}).result(WAIT_SECONDS)
-            assert outcome.coverage == "unknown"
-            assert outcome.failure is not None
-            assert outcome.failure.code == "infra.provider.environment_failed"
-            assert (
-                outcome.failure.message
-                == f"the host can't start a {kind} provider yet, so {name} isn't started"
-            )
+        outcome = host.lease("beta").call("solver/solve", {}).result(WAIT_SECONDS)
+        assert outcome.coverage == "unknown"
+        assert outcome.failure is not None
+        assert outcome.failure.code == "infra.provider.environment_failed"
+        assert outcome.failure.message == "the host can't start a uv provider yet, so beta isn't started"
+    finally:
+        host.close()
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_host_lease_on_a_freecad_provider_with_no_freecad_starts_nothing_and_its_calls_are_unknown(
+    tmp_path: Path, site: Path
+) -> None:
+    user = install_synthetic_providers(tmp_path, site)
+    host = host_of(tmp_path, site, user)
+    try:
+        outcome = host.lease("gamma").call("solver/solve", {}).result(WAIT_SECONDS)
+        assert outcome.coverage == "unknown"
+        assert outcome.failure is not None
+        assert outcome.failure.code == "provider.external_missing"
+        assert outcome.failure.message.startswith("FreeCAD can't be located")
     finally:
         host.close()
 
@@ -1226,18 +1238,15 @@ def test_host_lease_after_close_runs_no_discovery(tmp_path: Path, site: Path) ->
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")
-def test_host_lease_on_a_uv_or_freecad_provider_starts_no_thread(tmp_path: Path, site: Path) -> None:
+def test_host_lease_on_a_uv_provider_starts_no_thread(tmp_path: Path, site: Path) -> None:
     host = host_of(tmp_path, site, install_synthetic_providers(tmp_path, site))
     host.discover()
     before = set(threading.enumerate())
-    leases = [host.lease("beta"), host.lease("gamma")]
+    lease = host.lease("beta")
     started = set(threading.enumerate()) - before
     host.close()
     assert started == set()
-    assert [(lease.identity, lease.failure.code) for lease in leases] == [  # type: ignore[union-attr]
-        (None, "infra.provider.environment_failed"),
-        (None, "infra.provider.environment_failed"),
-    ]
+    assert (lease.identity, lease.failure.code) == (None, "infra.provider.environment_failed")  # type: ignore[union-attr]
 
 
 @pytest.mark.parametrize("thread", ["provider-deadlines", "provider-reader"])
@@ -1980,7 +1989,8 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The frame waits 0.8 s for its first byte, released before its 1.5 s cutoff. Made at the call it would carry
-    # about 1.5 s; made at the write it carries no more than 0.7 s.
+    # about 1.5 s; made at the write it carries no more than 0.7 s. The bound sits halfway, so a slow runner's
+    # extra few milliseconds can't fail it.
     held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=0.8)
     host = seam_host(tmp_path, site, project=SHORT)
     try:
@@ -1993,20 +2003,25 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
     assert held.writing.is_set()
     assert outcome.coverage == "pass", outcome.failure
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
-    assert 0 < budget <= 0.7
+    assert 0 < budget < 1.1
 
 
 def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_the_retry(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The pipe takes nothing of the frame for 0.8 s, then room comes, before the 1.5 s cutoff.
+    # The pipe takes nothing of the frame for 0.8 s, then room comes, before the 1.5 s cutoff. The frame is made
+    # again before each try, so its budget is no more than what the call had left at its first try, less the time
+    # up to the last try that found the pipe full. Made at the first try, it would be about 0.8 s over that. The
+    # bound is read off the same clock, so a slow runner moves it with the budget.
     take = connection_module._write_nonblocking
     began: list[float] = []
+    last_full: list[float] = []
 
     def full_for_a_while(stream: Any, view: memoryview) -> int:
         if b'"/project/out/budgeted"' in bytes(view):
             began.append(began[0] if began else time.monotonic())
             if time.monotonic() - began[0] < 0.8:
+                last_full.append(time.monotonic())
                 return 0
         return take(stream, view)
 
@@ -2022,4 +2037,5 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
     assert outcome.coverage == "pass", outcome.failure
     assert len(began) > 1  # it tried again
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
-    assert 0 < budget <= 0.7
+    assert last_full
+    assert 0 < budget < began[0] + (6.0 - HEADROOM) - last_full[-1]

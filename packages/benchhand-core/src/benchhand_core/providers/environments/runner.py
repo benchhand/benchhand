@@ -16,7 +16,7 @@ import os
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -164,14 +164,18 @@ def run_tool(  # noqa: PLR0913 - one tool's inputs, each keyword-only
     tail_bytes: int,
     progress: ProgressCallback | None = None,
     held_fds: Sequence[int] = (),
+    env: Mapping[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Run ``command``, an argument list, to its end: its exit status and the last ``tail_bytes`` bytes of its
-    output. ``held_fds`` stay open in the supervisor until the tool's group is gone (``SupervisedProcess``).
+    output. ``env`` sets variables over the inherited environment. ``held_fds`` stay open in the supervisor until
+    the tool's group is gone (``SupervisedProcess``).
     Raises ``ToolStopped`` after killing its group when ``bounds`` pass first, with the output the readers drained
     after the kill, and ``OSError`` when it can't be started."""
     if (reason := bounds.stop_reason()) is not None:
         raise ToolStopped(reason, b"")
-    process = SupervisedProcess(command, cwd=cwd, env=dict(os.environ), output=None, held_fds=held_fds)
+    process = SupervisedProcess(
+        command, cwd=cwd, env={**os.environ, **(env or {})}, output=None, held_fds=held_fds
+    )
     tail = _Tail(tail_bytes)
     readers: list[threading.Thread] = []
     try:

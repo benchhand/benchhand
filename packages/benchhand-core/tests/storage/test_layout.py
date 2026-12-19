@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -454,3 +455,121 @@ def test_legacy_tree_refuses_a_malformed_path_without_resolving_it(tmp_path: Pat
             with pytest.raises(LegacyPathRefusedError) as refused:
                 read()
             assert refused.value.finding.code == PATH_REFUSED
+
+
+# The storage contract page, docs/contract/storage.md, for maintainers.
+_STORAGE_DOC = Path(__file__).resolve().parents[4] / "docs" / "contract" / "storage.md"
+
+# Each member that names a `.benchhand/` path, and the path as docs/contract/storage.md lists it, with its
+# placeholders in place of the samples of _SAMPLE_ARGUMENTS.
+_DOCUMENTED_MACHINE_PATHS: dict[str, set[str]] = {
+    "machine": {".benchhand"},
+    "managed_gitignore": {".benchhand/.gitignore"},
+    "managed_gitattributes": {".benchhand/.gitattributes"},
+    "managed_files": {".benchhand/.gitignore", ".benchhand/.gitattributes"},
+    "lock": {".benchhand/lock"},
+    "state_database": {".benchhand/state.sqlite"},
+    "sealed_root": {".benchhand/sealed"},
+    "sealed": {".benchhand/sealed/<kind>"},
+    "sealed_version": {".benchhand/sealed/versions/<V>"},
+    "label_claim": {".benchhand/sealed/versions/<V>.<sha12>.claim.json"},
+    "objects": {".benchhand/objects"},
+    "object_files": {".benchhand/objects/sha256"},
+    "object_file": {".benchhand/objects/sha256/<sha256>"},
+    "object_pins": {".benchhand/objects/pins"},
+    "object_pin": {".benchhand/objects/pins/<holder>/<sha256>"},
+    "staging": {".benchhand/staging"},
+    "staged_build": {".benchhand/staging/<job-id>"},
+    "staged_build_manifest": {".benchhand/staging/<job-id>/build.json"},
+    "staged_results": {".benchhand/staging/<job-id>/results"},
+    "taken_results": {".benchhand/staging/<job-id>/results.taken"},
+    "seal_intent": {".benchhand/staging/<job-id>/seal.json"},
+    "removing_build": {".benchhand/staging/.removing-<job-id>"},
+    "seal_assembly": {".benchhand/staging/.seal-<pid>-<identity>"},
+    "work": {".benchhand/work/<unit>"},
+    "logs": {".benchhand/logs"},
+    "audit_logs": {".benchhand/logs/audit"},
+    "job_logs": {".benchhand/logs/jobs"},
+    "rules": {".benchhand/rules"},
+    "flow": {".benchhand/flow"},
+    "jobs": {".benchhand/jobs"},
+    "job_fence": {".benchhand/jobs/<job-id>.fence"},
+}
+
+# Each sample of _SAMPLE_ARGUMENTS as it appears in a path, and its placeholder; longest first.
+_PLACEHOLDERS = (
+    (_DIGEST, "<sha256>"),
+    (_DIGEST[:12], "<sha12>"),
+    ("pins/4242-start-77", "pins/<holder>"),
+    (".seal-4242-start-77", ".seal-<pid>-<identity>"),
+    ("job-1", "<job-id>"),
+    ("v3", "<V>"),
+    ("bracket", "<unit>"),
+)
+
+
+def _with_placeholders(name: str, path: Path, root: Path) -> str:
+    shown = path.relative_to(root).as_posix()
+    if name == "sealed":
+        # The basename is a bundle kind, directly under the sealed root: a wrong folder under the right parent fails.
+        assert path == root / ".benchhand" / "sealed" / BundleKind(path.name).value, path
+        return ".benchhand/sealed/<kind>"
+    for sample, placeholder in _PLACEHOLDERS:
+        shown = shown.replace(sample, placeholder)
+    return shown
+
+
+_PATH_TABLE_HEADING = "## Every path under `.benchhand/`"
+_PATH_ROW = re.compile(r"\| `([^`]+)` \| (.*) \|")
+
+
+def _path_table_rows(doc: str) -> dict[str, str]:
+    """The first table under the path heading of the page: each row's path, without a trailing slash, and the rest of
+    the row."""
+    lines = doc.split(_PATH_TABLE_HEADING, 1)[1].splitlines()
+    rows: dict[str, str] = {}
+    started = False
+    for line in lines:
+        if line.startswith("|"):
+            started = True
+            if match := _PATH_ROW.fullmatch(line):
+                rows[match[1].rstrip("/")] = match[2]
+        elif started:
+            break
+    return rows
+
+
+def test_the_storage_doc_lists_every_machine_path_of_the_layout() -> None:
+    """docs/contract/storage.md lists every `.benchhand/` path that ProjectLayout names, so a new path can't land
+    without its row, and names every bundle kind."""
+    layout = ProjectLayout(Path("/project"), legacy_record=True)
+    named = {
+        name: {
+            _with_placeholders(name, path, layout.root)
+            for path in paths
+            if path.is_relative_to(layout.machine)
+        }
+        for name, paths in _every_path(layout).items()
+    }
+    assert {name: shown for name, shown in named.items() if shown} == _DOCUMENTED_MACHINE_PATHS
+    rows = _path_table_rows(_STORAGE_DOC.read_text(encoding="utf-8"))
+    documented = {path for paths in _DOCUMENTED_MACHINE_PATHS.values() for path in paths}
+    assert set(rows) - documented == set(), (
+        "the path table of docs/contract/storage.md lists a path that no member names"
+    )
+    assert documented - set(rows) == set(), (
+        "the path table of docs/contract/storage.md lacks a path of the layout"
+    )
+    kinds = [
+        "versions",
+        "checks",
+        "analysis",
+        "motion",
+        "drawings",
+        "renders",
+        "captures",
+        "concept",
+        "docsets",
+    ]
+    assert sorted(BundleKind.__members__) == sorted(kinds)
+    assert [kind for kind in kinds if f"`{kind}`" not in rows[".benchhand/sealed/<kind>"]] == []
