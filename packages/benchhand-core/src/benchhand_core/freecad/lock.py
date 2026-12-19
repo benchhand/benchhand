@@ -19,7 +19,9 @@ The lock also pins benchhand's own distributions that run under FreeCAD (``bench
 ``benchhand-provider``, ``benchhand-contracts``) at benchhand's exact version (FR-060). In development and CI,
 ``FreecadLock.with_workspace_wheels`` replaces each of those entries with a wheel built from the workspace member
 and its sha256, after the lock's bytes were checked, so the install and the key go through the same builder path.
-A wheel of another version, or of a distribution the lock doesn't pin, is refused.
+Only those three distributions are replaced, and a wheel whose sha256 differs from the pin's only while the pin is
+the unpublished placeholder (version ``0.0.0``, or the empty file's sha256 the exporter writes). A wheel of another
+distribution, of another version, or of other bytes than a released pin's is refused.
 
 ``read_lock`` refuses the lock unless its bytes match the manifest's ``lock.sha256``, before it parses anything, so
 no install starts from a changed lock. A refusal is spec 010's ``provider-environment-failed`` (FR-025).
@@ -43,6 +45,11 @@ _CODELOAD = re.compile(
 """GitHub's commit archive of a full commit id (research R7). Another host serves no archive F4 can pin."""
 _WHEEL_NAME = re.compile(r"^(?P<name>[A-Za-z0-9_.]+)-(?P<version>[^-]+)(?:-[^-]+)?-[^-]+-[^-]+-[^-]+\.whl$")
 """A wheel's file name: ``<name>-<version>[-<build>]-<python>-<abi>-<platform>.whl``."""
+WORKSPACE_DISTRIBUTIONS = ("benchhand-contracts", "benchhand-freecad", "benchhand-provider")
+"""benchhand's own distributions that run under FreeCAD (FR-060): the only entries a workspace wheel replaces."""
+PLACEHOLDER_VERSION = "0.0.0"
+UNPUBLISHED_SHA256 = hashlib.sha256(b"").hexdigest()
+"""The sha256 the exporter pins a workspace distribution at until a release stamps its wheel's: no wheel has it."""
 
 
 def _normalised(name: str) -> str:
@@ -70,11 +77,19 @@ class WorkspaceWheel:
 
     def entry(self, pinned: ResolvedDistribution) -> ResolvedDistribution:
         """The lock's ``pinned`` entry with this wheel as its source and hash. Refuses a version other than the
-        pinned one: the workspace member and the lock must be at one version."""
+        pinned one: the workspace member and the lock must be at one version. Refuses a sha256 the pin doesn't
+        name unless the pin is the unpublished placeholder: a released pin is never replaced by other bytes."""
         if self.version != pinned.version:
             raise EnvironmentBuildFailure(
                 f"the lock pins {pinned.name} {pinned.version}, but the workspace wheel {self.path.name} is "
                 f"{self.version}",
+                state="finished",
+            )
+        unpublished = pinned.version == PLACEHOLDER_VERSION or pinned.sha256 == (UNPUBLISHED_SHA256,)
+        if self.sha256 not in pinned.sha256 and not unpublished:
+            raise EnvironmentBuildFailure(
+                f"the lock pins {pinned.name} {pinned.version} at a released wheel's sha256, and the workspace "
+                f"wheel {self.path.name} has another; a released pin isn't replaced",
                 state="finished",
             )
         return replace(pinned, sha256=(self.sha256,), source=DirectSource(self.path.as_uri()))
@@ -116,7 +131,15 @@ class FreecadLock:
 
     def with_workspace_wheels(self, wheels: tuple[WorkspaceWheel, ...]) -> FreecadLock:
         """This lock with each of ``wheels`` in place of the entry of its distribution (FR-060). A wheel of a
-        distribution the lock doesn't pin, or two wheels of one, are refused."""
+        distribution other than ``WORKSPACE_DISTRIBUTIONS``, of one the lock doesn't pin, or two wheels of one,
+        are refused."""
+        outside = sorted({wheel.name for wheel in wheels} - set(WORKSPACE_DISTRIBUTIONS))
+        if outside:
+            raise EnvironmentBuildFailure(
+                f"the workspace wheels of {', '.join(outside)} aren't of a workspace distribution; only "
+                f"{', '.join(WORKSPACE_DISTRIBUTIONS)} are replaced",
+                state="finished",
+            )
         by_name: dict[str, WorkspaceWheel] = {}
         for wheel in wheels:
             if wheel.name in by_name:

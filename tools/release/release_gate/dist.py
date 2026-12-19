@@ -14,6 +14,11 @@ The FreeCAD provider's built-in manifest, package data of ``benchhand-core``, is
 under FreeCAD, each set to the version and the sha256 of its wheel, built from the stamped checkout. The wheels are
 reproducible, so ``uv build --all-packages`` gives the same bytes, and ``check_freecad_dist`` checks that the built
 ``benchhand-core`` wheel's manifest and lock agree with the built wheels.
+
+Before it writes anything, ``stamp`` refuses a lock whose bytes don't hash to the sha256 the manifest's
+``[environment.lock]`` declares, so a changed lock is never blessed with a new digest. ``check_freecad_dist`` reads
+the lock with the runtime's own parser (``benchhand_core.freecad.lock.read_lock``), so it needs ``benchhand-core``
+importable; ``python -m release_gate check-dist`` runs itself under ``uv run`` in the workspace when it isn't.
 """
 
 from __future__ import annotations
@@ -29,6 +34,10 @@ import zipfile
 from collections.abc import Callable
 from email.parser import BytesParser
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # the runtime's types; benchhand_core imports only in the workspace (check_freecad_dist)
+    from benchhand_core.providers.environments.key import ResolvedDistribution
 
 PLACEHOLDER = "0.0.0"
 FREECAD_PROJECT = "benchhand-freecad"
@@ -41,7 +50,8 @@ WHEEL_BUILD_TIMEOUT_S = 600
 _LOCK_PIN = re.compile(
     r"^(?P<name>[a-z][a-z0-9-]*)==(?P<version>\S+) --hash=sha256:(?P<sha256>[0-9a-f]{64})$", re.M
 )
-_LOCK_SHA256 = re.compile(r'^sha256 = "[0-9a-f]{64}"$', re.M)
+FREECAD_PINS = ("benchhand-contracts", "benchhand-freecad", "benchhand-provider")
+"""The workspace packages the FreeCAD lock pins (FR-060), as ``benchhand_core.freecad.lock`` names them."""
 _UNREADABLE = (OSError, ValueError, KeyError, UnicodeDecodeError, zipfile.BadZipFile, tomllib.TOMLDecodeError)
 WheelSha256 = Callable[[Path, str], str]
 """The sha256 of the wheel of the workspace package named, built from the checkout at the path."""
@@ -99,7 +109,8 @@ def stamp(root: Path, version: str, *, wheel_sha256: WheelSha256 | None = None) 
     manifest = builtin / MANIFEST_FILE
     if manifest.is_file():
         texts[manifest] = stamp_manifest_version(manifest.read_text(encoding="utf-8"), version)
-        lock_pins(_read(builtin / LOCK_FILE), internal)  # refused before any file is written
+        declared_lock_sha256(builtin)  # refused before any file is written
+        lock_pins(_read(builtin / LOCK_FILE), internal)
     for path, text in texts.items():  # every file is checked before any is written
         path.write_text(text, encoding="utf-8")
     if not manifest.is_file():
@@ -125,6 +136,32 @@ def stamp_manifest_version(text: str, version: str) -> str:
     return stamped
 
 
+def declared_lock_sha256(builtin: Path) -> str:
+    """The sha256 the FreeCAD manifest's ``[environment.lock]`` declares. Refuses a lock path other than
+    ``requirements.lock``, and a lock whose bytes have another sha256: stamping never blesses a changed lock."""
+    declared = tomllib.loads(_read(builtin / MANIFEST_FILE)).get("environment", {}).get("lock", {})
+    if declared.get("path") != LOCK_FILE:
+        raise ValueError(f"the FreeCAD manifest's lock path is {declared.get('path')!r}, not {LOCK_FILE!r}")
+    actual = hashlib.sha256((builtin / LOCK_FILE).read_bytes()).hexdigest()
+    if actual != declared.get("sha256"):
+        raise ValueError(
+            f"the FreeCAD lock has sha256 {actual}, but its manifest declares {declared.get('sha256')}; "
+            "nothing was stamped"
+        )
+    return actual
+
+
+def set_lock_sha256(text: str, old: str, new: str) -> str:
+    """The FreeCAD manifest `text` with its ``[environment.lock]`` sha256 changed from `old` to `new`, and nothing
+    else. Raises ValueError unless exactly that one field changed."""
+    stamped, count = re.subn(rf'^sha256 = "{old}"$', f'sha256 = "{new}"', text, flags=re.M)
+    expected = tomllib.loads(text)
+    expected["environment"]["lock"]["sha256"] = new
+    if count != 1 or tomllib.loads(stamped) != expected:
+        raise ValueError("the FreeCAD manifest's [environment.lock] sha256 can't be stamped on its own")
+    return stamped
+
+
 def lock_pins(text: str, internal: set[str]) -> list[str]:
     """The workspace packages the FreeCAD lock pins at the placeholder version. Refuses a lock that pins one at
     another version, or pins none."""
@@ -139,6 +176,7 @@ def stamp_freecad_lock(root: Path, builtin: Path, version: str, wheel_sha256: Wh
     """Pin each workspace package of the FreeCAD lock at `version` and its wheel's sha256, and set the manifest's
     lock sha256 to the stamped lock's."""
     lock = builtin / LOCK_FILE
+    old = declared_lock_sha256(builtin)
     text = _read(lock)
     internal = {_normalise(name) for name in workspace_packages(root)}
     for name in lock_pins(text, internal):
@@ -147,10 +185,7 @@ def stamp_freecad_lock(root: Path, builtin: Path, version: str, wheel_sha256: Wh
         )
         text = line.sub(f"{name}=={version} --hash=sha256:{wheel_sha256(root, name)}", text, count=1)
     manifest = builtin / MANIFEST_FILE
-    digest = hashlib.sha256(text.encode()).hexdigest()
-    stamped, count = _LOCK_SHA256.subn(f'sha256 = "{digest}"', _read(manifest), count=1)
-    if count != 1:
-        raise ValueError("the FreeCAD manifest has no lock sha256 line to stamp")
+    stamped = set_lock_sha256(_read(manifest), old, hashlib.sha256(text.encode()).hexdigest())
     lock.write_text(text, encoding="utf-8")
     manifest.write_text(stamped, encoding="utf-8")
 
@@ -265,31 +300,64 @@ def _core_member(wheel: Path, name: str) -> str:
         return archive.read(member).decode("utf-8")
 
 
-def _lock_problems(lock: str, version: str, wheels: dict[str, Path]) -> list[str]:
-    problems = []
-    pinned = {found["name"]: found for found in _LOCK_PIN.finditer(lock) if found["name"] in wheels}
-    for name in sorted(pinned):
-        digest = hashlib.sha256(wheels[name].read_bytes()).hexdigest()
-        if (pinned[name]["version"], pinned[name]["sha256"]) != (version, digest):
-            problems.append(
-                f"the FreeCAD lock pins {name}=={pinned[name]['version']}, not {wheels[name].name}"
-            )
-    if FREECAD_PROJECT not in pinned:
-        problems.append(f"the FreeCAD lock doesn't pin {FREECAD_PROJECT}")
+def _pin_problem(
+    name: str, entries: list[ResolvedDistribution], version: str, wheel: Path | None
+) -> str | None:
+    """What is wrong with the lock's `entries` of the workspace package `name`: there must be one, an exact pin
+    from the index at `version`, with the sha256 of the built `wheel` alone, no marker and no extras."""
+    from benchhand_core.providers.environments.key import IndexSource
+
+    if wheel is None:
+        return f"dist: no {name} wheel for the FreeCAD lock to pin"
+    if not entries:
+        return f"the FreeCAD lock doesn't pin {name}"
+    expected = (version, (hashlib.sha256(wheel.read_bytes()).hexdigest(),), "", (), True)
+    found = [
+        (entry.version, entry.sha256, entry.marker, entry.extras, isinstance(entry.source, IndexSource))
+        for entry in entries
+    ]
+    if found == [expected]:
+        return None
+    pins = ", ".join(
+        f"{name}=={entry.version}" if entry.version else f"{name} @ {entry.source}" for entry in entries
+    )
+    return f"the FreeCAD lock pins {pins}, not {wheel.name}"
+
+
+def _lock_problems(lock: bytes, declared: object, version: str, wheels: dict[str, Path]) -> list[str]:
+    """What is wrong with the FreeCAD `lock`, read as the runtime reads it: it must hash to the `declared` sha256
+    and pin each of ``FREECAD_PINS`` once, at `version` and its built wheel's sha256, and no other workspace
+    package."""
+    from benchhand_core.freecad.lock import read_lock  # the runtime's parser: needs the workspace
+    from benchhand_core.providers.environments.builder import EnvironmentBuildFailure
+
+    try:
+        packages = read_lock(lock, expected_sha256=str(declared)).packages
+    except EnvironmentBuildFailure as err:
+        return [f"the FreeCAD lock is refused as the runtime reads it: {err}"]
+    problems = [
+        f"the FreeCAD lock pins the workspace package {package.name}, which runs under no FreeCAD"
+        for package in packages
+        if package.name in wheels and package.name not in FREECAD_PINS
+    ]
+    for name in FREECAD_PINS:
+        entries = [package for package in packages if package.name == name]
+        problem = _pin_problem(name, entries, version, wheels.get(name))
+        problems += [problem] if problem else []
     return problems
 
 
 def check_freecad_dist(dist: Path, version: str) -> list[str]:
     """What is wrong with the FreeCAD provider in `dist` (FR-060): the built ``benchhand-core`` wheel's manifest must
-    be at the version of the built ``benchhand-freecad`` wheel, which is `version`, its lock must hash to the
-    manifest's lock sha256, and the lock must pin each workspace wheel in `dist` that it names at `version` and that
-    wheel's sha256. An empty list means they agree."""
+    be at the version of the built ``benchhand-freecad`` wheel, which is `version`, and name ``requirements.lock``;
+    that lock, read by the runtime's parser, must hash to the manifest's lock sha256 and pin each of
+    ``FREECAD_PINS`` once, at `version` and the sha256 of its wheel in `dist`. An empty list means they agree."""
     wheels = _wheels_by_name(dist)
     if "benchhand-core" not in wheels or FREECAD_PROJECT not in wheels:
         return [f"dist: no benchhand-core or {FREECAD_PROJECT} wheel"]
     try:
         manifest = tomllib.loads(_core_member(wheels["benchhand-core"], MANIFEST_FILE))
-        lock = _core_member(wheels["benchhand-core"], LOCK_FILE)
+        lock = _core_member(wheels["benchhand-core"], LOCK_FILE).encode()
         _, provider_version, _ = wheel_metadata(wheels[FREECAD_PROJECT])
     except _UNREADABLE as err:
         return [f"the FreeCAD manifest or lock is unreadable ({err})"]
@@ -299,7 +367,7 @@ def check_freecad_dist(dist: Path, version: str) -> list[str]:
             f"the FreeCAD manifest is at {manifest.get('version')}, {wheels[FREECAD_PROJECT].name} at "
             f"{provider_version}, the release at {version}"
         )
-    named = manifest.get("environment", {}).get("lock", {}).get("sha256")
-    if named != hashlib.sha256(lock.encode()).hexdigest():
-        problems.append("the FreeCAD lock doesn't hash to its manifest's lock sha256")
-    return problems + _lock_problems(lock, version, wheels)
+    declared = manifest.get("environment", {}).get("lock", {})
+    if declared.get("path") != LOCK_FILE:
+        problems.append(f"the FreeCAD manifest's lock path is {declared.get('path')!r}, not {LOCK_FILE!r}")
+    return problems + _lock_problems(lock, declared.get("sha256"), version, wheels)

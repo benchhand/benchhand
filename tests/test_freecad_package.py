@@ -266,11 +266,13 @@ def _fake_wheels(folder: Path, version: str = "0.0.0") -> tuple[WorkspaceWheel, 
     return tuple(WorkspaceWheel.read(path) for path in paths)
 
 
-def _shipped(tmp_path: Path, wheels: tuple[WorkspaceWheel, ...]) -> FreecadEnvironment:
-    sha256 = _toml(MANIFEST)["environment"]["lock"]["sha256"]  # type: ignore[index]
-    return FreecadEnvironment(
-        "freecad", _stand_in(tmp_path), "1.1.4", LOCK.read_bytes(), sha256, workspace_wheels=wheels
-    )
+def _shipped(
+    tmp_path: Path, wheels: tuple[WorkspaceWheel, ...], lock: bytes | None = None
+) -> FreecadEnvironment:
+    data = LOCK.read_bytes() if lock is None else lock
+    sha256 = hashlib.sha256(data).hexdigest()
+    assert lock is not None or sha256 == _toml(MANIFEST)["environment"]["lock"]["sha256"]  # type: ignore[index]
+    return FreecadEnvironment("freecad", _stand_in(tmp_path), "1.1.4", data, sha256, workspace_wheels=wheels)
 
 
 @pytest.mark.skipif(UV is None, reason="needs uv")
@@ -301,6 +303,37 @@ def test_a_workspace_wheel_of_another_version_than_the_lock_pins_is_refused(tmp_
         EnvironmentBuildFailure, match="pins benchhand-contracts 0.0.0, but the workspace wheel"
     ):
         resolve_freecad_environment(builder, _shipped(tmp_path, wheels))
+
+
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_a_wheel_of_a_third_party_package_the_lock_pins_is_refused(tmp_path: Path) -> None:
+    """FR-060: only benchhand's three distributions are replaced. A local attrs wheel at the version the lock pins
+    would otherwise take the place of the shipped attrs pin and its hashes."""
+    assert UV is not None
+    attrs = tmp_path / "attrs-26.1.0-py3-none-any.whl"
+    attrs.write_bytes(b"not the attrs the lock pins")
+    wheels = (*_fake_wheels(tmp_path / "wheels"), WorkspaceWheel.read(attrs))
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure, match="wheels of attrs aren't of a workspace distribution"):
+        resolve_freecad_environment(builder, _shipped(tmp_path, wheels))
+
+
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_a_workspace_wheel_of_other_bytes_than_a_released_pin_is_refused(tmp_path: Path) -> None:
+    """FR-060: a lock a release stamped pins each wheel's sha256. A rebuild at that version with other bytes
+    doesn't replace the pin; only the unpublished placeholder is replaced."""
+    assert UV is not None
+    wheels = _fake_wheels(tmp_path / "wheels", "0.3.0")
+    released = hashlib.sha256(b"the released wheel").hexdigest()
+    stamped = LOCK.read_bytes().replace(
+        b"==0.0.0 --hash=sha256:" + UNPUBLISHED.encode(), f"==0.3.0 --hash=sha256:{released}".encode()
+    )
+    assert stamped.count(released.encode()) == 3
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    with pytest.raises(
+        EnvironmentBuildFailure, match="pins benchhand-contracts 0.3.0 at a released wheel's sha256"
+    ):
+        resolve_freecad_environment(builder, _shipped(tmp_path, wheels, stamped))
 
 
 def test_the_lock_has_a_cp311_wheel_of_each_compiled_package_for_the_three_platforms() -> None:
