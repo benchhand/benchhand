@@ -155,8 +155,9 @@ def test_an_approval_on_a_version_whose_limits_mm_differ_from_the_note_now_is_re
 def test_an_approval_on_a_version_whose_assembly_does_not_upgrade_is_refused_naming_the_gap(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
-    """The v10 case: an assembly.yaml that migrate's rules refuse. A step's retained_by written as one step id is
-    such a shape (`migrate.retained_by_scalar`)."""
+    """The v10 case: an assembly.yaml that doesn't upgrade. A heat_set step that carries retained_by is such a
+    shape: only a place step carries it (PR #687), so no migrate rule rewrites it and the upgraded copy fails the
+    schema at the step."""
     record = _built_as_prototype(lamp_arm)
     _replace(
         record / "assembly.yaml",
@@ -171,21 +172,12 @@ def test_an_approval_on_a_version_whose_assembly_does_not_upgrade_is_refused_nam
     assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
     assert [(f.code, f.path, f.pointer, f.subject) for f in result.findings] == [
         ("approval.evidence_unavailable", "design/decisions", "/version", None),
-        (
-            "migrate.retained_by_scalar",
-            "hw/versions/v1/record/assembly.yaml",
-            "/operations/0/retained_by",
-            "heat_set_base_bushing",
-        ),
+        ("record.schema", "hw/versions/v1/record/assembly.yaml", "/operations/0/kind", None),
     ]
     assert result.findings[0].message == (
         "an approval needs the evidence digest of a built version, and the record snapshot of the version the call "
         "names doesn't upgrade to the current record version, so it forms none; the findings after this one name "
         "each upgrade gap"
-    )
-    assert (
-        result.findings[1].action
-        == "Write retained_by as a list: retained_by: [press_base_pin]. Then migrate again."
     )
     assert _project(lamp_arm) == before
     assert _stage_of(lamp_arm) == "intent"
