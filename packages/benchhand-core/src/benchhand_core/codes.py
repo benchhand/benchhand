@@ -78,6 +78,8 @@ _OWN: Mapping[str, str] = {
     # migrate: the migration of a prototype record (hw/) to the current record
     "migrate.bench_sub_build": "a bench step names no sub-build, which record version 3 requires",
     "migrate.cleanup_failed": "the migration is done, but a file it replaced couldn't be removed",
+    "migrate.copy_failed": "the dry run's validation copy of the record couldn't be made: a file couldn't be read or written, isn't a regular file, or the temporary folder couldn't be created",
+    "migrate.copy_too_large": "the dry run's validation copy of the record would pass its byte budget",
     "migrate.csv_number_spacing": "the migration removed white space around numbers of a CSV file",
     "migrate.csv_number_unreadable": "a CSV cell that was a number to the prototype isn't one the record reads",
     "migrate.current": "the record is already at the current record version, so there is nothing to migrate",
@@ -121,7 +123,7 @@ _OWN: Mapping[str, str] = {
     "record.path_outside": (
         "a record path leads out of the design/ folder through a link, or design/ is itself a link, so it isn't read"
     ),
-    "record.path_refused": "a record file can't be written where it is: it is a link, or another file has its name",
+    "record.path_refused": "a record file can't be read or written where it is: it resolves outside the project, it is a link, or another file has its name",
     "record.read_inconsistent": "the record changed while it was read, so the read is not consistent",
     "record.recovery_conflict": "an interrupted update can't be completed, because a file changed since",
     "record.schema": "a record document breaks its contract at the pointer shown",
