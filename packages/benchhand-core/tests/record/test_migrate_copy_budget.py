@@ -52,10 +52,43 @@ def test_a_copy_past_its_byte_budget_refuses_the_migration(
     [refusal] = result.refusals
     assert (refusal.code, refusal.path) == ("migrate.copy_too_large", "hw/docs/scan.bin")
     assert refusal.message == (
-        "the validation copy would pass 65,536 bytes with this file; the dry run must copy every file under hw/ "
-        "outside sealed history to validate the record, cited by it or not"
+        "the validation copy would pass 65,536 bytes with this file; the dry run copies every record document, "
+        "every file a record document names and every file under 1 MiB, outside sealed history"
     )
     assert list(temp.iterdir()) == []
+
+
+LARGE = 2 * 1024 * 1024  # above the size under which a file is always copied whole
+
+
+def test_a_large_file_no_record_document_names_does_not_count_against_the_budget(
+    tmp_path: Path, temp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """px53.3: the real record's hw/motion/ holds 1 GB of captures that nothing cites."""
+    root = _project(tmp_path)
+    monkeypatch.setattr(inventory, "MAX_COPY_BYTES", _copied_total(root) + BUDGET)
+    (root / "hw" / "motion").mkdir()
+    (root / "hw" / "motion" / "run-01.bin").write_bytes(b"\0" * LARGE)
+    result = migrate(root)
+    assert result.status == MigrationStatus.ready
+    assert [refusal.code for refusal in result.refusals] == []
+    assert list(temp.iterdir()) == []
+
+
+def test_a_large_file_a_record_document_names_is_copied_whole_and_counts(
+    tmp_path: Path, temp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    monkeypatch.setattr(inventory, "MAX_COPY_BYTES", _copied_total(root) + BUDGET)
+    (root / "hw" / "motion").mkdir()
+    (root / "hw" / "motion" / "run-01.bin").write_bytes(b"\0" * LARGE)
+    with (root / "hw" / "verification.csv").open("a", encoding="utf-8") as table:
+        table.write("# evidence: hw/motion/run-01.bin\n")
+    result = migrate(root)
+    assert result.status == MigrationStatus.refused
+    assert [(refusal.code, refusal.path) for refusal in result.refusals] == [
+        ("migrate.copy_too_large", "hw/motion/run-01.bin")
+    ]
 
 
 def test_the_budget_counts_every_file_of_the_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
