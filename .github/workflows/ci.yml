@@ -40,32 +40,52 @@ permissions:
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `tests` matrix, and `lint` (one step per check) runs beside them. A pull request gets an answer fast and leaves
-# the slower jobs to the queue (bead bhn-3ea2p): six shards without coverage, the fuzz targets' fixed matrix only, and
-# no `shards`, `wheels` or `provider-conformance`. The queue runs all of it before anything lands. The `check` job
+# the slower jobs to the queue (bead bhn-3ea2p): the same six shards without coverage, the fuzz targets' fixed matrix only,
+# and no `shards`, `wheels` or `provider-conformance`. The queue runs all of it, the shards with coverage, before anything lands. The `check` job
 # needs every job, merges the shard coverage outside pull requests and fails unless every job this event runs
 # passed; `check` was the single job before the split, so a branch rule that requires it still gates everything it
 # gated (the `main` ruleset requires only `check`).
 #
-# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests`, `fuzz` and `lint` run on the org's
+# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests` and `lint` run on the org's
 # self-hosted pool when a selector job (`select-runner-*`, one per job class) finds enough idle runners at selection
 # time, and on ubuntu-latest otherwise. Another run can take the runners between selection and dispatch, and a
 # routed job then waits for a free slot. Every event routes, the merge queue included. Fork pull requests and
 # Dependabot always get ubuntu-latest, with no API call. A missing key (a `workflow_call` caller that passes no
 # secrets), a selector error or an unreachable API also gives ubuntu-latest. A selector's `min-idle` is the number of
-# jobs in its class, so a class goes to the pool only when the pool can take all of it. `check` needs the jobs
-# themselves, never a selector, and a selector's failure never fails the run.
+# jobs in its class, so a class goes to the pool only when the pool can take all of it. The tests class has six jobs
+# because an org owns exactly six heavy runners: more shards could never all get a pool slot. `check` needs the jobs
+# themselves, never a selector, and a selector's failure never fails the run. `fuzz` stays on ubuntu-latest: on the pool
+# its oracle check fails in every merge-queue run (#667).
 
 jobs:
-  # Heavy class: the test shards, six on a pull request and eight elsewhere (the matrix of `tests`). Best-effort routing, see the top of this file.
+  # Heavy class: the six test shards (the matrix of `tests`). Best-effort routing, see the top of this file.
   select-runner-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     outputs:
       runs-on: ${{ steps.select.outputs.runs-on }}
+      # The one place that sets the shard count: `tests` takes its matrix from here, this job's `min-idle` is the same
+      # count, and the `shards` and `check` jobs read it too. An org has six heavy runners, so six is the most the pool
+      # can take at once; a seventh shard would keep every run from routing.
+      splits: ${{ steps.plan.outputs.splits }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
+      - id: plan
+        env:
+          SPLITS: "6"
+        run: |
+          groups=$(seq -s, 1 "$SPLITS")
+          echo "splits=$SPLITS" >> "$GITHUB_OUTPUT"
+          echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}" >> "$GITHUB_OUTPUT"
       - id: select
         # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
+        # Pull requests skip the selection and run the shards on ubuntu-latest, so the six heavy runners stay free for
+        # the merge queue: a PR run would take all six and send every queued group to hosted runners (owner, 2026-12-19).
+        # The repository variable POOL_TESTS turns the pool on for the other events. While it is unset, every shard runs
+        # hosted: the pool caps heavy jobs host-wide, which the selector cannot see, so a routed group could wait for a
+        # slot until its timeout. Set POOL_TESTS to 'true' once the pool registers runners only with a free slot.
+        if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
         continue-on-error: true
         uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
         with:
@@ -73,12 +93,13 @@ jobs:
           app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
           labels: self-hosted, linux, x64, pool-x86-large
           fallback: ubuntu-latest
-          min-idle: ${{ github.event_name == 'pull_request' && 6 || 8 }}
+          min-idle: ${{ steps.plan.outputs.splits }}
 
-  # The tests, side by side: six shards without coverage on a pull request, eight with coverage on every other run.
+  # The tests, side by side: six shards, without coverage on a pull request and with it on every other run.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
-  # shorten the run until that fixed part dominates. The shard counts (6 and 8) appear in this job's matrix, in the
-  # `shards` job and in `check`'s coverage step: change them together. pytest-split deals the tests out by the
+  # shorten the run until that fixed part dominates; six is also the number of heavy runners an org has. The count
+  # is set once, in `select-runner-tests`: the matrix below, that job's `min-idle`, the `shards` job and `check`'s
+  # coverage step all read it. pytest-split deals the tests out by the
   # durations committed in tests/.test_durations (`just test-durations` refreshes them; a test missing from the file
   # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in
   # parallel. Outside pull requests it collects coverage and uploads the data for the `check` job to merge. The tests
@@ -89,12 +110,14 @@ jobs:
     needs: select-runner-tests
     if: ${{ !cancelled() }}
     runs-on: ${{ fromJSON(needs.select-runner-tests.outputs.runs-on || '"ubuntu-latest"') }}
-    timeout-minutes: 15
+    # 20 minutes: with coverage, six shards took 480-808 s on the pool (workflow_dispatch runs 50373904189 and
+    # 50396950057), too close to the former 15-minute cap.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        splits: ${{ fromJSON(github.event_name == 'pull_request' && '[6]' || '[8]') }}
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
+      # The defaults repeat the plan (a test checks they match), so a selector job that fails before its plan step
+      # publishes still leaves the shards running, on ubuntu-latest.
+      matrix: ${{ fromJSON(needs.select-runner-tests.outputs.matrix || '{"splits":[6],"group":[1,2,3,4,5,6]}') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -119,7 +142,7 @@ jobs:
           git -C "$dir" checkout -q --detach FETCH_HEAD
           test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
           echo "BENCHHAND_REFERENCE_DIR=$dir" >> "$GITHUB_ENV"
-      # Hosted runners ship google-chrome. The self-hosted pool image doesn't, so there the step downloads Chrome for
+      # Hosted runners ship google-chrome. The current self-hosted pool image doesn't, so there the step downloads Chrome for
       # Testing with the same @puppeteer/browsers version as contracts/pnpm-lock.yaml.
       - name: Chrome for mermaid-cli; the render tests fail without it in CI
         run: |
@@ -127,6 +150,15 @@ jobs:
           if [ -z "${chrome}" ]; then
             chrome=$(pnpm dlx @puppeteer/browsers@3.3.0 install chrome@stable --path "${RUNNER_TEMP}/chrome" | tail -n 1)
             chrome=${chrome#* }
+            # Until the pool image with Chrome and its libraries is deployed, install the
+            # libraries the downloaded Chrome links (noble names); the pool runner has sudo.
+            if grep -q 'not found' <<<"$(ldd "$chrome")"; then
+              sudo apt-get update -qq
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+                libcairo2 libcups2t64 libdbus-1-3 libgbm1 libgtk-3-0t64 libnspr4 libnss3 \
+                libpango-1.0-0 libxcomposite1 libxdamage1 libxkbcommon0 libxrandr2
+            fi
           fi
           "$chrome" --version
           echo "PUPPETEER_EXECUTABLE_PATH=$chrome" >> "$GITHUB_ENV"
@@ -159,11 +191,16 @@ jobs:
 
   # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
   # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
-  # the job runs beside the shards, so it adds nothing to the run time. It checks the pull request's six shards
-  # too, and like the other jobs below it, it runs outside pull requests only.
+  # the job runs beside the shards, so it adds nothing to the run time. Like the other jobs below it, it runs outside
+  # pull requests only. It needs `select-runner-tests` for the shard count, not for a runner: it stays hosted, and runs
+  # whatever the selector did.
   shards:
-    if: github.event_name != 'pull_request'
+    needs: select-runner-tests
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
+    outputs:
+      # `check` reads the count from here, so it needs no selector.
+      splits: ${{ needs.select-runner-tests.outputs.splits || '6' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -171,10 +208,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
       - run: uv sync --all-packages --locked
-      - name: The eight shards collect the same tests as the full run
-        run: just test-shards-complete 8
-      - name: The six shards of a pull request collect the same tests as the full run
-        run: just test-shards-complete 6
+      - name: The shards collect the same tests as the full run
+        env:
+          SPLITS: ${{ needs.select-runner-tests.outputs.splits || '6' }}
+        run: just test-shards-complete "$SPLITS"
 
   wheels:
     if: github.event_name != 'pull_request'
@@ -207,17 +244,20 @@ jobs:
 
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). A pull
   # request runs the fixed cases only: the seeds, the matrices and the harness checks, not the generated or random
-  # examples that spend a target's budget (`just test-fuzz-matrix`). Every other run runs them all.
+  # examples that spend a target's budget (`just test-fuzz-matrix`). Every other run runs them all. Go builds the
+  # compile tool, which F5's valid seed (a fixed case, so on every path) needs to reach `rules.compile`'s intended result.
   fuzz:
-    needs: select-runner-fuzz
-    if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.select-runner-fuzz.outputs.runs-on || '"ubuntu-latest"') }}
+    # Hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every merge-queue run
+    # (gh-runner-pool, 2026-12-18). Route it back once the pool and hosted environments agree.
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
       - run: uv sync --all-packages --locked
       - name: The fuzz targets, serially; their fixed cases only on a pull request
         env:
@@ -228,25 +268,6 @@ jobs:
           else
             just test-fuzz
           fi
-
-  # Heavy class: the one `fuzz` job. Best-effort routing, see the top of this file.
-  select-runner-fuzz:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on }}
-    steps:
-      - id: select
-        # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
-        continue-on-error: true
-        uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
-        with:
-          app-client-id: Iv23liL0O77mmlrJuQgw # gh-runner-pool-select (Self-hosted runners: read)
-          app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
-          labels: self-hosted, linux, x64, pool-x86-large
-          fallback: ubuntu-latest
-          min-idle: 1
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-runner-lint:
@@ -383,9 +404,15 @@ jobs:
           merge-multiple: true
       - name: Line coverage of all shards in the job summary
         if: needs.tests.result == 'success' && github.event_name != 'pull_request'
+        env:
+          SPLITS: ${{ needs.shards.outputs.splits }}
         run: |
+          if [ -z "$SPLITS" ]; then
+            echo "::error::the shard count is unknown: the coverage report could not be checked for a missing shard"
+            exit 1
+          fi
           # A missing shard file would give a partial report that looks complete.
-          for group in 1 2 3 4 5 6 7 8; do
+          for group in $(seq 1 "$SPLITS"); do
             if [ ! -s "coverage-shard-${group}.data" ]; then
               echo "::error::coverage-shard-${group}.data is missing: the coverage report would be partial"
               exit 1

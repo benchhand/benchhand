@@ -8,18 +8,19 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b1",
+        "contract",
         "rc.7",
         "release:0.3.0",
-        "contract"
+        "spec-014"
       ],
-      "description": "B1, contracts C1 and C2 (plan.md, Contracts and B1; data-model.md, Contracts; FR-027, FR-048). Add `contracts/server/project-open.tsp` with `ProjectOpenInput` (`folder`, optional absolute path, closed object), `ProjectOpenPayload` (`root`, absent when unbound; `source`, one of `option`, `root`, `working_directory`, `project_open`; `read_only`, boolean) and the `project.open` descriptor const. Add `contracts/server/contracts-describe.tsp` with `DescribeInput` (`schema_id`, required, the published `$id` pattern; `field`, an optional JSON Pointer), `DescribePayload` (`schema_id`, `version`, `digest` with the sha256 pattern, `schema` without `field`, `values` with `field`, in schema order) and the `contracts.describe` descriptor const. Both descriptors: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag, annotations read-only, not destructive, idempotent, closed world. Both files are new at `0.1.0`, provisional, and stay at 0.x (C4, C5: no bump at registration, ADR-0026 cut 13).\n\nRegenerate the models and `registry.json` (ADR-0017: no hand-written shape). The registry refuses a descriptor with no body (011 FR-070), so bind each new name in `benchhand_core.tools.wiring.BODIES` with the existing `_not_built` factory, marked `STUB(<bead id of T011>)` for `project.open` and `STUB(<bead id of T013>)` for `contracts.describe`, the pattern wiring.py uses for every unbuilt shipped tool. This spec declares no tool that creates a record (FR-053).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`contracts/server/project-open.tsp` and `contracts/server/contracts-describe.tsp` compile at `0.1.0` with the fields and descriptors of data-model.md; the generated models and `registry.json` hold `project.open` and `contracts.describe` with access `read`, class `none`, mode `sync`, phase 3 and no flag; `ToolRegistry.load` over `wiring.BODIES` accepts the registry with both names bound to `_not_built` factories carrying their STUB markers; no Python file declares either shape by hand; `just check` exits 0.",
+      "description": "B1, contracts C1 and C2 (plan.md, Contracts and B1; data-model.md, Contracts; FR-027, FR-048). Add `contracts/server/project-open.tsp` with `ProjectOpenInput` (`folder`, optional absolute path, closed object), `ProjectOpenPayload` (`root`, absent when unbound; `source`, one of `option`, `root`, `working_directory`, `project_open`; `read_only`, boolean) and the `project.open` descriptor const. Add `contracts/server/contracts-describe.tsp` with `DescribeInput` (`schema_id`, required, the published `$id` pattern; `field`, an optional JSON Pointer), `DescribePayload` (`schema_id`, `version`, `digest` with the sha256 pattern, `schema` without `field`, `values` with `field`, in schema order) and the `contracts.describe` descriptor const. Both descriptors: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag, annotations read-only, not destructive, idempotent, closed world. Both files are new at `0.1.0`, provisional, and stay at 0.x (C4, C5: no bump at registration, ADR-0026 cut 13).\n\nRegenerate the models and `registry.json` (ADR-0017: no hand-written shape). The registry refuses a descriptor with no body (011 FR-070), so bind each new name in `benchhand_core.tools.wiring.BODIES` with the existing `_placeholder` factory, a hidden `PlaceholderBody` that the `mcp` view doesn't list (FR-062; task review T8), marked `STUB(bhn-mzzfr)` for `project.open` and `STUB(bhn-o6zcf)` for `contracts.describe`, the pattern wiring.py uses for every unbuilt shipped tool. This spec declares no tool that creates a record (FR-053).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`contracts/server/project-open.tsp` and `contracts/server/contracts-describe.tsp` compile at `0.1.0` with the fields and descriptors of data-model.md; the generated models and `registry.json` hold `project.open` and `contracts.describe` with access `read`, class `none`, mode `sync`, phase 3 and no flag; `ToolRegistry.load` over `wiring.BODIES` accepts the registry with both names bound to `_placeholder` factories (the hidden `PlaceholderBody`) marked `STUB(bhn-mzzfr)` and `STUB(bhn-o6zcf)`, so `ToolRegistry.view(mcp)` lists neither until its body lands (FR-062; task review T8); no Python file declares either shape by hand; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
+        "batch": "contracts",
         "phase": "3",
-        "skill_hints": "lang-typescript, lang-python"
+        "skill_hints": "lang-typescript, lang-python",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -30,18 +31,19 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b1",
+        "contract",
         "rc.7",
         "release:0.3.0",
-        "contract"
+        "spec-014"
       ],
       "description": "B1, contract C3 (plan.md, Contracts; data-model.md, `ServerSettings`; FR-038 to FR-040, FR-006, FR-026; ADR-0024). Add the optional `server` table, `ServerSettings`, to `contracts/config/benchhand.tsp` (minor bump, widens) with five fields. Declare one `LimitEntry` per field, owner `014-mcp-server`, in a `LIMITS` owner module listed in `benchhand_core.config.limit_owners.LIMIT_OWNERS` (the pattern of `benchhand_core.middleware.limits`):\n\n- `server.max_request_bytes`, bytes, default 2 MiB, minimum 1 MiB, ceiling 32 MiB;\n- `server.max_in_flight_calls`, entries, default 8, minimum 1, ceiling 64 (stated; the derived 128 is overridden);\n- `server.max_waiting_calls`, entries, default 64, minimum 0, ceiling 1024;\n- `server.shutdown_grace_s`, seconds, default 10, minimum 1, ceiling 160;\n- `server.roots_discovery_timeout_s`, seconds, default 2, minimum 1, ceiling 32.\n\nPrecedence is plain within each ceiling (spec 009 FR-074; ADR-0024 amendment; ADR-0026).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/config/test_limits.py` passes and lists the five `server.*` entries with the units, defaults, minima and ceilings of data-model.md, including the stated ceiling 64 of `server.max_in_flight_calls`; `tests/test_limit_owners.py` passes with the new owner module; the generated `BenchhandConfig` model carries the optional `server` table; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
+        "batch": "contracts",
         "phase": "3",
-        "skill_hints": "lang-typescript, lang-python"
+        "skill_hints": "lang-typescript, lang-python",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -52,18 +54,18 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b1",
+        "contract",
         "rc.7",
         "release:0.3.0",
-        "contract"
+        "spec-014"
       ],
       "description": "B1, the binding seam (plan.md, B1 and M3; research R3; data-model.md, ToolPorts). The seam is on main as `benchhand_core.middleware.build.build_chain` over `benchhand_core.tools.wiring.BODIES` (PR 124, lead ruling (A), bhn-5z9q). Extend it and build no second one (lead decision at tasks, 2026-12-13): no `bound_registry()`, no `tools/bindings.py`.\n\nAdd `benchhand_core.tools.ports` with the protocols a body may need from its edge: `ProjectSession` (`binding()`, `bind(folder)`, used by `project.open`) and `JobServicePort` (the process's job service, each operation run on the job thread that owns it, research R4). Carry them on `RunInputs`, so a body factory binds them like the run's configuration. The CLI edge's `EdgeInputs` (`packages/benchhand/src/benchhand/cli/edge.py`) supplies the one-shot session of `debug call`, with no binding change after start (FR-019). `CallContext` keeps the fields spec 011 fixes.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`benchhand_core.tools.ports` defines `ProjectSession` and `JobServicePort`; `RunInputs` carries them and `EdgeInputs` implements them with a one-shot session whose `bind()` changes nothing after start; `uv run pytest -q tests/test_call_path_imports.py` passes with `build_chain` the only route from an edge to a body; `CallContext`'s fields are unchanged; existing CLI tests pass; `just check` exits 0.",
+      "acceptance_criteria": "`benchhand_core.tools.ports` defines `ProjectSession` and `JobServicePort`; `RunInputs` carries them and `EdgeInputs` implements them with a one-shot session whose `bind()` changes nothing after start; `uv run pytest -q tests/test_call_path_imports.py` passes with `build_chain` the only route from an edge to a body; `CallContext`'s fields are unchanged; existing CLI tests pass; the ports use none of T001's contracts, and this task doesn't wait on T001 (task review T7); `debug call` keeps spec 009's edge as its one entry, with no second debug entry in `benchhand.server` (FR-019); `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "skill_hints": "lang-python, lang-python-types"
+        "skill_hints": "lang-python, lang-python-types",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -74,17 +76,17 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b2",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B2 prerequisite (plan.md, Technical Context; research R10). Add `mcp==2.3.0`, exact, to `packages/benchhand/pyproject.toml` only, and lock it in `uv.lock`. The owner approved the pin and its transitive set (`anyio`, `starlette`, `uvicorn`, `sse-starlette`, `httpx2`, `pyjwt`, `opentelemetry-api`, `mcp-types`) on 2026-12-13 (bhn-3ca0.speckit.implement.1, closed). Check each new licence with `tests/test_package_licences.py`. No server code in this task.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`packages/benchhand/pyproject.toml` pins `mcp==2.3.0` exactly and no other package depends on `mcp`; `uv lock --check` passes; `uv run pytest -q tests/test_package_licences.py` passes with the new transitive packages; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "skill_hints": "lang-python-packaging, dep-update"
+        "skill_hints": "lang-python-packaging, dep-update",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -95,17 +97,17 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b2",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B2, `packages/benchhand/src/benchhand/server/stdio.py` (research R2; FR-015, FR-016, FR-038). benchhand owns the input side of stdio: claim file descriptor 0 as the SDK does (a private duplicate, `/dev/null` on 0), read one line at a time up to `server.max_request_bytes`, and hand the SDK the parsed `SessionMessage`. The write side stays the SDK's.\n\n- Keep each `tools/call`'s original `arguments` bytes, keyed by connection and request id, found by a structural scan (string, escape and nesting state). Never re-serialise. On repeated `params` or `arguments`, take the last occurrence, and parse with the same last-wins rule.\n- The arguments placeholder: for every `tools/call` whose `params.name` is a string, hand the SDK `params.arguments` set to `{}`. A missing member keeps FR-015's empty object. A non-string `name` stays a protocol error.\n- Over the bound: stop buffering, discard to the end of the line, write one stderr line with no request content, answer a JSON-RPC error only when the kept 64 KiB prefix shows a top-level `id`, and keep serving.\n- FR-016: where a transport keeps no bytes, pass the RFC 8785 bytes of the parsed value (none in Phase 3 over stdio).\n\nPorted case (plan, prototype cases): `reference/skills/cad-model/tests/test_output_budget.py:167`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/server/test_stdio_reader.py` passes: `test_request_bound_accepts_its_limit_and_refuses_one_byte_more` (a line of exactly `server.max_request_bytes` is read, one byte more is refused and the next request is served); the kept slice equals the sent bytes for values with whitespace, escapes, duplicate keys and `NaN`; an over-bound line with its `id` past the first 64 KiB gets no reply and the valid request after it is answered; repeated `params` and `arguments` members yield the last occurrence's name and slice; the SDK always sees `arguments` as `{}`; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/server/test_stdio_reader.py` passes: `test_request_bound_accepts_its_limit_and_refuses_one_byte_more` (a line of exactly `server.max_request_bytes` is read, one byte more is refused and the next request is served); the kept slice equals the sent bytes for values with whitespace, escapes, duplicate keys and `NaN`; an over-bound line with its `id` past the first 64 KiB gets no reply and the valid request after it is answered; repeated `params` and `arguments` members yield the last occurrence's name and slice; the SDK always sees `arguments` as `{}`; an over-bound line is discarded without being kept: the reader's held bytes stay at the bound, reading resumes at the next newline, and end of input during the discard starts shutdown (FR-058); an over-bound request whose `id` is in its first 64 KiB gets JSON-RPC `-32600` with `data.code` `server.request_too_large` (FR-038); a line that isn't JSON gets `-32700` and a `tools/call` whose `name` isn't a string gets `-32602` (FR-057); a second request with an `id` still in flight is refused with a protocol error, and the first call keeps its own slice; a call cancelled before dispatch frees its slice; a refused frame followed by a valid one gives the valid one its own slice (FR-057; security review S4); `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "skill_hints": "lang-python, lang-python-testing"
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -116,18 +118,18 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b2",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B2, `packages/benchhand/src/benchhand/server/__init__.py` and `listing.py` (plan.md, B2; research R1, R6; FR-001 to FR-005, FR-007, FR-009 to FR-014, FR-043). `serve(options)` is the entry spec 009's launcher (bhn-n48f) hands over to, taking the project option, `--http` and the `--limit` values.\n\n- Build on the SDK's low-level `mcp.server.lowlevel.Server`, never FastMCP or decorated tools (R1).\n- Negotiate 2025-06-18, 2025-11-25 and 2026-07-28 (FR-007). Answer `initialize` before provider warm-up finishes (FR-003), with spec 008's instructions text byte for byte as `instructions` (FR-010).\n- Build the registry and chain once with `build_chain` over the whole flag-on registry (FR-013). `tools/list` is `ToolRegistry.view(mcp)`: name, title, description and annotations from the descriptor, input and output schemas from the bundled schemas, unchanged (FR-011, FR-012).\n- A registry that `ToolRegistry.load` refuses (011 FR-070) refuses the start: finding codes on stderr, exit non-zero, no tool served (FR-004).\n- stdout carries only protocol messages; every other write goes to stderr with no argument value, secret or path above a root (FR-005).\n- Remove the SDK's `OpenTelemetryMiddleware`; spec 011's telemetry slot stays a pass-through and nothing leaves the machine (FR-043, R6). Send no elicitation, sampling or mid-call request (FR-009).\n- No server module imports a tool body (FR-014): `tests/test_call_path_imports.py` walks `benchhand.server`.\n\nRuns on a fixture registry folder (`ToolRegistry.load(..., folder=...)`) until every shipped descriptor has a body (M6); the shipped start is T021's.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_stdio.py` passes: a scripted client starts the server as a stdio child, `initialize` returns spec 008's instructions byte for byte on each of 2025-06-18, 2025-11-25 and 2026-07-28, and `tools/list` equals the fixture registry's `mcp` view with byte-equal bundled schemas and no `admin` tool; `-k refused_start`: a fixture registry with a body lacking a descriptor exits non-zero, stderr names the finding code and no tool is listed; `uv run pytest -q tests/test_call_path_imports.py` passes with the `benchhand.server` modules in the walk; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_stdio.py` passes: a scripted client starts the server as a stdio child, `initialize` returns spec 008's instructions byte for byte on each of 2025-06-18, 2025-11-25 and 2026-07-28, and `tools/list` equals the fixture registry's `mcp` view with each schema structurally equal to its parsed bundled schema (FR-011; critique C7) and no `admin` tool; `-k refused_start`: a fixture registry with a body lacking a descriptor exits non-zero, stderr names the finding code and no tool is listed; `uv run pytest -q tests/test_call_path_imports.py` passes with the `benchhand.server` modules in the walk; with a synthetic warm-up held open, `initialize` and a call that needs no provider both complete before it is released (FR-003; SC-004); over a whole session the server sends no request inside a call, and only `roots/list` between calls (FR-009); the SDK's `OpenTelemetryMiddleware` isn't in the server's middleware (FR-043) (task review T9); `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
         "skill_hints": "lang-python, lang-python-testing",
-        "external_dependency": "spec 008 (bhn-rfso): the server instructions text, bhn-a6dy (FR-010). Consumers: spec 009 bhn-n48f (the mcp launcher) and bhn-ne1a (the parity swap) block on serve()."
+        "external_dependency": "spec 008 (bhn-rfso): the server instructions text, bhn-a6dy (FR-010), a related edge. Consumers: spec 009 bhn-n48f (the mcp launcher) and bhn-ne1a (the parity swap) have related edges to serve() since analyze.",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -138,18 +140,18 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b2",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B2, `packages/benchhand/src/benchhand/server/calls.py` (research R4, R5; FR-015, FR-017, FR-018, FR-020 to FR-024). For each `tools/call`:\n\n- pass `Chain.call` the tool name as sent, the kept `arguments` bytes from T005's reader, and a `CallContext` with surface `mcp`, the session's project root or none, the session id and a fresh call id, the benchhand version and the `user-config`, `package` and `provider` root folders. No client value sets the surface or a root (FR-018). `CallContext.state_dir` is spec 011's swap bhn-mol-fvtx.5, not this task;\n- an unknown or `admin` name goes to the chain like any other, so the answer is the chain's envelope (`chain.dispatch.unknown_tool`, `chain.dispatch.admin_refused`) with its audit entry, never a protocol error (FR-017);\n- run the call in a worker thread through `anyio.to_thread.run_sync` with `abandon_on_cancel=False`, so a client cancel completes the call with its audit entry and drops the response (FR-020);\n- deliver one `CallToolResult`: `structuredContent` the envelope, one `TextContent` with the same envelope as compact JSON (`separators=(\",\", \":\")`), both from one serialisation, `isError` exactly for status `error` (FR-021 to FR-023). Never change, cut or re-serialise the envelope (FR-024).\n\nPorted cases: `test_output_budget.py:228` and `test_cli_surface.py:85` (plan, prototype cases).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_stdio.py` passes with: `test_text_block_equals_structured_envelope`; `test_result_carries_the_whole_envelope_whatever_its_size_below_the_bound`; `arguments` sent as `[1]`, `\"x\"`, `3` and `null` each get the chain's audited envelope, never `INVALID_PARAMS`; an `arguments` slice one byte over the chain's bound and a whitespace-heavy value whose sent form is over it both get `chain.validation.arguments_too_large`; an unknown and an `admin` name get `chain.dispatch.unknown_tool` and `chain.dispatch.admin_refused` envelopes with audit entries; a cancelled call still has its audit entry; `isError` is true only for status `error`; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_stdio.py` passes with: `test_text_block_equals_structured_envelope`; `test_result_carries_the_whole_envelope_whatever_its_size_below_the_bound`; `arguments` sent as `[1]`, `\"x\"`, `3` and `null` each get the chain's audited envelope, never `INVALID_PARAMS`; an `arguments` slice one byte over the chain's bound and a whitespace-heavy value whose sent form is over it both get `chain.validation.arguments_too_large`; an unknown and an `admin` name get `chain.dispatch.unknown_tool` and `chain.dispatch.admin_refused` envelopes with audit entries; a cancelled call still has its audit entry; `isError` is true only for status `error`; an envelope with non-ASCII and escaped characters: the structured content and the text block both parse to the value the chain returned (FR-023, FR-024; critique C7); the `CallContext` the chain receives holds the bound root, the session id, a fresh call id, the version, surface `mcp` and the edge's named roots, and a client `_meta` naming a root or a surface changes none of them (FR-018; task review T9); a fault raised in the handler gives a protocol error that carries no argument value, and the next call is served; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
         "skill_hints": "lang-python, lang-python-testing",
-        "external_dependency": "spec 011 (bhn-pbxi): bhn-mol-fvtx.5 resolves BENCHHAND_STATE_DIR into CallContext.state_dir in this edge and blocks on this task."
+        "external_dependency": "spec 011 (bhn-pbxi): bhn-mol-fvtx.5 resolves BENCHHAND_STATE_DIR into CallContext.state_dir in this edge and blocks on this task.",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -160,17 +162,17 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b2",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B2, budgets (research R4, R12; FR-038, FR-039). A `CapacityLimiter` of `server.max_in_flight_calls` runs at most that many calls; a counter in front of it lets at most `server.max_waiting_calls` wait, in arrival order, and a cancelled waiting call never runs. A call beyond that gets a protocol error with the code `server.busy`, logged on stderr, with no audit entry (the named gap of FR-039).\n\nAt start, cross-check the startup budget: `server.max_request_bytes` must be at least the argument bound the chain enforces (`chain.max_arguments_bytes`'s entry, read by `middleware/parse.py`) plus 64 KiB. A user or `--limit` value below it is a start error with `settings.limit_out_of_range` (FR-038). The bound in force is the only request bound on the transport.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/server` passes with budget tests: with `server.max_in_flight_calls` running, further calls wait and are admitted in arrival order; a cancelled waiting call never reaches the chain; a call beyond `server.max_waiting_calls` gets a protocol error with code `server.busy` and one stderr line, and no audit entry; a `--limit server.max_request_bytes` below the chain bound plus 64 KiB exits non-zero with `settings.limit_out_of_range`; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/server` passes with budget tests: with `server.max_in_flight_calls` running, further calls wait and are admitted in arrival order; a cancelled waiting call never reaches the chain; a call beyond `server.max_waiting_calls` gets JSON-RPC `-32000` with message and `data.code` `server.busy` and one stderr line, and no audit entry; a `--limit server.max_request_bytes` below the chain bound plus 64 KiB exits non-zero with `settings.limit_out_of_range`; a resource read and a prompt get each take an in-flight slot like a tool call (FR-039); with the in-flight and waiting budgets full of near-bound requests, the requests held stay at most (in-flight plus waiting) times the request bound, and the next request gets `server.busy` (FR-058; security review S3); `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "skill_hints": "lang-python, lang-python-testing"
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -181,18 +183,18 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b2",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B2, `packages/benchhand/src/benchhand/server/lifecycle.py` (research R11; FR-002, FR-006; SC-005). Shutdown starts on end of input, SIGTERM, SIGINT or SIGHUP, at instant `T`, and is separate from a client cancel:\n\n- fix one exit deadline: `T` plus `server.shutdown_grace_s` plus spec 004's stop allowance (TERM-to-KILL grace plus stop margin, `benchhand_core/jobs/process.py:26`), derived, not a setting;\n- stop intake at `T`; wait on the in-flight counter until `T` plus the grace; never join a worker thread; start no queued job operation after `T`;\n- at `T` plus the grace, run cleanup until the exit deadline: the job service's close through spec 004, and the provider host's `close()` (spec 010's `ProviderHost`, bhn-zpcr) on its own thread; the hook that removes the `--http` token file (T019's); one stderr line per abandoned call, naming only the tool;\n- exit 0 with `os._exit` when cleanup ends or the deadline passes; a second signal moves the deadline to now, after the token is removed. A call still running at exit has no audit entry (the named gap of FR-006).\n\nRelies on each job supervisor's kill on owner exit and on 010 FR-024 for a provider cleanup didn't reach. Ported case: `test_cli_surface.py:257` (plan, prototype cases).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_lifecycle.py` passes: `test_sigint_ends_jobs_and_providers_and_exits_zero`; end of input, SIGTERM and SIGINT each leave no process of the session 15 s later with the default limits; a fixture body still blocked at the end of the grace: the server still ends its job and provider and exits 0 by the exit deadline; a fixture provider that answers nothing and doesn't read its input leaves no process 15 s after the exit, on SIGTERM and on a second signal; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_lifecycle.py` passes: `test_sigint_ends_jobs_and_providers_and_exits_zero`; end of input, SIGTERM, SIGINT and SIGHUP each leave no process of the session 15 s later with the default limits; a fixture body still blocked at the end of the grace: the server still ends its job and provider and exits 0 by the exit deadline; a fixture provider that answers nothing and doesn't read its input leaves no process 15 s after the exit, on SIGTERM and on a second signal; normal stop: with cleanup done before the exit deadline, no process of the session remains when the server exits; forced stop: a fixture provider that ignores TERM makes the server exit by the exit deadline, and its group is gone once the supervisor's TERM-to-KILL grace after the exit has passed, tested against that second deadline (FR-006; security review S6); a second signal exits at once; at the first signal the token file is gone and a new HTTP request is refused; a stderr that nobody reads doesn't hold the exit past the deadline; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
         "skill_hints": "lang-python, lang-python-testing",
-        "external_dependency": "spec 010 (bhn-mol-psm3): ProviderHost.close(), one per server session, bhn-zpcr (FR-024's clean path)."
+        "external_dependency": "spec 010 (bhn-mol-psm3): ProviderHost.close(), one per server session, bhn-zpcr (FR-024's clean path).",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -203,17 +205,18 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b3",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B3, `packages/benchhand/src/benchhand/server/session.py` (research R8; data-model.md, ServerSession, SessionState, ProjectBinding, ClientProfile; FR-008, FR-025, FR-026, FR-029). One `ServerSession` per process: `session_id` of 32 random URL-safe bytes with no path, time or count; one immutable `SessionState` swapped under the session's lock; it implements T003's `ProjectSession` port.\n\n- Resolve the project in order, the first folder that holds a record (`ProjectLayout(root).design` holds the product file), each candidate through `Path.resolve(strict=True)`: `--project`; the one client root that holds a record, or the one equal to the working directory when several do; the working directory. A `--project` folder without a record is a start error.\n- Root discovery outside any tool call: one `roots/list` after `initialized` when the client advertised `roots`, again on `notifications/roots/list_changed` while unbound; on 2026-07-28 the roots come with the request's metadata. One discovery deadline, `server.roots_discovery_timeout_s` from the startup budget, shared by every waiting call; the working directory binds only once `roots_state` leaves `pending`. Only `file://` roots count.\n- Client profiles (FR-008): on 2026-07-28 built from each request's own metadata for that request only; on earlier revisions from `initialize` per legacy logical MCP session, never per TCP connection; one override table for known hosts.\n- Read-only state from Codex's `codex/sandbox-state` capability, reported, never enforced (FR-029).\n\nPorted case: `test_output_budget.py:116` (plan, prototype cases).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_project_session.py` passes: `--project`, one root and the working directory each bind with their source; `test_symlinked_project_option_binds_its_resolved_folder`; a root that holds a record and arrives after initialisation, before the discovery deadline, outranks a working directory that holds another record; a client with no `roots` binds the working directory; two roots with records and neither the working directory bind nothing; a `--project` folder without a record exits non-zero; a client advertising `codex/sandbox-state` read-only is reported read-only; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_project_session.py` passes: `--project`, one root and the working directory each bind with their source; `test_symlinked_project_option_binds_its_resolved_folder`; a root that holds a record and arrives after initialisation, before the discovery deadline, outranks a working directory that holds another record; a client with no `roots` binds the working directory; two roots with records and neither the working directory bind nothing; a `--project` folder without a record exits non-zero; a client advertising `codex/sandbox-state` read-only has that state on its own profile (task review T7); on 2026-07-28 the discovery deadline starts at the first request (FR-026); containment (FR-055; security review S2): a symlinked project folder binds its target, a product file that links outside the folder or is a FIFO is refused without being read, a root with a scheme other than `file:` is ignored, and no client value sets a named root; a late root and a `project.open` call that race give one binding, which stays (FR-026; security review S7); `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
+        "batch": "session",
         "phase": "3",
-        "skill_hints": "lang-python, lang-python-testing"
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -224,39 +227,40 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b3",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
-      "description": "B3, `packages/benchhand-core/src/benchhand_core/tools/project_open.py` (FR-027, FR-028, FR-029, FR-053; data-model.md, `ProjectOpenPayload`). Replace T001's `_not_built` factory for `project.open` in `wiring.BODIES` with a body over T003's `ProjectSession` port. With no argument it reports the bound project; with an absolute folder it binds when none is bound and the folder holds a record. The payload names `root`, `source` and `read_only`.\n\nRefusals are `refused` envelopes with a reason and a next action, never a raised error (FR-028):\n\n- a folder with no record: next action `flow.guide`, until the GROUND spec's create tool (bhn-ayew) is in the `mcp` view, then that tool;\n- a bound project and a different folder: the session keeps its project, and the reason says to start the server in the other project.\n\nRemove the `STUB(<this bead's id>)` marker T001 left.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_project_session.py` passes with `project.open` cases: with no project from any source, `flow.guide` names `project.open` and a `project.open` call with a project folder binds with source `project_open`; a call with no arguments reports the bound root and source; a folder with no record is `refused` with next action `flow.guide`; a second folder is `refused` and the binding stays; a read-only sandbox gives `read_only` true; `git grep 'STUB(<this bead id>)'` returns nothing; `just check` exits 0.",
+      "description": "B3, `packages/benchhand-core/src/benchhand_core/tools/project_open.py` (FR-027, FR-028, FR-029, FR-053; data-model.md, `ProjectOpenPayload`). Replace T001's `_placeholder` factory for `project.open` in `wiring.BODIES` with a body over T003's `ProjectSession` port. With no argument it reports the bound project; with an absolute folder it binds when none is bound and the folder holds a record. The payload names `root`, `source` and `read_only`.\n\nRefusals are `refused` envelopes with a reason and a next action, never a raised error (FR-028):\n\n- a folder with no record: next action `flow.guide`, until the GROUND spec's create tool (bhn-ayew) is in the `mcp` view, then that tool;\n- a bound project and a different folder: the session keeps its project, and the reason says to start the server in the other project.\n\nRemove the `STUB(bhn-mzzfr)` marker T001 left.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_project_session.py` passes with `project.open` cases: with no project from any source, `flow.guide` names `project.open` and a `project.open` call with a project folder binds with source `project_open`; a call with no arguments reports the bound root and source; a call naming the bound folder returns `ok` with `source` unchanged (FR-027); each payload is asserted as the client receives it (task review T7); a folder with no record is `refused` with next action `flow.guide`; a second folder is `refused` and the binding stays; a read-only sandbox gives `read_only` true to that client only, and another client on the same session sees false (FR-029); the no-project case runs through the real `flow.guide` body once spec 008's bhn-itwi has bound it; `git grep 'STUB(bhn-mzzfr)'` returns nothing; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
+        "batch": "session",
         "phase": "3",
         "skill_hints": "lang-python, lang-python-testing",
-        "external_dependency": "GROUND spec (bhn-ayew): its create tool becomes project.open's next action once registered (FR-028); no wait."
+        "external_dependency": "GROUND spec (bhn-ayew): its create tool becomes project.open's next action once registered (FR-028); no wait.",
+        "execution_agent_type": "worker"
       }
     },
     {
       "key": "T012",
       "type": "task",
       "priority": 2,
-      "title": "Budget swap at a late binding: the project's server limits with the binding in one step",
+      "title": "Binding snapshot: configuration, limits, chain and budget swapped with the binding",
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b3",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
-      "description": "B3, the budget at a later binding (research R12; FR-038, FR-040; lead ruling at tasks, 2026-12-13). When a root, the working-directory fallback or `project.open` binds a project after start, resolve the `server.*` limits again with that project's file as the project layer, and swap the binding and the new `RequestBudget` in one `SessionState`.\n\n- Precedence is plain within each entry's ceiling (FR-040, ADR-0024 amendment, ADR-0026): a project value applies, lower or higher.\n- Exception: `server.max_request_bytes` and `server.max_in_flight_calls` never go above their startup values, because the SDK's HTTP body cap and the worker pool are fixed at start (R7, R4).\n- A project value that is out of range or breaks the FR-038 cross-check keeps the startup value, with `settings.limit_out_of_range` on stderr and, for `project.open`, among its envelope's findings. The binding goes ahead.\n- The cross-check uses the argument bound the chain enforces, `chain.max_arguments_bytes`'s registry default as `middleware/parse.py` reads it, whatever the project's file says.\n- A call reads the state once at admission and finishes under it. The limiter's `total_tokens` changes in the same swap; a lower value stops no running call.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_project_session.py -k late_budget` passes: a project bound by a late root, and in a fresh server by `project.open`, applies its lowered `server.max_request_bytes`, `server.max_in_flight_calls` and `server.max_waiting_calls` from the binding on; a request between the lowered and the startup bound is read before the binding and refused after; a project's higher `server.shutdown_grace_s` within its ceiling applies; a higher `server.max_request_bytes` or `server.max_in_flight_calls` keeps the startup value; a `server.max_request_bytes` under the chain bound plus 64 KiB keeps the startup value with `settings.limit_out_of_range`; a project lowering `chain.max_arguments_bytes` to 256 KiB and `server.max_request_bytes` to 512 KiB keeps the startup request bound, and a call with 900 KiB of `arguments` gets the chain's envelope; a call admitted before the swap finishes under the old state; `just check` exits 0.",
+      "description": "B3, the binding snapshot (FR-040, FR-056; plan, analyze amendment A2; research R12 as amended; critique C2, task review T4). When `--project`, a root, the working-directory fallback or `project.open` binds a project, run spec 009's edge builder (`build_edge`) for that project with the process's `--limit` values, and swap one `SessionState` with the binding: the loaded configuration, the resolved limits, the registry and chain `build_chain` binds to that project, and the `RequestBudget`. The provider-host task adds the provider host to the same snapshot (FR-054).\n\n- Precedence is spec 009's: plain within each entry's ceiling, `--limit` above the project's file for the life of the process (009 FR-072, FR-074).\n- `server.max_request_bytes` and `server.max_in_flight_calls` never rise above their startup values: the SDK's HTTP body cap and the worker pool are fixed at start (R7, R4).\n- The FR-038 cross-check compares the request bound with the argument bound of the chain this snapshot installs (`bhn-ektj` is closed). A project value that fails only that check keeps the startup value for that limit, with `settings.limit_out_of_range` on stderr and, for `project.open`, among its envelope's findings; the binding goes ahead.\n- A project file that spec 009's loader refuses (009 FR-073) refuses the binding with the loader's findings, and the session stays unbound.\n- A call reads the snapshot once at admission and finishes under it. The limiter's `total_tokens` changes in the same swap; a lower value stops no running call.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_project_session.py -k binding_snapshot` passes: a project bound by a late root, and in a fresh server by `project.open`, applies its lowered `server.max_request_bytes`, `server.max_in_flight_calls` and `server.max_waiting_calls` from the binding on, and a request between the lowered and the startup bound is read before the binding and refused after; a higher `server.shutdown_grace_s` within its ceiling applies; a higher `server.max_request_bytes` or `server.max_in_flight_calls` keeps the startup value; a project that sets `chain.max_arguments_bytes` to 256 KiB gets a chain that enforces 256 KiB, and the request-bound cross-check runs against that value; a `--limit chain.max_arguments_bytes` given at start still wins over the late project's value; a project file with one value that fails the cross-check and one valid value applies the valid one and keeps the startup value for the other, with `settings.limit_out_of_range`; a project file the loader refuses leaves the session unbound and `project.open` refused with the loader's findings; a body that reads `record.yaml_max_bytes` sees the late project's value after the binding; a call admitted before the swap finishes under the old snapshot; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "skill_hints": "lang-python, lang-python-testing"
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -267,17 +271,18 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b3",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
-      "description": "B3, `packages/benchhand-core/src/benchhand_core/tools/contracts_describe.py` and `packages/benchhand/src/benchhand/server/resources.py` (research R9; data-model.md, Baseline table; FR-030, FR-031, FR-048, FR-049). Replace T001's `_not_built` factory for `contracts.describe` with a body that reads only the schemas bundled in `benchhand_contracts`: given a published `$id` it returns the schema, its `x-version` and its digest from `benchhand_core.record.evidence.fingerprints.digest`; given `field`, a pointer to an `enum` or a union of `const` values, it returns the values in schema order. An unknown `$id` or a `field` that isn't enumerated is `refused` with `flow.guide` as the next action.\n\n`resources.py` holds the baseline table: `schema://<dir>/<name>` and the template `values://<dir>/<name>{pointer}` over `contracts.describe`. A resource or prompt is listed only while its baseline tool is in the `mcp` view, and a read runs as a call of that tool through the chain with surface `mcp` (FR-030, FR-031). Remove the `STUB(<this bead's id>)` marker T001 left.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_project_session.py -k describe` passes: `schema://record/part` equals `contracts.describe` for that `$id`; a values resource equals `contracts.describe` with its `field`; an unknown `$id` is `refused` with next action `flow.guide`; a read has its own audit entry; with `contracts.describe` absent from a fixture registry's `mcp` view no schema or values resource is listed; `git grep 'STUB(<this bead id>)'` returns nothing; `just check` exits 0.",
+      "description": "B3, `packages/benchhand-core/src/benchhand_core/tools/contracts_describe.py` and `packages/benchhand/src/benchhand/server/resources.py` (research R9; data-model.md, Baseline table; FR-030, FR-031, FR-048, FR-049). Replace T001's `_placeholder` factory for `contracts.describe` with a body that reads only the schemas bundled in `benchhand_contracts`: given a published `$id` it returns the schema, its `x-version` and its digest from `benchhand_core.record.evidence.fingerprints.digest`; given `field`, a pointer to an `enum` or a union of `const` values, it returns the values in schema order. An unknown `$id` or a `field` that isn't enumerated is `refused` with `flow.guide` as the next action.\n\n`resources.py` holds the baseline table: `schema://<dir>/<name>` and the template `values://<dir>/<name>{pointer}` over `contracts.describe`. A resource or prompt is listed only while its baseline tool is in the `mcp` view, and a read runs as a call of that tool through the chain with surface `mcp` (FR-030, FR-031). Remove the `STUB(bhn-o6zcf)` marker T001 left.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_project_session.py -k describe` passes: `schema://record/part` equals `contracts.describe` for that `$id`; a values resource equals `contracts.describe` with its `field`; an unknown `$id`, and a `field` that isn't an enumerated property, are each `refused` with next action `flow.guide` (FR-048; task review T10); an `$id` that is an `https:` URL is looked up in the packaged inventory only and never fetched, and a pointer with `..` or `/` segments is never turned into a file path (FR-055); an unlisted `schema://` URI gets JSON-RPC `-32002` with no chain call (FR-060); each resource's content is its call's envelope as JSON text, and it equals `contracts.describe`'s envelope with `provenance` and the retrieve handle left out, for a success and a refusal (FR-060; critique C6); a read has its own audit entry and stamp; with `contracts.describe` absent from a fixture registry's `mcp` view no schema or values resource is listed; `git grep 'STUB(bhn-o6zcf)'` returns nothing; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
+        "batch": "resources",
         "phase": "3",
-        "skill_hints": "lang-python, lang-python-testing"
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -288,18 +293,19 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b4",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B4, `resources.py` rows for `flow.guide` (plan.md, B4 and lead ruling D1; data-model.md, Baseline table; FR-032, FR-034). Serve `guide://stage/<stage>` and the prompt `stage`, shown as `/benchhand:stage`, each as a call of `flow.guide` through the chain.\n\nSpec 008's optional `stage` field on `GuideRequest` (C8) has not landed, so this task carries `STUB(bhn-rfso)`: it lists the current stage's resource only and calls `flow.guide` without a stage. A read of any other stage is `refused`, naming the current stage. No workflow step depends on a resource or prompt reaching the model (FR-034).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_guide_resources.py` passes: the current stage's `guide://stage/<stage>` and the `stage` prompt equal `flow.guide`'s result for the same project; another stage's read is `refused` naming the current stage; with `flow.guide` absent from a fixture registry's `mcp` view neither is listed; each read has its audit entry; `git grep 'STUB(bhn-rfso)'` finds the marker in `resources.py`; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_guide_resources.py` passes: the current stage's `guide://stage/<stage>` and the `stage` prompt equal `flow.guide`'s result for the same project; another stage's read returns the `refused` envelope naming the current stage as resource content, not a protocol error (FR-060); with no bound project no guide resource is listed, and the resource list-changed notification follows a binding (FR-032); an unlisted prompt name gets `-32602` with no chain call; parity uses FR-060's comparison (critique C6); with `flow.guide` absent from a fixture registry's `mcp` view neither is listed; each read has its own audit entry and stamp (task review T10); `git grep 'STUB(bhn-rfso)'` finds the marker in `resources.py`; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
+        "batch": "resources",
         "phase": "3",
         "skill_hints": "lang-python, lang-python-testing",
-        "external_dependency": "spec 008 (bhn-rfso): flow.guide's body bound in the registry, bhn-itwi (main has a placeholder, STUB(bhn-itwi)); the guide service bhn-gnok is closed."
+        "external_dependency": "spec 008 (bhn-rfso): flow.guide's body bound in the registry, bhn-itwi (main has a placeholder, STUB(bhn-itwi)); the guide service bhn-gnok is closed.",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -310,19 +316,19 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b4",
         "rc.7",
         "release:0.3.0",
+        "spec-014",
         "stub"
       ],
       "description": "B4 swap (plan.md, B4, D1 and delivery order 6). Once spec 008 adds the optional `stage` to `GuideRequest` in `contracts/flow/guide.tsp` (C8, the cross-epic request on bhn-rfso), replace T014's `STUB(bhn-rfso)`: list `guide://stage/<stage>` for every stage, and call `flow.guide` with that stage for a resource read and for the `stage` prompt. This spec edits neither 008 file.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_guide_resources.py` passes: `guide://stage/ground` equals `flow.guide` with `stage` `ground` on a project at another stage, and the `stage` prompt with `ground` gives the same; every stage's resource is listed; `git grep 'STUB(bhn-rfso)'` returns nothing; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_guide_resources.py` passes: `guide://stage/ground` equals `flow.guide` with `stage` `ground` on a project at another stage, and the `stage` prompt with `ground` gives the same; every stage's resource is listed; `git grep 'STUB(bhn-rfso)'` returns nothing; a project at another stage reading `guide://stage/ground` gets spec 008's reference answer, marked as not the current stage, with no open gate and no transition next action for `ground`, passed on unchanged (FR-032; critique C5); `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
         "skill_hints": "lang-python, lang-python-testing",
-        "external_dependency": "spec 008 (bhn-rfso): C8, the optional stage on GuideRequest. No 008 task bead exists for it, so this task blocks on the epic (lead decision at tasks, 2026-12-13)."
+        "external_dependency": "spec 008 (bhn-rfso): C8, the optional stage on GuideRequest, and the reference answer for a non-current stage (FR-032, critique C5). No 008 task bead exists for it yet, so this task has a related edge to the epic; repoint it once 008 files the task (analyze lead item L1).",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -333,18 +339,18 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b4b",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B4b (plan.md, B4b; FR-030, FR-031, FR-033, FR-052). Add the record resources' rows to `resources.py`, each a call of `record.read` through the chain with surface `mcp`. They are listed only while `record.read` is in the `mcp` view. The server reads no record file itself.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_guide_resources.py -k record` passes: each record resource equals `record.read`'s result for the same project; with `record.read` absent from a fixture registry's `mcp` view no record resource is listed; a test patches file reads under the record folder from `benchhand.server` to fail and the reads still pass; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_guide_resources.py -k record` passes, after this task adds each record URI and its mapping onto `record.read`'s input to data-model.md's baseline table from the owning spec's contract (CHK016): each record resource equals `record.read`'s result for the same project; with `record.read` absent from a fixture registry's `mcp` view no record resource is listed; a test patches file reads under the record folder from `benchhand.server` to fail and the reads still pass; parity uses FR-060's comparison for a success and a refusal, and each read has its own audit entry and stamp; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
         "skill_hints": "lang-python, lang-python-testing",
-        "external_dependency": "typed record operations (bhn-32ac): record.read. No task bead exists for it, so this task blocks on the epic (lead decision at tasks, 2026-12-13)."
+        "external_dependency": "typed record operations (bhn-32ac): record.read (FR-033). No task bead exists for it yet, so this task has a related edge to the epic (analyze lead item L2). The Phase 3 gate bhn-y4ezz waits on this task.",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -355,17 +361,18 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b5c",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B5c (plan.md, B5c and lead ruling D2; FR-035). C10 has landed: `jobs.start`'s descriptor carries flag `jobs-start` in `registry.json`, and `flags.yaml` has it off. Replace `_not_built(\"jobs.start\")` in `wiring.BODIES` with a body over spec 004's `start_job` through T003's `JobServicePort`, turning each typed outcome into an envelope with spec 008's builder. Remove its `STUB(bhn-3ca0.1)` marker.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_jobs_tools.py -k jobs_start_flag` passes: with `jobs-start` off, `jobs.start` is not in `tools/list` and a call to it gets the chain's refusal envelope with its audit entry; `wiring.BODIES` holds no `_not_built` factory for a `jobs.*` tool; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_jobs_tools.py -k jobs_start_flag` passes: with `jobs-start` off, `jobs.start` is not in `tools/list` and a call to it gets the chain's refusal envelope with its audit entry; `wiring.BODIES` holds no `_not_built` factory for a `jobs.*` tool; the real body replaces the `_not_built` stub that ships behind the flag on `main`; with `jobs-start` on in a test fixture only, a synthetic job kind starts and reaches `finished` through `jobs.start`, while the shipped `flags.yaml` keeps it off (task review T8); `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
+        "batch": "jobs",
         "phase": "3",
-        "skill_hints": "lang-python, lang-python-testing, trunk-dev-feature-flags"
+        "skill_hints": "lang-python, lang-python-testing, trunk-dev-feature-flags",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -376,39 +383,39 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b5b",
-        "phase-4"
+        "phase-4",
+        "spec-014"
       ],
       "description": "B5b, Phase 4 (plan.md, B5b; spec 004 LD2; User Story 4, scenario 2; FR-035, FR-036). Once Phase 4 turns `jobs-start` on and the first job kind is registered: `jobs.start` is listed, the replay branches give their envelopes (`Replayed` with `queued` or `running` is `pending` with the existing handle; with `succeeded` it is `ok` with the handle and a `jobs.result` next action), and a dropped `jobs.start` call leaves the job running. The second-connection case starts its job through `jobs.start` over `--http`.\n\nBacklog: Phase 4 work stays out of the 0.3.0 cut (lead decision at tasks, 2026-12-13).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_jobs_tools.py` passes with Phase 4 cases: with `jobs-start` on, `jobs.start` is listed; a replay with the same key while the job runs is `pending` with the existing handle, and after it succeeded is `ok` with the handle and a `jobs.result` next action; a dropped `jobs.start` call leaves the job running and a later `jobs.status` answers its state; over `--http` a job started by client A through `jobs.start` is cancelled by client B; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "4",
         "skill_hints": "lang-python, lang-python-testing",
-        "external_dependency": "Phase 4 turning jobs-start on, and the first registered job kind: no bead exists yet."
+        "external_dependency": "Phase 4 turning jobs-start on, and the first registered job kind: no bead exists yet.",
+        "execution_agent_type": "worker"
       }
     },
     {
       "key": "T019",
       "type": "task",
       "priority": 2,
-      "title": "Loopback HTTP: --http with the bearer token and the Host and Origin checks",
+      "title": "Loopback HTTP listener: --http, the bearer token and the Host and Origin checks",
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b6",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
-      "description": "B6, `packages/benchhand/src/benchhand/server/http.py` (research R7; FR-008, FR-041, FR-042, FR-050). `--http` serves the SDK's streamable HTTP app under uvicorn on `127.0.0.1` with an ephemeral port; no option sets the listen address. Three ASGI layers run before any MCP handling:\n\n1. benchhand's `Host` and `Origin` check against `127.0.0.1:<port>` and `localhost:<port>`, 403 and a log of the fact only; the SDK's `TransportSecuritySettings` stays on behind it with the same lists;\n2. a bearer check comparing `Authorization` with the token in constant time;\n3. the bounded body reader of R2, with the argument bytes kept and the arguments placeholder.\n\n- Token: 32 bytes from `secrets.token_urlsafe`, in `server/<pid>.token` under the user's state folder, mode 0600, removed by T009's cleanup hook. stderr prints the URL and the file path, never the token.\n- Pass `max_request_body_size` set to the startup `server.max_request_bytes` to `streamable_http_app`.\n- Set `get_tool_input_schema` to return `None`; require that no bundled input schema carries `x-mcp-header`.\n- One session shared by every client (FR-050); on 2026-07-28 each request's client metadata is used for that request only.\n\nThe seeded-secret log filter of FR-047 is not built (ADR-0026).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_http.py` passes: the listener is on loopback only; a request with no token, a wrong one, a foreign `Host` or a foreign `Origin` is refused before MCP handling; the token never appears on stdout or stderr and its file is mode 0600 and gone after SIGTERM; two clients share one session; on 2026-07-28 each request's client metadata is used for that request only; started with `--limit server.max_request_bytes=8388608`, a 6 MiB `tools/call` gets `chain.validation.arguments_too_large`, not a 413, and a call with a 5 MiB `params._meta` gets the chain's envelope; the arguments-placeholder (`[1]`, `\"x\"`, `3`, `null`) and repeated-member cases pass over HTTP; `-k no_mcp_header`: no bundled input schema carries `x-mcp-header`; `just check` exits 0.",
+      "description": "B6, `packages/benchhand/src/benchhand/server/http.py`, the listener and authentication part (research R7 as amended; FR-041, FR-042, FR-050, FR-063; task review T11 split). `--http` serves the SDK's streamable HTTP app under uvicorn on `127.0.0.1` with an ephemeral port; no option sets the listen address. Two ASGI layers run before any MCP handling:\n\n1. benchhand's `Host` check against `127.0.0.1:<port>` and `localhost:<port>`, and its `Origin` check: a present `Origin` must be `http://127.0.0.1:<port>` or `http://localhost:<port>`, and a request with no `Origin` passes. A refusal is 403 with a fixed code, logging only the fact. The SDK's `TransportSecuritySettings` stays on behind it with the same lists;\n2. a bearer check comparing `Authorization` with the token in constant time.\n\n- Token: 32 bytes from `secrets.token_urlsafe`, in `server/<pid>.token` under the user's state folder, mode 0600, removed at the first end signal (T009). stderr prints the URL and the file path, never the token, and the token is never put in a URL.\n- The token stays in the transport (FR-063): never in a call context, envelope, finding, provider environment, audit, telemetry or log. uvicorn's access log is off.\n- One session shared by every client (FR-050).\n\nThe body reader is T023 (bhn-3ca0.speckit.implement.3), and the protocol and profile integration is T024 (bhn-3ca0.speckit.implement.4). The seeded-secret log filter of FR-047 is not built (ADR-0026).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_http.py -k listener` passes: the listener is on loopback only; a request with no token, a wrong one, a foreign `Host` or a foreign `Origin` is refused with 403 or 401 before MCP handling; a request with `Host` `localhost:<port>` and no `Origin` is served; the token file is mode 0600 and gone after the first SIGTERM; two clients share one session; after a successful call, a refused request and a fault raised in a handler, the generated token is absent from stdout, stderr, the audit file, every envelope, the `CallContext`, a fixture provider's environment and the log records (FR-063; security review S5; task review T10); uvicorn writes no access log line; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
         "skill_hints": "lang-python, lang-python-testing, review-security",
-        "external_dependency": "Consumer: bhn-3ca0.2 (remote listeners, post-Phase 3) builds on this listener."
+        "external_dependency": "Consumer: bhn-3ca0.2 (remote listeners, post-Phase 3) builds on this listener.",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -419,39 +426,39 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b6",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
       "description": "B6, the second-connection case (plan.md, B6; FR-050, FR-051; SC-008; User Story 7, scenario 3). Against a `--http` child process with a test registry folder: client A calls the test-only tool `fixture.jobs_seed`, which exists only in that folder and starts a job through the child's own `JobServicePort`; client B, over HTTP too, calls `jobs.status` and then `jobs.cancel` with its id. Starting the job through `jobs.start` is Phase 4 (T018).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_http.py -k second_connection` passes: client B's `jobs.status` answers the state of the job client A seeded, its `jobs.cancel` ends the job and its process group is gone; `fixture.jobs_seed` is absent from the shipped `registry.json`; `just check` exits 0.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_http.py -k second_connection` passes: client B's `jobs.status` answers the state of the job client A seeded, its `jobs.cancel` ends the job and its process group is gone; `fixture.jobs_seed` is absent from the shipped `registry.json`; client B also fetches `jobs.result` of a job client A seeded and finished, and a `result.retrieve` handle client A's cut result named; a fresh server process refuses that handle under spec 008's scope rules (FR-050; task review T10); `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "skill_hints": "lang-python, lang-python-testing"
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
       }
     },
     {
       "key": "T021",
       "type": "task",
       "priority": 2,
-      "title": "Server conformance over the shipped registry on each protocol revision",
+      "title": "Server conformance census over the shipped registry on each protocol revision",
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b7",
         "rc.7",
-        "release:0.3.0"
+        "release:0.3.0",
+        "spec-014"
       ],
-      "description": "B7 (plan.md, B7; FR-044 to FR-046, FR-051; SC-001 to SC-006, SC-008 to SC-010; 011 FR-056, FR-060). `packages/benchhand/tests/api/test_server_conformance.py` drives a scripted stdio client over the shipped registry, once per revision (2025-06-18, 2025-11-25, 2026-07-28), with mock client profiles for the capability cases:\n\n- every tool of the `mcp` view, once with valid arguments and once with an invalid variant generated from its input contract: an envelope that validates against its output schema, its audit entry and its stamp, and no protocol error;\n- the tool list equals the `mcp` view, 0 `admin` tools, byte-equal schemas; `jobs.start` isn't listed;\n- a start with a body lacking a descriptor exits non-zero and lists no tool; the shipped registry starts (M6);\n- stdout holds only protocol messages; each listed tool's contract is at the compatible 0.x version the server requires, not `1.0.0` (ADR-0026 cut 13);\n- spec 011's entry-surface check for MCP (011 FR-060); the `result.retrieve` API test (bhn-pmpp) through the server;\n- SC-004 (`initialize` within 3 s in 95% of 20 warm runs) and SC-005 (no process 15 s after end of input, SIGTERM or SIGINT in 20 runs each) measured;\n- SC-010: a chat-only client goes from `flow.guide` through one record write to one `flow.transition` with `channel: chat`, through MCP tools only.\n\nNeeds every Phase 3 tool body registered, so it blocks on each body bead named by a STUB in `wiring.BODIES` for a phase-3, non-admin tool.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_conformance.py` passes on each of the three revisions: 100% of valid and invalid calls return a validating envelope with audit entry and stamp and 0 protocol errors; the list equals the `mcp` view with 0 `admin` tools and byte-equal schemas; `jobs.start` isn't listed; the refused start exits non-zero; stdout holds 0 non-protocol bytes; the contract-version check passes; `git grep 'STUB(bhn-rfso)'` returns nothing; the SC-010 chat-only run reaches `flow.transition` with `channel: chat`; the SC-004 and SC-005 figures are printed; `just check` exits 0.",
+      "description": "B7 (FR-044 to FR-046, FR-059, FR-062; SC-001 to SC-003, SC-006; 011 FR-056, FR-060; critique C3, C4, C9; task review T3, T11 split). `packages/benchhand/tests/api/test_server_conformance.py` drives a scripted stdio client over the shipped registry, once per revision (2025-06-18, 2025-11-25, 2026-07-28), with mock client profiles for the capability cases:\n\n- the `mcp` view is checked first against the expected Phase 3 inventory, which `docs/phases/phase-3.md` lists; a missing or an unexpected tool fails the run, and no later-phase tool such as `provider.cli` is listed (FR-062);\n- every tool gets one valid call from a named fixture state with its expected status and payload, never `tool.not_built`; record-changing calls run each on a fresh fixture copy; one invalid variant generated from its input contract gives the chain's validation finding and no body effect;\n- in these healthy fixtures each call has an envelope that validates, its audit entry and its stamp; a provenance warning (008 FR-045) and a failed audit append (011 FR-068) are tested apart;\n- `version.seal` is refused out of stage without running its body, and reaches its operation at a permitted stage (FR-059, after spec 011's swap `bhn-ibwg`);\n- the tool list has 0 `admin` tools and schemas structurally equal to the parsed bundled ones; `jobs.start` isn't listed;\n- a start with a body lacking a descriptor exits non-zero and lists no tool; the shipped registry starts;\n- stdout holds only protocol messages; each listed tool's contract is at the compatible 0.x version; spec 011's entry-surface check for MCP; the `result.retrieve` API test (bhn-pmpp) through the server.\n\nTiming and lifecycle runs are T025 (bhn-3ca0.speckit.implement.5), and the chat-only slice is T026 (bhn-3ca0.speckit.implement.6). Every Phase 3 body named by a STUB in `wiring.BODIES` for a phase-3, non-admin tool must have landed: each is a `related` producer with its readiness checked here.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_conformance.py` passes on each of the three revisions: the view equals the expected Phase 3 inventory, with 0 later-phase and 0 `admin` tools; 100% of valid calls give their expected outcome, and 0 give `tool.not_built` or a protocol error; 100% of invalid variants give the chain's validation finding and no body effect; healthy calls each have a validating envelope, an audit entry and a stamp; `version.seal` is refused out of stage with its body not run, and reaches its operation at a permitted stage; schemas are structurally equal to the parsed bundled ones; `jobs.start` isn't listed; the refused start exits non-zero; stdout holds 0 non-protocol bytes; the contract-version check passes; `git grep -E 'STUB\\((bhn-rfso|bhn-mzzfr|bhn-o6zcf|bhn-3ca0\\.1)\\)'` returns nothing; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
         "skill_hints": "lang-python, lang-python-testing",
-        "external_dependency": "Phase 3 bodies: spec 009 env.doctor bhn-95yf; spec 003 version.parts bhn-90es and version.seal bhn-mol-9jv.4; spec 008 result.retrieve bhn-q0xm and its API test bhn-pmpp; spec 001 flow.transition bhn-3ki5; typed record operations bhn-32ac (the SC-010 record write)."
+        "external_dependency": "Phase 3 bodies, each a related producer whose readiness this task checks: spec 009 env.doctor bhn-95yf; spec 007 record.validate and evidence.* bhn-f9nh; spec 003 version.parts bhn-90es and version.seal bhn-mol-9jv.4; spec 008 flow.guide bhn-itwi, result.retrieve bhn-q0xm and its API test bhn-pmpp; spec 013 flow.impact bhn-wn9bm and selection.assess bhn-299p8; spec 001 flow.transition bhn-3ki5; spec 011 stage-check swap bhn-ibwg (FR-059); spec 010 provider.cli hidden as a placeholder, bhn-mol-psm3.3 (FR-062); spec 009 mcp launcher bhn-n48f.",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -462,25 +469,223 @@
       "parent_id": "bhn-3ca0.speckit.implement",
       "spec_id": "014-mcp-server",
       "labels": [
-        "spec-014",
         "b7",
         "rc.7",
         "release:0.3.0",
-        "review-gate"
+        "review-gate",
+        "spec-014"
       ],
-      "description": "Phase 3 gate (AGENTS.md, review gate; plan.md, Phase 3 checklist; quickstart.md, By hand). Copy a real record (the public lamp-arm record) to a temp folder and run `uv run benchhand mcp --project <copy>` with an MCP client over stdio: call `project.open`, `flow.guide` and one record write, approve one gate in chat with `flow.transition` (SC-010), then close stdin and check that no process remains.\n\nRecord in `docs/phases/phase-3.md` the commands, their exit codes, the SC-004 and SC-005 timings, and one line per named gap with the test that shows its bound: FR-016 (no original bytes, none in Phase 3); FR-038 (an over-bound request has no audit entry, its id answered only within the first 64 KiB); FR-039 (`server.busy` has no audit entry); FR-006 (a call running at exit has no audit entry; a `shutting-down` refusal has one). Never the record's content (constitution X). List this spec's open `stub` and Phase 4 beads. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
-      "acceptance_criteria": "`docs/phases/phase-3.md` lists the record-copy run's commands and exit codes, the SC-004 and SC-005 figures against their targets, the four named-gap lines each naming its test, and this spec's open stub and Phase 4 beads, and no record content; the run leaves no process of the session; `just check` exits 0.",
+      "description": "Phase 3 gate (AGENTS.md, review gate; plan.md, Phase 3 checklist; quickstart.md, By hand; task review T2, T5). Two runs, recorded apart:\n\n1. **Fixture rehearsal**, public: `uv run python packages/benchhand/tests/api/phase3_smoke.py --project <fixture copy>` from the checkout.\n2. **Installed candidate on a real record**: build the wheel, then `copy=$(mktemp -d) && cp -R <approved record> \"$copy/record\" && uv run --isolated --with dist/benchhand-*.whl python packages/benchhand/tests/api/phase3_smoke.py --command \"benchhand mcp --project $copy/record\"`. This goes through spec 009's real `benchhand mcp` launcher (bhn-n48f), not a fixture calling `serve()`. The record write and the chat transition must succeed, and stdin must close cleanly with no process left.\n\nRecord in `docs/phases/phase-3.md`: the commands and exit codes; the SC-004 and SC-005 figures from T021b, which must meet their targets unless the owner approved a documented exception; the expected Phase 3 tool inventory; one line per named gap with the test that shows its bound: FR-016 (no original bytes, none in Phase 3), FR-038 (an over-bound request has no audit entry, its id answered only within the first 64 KiB), FR-039 (`server.busy`, and a waiting call cancelled before admission, have no audit entry), FR-006 (a call running at exit has no audit entry; a `shutting-down` refusal has one); the dotted-name probe result (FR-064). Never the record's content (constitution X). List this spec's open Phase 4 beads. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
+      "acceptance_criteria": "Both runs exit 0: the installed-wheel run through `benchhand mcp` on the `mktemp` record copy shows `ok` for the record write and for `flow.transition` with `channel: chat`, a clean stdin close and no process of the session left; `docs/phases/phase-3.md` holds both runs' commands and exit codes, the SC-004 and SC-005 figures meeting their targets or the owner's approved exception, the expected inventory, the five named-gap lines each naming its test, the linked dotted-name probe result, and no record content; `git grep 'STUB(bhn-rfso)'` returns nothing; the owner accepts the phase candidate; `just check` exits 0.",
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "skill_hints": "lang-python, lang-python-testing"
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T023",
+      "type": "task",
+      "priority": 2,
+      "title": "HTTP body handling: the bounded body reader, the placeholder, the SDK body cap and held request memory",
+      "parent_id": "bhn-3ca0.speckit.implement",
+      "spec_id": "014-mcp-server",
+      "labels": [
+        "b6",
+        "rc.7",
+        "release:0.3.0",
+        "spec-014"
+      ],
+      "description": "B6, the request body over `--http` (research R2 and R7 as amended; FR-038, FR-057, FR-058; security review S3, S4; task review T11 split). A third ASGI layer, after T019's checks: the bounded body reader. It refuses a body over the request bound in force with status 413 and the JSON-RPC `-32600` body of FR-038, keeps the argument bytes with their request (FR-057), and hands the SDK the body with the arguments placeholder. A body being read takes a waiting slot of FR-039, so a body beyond the waiting budget gets `server.busy` before it is read (FR-058). Pass `max_request_body_size` set to the startup `server.max_request_bytes` to `streamable_http_app`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_http.py -k body` passes: started with `--limit server.max_request_bytes=8388608`, a 6 MiB `tools/call` gets `chain.validation.arguments_too_large`, not a 413, and a call with a 5 MiB `params._meta` gets the chain's envelope; a body over the bound gets 413 with `data.code` `server.request_too_large`; the arguments-placeholder cases (`[1]`, `\"x\"`, `3`, `null`) and the repeated-member case pass over HTTP; with the in-flight and waiting budgets full, a further concurrent near-bound body gets `server.busy` before it is read, and the held request bytes stay at most (in-flight plus waiting) times the bound; a body that stops arriving holds one waiting slot and is dropped at shutdown; two concurrent requests that reuse one `id` in one logical session: the second is refused and the first keeps its own slice (security review S3, S4); `just check` exits 0.",
+      "metadata": {
+        "batch": "http",
+        "phase": "3",
+        "skill_hints": "lang-python, lang-python-testing, review-security",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T024",
+      "type": "task",
+      "priority": 2,
+      "title": "HTTP protocol and client profiles: per-request metadata, legacy sessions and header-mirrored parameters",
+      "parent_id": "bhn-3ca0.speckit.implement",
+      "spec_id": "014-mcp-server",
+      "labels": [
+        "b6",
+        "rc.7",
+        "release:0.3.0",
+        "spec-014"
+      ],
+      "description": "B6, the protocol side of `--http` (research R7 as amended; FR-008, FR-026, FR-029; security review S7; task review T11 split). On 2026-07-28 each request's client metadata is used for that request only. On an earlier revision the initialisation profile is kept per `Mcp-Session-Id` and removed when the SDK ends or expires that session, never on a TCP disconnect. Set `get_tool_input_schema` to return `None`, and require that no bundled input schema carries `x-mcp-header`. Two HTTP clients racing to bind give one binding (FR-026).\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_http.py -k profiles` passes: on 2026-07-28 two clients with different capabilities each get their own profile per request; on 2025-11-25 a profile lives as long as its `Mcp-Session-Id` and is gone once the SDK ends that session; two clients with different roots and different sandbox hints: one binding wins and stays, each client's `project.open` reports its own `read_only`, and after both reconnect the project, the jobs and the valid retrieve handles are still shared while the hints aren't (security review S7); `-k no_mcp_header`: no bundled input schema carries `x-mcp-header`; a call with an `Mcp-Param-*` header that disagrees with its arguments reaches the chain; `just check` exits 0.",
+      "metadata": {
+        "batch": "http",
+        "phase": "3",
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T025",
+      "type": "task",
+      "priority": 2,
+      "title": "Lifecycle and timing acceptance: SC-004 and SC-005 thresholds over the shipped server",
+      "parent_id": "bhn-3ca0.speckit.implement",
+      "spec_id": "014-mcp-server",
+      "labels": [
+        "b7",
+        "rc.7",
+        "release:0.3.0",
+        "spec-014"
+      ],
+      "description": "B7 (SC-004, SC-005; FR-003, FR-006; critique C8; task review T5, T11 split). `packages/benchhand/tests/api/test_server_timing.py` measures over the shipped server, with warm caches on the CI runner: `initialize` within 3 s of process start in 95% of 20 runs; after end of input, SIGTERM, SIGINT and SIGHUP with a running job and provider, no process of the session 15 s later, 20 runs of each. The thresholds must pass. A miss is a failure unless the owner approves a documented exception in the phase doc.\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_timing.py` passes: the SC-004 run meets 3 s in at least 19 of 20 runs, and the SC-005 run leaves no process of the session 15 s after each of end of input, SIGTERM, SIGINT and SIGHUP in 20 of 20 runs; the test fails on a miss rather than printing it; the figures are written to the test's report for T022; `just check` exits 0.",
+      "metadata": {
+        "batch": "acceptance",
+        "phase": "3",
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T026",
+      "type": "task",
+      "priority": 2,
+      "title": "Chat-only acceptance: SC-010 from flow.guide to flow.transition over MCP tools",
+      "parent_id": "bhn-3ca0.speckit.implement",
+      "spec_id": "014-mcp-server",
+      "labels": [
+        "b7",
+        "rc.7",
+        "release:0.3.0",
+        "spec-014"
+      ],
+      "description": "B7 (FR-061, SC-010; task review T11 split). A scripted stdio client on a mock chat-only profile goes from `flow.guide` through one `record.write_decision` to one `flow.transition` with `channel: chat`, through MCP tools only, on a fixture copy. Spec 012 owns `channel` (bhn-e8i, closed); spec 001 binds `flow.transition` (bhn-3ki5). The same client, saved as `packages/benchhand/tests/api/phase3_smoke.py`, is what T022 runs against the record copy.\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_chat_only.py` passes: `flow.guide` returns `ok`, `record.write_decision` returns `ok` and the decision is in the fixture record, and `flow.transition` with `channel: chat` returns `ok` with the stage moved; every call is a tool call, with no resource read or prompt get; `packages/benchhand/tests/api/phase3_smoke.py --project <folder>` runs the same sequence against any record folder and exits 0 only when all three succeed; `just check` exits 0.",
+      "metadata": {
+        "batch": "acceptance",
+        "phase": "3",
+        "skill_hints": "lang-python, lang-python-testing",
+        "external_dependency": "spec 012 (bhn-px53): the channel argument of flow.transition, bhn-e8i (closed); spec 001 (bhn-k8ci): flow.transition bound, bhn-3ki5 (FR-061).",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T027",
+      "type": "task",
+      "priority": 2,
+      "title": "Job tool bodies: jobs.status, jobs.result and jobs.cancel over the JobServicePort",
+      "parent_id": "bhn-3ca0.speckit.implement",
+      "spec_id": "014-mcp-server",
+      "labels": [
+        "b5",
+        "rc.7",
+        "release:0.3.0",
+        "spec-014"
+      ],
+      "description": "B5 (FR-035, FR-037; bead bhn-3ca0.1 split, task review T11). Replace the `_not_built` stubs of `jobs.status`, `jobs.result` and `jobs.cancel` in `wiring.BODIES` with bodies over the `JobServicePort`, each typed outcome turned into an envelope with spec 008's builder. `jobs.result` nests the kept result in its `JobResult` payload (ledger 004-Q4); its outer call gets its own audit entry and stamp, and the inner result keeps the sha256 its finaliser wrote (011 FR-062, bhn-zjg6). A `shutting-down` port outcome gives a `refused` envelope with its audit entry.\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_jobs_tools.py -k bodies` passes: on a job started through spec 004's job service, `jobs.status`, `jobs.result` and `jobs.cancel` give their typed outcomes as envelopes; the outer `jobs.result` has its own audit entry and stamp, and the inner kept result's sha256 is unchanged; a `shutting-down` outcome gives `refused` with an audit entry; an `arguments` over the chain bound gets `chain.validation.arguments_too_large`; `wiring.BODIES` holds no `_not_built` factory for those three tools; `jobs.start` isn't listed; `just check` exits 0.",
+      "metadata": {
+        "batch": "jobs",
+        "phase": "3",
+        "skill_hints": "lang-python, lang-python-testing, backend-background-jobs",
+        "external_dependency": "spec 011 (bhn-pbxi): the result finaliser bhn-zjg6 (closed, 011 FR-062); spec 004: operations bhn-rgjg (closed).",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T028",
+      "type": "task",
+      "priority": 2,
+      "title": "Jobs acceptance: a dropped call, a reconnect and a busy job thread at shutdown",
+      "parent_id": "bhn-3ca0.speckit.implement",
+      "spec_id": "014-mcp-server",
+      "labels": [
+        "b5",
+        "rc.7",
+        "release:0.3.0",
+        "spec-014"
+      ],
+      "description": "B5 (FR-036, FR-006; US4 scenarios 1 and 3; SC-008, Phase 3 part; bead bhn-3ca0.1 split, task review T11). Over a stdio child: a job started through spec 004's job service; a `jobs.result` call dropped and a new client fetching status and result by id; a `jobs.cancel` on a job that ignores TERM holding the job thread while a `jobs.status` waits behind it, then SIGTERM.\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_jobs_tools.py -k acceptance` passes: after a dropped `jobs.result` call, a new client fetches the job's status and result by id; a `jobs.cancel` on a job that ignores TERM holds the job thread, and on SIGTERM the `jobs.status` queued behind it gets `refused` and never runs, the process exits by the exit deadline, and the job's group is gone; `git grep 'STUB(bhn-3ca0.1)'` returns nothing once bhn-qnoyr has landed; `just check` exits 0.",
+      "metadata": {
+        "batch": "jobs",
+        "phase": "3",
+        "skill_hints": "lang-python, lang-python-testing, backend-background-jobs",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T029",
+      "type": "task",
+      "priority": 2,
+      "title": "Provider host from the binding snapshot: authority, selection and warm-up",
+      "parent_id": "bhn-3ca0.speckit.implement",
+      "spec_id": "014-mcp-server",
+      "labels": [
+        "b3",
+        "rc.7",
+        "release:0.3.0",
+        "spec-014"
+      ],
+      "description": "B3 (FR-003, FR-054; critique C8; security review S1). Build the provider host as part of the binding snapshot of T012 (FR-056) through spec 009's loader and spec 010's host: authority from installed plugins and the user's `providers.manifests`, narrowed by the project's `providers.select` (010 FR-074; ADR-0026, decision 6.1). Start spec 010's background warmer (010 FR-036, bhn-wav) for that runnable selection only, after `initialize` is answered. With no bound project or no runnable provider, nothing warms. No provider trust store, hash pin or sandbox, and no scheduler of the server's own. Shutdown ends the snapshot's host (T009).\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand/tests/api/test_server_providers.py` passes: before a binding no provider host warms anything; after a late binding the host is built for that project's configuration and warms only the selected, authorized providers; a provider that only the project's `providers.manifests` names, and an installed provider that isn't selected, cause no install, build, warm-up or spawn; with the warmer held open, a call that needs no provider completes; SIGTERM ends the host built at the binding; `just check` exits 0.",
+      "metadata": {
+        "phase": "3",
+        "skill_hints": "lang-python, lang-python-testing",
+        "external_dependency": "spec 010 (bhn-mol-psm3): the warmer bhn-wav (closed, 010 FR-036) and discovery authority bhn-j2yg (closed, 010 FR-074).",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T030",
+      "type": "task",
+      "priority": 3,
+      "title": "Spec 014 Phase 4 review gate: jobs.start over MCP against a copy of a real record",
+      "parent_id": "bhn-3ca0.speckit.implement",
+      "spec_id": "014-mcp-server",
+      "labels": [
+        "b5b",
+        "phase-4",
+        "rc.7",
+        "release:0.3.0",
+        "review-gate",
+        "spec-014"
+      ],
+      "description": "Phase 4 gate for spec 014 (AGENTS.md, review gate; task review T6; analyze rule: one gate per phase). Runs after T018 (bhn-5ljlj) with `jobs-start` on: start a job through `jobs.start` on a `mktemp` copy of a real record, drop the starting call, reconnect, and replay with the same key; record the commands, exit codes and results in `docs/phases/phase-4.md`, with no record content. Smoke command: `copy=$(mktemp -d) && cp -R <approved record> \"$copy/record\" && uv run python packages/benchhand/tests/api/phase3_smoke.py --jobs --project \"$copy/record\"`. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n",
+      "acceptance_criteria": "The smoke run exits 0: `jobs.start` is listed, a started job survives a dropped starting call and is fetched by id after a reconnect, and a replay with the same key gives `pending` with the same handle while it runs and `ok` with a `jobs.result` next action once it succeeds; `docs/phases/phase-4.md` holds the commands, exit codes and results and no record content; the owner accepts the phase; `just check` exits 0.",
+      "metadata": {
+        "phase": "4",
+        "skill_hints": "lang-python, lang-python-testing",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T031",
+      "type": "task",
+      "priority": 3,
+      "title": "014 low review findings",
+      "parent_id": "bhn-3ca0.speckit.implement",
+      "spec_id": "014-mcp-server",
+      "labels": [
+        "rc.7",
+        "release:0.3.0",
+        "review-low",
+        "spec-014"
+      ],
+      "description": "The low findings of spec 014's analyze pass (2026-12-18, specs/014-mcp-server/analyze.md), collected in one bead by the severity rule. Each acceptance line names its source and its fix.\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n",
+      "acceptance_criteria": "- C10 (critique): with no project bound, `project.open`'s payload leaves out both `root` and `source` (data-model.md and contracts/server/project-open.tsp say so), and a test with two roots that hold records and a working directory that holds a record but is neither of them shows the session stays unbound and `project.open` reports neither field.\n- T12 (task review): quickstart.md's phase-record section lists the same five named gaps as bhn-y4ezz; bhn-3ca0.1's old note naming `bound_registry()` is marked superseded by `build_chain`; the closed SDK-approval blocker on bhn-3ca0.1 (bhn-3ca0.speckit.implement.1) is kept as history with a note that it is satisfied.\n- `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker"
       }
     }
   ],
   "edges": [
     {
-      "from_key": "T003",
-      "to_key": "T001",
+      "from_key": "T005",
+      "to_key": "T002",
       "type": "blocks"
     },
     {
@@ -489,8 +694,8 @@
       "type": "blocks"
     },
     {
-      "from_key": "T005",
-      "to_key": "T002",
+      "from_key": "T006",
+      "to_key": "T003",
       "type": "blocks"
     },
     {
@@ -500,13 +705,8 @@
     },
     {
       "from_key": "T006",
-      "to_key": "T003",
-      "type": "blocks"
-    },
-    {
-      "from_key": "T006",
       "to_id": "bhn-a6dy",
-      "type": "blocks"
+      "type": "related"
     },
     {
       "from_key": "T007",
@@ -515,27 +715,32 @@
     },
     {
       "from_key": "T008",
-      "to_key": "T007",
+      "to_key": "T002",
       "type": "blocks"
     },
     {
       "from_key": "T008",
-      "to_key": "T002",
-      "type": "blocks"
-    },
-    {
-      "from_key": "T009",
       "to_key": "T007",
       "type": "blocks"
     },
     {
       "from_key": "T009",
       "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T007",
       "type": "blocks"
     },
     {
       "from_key": "T009",
       "to_id": "bhn-zpcr",
+      "type": "related"
+    },
+    {
+      "from_key": "T010",
+      "to_key": "T003",
       "type": "blocks"
     },
     {
@@ -544,8 +749,8 @@
       "type": "blocks"
     },
     {
-      "from_key": "T010",
-      "to_key": "T003",
+      "from_key": "T011",
+      "to_key": "T001",
       "type": "blocks"
     },
     {
@@ -555,7 +760,12 @@
     },
     {
       "from_key": "T011",
-      "to_key": "T001",
+      "to_id": "bhn-itwi",
+      "type": "related"
+    },
+    {
+      "from_key": "T012",
+      "to_key": "T008",
       "type": "blocks"
     },
     {
@@ -564,18 +774,13 @@
       "type": "blocks"
     },
     {
-      "from_key": "T012",
-      "to_key": "T008",
+      "from_key": "T013",
+      "to_key": "T001",
       "type": "blocks"
     },
     {
       "from_key": "T013",
       "to_key": "T007",
-      "type": "blocks"
-    },
-    {
-      "from_key": "T013",
-      "to_key": "T001",
       "type": "blocks"
     },
     {
@@ -586,7 +791,7 @@
     {
       "from_key": "T014",
       "to_id": "bhn-itwi",
-      "type": "blocks"
+      "type": "related"
     },
     {
       "from_key": "T015",
@@ -596,7 +801,7 @@
     {
       "from_key": "T015",
       "to_id": "bhn-rfso",
-      "type": "blocks"
+      "type": "related"
     },
     {
       "from_key": "T016",
@@ -606,26 +811,11 @@
     {
       "from_key": "T016",
       "to_id": "bhn-32ac",
-      "type": "blocks"
-    },
-    {
-      "from_id": "bhn-3ca0.1",
-      "to_key": "T003",
-      "type": "blocks"
-    },
-    {
-      "from_id": "bhn-3ca0.1",
-      "to_key": "T008",
-      "type": "blocks"
-    },
-    {
-      "from_id": "bhn-3ca0.1",
-      "to_key": "T009",
-      "type": "blocks"
+      "type": "related"
     },
     {
       "from_key": "T017",
-      "to_id": "bhn-3ca0.1",
+      "to_key": "T027",
       "type": "blocks"
     },
     {
@@ -660,7 +850,7 @@
     },
     {
       "from_key": "T020",
-      "to_id": "bhn-3ca0.1",
+      "to_key": "T027",
       "type": "blocks"
     },
     {
@@ -700,37 +890,182 @@
     },
     {
       "from_key": "T021",
-      "to_id": "bhn-95yf",
+      "to_key": "T023",
       "type": "blocks"
     },
     {
       "from_key": "T021",
-      "to_id": "bhn-90es",
+      "to_key": "T024",
       "type": "blocks"
     },
     {
       "from_key": "T021",
-      "to_id": "bhn-mol-9jv.4",
+      "to_key": "T028",
       "type": "blocks"
     },
     {
       "from_key": "T021",
-      "to_id": "bhn-q0xm",
+      "to_key": "T029",
       "type": "blocks"
     },
     {
       "from_key": "T021",
-      "to_id": "bhn-pmpp",
-      "type": "blocks"
+      "to_id": "bhn-299p8",
+      "type": "related"
     },
     {
       "from_key": "T021",
       "to_id": "bhn-3ki5",
-      "type": "blocks"
+      "type": "related"
     },
     {
       "from_key": "T021",
-      "to_id": "bhn-32ac",
+      "to_id": "bhn-90es",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-95yf",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-f9nh",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-ibwg",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-itwi",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-mol-9jv.4",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-mol-psm3.3",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-n48f",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-pmpp",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-q0xm",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-wn9bm",
+      "type": "related"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T020",
       "type": "blocks"
     },
     {
@@ -739,23 +1074,258 @@
       "type": "blocks"
     },
     {
-      "from_id": "bhn-n48f",
+      "from_key": "T022",
+      "to_key": "T023",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T026",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T029",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T031",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_id": "bhn-3ca0.1",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_id": "bhn-i9x4",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_id": "bhn-n48f",
+      "type": "related"
+    },
+    {
+      "from_key": "T023",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T023",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T023",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T024",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T024",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T025",
       "to_key": "T006",
       "type": "blocks"
     },
     {
-      "from_id": "bhn-ne1a",
-      "to_key": "T006",
+      "from_key": "T025",
+      "to_key": "T009",
       "type": "blocks"
     },
     {
-      "from_id": "bhn-mol-fvtx.5",
+      "from_key": "T025",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T025",
+      "to_key": "T029",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T026",
       "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T026",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T026",
+      "to_id": "bhn-3ki5",
+      "type": "related"
+    },
+    {
+      "from_key": "T026",
+      "to_id": "bhn-e8i",
+      "type": "related"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_id": "bhn-3ca0.1",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_id": "bhn-zjg6",
+      "type": "related"
+    },
+    {
+      "from_key": "T028",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T028",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_id": "bhn-j2yg",
+      "type": "related"
+    },
+    {
+      "from_key": "T029",
+      "to_id": "bhn-wav",
+      "type": "related"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T031",
+      "to_key": "T011",
+      "type": "related"
+    },
+    {
+      "from_key": "T031",
+      "to_id": "bhn-3ca0.1",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-3ca0.1",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-3ca0.1",
+      "to_id": "bhn-3ca0.speckit.implement.1",
       "type": "blocks"
     },
     {
       "from_id": "bhn-3ca0.2",
       "to_key": "T019",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-axlq1",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-mol-fvtx.5",
+      "to_key": "T007",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-mol-rk7c.2",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-mol-rk7c.2",
+      "to_id": "bhn-3ca0.1",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-mol-zg6.4",
+      "to_id": "bhn-3ca0.1",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-n48f",
+      "to_key": "T006",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-ne1a",
+      "to_key": "T006",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-p1va0",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-rgjg",
+      "to_id": "bhn-3ca0.1",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-vbr7",
+      "to_id": "bhn-3ca0.1",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-vbr7",
+      "to_id": "bhn-i9x4",
       "type": "blocks"
     }
   ]

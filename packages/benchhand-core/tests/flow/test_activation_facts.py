@@ -18,8 +18,12 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts import schema_at, violations
+from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, GateDecision
 from benchhand_contracts.models.record.product_schema import BasisItem
+from benchhand_core.cel import CelHost, CheckIssue, Evaluation
+from benchhand_core.cel.findings import PRESENCE_UNGUARDED
+from benchhand_core.cel.host import PRESENCE_MESSAGE
 from benchhand_core.flow import transition as transition_module
 from benchhand_core.flow.activation import (
     GateContext,
@@ -34,7 +38,7 @@ from benchhand_core.flow.activation import (
 )
 from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.basis import basis_from_scope, brief_items
-from benchhand_core.flow.commitment_facts import ActivationFacts, BasisHistory, basis_sha256
+from benchhand_core.flow.commitment_facts import NO_HISTORY, ActivationFacts, BasisHistory, basis_sha256
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.item_states import current_item_states
@@ -272,12 +276,17 @@ def _history(*versions: list[dict[str, str]]) -> BasisHistory:
 
 def _judged(root: Path, flow: LoadedFlow, history: BasisHistory) -> list[dict[str, Any]]:
     """The commitments a requirement sees when the gate inputs carry `history`."""
+    items: list[dict[str, Any]] = _judged_activation(root, flow, history)["commitments"]["items"]
+    return items
+
+
+def _judged_activation(root: Path, flow: LoadedFlow, history: BasisHistory) -> dict[str, Any]:
+    """What a requirement of the layout_freeze gate sees when the gate inputs carry `history`."""
     record = _record(root)
     states = current_item_states(root, record)
     inputs = GateInputs(flow, record, _policy(root, flow), NoLateFacts(), states, history)
     context = gate_context(inputs, SyntaxOnlyCel(), {})
-    found: dict[str, Any] = bindings(gate_activation(context, "layout_freeze"))
-    return found["commitments"]["items"]
+    return bindings(gate_activation(context, "layout_freeze"))
 
 
 def _edit_requirement(root: Path, text: str) -> str:
@@ -382,6 +391,61 @@ def test_a_commitment_whose_decision_is_not_the_owners_scoped_chat_approval_is_u
     (found,) = _commitments(lamp_arm, hybrid_flow)
 
     assert (found["current"], found["unconfirmed"]) == (False, True)
+
+
+# --- a guarded currency requirement through the real CEL host (flow/activation, CommitmentFacts) --------------
+
+# A gate requirement that the owner's brief is current. `current` is absent while the history isn't read, and a
+# typed read of an absent field gives its zero, so the rule guards it with has().
+BRIEF_CURRENT = 'commitments.items.exists(c, c.kind == "brief" && has(c.current) && c.current)'
+
+
+@pytest.fixture(scope="module")
+def gate_host() -> CelHost:
+    return CelHost({ScopeSlot.gate_requirement: "flow.gate"})
+
+
+def _requirement(host: CelHost, activation: dict[str, Any]) -> Evaluation:
+    """BRIEF_CURRENT checked by the flow.gate scope and evaluated on `activation`."""
+    checked = host.check(ScopeSlot.gate_requirement, BRIEF_CURRENT)
+    assert checked.issues == (), checked.issues
+    assert checked.program is not None
+    return host.eval(host.program("flow.gate", checked.program), activation)
+
+
+def test_a_guarded_current_requirement_refuses_the_owners_brief_while_its_history_is_unavailable(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, gate_host: CelHost
+) -> None:
+    _product(lamp_arm, commitments=[_brief(lamp_arm)])
+
+    activation = _judged_activation(lamp_arm, hybrid_flow, NO_HISTORY)
+
+    assert activation["commitments"]["items"] == [
+        {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
+    ]
+    assert _requirement(gate_host, activation) == Evaluation(False, None)
+
+
+def test_a_guarded_current_requirement_passes_the_owners_brief_with_its_complete_unchanged_history(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, gate_host: CelHost
+) -> None:
+    entry = _brief(lamp_arm)
+    _product(lamp_arm, commitments=[entry])
+
+    activation = _judged_activation(lamp_arm, hybrid_flow, _history(entry["basis"], entry["basis"]))
+
+    assert activation["commitments"]["items"][0]["current"] is True
+    assert _requirement(gate_host, activation) == Evaluation(True, None)
+
+
+def test_the_flow_gate_scope_refuses_an_unguarded_read_of_a_commitments_staleness(gate_host: CelHost) -> None:
+    """Unguarded, `!c.stale` reads an absent staleness as false and would pass a brief whose history isn't read."""
+    expression = 'commitments.items.exists(c, c.kind == "brief" && !c.stale)'
+
+    checked = gate_host.check(ScopeSlot.gate_requirement, expression)
+
+    assert checked.issues == (CheckIssue(PRESENCE_UNGUARDED, 1, 51, PRESENCE_MESSAGE),)
+    assert checked.program is None
 
 
 def test_flow_activation_commitment_facts_leave_currency_staleness_and_count_optional() -> None:

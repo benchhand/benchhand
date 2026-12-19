@@ -74,6 +74,7 @@ _OWN: Mapping[str, str] = {
     "decision.void_auto": "a void carries an approval through channel auto",
     "decision.void_unmatched": "a void names no decision to void",
     # migrate: the migration of a prototype record (hw/) to the current record
+    "migrate.bench_sub_build": "a bench step names no sub-build, which record version 3 requires",
     "migrate.cleanup_failed": "the migration is done, but a file it replaced couldn't be removed",
     "migrate.csv_number_spacing": "the migration removed white space around numbers of a CSV file",
     "migrate.csv_number_unreadable": "a CSV cell that was a number to the prototype isn't one the record reads",
@@ -81,12 +82,14 @@ _OWN: Mapping[str, str] = {
     "migrate.decision_title": "a decision body has no '# ' heading to take as its title",
     "migrate.deprecated": "record migrate is deprecated: only its dry run is available",
     "migrate.deprecated_status": "a decision has the deprecated status, which the current record doesn't have",
+    "migrate.fit_limits_mm": "a fit holds limits_mm, which record version 3 has no field for",
     "migrate.frozen_anchor": "the record is frozen, and a migrated record can't keep its freeze anchor",
     "migrate.gate_decision": "a prototype gate decision stays a design decision, with a trace that grants no consent",
     "migrate.gate_unreadable": "a decision's gate key isn't a from and to pair of flow stages",
     "migrate.gates_now_ask": "the prototype's human_approval setting is gone, and every gate now asks the user",
     "migrate.key_conflict": "a file holds both a prototype key and the key that replaces it",
     "migrate.migrated_gate_reserved": "a prototype decision holds a migrated_gate key, which only the migration writes",
+    "migrate.retained_by_scalar": "a step gives retained_by as one step id, and record version 3 reads a list",
     "migrate.scan_failed": "a directory under hw/ can't be listed",
     "migrate.scan_incomplete": "the files the migration read differ from its validation copy",
     "migrate.symlink_hw": "hw/ is a symbolic link, and the migration reads the record of this project only",
@@ -98,8 +101,10 @@ _OWN: Mapping[str, str] = {
     "part.duplicate": "two parts have the same part number",
     "part.envelope_missing": "a part's fidelity needs an envelope, and has none",
     "part.fidelity_envelope": "a part's declared envelope doesn't fit its fidelity",
+    "part.print_modifier_duplicate": "two modifier regions of an FDM operation's print settings share an id",
     "part.step_changed": "a part's STEP file changed since its fidelity was recorded",
     "part.step_missing": "a part's fidelity needs a STEP file, and the part has none",
+    "part.tradeoff_duplicate": "two support trade-offs of an operation name one surface and one contact region",
     # record: reading, validating and writing the record
     "record.busy": "another process holds the record's lock",
     "record.check_skipped": "a check didn't run, because a document it needs can't be used",
@@ -127,6 +132,7 @@ _OWN: Mapping[str, str] = {
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
+    "freecad.extract_refused": "a FreeCAD download or an addon archive can't be extracted inside its staging folder within the fixed caps",
     "jobs.executable_not_approved": "a job kind's work runs an executable that its registration doesn't list",
     "jobs.journal_unavailable": "the job journal can't be used, so a start with an idempotency key is refused",
     "jobs.key_conflict": "an idempotency key already belongs to a job with other inputs",
@@ -412,6 +418,8 @@ _OWN: Mapping[str, str] = {
     "waiver.forbidden": "an obligation forbids waivers",
     "waiver.scope": "a waiver names another subject than the one it waives",
     "waiver.unapproved": "a waiver's decision is missing or isn't the user's approval",
+    # freecad: the FreeCAD runtime (spec 015)
+    "freecad.lock_abi_mismatch": "a FreeCAD provider's lock pins a distribution with no wheel that FreeCAD's Python accepts",
     # guide: the guide tool
     "guide.fragment_invalid": "a guide fragment or tool-notes path is outside the guide folder, or its heading is missing",
     "guide.role_unknown": "the flow names no such role",
@@ -483,6 +491,8 @@ _OWN: Mapping[str, str] = {
     "infra.provider.declaration_mismatch": "the provider's declaration of its hooks differs from its manifest's",
     "infra.provider.environment_failed": "the provider's environment can't be made ready, so it isn't started",
     "infra.provider.exited": "the provider's process ended, or its connection closed, before the call finished",
+    "infra.provider.inputs_unopened": "the call didn't open the provider's settings and manifest files through the step interface, so the provider isn't started",
+    "infra.provider.manifest_changed": "a settings or manifest file differs from the one discovery validated, so the call is refused until a restart",
     "infra.provider.manifest_invalid": "a provider's manifest breaks the manifest schema, so the provider stays out of use",
     "infra.provider.outside_root": "a provider's manifest lies outside the root it may be read from, so it isn't read or started",
     "infra.provider.output_invalid": "a provider's output, such as an artifact it lists, fails the host's checks",
@@ -558,7 +568,6 @@ UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
         "chain.provenance.failed",
-        "provider.external_missing",
         "provider.input_unsupported",
         "provider.invalid_request",
         "provider.method_not_found",

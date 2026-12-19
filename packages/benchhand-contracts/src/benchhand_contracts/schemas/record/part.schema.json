@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/part.schema.json",
   "title": "benchhand part record (design/parts/<PN>/part.yaml)",
   "description": "One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.",
-  "x-version": "1.6.0",
+  "x-version": "2.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -264,6 +264,16 @@
     },
     "bought_geometry": {
       "$ref": "#/$defs/bought_geometry"
+    },
+    "parameters": {
+      "description": "The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/semantic_id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/parameter_spec"
+      }
     }
   },
   "allOf": [
@@ -822,9 +832,293 @@
           }
         }
       }
+    },
+    {
+      "PN": "LMP-0015",
+      "rev": "X1",
+      "title": "Clamp knob",
+      "material": "PETG",
+      "process": "fdm",
+      "finish": "As printed",
+      "mass_target": 12,
+      "make_buy": "make",
+      "parameters": {
+        "grip_diameter": {
+          "description": "Outside diameter of the knob's grip",
+          "default": {
+            "value": 32,
+            "units": "mm"
+          },
+          "min": {
+            "value": 24,
+            "units": "mm"
+          },
+          "max": {
+            "value": 45,
+            "units": "mm"
+          },
+          "role": "editable"
+        },
+        "grip_ribs": {
+          "description": "Number of ribs around the grip",
+          "default": {
+            "value": 12,
+            "units": "count"
+          },
+          "min": {
+            "value": 6,
+            "units": "count"
+          },
+          "max": {
+            "value": 24,
+            "units": "count"
+          },
+          "integer": true,
+          "role": "editable"
+        },
+        "rib_pitch_angle": {
+          "description": "Angle between two neighbouring ribs, 360 deg over the rib count",
+          "default": {
+            "value": 30,
+            "units": "deg"
+          },
+          "min": {
+            "value": 15,
+            "units": "deg"
+          },
+          "max": {
+            "value": 60,
+            "units": "deg"
+          },
+          "role": "derived"
+        }
+      }
+    },
+    {
+      "PN": "LMP-0016",
+      "rev": "X1",
+      "title": "Lamp shade",
+      "material": "PETG",
+      "process": "fdm",
+      "finish": "As printed; outer face ironed",
+      "mass_target": 85,
+      "make_buy": "make",
+      "decisions": [
+        "DR-012"
+      ],
+      "intent": {
+        "functions": {
+          "status": "unknown",
+          "reason": "not recorded in this example",
+          "question": "Q-030"
+        },
+        "material_profile": "petg",
+        "service": {
+          "status": "unknown",
+          "reason": "not recorded in this example",
+          "question": "Q-030"
+        },
+        "critical_surfaces": [
+          {
+            "id": "outer_face",
+            "feature": "shade_outer",
+            "role": "cosmetic",
+            "marked_by": "user",
+            "dimension_state": "as_manufactured"
+          }
+        ],
+        "route": [
+          {
+            "id": "print",
+            "kind": "fdm",
+            "title": "Print the shade rim down",
+            "capability": "h2d",
+            "output_state": "installed",
+            "orientation": {
+              "status": "approved",
+              "rotation": {
+                "quaternion": [
+                  1,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "decision": "DR-012"
+            },
+            "supports": {
+              "strategy": "reachable_noncritical",
+              "contact_regions": [
+                {
+                  "feature": "mount_ring"
+                },
+                {
+                  "feature": "shade_outer",
+                  "region": "lip"
+                }
+              ],
+              "removal": {
+                "tools": [
+                  "flush cutters"
+                ],
+                "access": "from inside the shade"
+              },
+              "tradeoffs": [
+                {
+                  "surface": "outer_face",
+                  "region": {
+                    "feature": "shade_outer",
+                    "region": "lip"
+                  },
+                  "reason": "the lip overhangs past 60 deg in the only pose that keeps the outer face off the bed; the marks sit under the lamp head",
+                  "decision": "DR-012"
+                }
+              ]
+            },
+            "requirements": [
+              "REQ-004"
+            ],
+            "print_settings": {
+              "infill": {
+                "pattern": "gyroid",
+                "percentage": {
+                  "value": 15,
+                  "units": "percent"
+                }
+              },
+              "walls": 3,
+              "top_layers": 4,
+              "bottom_layers": 3,
+              "ironing": {
+                "enabled": true,
+                "targets": [
+                  {
+                    "feature": "shade_outer"
+                  }
+                ]
+              },
+              "basis": "override",
+              "rationale": {
+                "requirements": [
+                  "REQ-004"
+                ],
+                "text": "a light shade needs little infill; three walls hold the mount ring's screw load"
+              },
+              "reason": "the user wants the outer face ironed, which the recommendation leaves off",
+              "modifiers": [
+                {
+                  "id": "mount_ring_solid",
+                  "target": {
+                    "feature": "mount_ring"
+                  },
+                  "reason": "the screws clamp the mount ring",
+                  "infill": {
+                    "pattern": "grid",
+                    "percentage": {
+                      "value": 60,
+                      "units": "percent"
+                    }
+                  },
+                  "walls": 5
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ],
   "$defs": {
+    "parameter_spec": {
+      "description": "One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "default",
+        "min",
+        "max",
+        "role"
+      ],
+      "properties": {
+        "description": {
+          "description": "what the parameter sets",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "default": {
+          "description": "the value the part is built with",
+          "x-dimension": "any",
+          "$ref": "common.schema.json#/$defs/quantity",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "lower"
+                ]
+              },
+              {
+                "required": [
+                  "upper"
+                ]
+              }
+            ]
+          }
+        },
+        "min": {
+          "description": "the smallest value a user may set",
+          "x-dimension": "any",
+          "$ref": "common.schema.json#/$defs/quantity",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "lower"
+                ]
+              },
+              {
+                "required": [
+                  "upper"
+                ]
+              }
+            ]
+          }
+        },
+        "max": {
+          "description": "the largest value a user may set",
+          "x-dimension": "any",
+          "$ref": "common.schema.json#/$defs/quantity",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "lower"
+                ]
+              },
+              {
+                "required": [
+                  "upper"
+                ]
+              }
+            ]
+          }
+        },
+        "integer": {
+          "description": "whether the value must be whole in its stated unit",
+          "type": "boolean",
+          "default": false
+        },
+        "role": {
+          "$ref": "#/$defs/parameter_role"
+        }
+      }
+    },
+    "parameter_role": {
+      "description": "editable: the user may change the parameter; derived: the part's script computes it",
+      "enum": [
+        "editable",
+        "derived"
+      ]
+    },
     "existing": {
       "description": "Pre-existing equipment (make_buy existing): where its interface dimensions come from. dimensions is a known range (lower and upper, never a single value) that is measured, from a standard, declared by the user, or assumed under a named assumption",
       "type": "object",
@@ -1275,6 +1569,7 @@
       }
     },
     "critical_surface": {
+      "description": "A surface of the part that matters to its function or, as role cosmetic, to how it looks in use. A cosmetic surface states whether the user marked it or a tool derived it (spec 005, FR-074)",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1297,6 +1592,7 @@
           "$ref": "common.schema.json#/$defs/semantic_id"
         },
         "role": {
+          "description": "cosmetic: the face is visible in use, so supports may not touch it without a trade-off (FR-074, FR-075)",
           "enum": [
             "datum",
             "bore",
@@ -1310,7 +1606,15 @@
             "fastener",
             "locating",
             "optical",
+            "cosmetic",
             "other"
+          ]
+        },
+        "marked_by": {
+          "description": "who marked a cosmetic surface: the user, or a tool that derived it",
+          "enum": [
+            "user",
+            "derived"
           ]
         },
         "interfaces": {
@@ -1341,6 +1645,21 @@
         "dimension_state": {
           "$ref": "common.schema.json#/$defs/dimension_state"
         }
+      },
+      "if": {
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "const": "cosmetic"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "marked_by"
+        ]
       }
     },
     "operation": {
@@ -1467,8 +1786,32 @@
         },
         "purchase": {
           "$ref": "#/$defs/purchase"
+        },
+        "print_settings": {
+          "description": "an FDM operation's print settings; any other kind, a purchase among them, carries none (spec 005, FR-069)",
+          "$ref": "#/$defs/print_settings"
         }
       },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "fdm"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "print_settings": {
+                "not": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      ],
       "if": {
         "properties": {
           "kind": {
@@ -1510,6 +1853,242 @@
           ]
         }
       }
+    },
+    "print_settings": {
+      "description": "An FDM operation's print settings: infill, walls, top and bottom layers and ironing, whether they are the recommendation or the user's override, the requirements or loads they serve, and the modifier regions that override them (spec 005, FR-069 to FR-072). Each modifier id is unique in its list; the record service refuses a repeated id, which the schema can't. The settings are never written into a 3MF (FR-076)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "infill",
+        "walls",
+        "top_layers",
+        "bottom_layers",
+        "basis",
+        "rationale"
+      ],
+      "properties": {
+        "infill": {
+          "$ref": "#/$defs/infill"
+        },
+        "walls": {
+          "$ref": "#/$defs/wall_count"
+        },
+        "top_layers": {
+          "$ref": "#/$defs/layer_count"
+        },
+        "bottom_layers": {
+          "$ref": "#/$defs/layer_count"
+        },
+        "ironing": {
+          "$ref": "#/$defs/ironing"
+        },
+        "basis": {
+          "description": "recommended: the settings the tools recommend; override: the user's own, with the reason",
+          "enum": [
+            "recommended",
+            "override"
+          ]
+        },
+        "rationale": {
+          "$ref": "#/$defs/print_rationale"
+        },
+        "reason": {
+          "description": "why the user overrode the recommendation",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "modifiers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/print_modifier"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "basis": {
+            "const": "override"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    "infill": {
+      "description": "The infill: its pattern and how full it is. A new pattern is a minor bump",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pattern",
+        "percentage"
+      ],
+      "properties": {
+        "pattern": {
+          "$ref": "#/$defs/infill_pattern"
+        },
+        "percentage": {
+          "description": "how full the infill is, a ratio such as 20 percent; the record service checks it lies in 0 to 100 percent (FR-073)",
+          "x-dimension": "ratio",
+          "$ref": "common.schema.json#/$defs/quantity",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "lower"
+                ]
+              },
+              {
+                "required": [
+                  "upper"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "infill_pattern": {
+      "enum": [
+        "gyroid",
+        "cubic",
+        "grid",
+        "honeycomb",
+        "lines",
+        "triangles",
+        "concentric"
+      ]
+    },
+    "wall_count": {
+      "description": "the wall (perimeter) count",
+      "type": "integer",
+      "minimum": 1
+    },
+    "layer_count": {
+      "description": "a solid layer count",
+      "type": "integer",
+      "minimum": 0
+    },
+    "ironing": {
+      "description": "Ironing: whether it is on and, when it is, the faces it smooths (FR-072)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/target"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "targets"
+        ]
+      }
+    },
+    "print_rationale": {
+      "description": "Why the settings are what they are: at least one requirement or load they serve, and the reasoning (FR-070)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "requirements": {
+          "$ref": "common.schema.json#/$defs/requirement_ids"
+        },
+        "loads": {
+          "description": "product.yaml use_case.loads ids",
+          "$ref": "common.schema.json#/$defs/semantic_ids"
+        },
+        "text": {
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "requirements"
+          ]
+        },
+        {
+          "required": [
+            "loads"
+          ]
+        }
+      ]
+    },
+    "print_modifier": {
+      "description": "A modifier region: a feature-tied part of the print that overrides at least one of the operation's settings (FR-071)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "target",
+        "reason"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/target"
+        },
+        "reason": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "infill": {
+          "$ref": "#/$defs/infill"
+        },
+        "walls": {
+          "$ref": "#/$defs/wall_count"
+        },
+        "top_layers": {
+          "$ref": "#/$defs/layer_count"
+        },
+        "bottom_layers": {
+          "$ref": "#/$defs/layer_count"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "infill"
+          ]
+        },
+        {
+          "required": [
+            "walls"
+          ]
+        },
+        {
+          "required": [
+            "top_layers"
+          ]
+        },
+        {
+          "required": [
+            "bottom_layers"
+          ]
+        }
+      ]
     },
     "purchase": {
       "description": "Traceable purchase criteria: the identity, specification and ratings that make a bought item the right one, never an unidentified description. A commodity item names a designation instead of, or beside, an identity",
@@ -1950,6 +2529,14 @@
         },
         "inspection": {
           "$ref": "common.schema.json#/$defs/semantic_ids"
+        },
+        "tradeoffs": {
+          "description": "The appearance trade-offs: each accepts supports on one contact region of a cosmetic surface, one entry per region (FR-075). The record service refuses two entries with one surface and one region, which the schema can't",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/support_tradeoff"
+          }
         }
       },
       "allOf": [
@@ -1987,6 +2574,32 @@
           }
         }
       ]
+    },
+    "support_tradeoff": {
+      "description": "Why an approved pose keeps supports on one contact region of a cosmetic surface (FR-075)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "surface",
+        "region",
+        "reason"
+      ],
+      "properties": {
+        "surface": {
+          "description": "the critical_surfaces id of the cosmetic surface",
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "region": {
+          "description": "the contact region the trade-off accepts",
+          "$ref": "common.schema.json#/$defs/target"
+        },
+        "reason": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "decision": {
+          "$ref": "common.schema.json#/$defs/decision"
+        }
+      }
     },
     "allowance": {
       "type": "object",
