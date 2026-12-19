@@ -39,7 +39,9 @@ A functional fillet has its one radius: when the kernel refuses it the kernel's 
 from benchhand_sdk.threads import ThreadCalibration, ThreadProfile, printed_thread
 
 rod = printed_thread(
-    10.0, 1.5, 12.0,
+    10.0,
+    1.5,
+    12.0,
     profile=ThreadProfile(92.0),  # the process profile's included angle, 92 degrees or more
     calibration=ThreadCalibration(0.2),  # the printer's radial allowance in mm, 0 or more
     expected_volume_change_mm3=77.1289,  # what the ridge adds to the core
