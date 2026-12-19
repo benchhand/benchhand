@@ -36,13 +36,16 @@ resolves each authorized location again, with its ``..`` parts collapsed in the 
 inside its root is read at the collapsed path, and one that collapses out of its root, or onto it, is refused.
 ``start_provider`` runs ``check_launch`` on a discovered provider before it builds, hashes or spawns anything. A
 link is followed, even out of the root
-(FR-074; ADR-0026). An entry point's manifest must lie in its provider package folder, links followed: the
+(FR-074; ADR-0026). An entry point's manifest, links followed, must lie in its provider package folder: the
 top-level package folder that the distribution's own ``RECORD`` lists the manifest under, or, when its ``RECORD``
-doesn't list it, the folder the manifest was found in, resolved. That folder must lie strictly below one of the
-server environment's site-packages folders, ``purelib`` or ``platlib``, which are only where discovery searches. A
+doesn't list it, the folder the manifest was found in. That folder must be no link, itself or on its way from the
+distribution's folder, so a package folder redirected to another is refused. It must lie strictly below one of the
+server environment's site-packages folders, ``purelib`` or ``platlib``, which are only where discovery searches, and
+hold none of them. A
 manifest with no such folder isn't read (``infra.provider.outside_root``). ``Discovery.packages`` lists each verified
-folder, and only those are the ``provider`` root a call may read, write or name a file under (spec 002, FR-046): never
-a site-packages folder itself, nor a package beside the provider's.
+folder, resolved, and only those are the ``provider`` root a call may read, write or name a file under (spec 002,
+FR-046): never a site-packages folder itself, nor a package beside the provider's. A call takes those resolved paths
+as they are and refuses one that resolves elsewhere now (``containment``).
 
 Presence: discovery records whether an entry was there at every manifest path it probes, whether or not it read a
 manifest from it: each built-in folder without a manifest, each nearer candidate of an entry point that held none,
@@ -433,23 +436,34 @@ def provider_package(
 ) -> Path | None:
     """The provider package folder of the manifest ``manifest`` that ``dist`` located, whose resolved path is
     ``real``, or None when it has none. It is the top-level folder that ``dist``'s own ``RECORD`` lists the manifest
-    under, else the folder the manifest was found in; either is resolved, and must hold ``real`` and lie strictly
-    below one of ``roots``, the site-packages folders discovery searches, so neither a root itself nor a package
-    beside the provider's is ever one."""
+    under, else the folder the manifest was found in. A ``RECORD`` that lists the manifest decides: its folder is the
+    only one judged. The folder is verified (``_verified_package``): no link, neither itself nor on its way from the
+    distribution's folder, and strictly below one of ``roots``, the site-packages folders discovery searches, while
+    holding none of them, so neither a root, nor a package beside the provider's, nor a folder a link redirects to is
+    ever one. It must hold ``real``."""
     if dist is None:
         return None
-    for folder in (_recorded_package(dist, manifest), _located_package(dist, manifest)):
-        try:
-            resolved = None if folder is None else folder.resolve()
-        except (OSError, RuntimeError, ValueError):
-            resolved = None
-        if resolved is not None and real.is_relative_to(resolved) and _below_a_root(resolved, roots):
-            return resolved
-    return None
+    folder = _recorded_package(dist, manifest) or _located_package(dist, manifest)
+    resolved = None if folder is None else _verified_package(dist, folder, roots)
+    return resolved if resolved is not None and real.is_relative_to(resolved) else None
 
 
-def _below_a_root(folder: Path, roots: Sequence[Path]) -> bool:
-    return any(folder != root and folder.is_relative_to(root) for root in roots)
+def _verified_package(dist: metadata.Distribution, folder: Path, roots: Sequence[Path]) -> Path | None:
+    """``folder``, a package folder below ``dist``'s own folder and unresolved, resolved, or None when it isn't a
+    provider package folder: a link itself by ``lstat``, or one whose resolved path differs from its unresolved path
+    taken from the distribution's resolved folder, so a link on the way from that folder to it redirected it (fail
+    closed); one that equals or holds any of ``roots``; or one below none of them."""
+    base = Path(str(dist.locate_file("")))
+    try:
+        if folder.is_symlink():
+            return None
+        resolved = folder.resolve()
+        unresolved = base.resolve() / folder.relative_to(base)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if resolved != unresolved or any(root.is_relative_to(resolved) for root in roots):
+        return None
+    return resolved if any(resolved.is_relative_to(root) for root in roots) else None
 
 
 def _relative(dist: metadata.Distribution, manifest: Path) -> PurePosixPath | None:

@@ -10,6 +10,10 @@ the path, links followed, and refuses one that resolves outside every root, as `
 a regular file before the resolved path is opened, so a FIFO can't block the open, and ``fstat`` shows it again
 on the open descriptor. A link that resolves inside a root is followed.
 
+The folders of ``package`` and ``provider`` are taken as the call was given them, the paths the edge and discovery
+resolved and verified, and are the only authority: before anything is read or looked up, each must still resolve to
+itself and be no link (``moved``). One moved away and left behind as a link refuses the call, and its new place is
+never judged.
 A file is named by its root and a path (``named_path``). Under ``package`` the path is relative to the folder that
 holds the file; under ``provider``, whose folders are the provider package folders discovery verified, it is relative
 to the folder above the package, so it starts with the package's name and two providers' files never share a name.
@@ -50,6 +54,7 @@ _UNREADABLE_NAME = "is empty or holds a NUL character"
 _OUTSIDE_FOLDER = "resolves outside the folder it must stay in"
 _NOT_CONTAINED = "is not the contained relative path of its root"
 _AMBIGUOUS = "is named by a path that more than one folder of its root holds"
+_MOVED = "is judged against a named root folder that no longer resolves to the folder the call was given"
 _OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
 _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
@@ -97,11 +102,11 @@ def open_contained(
     folder of the root holds an entry for too is ambiguous, and the file isn't opened."""
     given = os.fspath(reported)
     _refuse_unreadable(given)
+    _refuse_moved(given, context)
     resolved = _resolve(given, context)
     if within is not None and (resolved is None or not resolved.is_relative_to(within)):
         raise _refusal(given, _OUTSIDE_FOLDER)
-    for name, folder in _roots(context):
-        top = folder.resolve()
+    for name, top in _roots(context):
         if resolved is None or not resolved.is_relative_to(top):
             continue
         if not stat.S_ISREG(resolved.stat().st_mode):  # before any open, which a FIFO would block
@@ -135,23 +140,48 @@ def _resolve(given: str, context: CallContext) -> Path | None:
 
 
 def _roots(context: CallContext) -> list[tuple[NamedRoot | None, Path]]:
+    """The folders of every root, in the order they are tried: the project and ``user-config`` resolved now, and
+    each folder of ``package`` and ``provider`` as the call was given it, resolved when it was verified
+    (``_refuse_moved``)."""
     roots: list[tuple[NamedRoot | None, Path | None]] = [
-        (None, context.project_root),
-        (NamedRoot.user_config, context.user_config_root),
+        (None, _resolved(context.project_root)),
+        (NamedRoot.user_config, _resolved(context.user_config_root)),
     ]
     roots += [(NamedRoot.package, folder) for folder in context.package_roots]
     roots += [(NamedRoot.provider, folder) for folder in context.provider_roots]
     return [(name, folder) for name, folder in roots if folder is not None]
 
 
+def _resolved(folder: Path | None) -> Path | None:
+    return None if folder is None else folder.resolve()
+
+
+def moved(folder: Path) -> bool:
+    """Whether ``folder``, a root folder as it was resolved when it was verified, is a link now or resolves to
+    another path: a folder moved away and left behind as a link, or one a link above it redirects now. One that
+    can't be resolved counts as moved (fail closed). Its new place is never judged."""
+    try:
+        return folder.is_symlink() or folder.resolve() != folder
+    except (OSError, RuntimeError, ValueError):
+        return True
+
+
+def _refuse_moved(given: str, context: CallContext) -> None:
+    """Refuse ``given`` before anything is read when a folder of ``package`` or ``provider`` has ``moved``: those
+    folders are the paths the edge and discovery verified, the only authority, and are never resolved to a new
+    place."""
+    if any(moved(folder) for folder in (*context.package_roots, *context.provider_roots)):
+        raise _refusal(given, _MOVED)
+
+
 def _folders(root: NamedRoot, context: CallContext) -> list[Path]:
-    """The folders of ``root`` in ``context``, resolved."""
+    """The folders of ``root`` in ``context``: ``user-config`` resolved now, the others as verified."""
     held = {
-        NamedRoot.user_config: (context.user_config_root,),
+        NamedRoot.user_config: (_resolved(context.user_config_root),),
         NamedRoot.package: context.package_roots,
         NamedRoot.provider: context.provider_roots,
     }
-    return [folder.resolve() for folder in held[root] if folder is not None]
+    return [folder for folder in held[root] if folder is not None]
 
 
 def _candidates(root: NamedRoot, path: str, context: CallContext) -> list[str]:
@@ -192,6 +222,7 @@ def check_contained(root: NamedRoot | None, path: str, context: CallContext) -> 
     into another root, is refused. A file missing inside the root raises the ``FileNotFoundError`` of the
     open."""
     named = root is not None
+    _refuse_moved("" if named else path, context)
     given = _under_named(root, path, context) if named else path
     contained = open_contained(given, context)
     contained.handle.close()

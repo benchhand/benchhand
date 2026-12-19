@@ -13,8 +13,11 @@ whose bundles the compile writes under ``.benchhand/rules/`` and nothing into ``
 does; any other folder of the project is refused. A root under a folder of the ``package`` root holds benchhand's own
 lists, and one under a folder of the ``provider`` root a provider's; those bundles go beside the list. The
 ``provider`` folders are the provider package folders discovery verified, so a site-packages folder itself, or a
-package beside a provider's, is no origin's and is refused before the walk (spec 002, FR-046). A bundle carries no
-MAC and no per-user key (ADR-0026).
+package beside a provider's, is no origin's and is refused before the walk (spec 002, FR-046). The ``package`` and
+``provider`` folders are taken as the call was given them, the paths the edge and discovery verified: one that is a
+link now, or resolves elsewhere, such as a package moved away and left behind as a link, refuses the run with
+``rules.compile.root_invalid`` before anything is read or walked, and its new place is never judged. A bundle carries
+no MAC and no per-user key (ADR-0026).
 
 The tool is found first, by spec 002's lookup (``compile.find_celcheck``): the installed wheel's binary, else a build
 that ``BENCHHAND_CELCHECK`` selects and that lies outside the loaded project and the root, else
@@ -75,6 +78,7 @@ from benchhand_core.middleware import (
     ToolBody,
     ToolReport,
 )
+from benchhand_core.middleware.containment import moved
 from benchhand_core.record.finding import Severity
 
 __all__ = ["TOOL", "rules_compile_body", "run_rules_compile"]
@@ -151,6 +155,10 @@ def _note(severity: Severity, code: str, message: str, action: str | None = None
 def _target(root: str, context: CallContext) -> _Target | Finding:
     """Where ``root`` is, and which origin its lists have, or the finding that refuses it. The root is resolved
     with its links followed and must then lie in an origin's folder; nothing under it is listed before that."""
+    if any(moved(folder) for folder in (*context.package_roots, *context.provider_roots)):
+        return _invalid(
+            "a package or provider folder of the call no longer resolves to the folder it was given"
+        )
     project = _resolved(context.project_root)
     given = Path(root)
     if not given.is_absolute() and project is None:
@@ -181,8 +189,7 @@ def _origin(directory: Path, project: Path | None, context: CallContext) -> _Tar
     folders = [(Origin.benchhand, folder) for folder in context.package_roots]
     folders += [(Origin.provider, folder) for folder in context.provider_roots]
     for origin, folder in folders:
-        resolved = _resolved(folder)
-        if resolved is not None and directory.is_relative_to(resolved):
+        if directory.is_relative_to(folder):  # as verified, never resolved again (``_target``)
             return _Target(origin, directory, directory, directory)
     return None
 
