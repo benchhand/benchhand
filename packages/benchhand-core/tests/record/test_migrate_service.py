@@ -562,6 +562,18 @@ def test_a_symbolic_link_to_a_directory_is_refused(tmp_path: Path) -> None:
     ]
 
 
+def test_a_symbolic_link_to_no_file_is_refused(tmp_path: Path) -> None:
+    """The validation copy holds a linked file as a regular file with its target's bytes, so a link to nothing
+    has nothing to copy and is refused, not followed by a write."""
+    root = _copy(LAMP_ARM_HW, tmp_path / "project")
+    (root / "hw" / "missing.md").symlink_to("../absent.md")
+    result = migrate(root)
+    assert [(finding.code, finding.path) for finding in result.refusals] == [
+        ("migrate.unsupported_layout", "hw/missing.md")
+    ]
+    assert not (root / "absent.md").exists()
+
+
 def test_a_symlinked_hw_is_refused_before_anything_is_read(tmp_path: Path) -> None:
     other = _copy(LAMP_ARM_HW, tmp_path / "other")
     root = tmp_path / "project"

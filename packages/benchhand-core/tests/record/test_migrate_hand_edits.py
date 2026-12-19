@@ -9,14 +9,16 @@ trimmed fixture of the form on a copy of the lamp-arm prototype record and reads
 from __future__ import annotations
 
 import errno
+import os
 import re
 import shutil
 import tempfile
 from pathlib import Path
 
 import pytest
+from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import FormatError, parse_yaml
-from benchhand_core.record.migrate import RULES, MigrationStatus, migrate
+from benchhand_core.record.migrate import RULES, MigrationStatus, migrate, service
 from benchhand_core.record.migrate import inventory as scanning
 
 from .conftest import LAMP_ARM_HW
@@ -170,27 +172,56 @@ def test_a_scalar_retained_by_names_no_id_and_is_refused_on_a_place_step_only(tm
     ]
 
 
-def test_a_block_scalar_retained_by_gets_advice_that_keeps_its_id(tmp_path: Path) -> None:
-    """Brackets can't wrap `>-` and its id, so the advice for a block scalar rewrites it as a quoted flow scalar
-    inside brackets, and the id's characters stay as written."""
-    root = _project(tmp_path)
+def _with_block(root: Path, block: str) -> tuple[Path, str]:
+    """The retained-by fixture with the scalar of its first place step written as `block`."""
     _overlay(root, "assembly-place-retained-by", "assembly.yaml")
     assembly = root / "hw" / "assembly.yaml"
-    block = "    retained_by: >-\n      ring-base\n"
     text = assembly.read_text(encoding="utf-8").replace("    retained_by: ring-base\n", block, 1)
     assert block in text
     assembly.write_text(text, encoding="utf-8")
+    return assembly, text
+
+
+def test_a_block_scalar_retained_by_gets_advice_that_keeps_its_id(tmp_path: Path) -> None:
+    """Brackets can't wrap `>-` and its id, so the advice for a block scalar rewrites it as a quoted flow scalar
+    inside brackets, and the decoded string stays as it is."""
+    root = _project(tmp_path)
+    block = "    retained_by: >-\n      ring-base\n"
+    assembly, text = _with_block(root, block)
     [refusal] = migrate(root).refusals
     assert refusal.code == "migrate.retained_by_scalar"
     action = refusal.action or ""
     assert "block scalar" in action
-    assert 'retained_by: ["<the id>"]' in action
+    assert 'retained_by: ["<the decoded string>"]' in action
     assert "[<the value>]" not in action
+    assert "not a valid step id" not in f"{refusal.message} {action}"  # ring-base is one
     with pytest.raises(FormatError):  # the bracket-only advice, followed literally, is not YAML
         parse_yaml(text.replace(block, "    retained_by: [>-\n      ring-base]\n"))
     assembly.write_text(text.replace(block, '    retained_by: ["ring-base"]\n'), encoding="utf-8")
     assert "migrate.retained_by_scalar" not in {f.code for f in migrate(root).refusals}
     assert parse_yaml(assembly.read_text(encoding="utf-8"))["operations"][0]["retained_by"] == ["ring-base"]
+
+
+def test_a_block_scalar_that_keeps_its_line_break_is_named_no_step_id_and_not_trimmed(tmp_path: Path) -> None:
+    """`|` keeps the line break, so the decoded value is `ring-base` and a newline. The advice keeps that string,
+    escaped, and the finding says that it is no step id; it never tells the user to drop a character."""
+    root = _project(tmp_path)
+    block = "    retained_by: |\n      ring-base\n"
+    assembly, text = _with_block(root, block)
+    assert parse_yaml(text)["operations"][0]["retained_by"] == "ring-base\n"
+    [refusal] = [f for f in migrate(root).refusals if f.code == "migrate.retained_by_scalar"]
+    action = refusal.action or ""
+    assert "not a valid step id" in refusal.message
+    assert "not a valid step id" in action
+    assert "double-quoted flow scalar with YAML escapes" in action
+    assert not any(word in action for word in ("without the line break", "trim", "remove"))
+    # the advice followed literally keeps the decoded string, which the schema then judges
+    kept = text.replace(block, '    retained_by: ["ring-base\\n"]\n')
+    assert parse_yaml(kept)["operations"][0]["retained_by"] == ["ring-base\n"]
+    assembly.write_text(kept, encoding="utf-8")
+    assert [(f.code, f.pointer) for f in migrate(root).refusals] == [
+        ("record.schema", "/operations/0/retained_by/0")
+    ]
 
 
 def test_a_plain_scalar_retained_by_keeps_the_bracket_advice(tmp_path: Path) -> None:
@@ -347,3 +378,159 @@ def test_every_hand_edit_rule_leaves_the_text_as_it_was() -> None:
         rewrite = rule.run(f"hw/{name}", text)
         assert rewrite.text == text
         assert rewrite.findings
+
+
+def test_a_dry_run_leaves_a_linked_assembly_and_its_target_as_they_were(tmp_path: Path) -> None:
+    """hw/assembly.yaml is a link to another file of the record, and the assembly holds a scalar retained_by, so
+    the dry run writes a probe assembly into its copy. The copy holds no link, so that write reaches neither the
+    link nor the file it points to."""
+    root = _project(tmp_path)
+    assembly = _with_operations(
+        root,
+        (FIXTURES / "assembly-place-retained-by" / "before" / "hw" / "assembly.yaml").read_text(
+            encoding="utf-8"
+        ),
+    )
+    target = root / "hw" / "sources" / "assembly.yaml"
+    target.parent.mkdir()
+    shutil.move(assembly, target)
+    assembly.symlink_to(Path("sources") / "assembly.yaml")
+    before, link = target.read_bytes(), os.readlink(assembly)
+    result = migrate(root)
+    assert "migrate.retained_by_scalar" in {f.code for f in result.refusals}
+    assert target.read_bytes() == before
+    assert assembly.is_symlink()
+    assert os.readlink(assembly) == link
+
+
+def _both_faults(root: Path, *, ring_fault: bool) -> None:
+    """The lamp arm's press fits and heat sets written as place steps with no retained_by, one of them with a
+    scalar retained_by, and, when `ring_fault`, a retained_by on a ring step that no hand edit names, so that the
+    assembly still doesn't read once the hand edits are made."""
+    assembly = root / "hw" / "assembly.yaml"
+    text = assembly.read_text(encoding="utf-8").replace("kind: press_fit", "kind: place")
+    text = text.replace("kind: heat_set", "kind: place")
+    pin = "    acceptance: {kind: standoff, features: [head_underside, hub_top_face]}\n"
+    assert text.count(pin) == 1
+    text = text.replace(pin, f"{pin}    retained_by: ring_base\n")
+    if ring_fault:
+        ring = "  - id: ring_head\n    kind: retaining_ring\n"
+        assert text.count(ring) == 1
+        text = text.replace(ring, f"{ring}    retained_by: [press_head_pin]\n")
+    assembly.write_text(text, encoding="utf-8")
+
+
+def test_an_assembly_that_still_doesnt_read_once_edited_says_its_place_steps_went_unchecked(
+    tmp_path: Path,
+) -> None:
+    """Without the ring step's fault the probe reports the unretained place steps; with it, the probe's assembly
+    doesn't read, so the dry run says that it checked no place step and why, and keeps the first copy's
+    findings."""
+    scalar = ("migrate.retained_by_scalar", "hw/assembly.yaml", "/operations/3/retained_by")
+    alone = _project(tmp_path / "alone")
+    _both_faults(alone, ring_fault=False)
+    result = migrate(alone)
+    assert [(f.code, f.path, f.pointer) for f in result.refusals] == [
+        scalar,
+        *(("assembly.place_unretained", "design/assembly.yaml", f"/operations/{n}") for n in (0, 1, 2, 5, 7)),
+    ]
+    assert "migrate.placement_unchecked" not in {f.code for f in result.findings}
+    root = _project(tmp_path / "both")
+    _both_faults(root, ring_fault=True)
+    result = migrate(root)
+    assert result.status == MigrationStatus.refused
+    [schema] = [f for f in result.refusals if f.code == "record.schema"]
+    assert [(f.code, f.path, f.pointer) for f in result.refusals] == [
+        scalar,
+        ("record.schema", "design/assembly.yaml", schema.pointer),
+    ]
+    assert (schema.pointer or "").startswith("/operations/8")
+    [note] = [f for f in result.findings if f.code == "migrate.placement_unchecked"]
+    assert (note.severity, note.path) == (Severity.info, "hw/assembly.yaml")
+    assert "not checked" in note.message
+    assert f"record.schema at {schema.pointer}" in note.message
+
+
+def test_a_lone_surrogate_in_the_assembly_says_its_place_steps_went_unchecked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An escaped lone surrogate reads, but the probe can't write it as UTF-8: the dry run skips the probe with a
+    note, keeps the first copy's schema error for the surrogate, and leaves no temporary directory."""
+    temporary = tmp_path / "tmp"
+    temporary.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    root = _project(tmp_path)
+    _overlay(root, "assembly-place-retained-by", "assembly.yaml")
+    assembly = root / "hw" / "assembly.yaml"
+    text = assembly.read_text(encoding="utf-8")
+    assembly.write_text(text.replace('["Seat the ring in its groove."]', '["\\ud800"]', 1), encoding="utf-8")
+    assert parse_yaml(assembly.read_text(encoding="utf-8"))["operations"][3]["instructions"] == ["\ud800"]
+    result = migrate(root)
+    assert result.status == MigrationStatus.refused
+    assert [(f.code, f.path, f.pointer) for f in result.refusals] == [
+        ("migrate.retained_by_scalar", "hw/assembly.yaml", "/operations/0/retained_by"),
+        ("record.schema", "design/assembly.yaml", "/operations/3/instructions/0"),
+    ]
+    [note] = [f for f in result.findings if f.code == "migrate.placement_unchecked"]
+    assert note.severity == Severity.info
+    assert "surrogate" in note.message
+    assert list(temporary.iterdir()) == []
+
+
+def test_the_validation_copy_is_removed_when_its_validation_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temporary = tmp_path / "tmp"
+    temporary.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("the validator broke")
+
+    monkeypatch.setattr(service, "validate", broken)
+    with pytest.raises(RuntimeError, match="the validator broke"):
+        migrate(_project(tmp_path))
+    assert list(temporary.iterdir()) == []
+
+
+def test_a_fit_with_another_undeclared_key_beside_limits_mm_keeps_its_schema_error(tmp_path: Path) -> None:
+    """The schema error names the fit, not its keys, so the limits_mm refusal stands for it only when limits_mm is
+    the fit's one undeclared key."""
+    root = _project(tmp_path)
+    interfaces = root / "hw" / "interfaces.yaml"
+    other = WITH_LIMITS.replace("hole: {PN", "tolerance_class: m, hole: {PN", 1)
+    interfaces.write_text(
+        interfaces.read_text(encoding="utf-8").replace(RUNNING_FIT, other, 1), encoding="utf-8"
+    )
+    assert [(f.code, f.path, f.pointer) for f in migrate(root).refusals] == [
+        ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/0/limits/running_fit/limits_mm"),
+        ("record.schema", "design/interfaces.yaml", "/interfaces/0/limits/running_fit"),
+    ]
+
+
+def test_a_readable_decision_that_shares_a_deprecated_decisions_id_keeps_its_reference_finding(
+    tmp_path: Path,
+) -> None:
+    """The deprecated DR-005 stands only for the references that find no readable DR-005. A readable DR-005 that
+    names itself is another fault, and its finding stays."""
+    root = _project(tmp_path)
+    decisions = root / "hw" / "decisions"
+    readable = decisions / DECISION
+    text = readable.read_text(encoding="utf-8")
+    readable.write_text(
+        text.replace("status: accepted\n", "status: superseded\nsuperseded-by:\n- DR-005\n", 1),
+        encoding="utf-8",
+    )
+    source = (
+        FIXTURES / "decision-deprecated" / "before" / "hw" / "decisions" / "DR-001-glue-the-pivot-pins.md"
+    )
+    shutil.copy(source, decisions / "DR-005-glue-the-pivot-pins.md")
+    assert [(f.code, f.path, f.pointer, f.message) for f in migrate(root).refusals] == [
+        (
+            "migrate.deprecated_status",
+            "hw/decisions/DR-005-glue-the-pivot-pins.md",
+            "/status",
+            ("status deprecated has no record version 3 counterpart, and the file names no superseded-by"),
+        ),
+        ("decision.reference", f"design/decisions/{DECISION}", "/superseded_by/0", "DR-005 names itself"),
+    ]

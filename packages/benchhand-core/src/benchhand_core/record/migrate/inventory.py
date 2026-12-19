@@ -7,8 +7,8 @@ junk, sealed history, or the service's own lock and temporary files.
 
 A symbolic link whose target resolves outside the project refuses the record (`migrate.symlink_outside`):
 validating the migrated copy would read through it. A symbolic link to a directory is refused outright
-(`migrate.unsupported_layout`), so no link nested under one goes unchecked. The service reads no file once
-the scan reports either.
+(`migrate.unsupported_layout`), so no link nested under one goes unchecked, and so is a link to no file. The service
+reads no file once the scan reports any of them.
 """
 
 from __future__ import annotations
@@ -90,6 +90,15 @@ def _outside(root: Path, link: Path, relative: str) -> Finding | None:
                 f"this symbolic link points to a directory, {target}; the migration does not walk one",
                 action="Replace the link with a copy of the directory, then migrate again; nothing changed.",
             )
+        if not target.is_file():
+            return error(
+                "migrate.unsupported_layout",
+                relative,
+                f"this symbolic link points to {target}, which is not a file; the dry run copies the file a "
+                "link points to",
+                action="Point the link at a file of the project, or remove it, then migrate again; nothing "
+                "changed.",
+            )
         return None
     return error(
         "migrate.symlink_outside",
@@ -137,19 +146,18 @@ def scan(root: Path, folder: str = documents.LEGACY) -> tuple[Inventory, list[Fi
 
 def copy_for_validation(root: Path, inventory: Inventory, target: Path) -> None:
     """Copy every file of `inventory` outside sealed history to `target`, a fresh project root, each from
-    hw/ to its place under design/ (`copied`). A symbolic link (whose target is inside the project) becomes a
-    link to its resolved target. A record YAML file is read bounded (`read_bounded`), so one past
+    hw/ to its place under design/ (`copied`). The copy holds no symbolic link: a link (whose target is a file
+    inside the project) becomes a regular file with its target's bytes, so no write into the copy reaches a file
+    of the project. A record YAML file is read bounded (`read_bounded`), so one past
     `record.yaml_max_bytes` gives RecordTooLargeError unread; any other file, which may be a large binary the
     record cites, is streamed."""
     (target / documents.DESIGN).mkdir(parents=True)
     for relative in [*inventory.readable(), *sorted(inventory.links - set(inventory.files))]:
         if is_sealed(relative):
             continue
-        source, copy = root / relative, target / copied(relative)
+        source, copy = (root / relative).resolve(), target / copied(relative)
         copy.parent.mkdir(parents=True, exist_ok=True)
-        if relative in inventory.links:
-            copy.symlink_to(source.resolve())
-        elif relative.endswith(".yaml"):
+        if relative.endswith(".yaml"):
             copy.write_bytes(read_bounded(source, relative))
         else:
             shutil.copyfile(source, copy)
