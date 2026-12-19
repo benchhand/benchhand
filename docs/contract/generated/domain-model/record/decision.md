@@ -6,7 +6,7 @@ The YAML front matter between the two --- lines at the top of a decision record;
 
 ## Diagrams
 
-11 types in 1 diagrams.
+12 types in 1 diagrams.
 
 ### 1. `decision`
 
@@ -26,6 +26,7 @@ Relationships in diagram 1:
 | design_decision | composition via `migrated_gate` | migrated_gate | 0..1 |
 | design_decision | composition via `carry_forward` | carry_forward | 0..1 |
 | design_decision | composition via `policy` | policy_scope | 0..1 |
+| design_decision | composition via `accepts_unproved_intervals` | interval_acceptance | 0..1 |
 | design_decision | composition via `recheck` | recheck_scope | 0..1 |
 | OwnerDecision (flow/view) | inheritance (the source is the parent) | design_decision | — |
 | decision | inheritance (the source is the parent) | gate_decision | — |
@@ -112,6 +113,7 @@ A design decision. superseded names the decisions that replace it in superseded_
 | `chosen_options` | `nonblank_text[1..*]` | no | The options the decision chose, each a non-blank name, at least one and each once (spec 012, FR-018) |
 | `carry_forward` | `carry_forward` | no | The carry-forward disposition: the evidence the decision carries onto a version. Evidence it doesn't list isn't carried (spec 012, FR-018) |
 | `policy` | `policy_scope` | no | The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052) |
+| `accepts_unproved_intervals` | `interval_acceptance` | no | The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051) |
 | `recheck` | `recheck_scope` | no | The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive) |
 
 ### `acceptance_scope`
@@ -152,6 +154,14 @@ A policy change, by the sha256 of design/policy.yaml before and after it
 |---|---|---|---|
 | `before` | `sha256` | yes |  |
 | `after` | `sha256` | yes |  |
+
+### `interval_acceptance`
+
+The version whose unproved between-sample intervals a decision accepts
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version` | `version` | yes |  |
 
 ### `recheck_scope`
 

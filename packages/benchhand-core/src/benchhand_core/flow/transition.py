@@ -113,6 +113,7 @@ from benchhand_core.flow.activation import (
     edge_activation,
     gate_activation,
     gate_context,
+    interval_facts,
     read_sealed_version,
     refused_sealed_version,
     routed_versions,
@@ -124,7 +125,9 @@ from benchhand_core.flow.decision_request import (
     CHECKS_TOOL,
     GUIDE_TOOL,
     TRANSITION_TOOL,
+    IntervalFacts,
     RequestContext,
+    accepting_decision,
     decision_for_request,
     engine_void,
     provisional_for_request,
@@ -212,9 +215,13 @@ _TARGET_AMBIGUOUS = "more than one step could take this call, one of them a reco
 _TARGET_AMBIGUOUS_ACTION = "Repeat the call with `to` naming the stage of one of the candidate edges."
 _REFRESH_FAILED = "the selection refresh stopped after the advance was committed; the advance stands"
 _REFRESH_ACTION = "Run the selection refresh again; the next advance runs it too."
-_UNPROVED = "a staged gate's human step needs the full sweep of its version to leave no between-sample interval unproved"
+_UNPROVED = (
+    "a staged gate's human step needs the full sweep of its version to leave no between-sample interval unproved, "
+    "or an accepted decision on that version that accepts them"
+)
 _UNPROVED_ACTION = (
-    "Run the full sweep on the version until it proves every interval; no decision accepts them yet."
+    "Run the full sweep on the version until it proves every interval, or ask the user whether to accept them "
+    "in a decision on that version."
 )
 _VOID_UNRECORDED = (
     "a pending VOID the engine can't record, as the decision it withdraws holds no evidence digest, holds its "
@@ -862,6 +869,14 @@ def _request_context(call: TransitionState, digest: str | None, sealed: Sealed |
     )
 
 
+def _intervals(call: TransitionState) -> IntervalFacts | None:
+    """What the full check of the request's version left of the between-sample intervals, with the record's
+    acceptances of them (FR-011); None without a full check whose sweep was assessed."""
+    assert call.record is not None
+    sealed = call.sealed.get(call.request.version or "")
+    return interval_facts(call.record, None if sealed is None else sealed.full_check)
+
+
 def _digest(call: TransitionState) -> str | None:
     """The evidence digest of the built version the call names (FR-032), from the folder `_load` checked; None when
     it names none, its folder's read refused, or none forms."""
@@ -1062,7 +1077,7 @@ def _human_approval(call: TransitionState, gate: DerivedGate) -> FlowResult | No
     if gate.kind is Kind.provisional_full_human:  # a staged gate's human step cites the packets it decided on
         found = call.sealed.get(call.request.version or "")
         evidence = () if found is None else (*found.evidence, *found.full_evidence)
-        context = dataclasses.replace(context, evidence=evidence)
+        context = dataclasses.replace(context, evidence=evidence, intervals=_intervals(call))
     try:  # without a digest the rules still judge the approval first; no decision built here is ever written
         call.decision = decision_for_request(context, call.request)
     except GateDecisionError as refusal:
@@ -1153,12 +1168,11 @@ def _failed_version(call: TransitionState, gate: DerivedGate) -> FlowResult | No
 
 def _sweep_unproved(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
     """Refuse a staged gate's human step, before any gate view is offered, unless the full check of its version has
-    sweep facts that leave no between-sample interval unproved (FR-016). This holds whatever the flow's sweep
-    requirement says. STUB(bhn-bdbzh): no decision accepts unproved intervals until a decision field says so, so
-    any interval left refuses the step."""
-    sealed = call.sealed.get(call.request.version or "")
-    full = None if sealed is None else sealed.full_check
-    if full is not None and full.sweep is not None and not full.sweep.unproved_intervals:
+    sweep facts that leave no between-sample interval unproved, or the record holds an accepted decision on that
+    same version that accepts the ones left (FR-016, FR-011). One on another version accepts none. This holds
+    whatever the flow's sweep requirement says, and a sweep not assessed is refused even with an acceptance."""
+    facts = _intervals(call)
+    if facts is not None and (not facts.left or accepting_decision(facts, call.request.version) is not None):
         return None
     finding = error(
         "approval.unproved_intervals",
@@ -1168,7 +1182,8 @@ def _sweep_unproved(call: TransitionState, gate: DerivedGate) -> FlowResult | No
         action=_UNPROVED_ACTION,
     )
     reason = (
-        f"the human step of gate {gate.id} needs a full sweep on {gate.version} with no interval unproved"
+        f"the human step of gate {gate.id} needs a full sweep on {gate.version} with no interval unproved, "
+        "or a decision on that version that accepts them"
     )
     return _refused(call, reason, (), [finding])
 

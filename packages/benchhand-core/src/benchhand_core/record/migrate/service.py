@@ -56,6 +56,7 @@ from benchhand_core.record.migrate.hand_edits import (
 )
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
+from benchhand_core.record.migrate.unit_install import unit_install_refusals
 from benchhand_core.record.rules import run_limits
 from benchhand_core.record.rules.assembly_steps import PLACE_UNRETAINED
 from benchhand_core.record.rules.stage_documents import (
@@ -499,7 +500,7 @@ def _checked(root: Path, from_version: int, product: Any, profile: _ProfileFlow)
     remaining = _unjudged(root, plan, remaining)
     hidden, probe_notes = _hidden(root, plan, remaining, profile)
     remaining = (*remaining, *hidden)
-    findings = (*plan.migration.findings, *notes, *probe_notes)
+    findings = (*plan.migration.findings, *notes, *probe_notes, *unit_install_refusals(remaining))
     refused = plan.migration.status == MigrationStatus.refused or _blocking(remaining) or _blocking(notes)
     status = MigrationStatus.refused if refused else MigrationStatus.ready
     return _Plan(
