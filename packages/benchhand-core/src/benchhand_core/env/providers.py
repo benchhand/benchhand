@@ -17,7 +17,9 @@ the change, the plan is refused, and a step neither starts a warm-up nor reports
 
 - ``provider.manifest.<name>``: ``pass`` for a valid, runnable manifest, ``warn`` for one with a warning,
   ``fail`` for one with an error finding or one a name collision refused, ``skip`` for one ``providers.select``
-  leaves out.
+  leaves out. A runnable provider with ``cli`` entries whose name is a core command's (``reserved``, the CLI's
+  list) gets the warning ``cli.provider_name_reserved``: the provider keeps working, but its entries aren't
+  mounted and the core command keeps the name (spec 009, FR-053).
 - ``provider.manifests``: the manifests and locations that have no provider name: an invalid manifest, an entry
   point or location outside its root, a selected name no provider has, and each location only a project's file
   names. The fix is the inspection's own.
@@ -33,7 +35,7 @@ text a failed build or a provider gave."""
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
@@ -57,6 +59,7 @@ from benchhand_core.providers.inspection import Inspection, ProviderInspection
 __all__ = [
     "ENVIRONMENT_STEP_PREFIX",
     "MANIFESTS_CHECK_ID",
+    "NAME_RESERVED",
     "ProviderView",
     "WarmOf",
     "ProviderEnvironmentCheck",
@@ -94,6 +97,9 @@ WAIT_SECONDS = 2 * BUILD_TIMEOUT_SECONDS
 """How long a step waits for the warm-up: a build ends within its own limit, and two limits cover a pool that
 builds the providers in turns."""
 
+NAME_RESERVED = "cli.provider_name_reserved"
+"""The finding of a provider named like a core command, whose ``cli`` entries therefore aren't mounted."""
+
 _ENVIRONMENT_FAILED = "infra.provider.environment_failed"
 _AGAIN_FIX = "Run benchhand doctor again; if the check stays unknown, report its id."
 _MANIFEST_FIX = "Correct the provider's manifest, then run benchhand doctor again."
@@ -122,9 +128,10 @@ def provider_names(inspection: Inspection) -> tuple[str, ...]:
     return tuple(dict.fromkeys(each.name for each in inspection.providers))
 
 
-def provider_checks(host: ProviderView) -> tuple[CheckSource, ...]:
+def provider_checks(host: ProviderView, reserved: Collection[str]) -> tuple[CheckSource, ...]:
     """The provider sources for the providers ``host`` reports now: the locations check, then each name's
-    manifest check, then each name's environment check. Names that break the check id rule give none: the doctor
+    manifest check, then each name's environment check. ``reserved`` are the names of the CLI's core commands, which
+    no provider is mounted under (FR-053). Names that break the check id rule give none: the doctor
     service reports them on its own (``provider.names``)."""
     names = provider_names(host.inspect())
     try:
@@ -133,7 +140,7 @@ def provider_checks(host: ProviderView) -> tuple[CheckSource, ...]:
         return ()
     return (
         ProviderLocationsCheck(host),
-        *(ProviderManifestCheck(name, segments[name], host) for name in names),
+        *(ProviderManifestCheck(name, segments[name], host, reserved) for name in names),
         *(ProviderEnvironmentCheck(name, segments[name], host) for name in names),
     )
 
@@ -192,8 +199,9 @@ class _Provider:
 class ProviderManifestCheck(_Provider):
     """``provider.manifest.<name>``: the manifest of one provider, validated by discovery, never started."""
 
-    def __init__(self, name: str, segment: str, host: ProviderView) -> None:
+    def __init__(self, name: str, segment: str, host: ProviderView, reserved: Collection[str]) -> None:
         super().__init__(name, segment, host)
+        self._reserved = frozenset(reserved)
         self.id = f"provider.manifest.{segment}"
         self.title = f"{name} manifest"
 
@@ -212,7 +220,10 @@ class ProviderManifestCheck(_Provider):
         return [self._refused(entries)]
 
     def _runnable(self, entry: ProviderInspection) -> DoctorCheck:
-        findings = _by_severity([each for each in entry.findings if each.severity is not Severity.info])
+        findings = [each for each in entry.findings if each.severity is not Severity.info]
+        if entry.cli and self._name in self._reserved:
+            findings.append(_reserved_finding(self._name))
+        findings = _by_severity(findings)
         facts = [
             DoctorFact(name="version", value=entry.version),
             DoctorFact(name="source", value=entry.source.value),
@@ -286,6 +297,18 @@ class ProviderLocationsCheck:
                 facts=facts,
             )
         ]
+
+
+def _reserved_finding(name: str) -> Finding:
+    return Finding.model_validate(
+        {
+            "code": NAME_RESERVED,
+            "severity": "warning",
+            "message": f"the provider name {name} is a core command of benchhand, so its cli entries aren't mounted",
+            "subject": name,
+            "action": f"rename the provider {name} in its manifest; `benchhand {name}` stays the core command",
+        }
+    )
 
 
 def _finding_facts(finding: Finding) -> list[DoctorFact]:

@@ -51,6 +51,8 @@ from benchhand_core.providers.diagnostics import finding_code
 __all__ = ["CODES", "UNEMITTED", "computed", "emissions", "main", "unregistered", "used_codes"]
 
 _OWN: Mapping[str, str] = {
+    # cli: the CLI's own findings about providers (spec 009, FR-053)
+    "cli.provider_name_reserved": "a provider is named like a core command of the CLI, so its cli entries aren't mounted and the core command keeps the name",
     # decisions: the decision files under design/decisions/ and the approvals they record
     "decision.approval_channel": "a gate decision records channel auto where the policy needs a person's approval",
     "decision.approval_missing": "a gate decision has no approval where the policy needs a person's approval",

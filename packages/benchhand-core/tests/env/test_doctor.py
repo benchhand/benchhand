@@ -1102,7 +1102,7 @@ def provider_report(tmp_path: Path, live: Session) -> Any:
         environ=machine(tmp_path, UV_OK),
         config=ConfigCheck([]),
         project_root=None,
-        providers=provider_checks(live.host),
+        providers=provider_checks(live.host, frozenset()),
     )
     return DoctorService(sources, benchhand_version="1").run()
 
@@ -1194,7 +1194,7 @@ def test_doctor_failures_name_different_fixes(tmp_path: Path, wheels: Path, fake
         environ=machine(tmp_path, None),
         config=ConfigCheck([]),
         project_root=None,
-        providers=provider_checks(live.host),
+        providers=provider_checks(live.host, frozenset()),
     )
     checks = by_id(DoctorService(sources, benchhand_version="1").run())
     live.host.close()
