@@ -771,7 +771,7 @@
       `[<id>]`. - `assembly-install-place` turns `kind: install`
       into `kind: place`. The record goes in the notes of the record-migration
       spec''s epic.'
-  bound_sha256: 817a67d800f91179169ecebef73c573e87c1ccd2aefa3e5843a31601fa510ac6
+  bound_sha256: 98d3b1eb303e66ae00623d80e8d90fec37e8169abab57bd81eebfd385a8bba52
 
 - id: S006-FR-032
   kind: simple

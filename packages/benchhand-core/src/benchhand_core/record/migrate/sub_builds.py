@@ -33,6 +33,10 @@ The row converts only what it can prove keeps the record, and refuses the rest, 
 
 - a file with any YAML anchor (&) or alias (*): an alias's marks are those of the node it names, so a splice
   located through one can land in another entry;
+- a file with a bench step whose root or step mapping has a merge key (<<): the walk reads a step's own keys,
+  and one that comes in through the merge key would be missed (`migrate.unsupported_layout`);
+- a file with a line break written as a bare carriage return (\\r not followed by \\n): the splices find lines
+  by \\n (`migrate.unsupported_layout`);
 - an installer that is not a `place` or a joining kind (`rules/assembly_steps.py`, UNIT_INSTALLING): a `close`
   can install an occurrence, never a sub-build.
 """
@@ -41,6 +45,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from yaml.nodes import ScalarNode, SequenceNode
 
@@ -48,7 +53,16 @@ from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.migrate.rule import Rewrite
 from benchhand_core.record.migrate.sub_build_record import UnitRecord
-from benchhand_core.record.migrate.yaml_edit import ANY, Document, LayoutError, Target, value_of, yaml_string
+from benchhand_core.record.migrate.yaml_edit import (
+    ANY,
+    MERGE_KEY,
+    Document,
+    LayoutError,
+    Target,
+    entry,
+    value_of,
+    yaml_string,
+)
 from benchhand_core.record.rules.assembly_steps import UNIT_INSTALLING
 
 KEY = re.compile(r"^[a-z][a-z0-9_-]*$")
@@ -56,6 +70,12 @@ BENCH_SUFFIX = "-bench"
 STR_TAG = "tag:yaml.org,2002:str"
 SUB_BUILD = "sub_build"
 BLOCK_FIX = "Move the unit's members into their own subassembly by hand, then migrate again."
+MERGE_FIX = (
+    "Write the keys of the merge key (<<) out in full in each step that uses it, then delete the merge key, "
+    "then migrate again."
+)
+BARE_CR = re.compile(r"\r(?!\n)")
+BARE_CR_FIX = "Write the file's line breaks as \\n or \\r\\n, then migrate again."
 ALIAS_FIX = (
     "Expand the YAML anchors (&) and aliases (*) of this file by hand, writing each shared value out in full "
     "where it is used, then migrate again."
@@ -485,19 +505,56 @@ def _hand_keyed(steps: list[_Step]) -> bool:
     return keyed == {True, False}
 
 
+def _has_bench(data: Any) -> bool:
+    """Whether the record, read with its merge keys resolved, has a bench step."""
+    operations = data.get("operations") if isinstance(data, dict) else None
+    return isinstance(operations, list) and any(
+        isinstance(step, dict) and step.get("kind") == "bench" for step in operations
+    )
+
+
+def _refuse_merge_keys(document: Document, data: Any) -> None:
+    """Refuse a file with a bench step whose root or step mapping has a merge key (<<): the walk reads each
+    step's own keys, and a kind, part or sub_build that comes in through a merge key would be missed."""
+    if not _has_bench(data):
+        return
+    targets = (document.root_target(), *document.mappings_at(("operations", ANY)))
+    for target in targets:
+        if target is not None and entry(target.mapping, MERGE_KEY) is not None:
+            raise LayoutError(
+                (*target.steps, MERGE_KEY),
+                "this mapping has a YAML merge key (<<), and the row converts no file whose steps use one",
+                MERGE_FIX,
+            )
+
+
+def _refuse_bare_cr(text: str) -> None:
+    """Refuse a file with a line break written as a bare carriage return: the splices find lines by \\n."""
+    found = BARE_CR.search(text)
+    if found is not None:
+        line = len(re.findall(r"\r\n?|\n", text[: found.start()])) + 1
+        message = (
+            f"line {line} ends in a bare carriage return (\\r), a line break the row's splices can't place"
+        )
+        raise LayoutError((), message, BARE_CR_FIX)
+
+
 def bench_sub_build(path: str, text: str) -> Rewrite:
     """Key each bench unit to a record subassembly (see the module text); a refusal leaves the text as it was."""
     document = Document.parse(text)
     try:
-        record = UnitRecord.read(parse_yaml(text))
+        data = parse_yaml(text)
+        record = UnitRecord.read(data)
     except FormatError as problem:
         raise LayoutError((), f"the file doesn't read as a record: {problem}", BLOCK_FIX) from problem
+    _refuse_merge_keys(document, data)
     read = _read_steps(document, record)
     if _hand_keyed(read):
         return Rewrite(text)
     walk = _walk(read)
     if not walk.units and not walk.nested and not walk.unresolved:
         return Rewrite(text)
+    _refuse_bare_cr(text)
     aliases = _aliases(path, document, text)
     if aliases:
         return Rewrite(text, tuple(aliases))

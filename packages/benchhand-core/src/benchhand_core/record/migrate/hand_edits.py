@@ -16,9 +16,7 @@ from typing import Any
 
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import parse_yaml
-from benchhand_core.record.migrate import sub_builds
 from benchhand_core.record.migrate.rule import Rewrite
-from benchhand_core.record.migrate.yaml_edit import LayoutError
 
 FIT_LIMITS = "migrate.fit_limits_mm"
 BENCH_SUB_BUILD = "migrate.bench_sub_build"
@@ -60,21 +58,8 @@ def _operations(text: str) -> Iterator[tuple[int, dict[str, Any]]]:
     return _mappings(data.get("operations") if isinstance(data, dict) else None)
 
 
-def _converted(path: str, text: str) -> bool:
-    """The row `assembly-bench-unit` (`sub_builds.py`) converts the file's bench units, or refuses the file with
-    its own findings: either way they, not a hand edit, speak for its bench steps."""
-    try:
-        rewrite = sub_builds.bench_sub_build(path, text)
-    except LayoutError:
-        return True
-    return rewrite.text != text or bool(rewrite.findings)
-
-
 def bench_sub_build(path: str, text: str) -> Rewrite:
-    """A `bench` step with no `sub_build` that the row `assembly-bench-unit` leaves as it is is refused, one
-    finding per step: a file the user has begun to key by hand, or a step that opens no unit."""
-    if _converted(path, text):
-        return Rewrite(text)
+    """A `bench` step with no `sub_build` is refused, one finding per step."""
     findings = tuple(
         error(
             BENCH_SUB_BUILD,

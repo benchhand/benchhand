@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from benchhand_core.record.migrate import sub_builds
+from benchhand_core.record.migrate import RULES, sub_builds
 from benchhand_core.record.migrate.rules import rewrite
 from benchhand_core.record.validate import validate
 
@@ -462,3 +462,64 @@ def test_a_close_that_would_install_the_unit_refuses_the_whole_conversion_unchan
     [refusal] = rewritten.findings
     assert (refusal.code, refusal.pointer) == ("migrate.sub_build_installer", "/operations/2")
     assert refusal.action
+
+
+# --- what a conversion must keep (round 3 of the review) -----------------------------------------------------
+
+UNIT_FIXTURE = (
+    Path(__file__).parent / "migrate_fixtures" / "assembly-bench-unit" / "before" / "hw" / "assembly.yaml"
+)
+
+
+def test_a_step_with_a_merge_key_refuses_the_whole_conversion_unchanged() -> None:
+    """The two-unit fixture with the handle unit keyed by hand, its bench kind written through a merge key."""
+    text = UNIT_FIXTURE.read_text(encoding="utf-8")
+    for old, new in (
+        (
+            "- id: s-handle-bench\n  kind: bench\n",
+            "- id: s-handle-bench\n  <<: {kind: bench}\n  sub_build: grip-set\n",
+        ),
+        ("  kind: press_fit\n", "  kind: press_fit\n  sub_build: grip-set\n"),
+        ("  part: '@handle'\n  into: PN-0002\n", "  part: grip-set\n  into: PN-0002\n"),
+    ):
+        assert old in text
+        text = text.replace(old, new, 1)
+    rewritten = rewrite(PATH, text)
+    assert rewritten.text == text
+    [refusal] = rewritten.findings
+    assert (refusal.code, refusal.path, refusal.pointer) == (
+        "migrate.unsupported_layout",
+        PATH,
+        "/operations/3/<<",
+    )
+    assert refusal.action
+
+
+def test_a_file_with_bare_carriage_return_line_breaks_is_refused_unchanged() -> None:
+    head = (
+        "subassemblies:\n- id: kit\n  title: The kit\n  parts:\n  - PN-0002\n  - PN-0004\n"
+        "- id: nut-body\n  title: Body and nut\n  parts:\n  - PN-0003\n  - PN-0001\n"
+    )
+    block = (
+        "- id: body-bench\n  kind: bench\n  part: PN-0001\n"
+        "- id: body-nut\n  kind: fasten\n  part: PN-0003\n  into: PN-0001\n"
+        "- id: body-check\n  kind: inspect\n  part: PN-0001\n"
+    )
+    text = (head + "operations:\n" + block).replace("\n", "\r")
+    rewritten = rewrite(PATH, text)
+    assert rewritten.text == text
+    [refusal] = rewritten.findings
+    assert (refusal.code, refusal.path) == ("migrate.unsupported_layout", PATH)
+    assert refusal.action
+
+
+def test_the_hand_edit_row_alone_refuses_a_bench_step_with_no_sub_build() -> None:
+    """Run on its own, with no conversion before it, the row `assembly-bench-sub-build` reads the record as it is:
+    every bench step with no sub_build is refused, whatever a conversion would have made of it."""
+    [rule] = [rule for rule in RULES if rule.id == "assembly-bench-sub-build"]
+    text = steps(*BODY)
+    refusal = rule.run(PATH, text)
+    assert refusal.text == text
+    assert [(finding.code, finding.pointer) for finding in refusal.findings] == [
+        ("migrate.bench_sub_build", "/operations/0")
+    ]

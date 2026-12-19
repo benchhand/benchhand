@@ -470,6 +470,8 @@ finding.
   - `assembly-bench-sub-build` adds `sub_build` to each `bench` step and to every step of its unit, and sets a
     unit install's `part` to the sub-build id, by the membership rule of the kinds design. It refuses
     with `migrate.sub_build_nested` and `migrate.sub_build_id_taken`.
+    (the conversion row is `assembly-bench-unit`; `assembly-bench-sub-build` is the refusal row; see
+    docs/contract/record-migration.md)
   - `assembly-place-retained-by` turns `retained_by: <id>` into `[<id>]`.
   - `assembly-install-place` turns `kind: install` into `kind: place`.
 
