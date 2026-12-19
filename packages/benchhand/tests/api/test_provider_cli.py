@@ -46,7 +46,6 @@ FLAGS = defined_flags(Path(benchhand.__file__).parent / "flags.yaml")
 DIGEST = "ab" * 32
 CLI_RUN = {"hooks": [{"kind": "cli", "id": "run"}]}
 """The ``initialize`` reply keys that make the synthetic provider declare ``cli/run``."""
-INFRA = "infra.provider."
 
 
 @pytest.fixture(autouse=True)
