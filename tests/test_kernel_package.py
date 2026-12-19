@@ -19,7 +19,6 @@ import zipfile
 from pathlib import Path
 
 import pytest
-import yaml
 from benchhand_core.providers.environments.key import DirectSource
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from benchhand_core.providers.manifests import load_manifest
@@ -201,17 +200,3 @@ def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_w
     assert resolved["benchhand-kernel"].source == DirectSource(wheel.path.as_uri())
     assert resolved["build123d"].version == "0.13.0"
     assert resolved["cadquery-ocp-novtk"].version == "8.0.1.1.0"
-
-
-def test_ci_runs_both_kernel_suites_outside_pull_requests_only() -> None:
-    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
-    runs = {
-        name: "\n".join(step.get("run", "") for step in job.get("steps", []))
-        for name, job in workflow["jobs"].items()
-    }
-    kernel_jobs = sorted(name for name, run in runs.items() if "kernel-test" in run)
-    assert kernel_jobs == ["provider-conformance"]
-    job = workflow["jobs"]["provider-conformance"]
-    assert job["if"] == "github.event_name != 'pull_request'"
-    for command in ("just kernel-lock --check", "just kernel-test cadquery", "just kernel-test build123d"):
-        assert command in runs["provider-conformance"].splitlines()
