@@ -14,7 +14,8 @@
   ``kernel.kernel_mismatch`` and runs nothing (FR-008); a worker that dies fails the part it was running with
   ``kernel.worker_died`` (FR-068).
 
-The provider writes only under the request's ``outDir`` (FR-055): the pool's scratch
+Each part's OCCT messages go to the job log under its part number as the part finishes
+(``benchhand_kernel.capture``). The provider writes only under the request's ``outDir`` (FR-055): the pool's scratch
 folders and each part's files. Cancelling the request ends every worker's group and raises ``request-cancelled``.
 
 The coverage is ``pass`` when every part passed and ``fail`` when one did not; the parts' own results carry the
@@ -39,6 +40,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_provider import Context, Coverage, HookParamsBase, HookResultBase, RequestCancelled
 
 from benchhand_kernel import adapters
+from benchhand_kernel.capture import Forwarder
 from benchhand_kernel.pool import PartJob, PartOutcome, Pool, PoolCancelled
 
 WORK = "benchhand_kernel.part:build_part"
@@ -142,7 +144,7 @@ def serve_parts(
     out_dir = Path(params.out_dir)
     mine = [each for each in stage.parts if each.kernel == kernel.name]
     jobs = [PartJob(each.pn, _request(each, params, kernel)) for each in mine]
-    pool = Pool(out_dir, WORK, workers=stage.workers)
+    pool = Pool(out_dir, WORK, workers=stage.workers, on_done=Forwarder(ctx).outcome)
     built = dict(zip((each.pn for each in mine), _run(pool, jobs, ctx) if jobs else [], strict=True))
     pairs: list[tuple[KernelPartRequest, KernelPartResult]] = []
     for part in stage.parts:

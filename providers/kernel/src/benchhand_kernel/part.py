@@ -6,15 +6,17 @@
 FR-029; research R5): ``build_part`` is the work function the pool names, ``benchhand_kernel.part:build_part``. It
 runs inside a worker, in the part's scratch folder, and for one request:
 
-1. loads the part's ``model.py`` through the provider's kernel adapter and calls its ``build``;
-2. writes the shape as STEP AP242 to the request's ``step`` path (``benchhand_kernel.step``), and reads that file
+1. imports the kernel through its adapter and silences OCCT's printers (``benchhand_kernel.quiet``), before any model
+   code runs;
+2. loads the part's ``model.py`` and calls its ``build``;
+3. writes the shape as STEP AP242 to the request's ``step`` path (``benchhand_kernel.step``), and reads that file
    back: the product name must read back as the request names it, and the shape's validity and measurements are
    the record's;
-3. writes the part's ``PartBuildRecord`` to the request's ``record`` path: its STEP output with the file's sha256 and
+4. writes the part's ``PartBuildRecord`` to the request's ``record`` path: its STEP output with the file's sha256 and
    its data-section sha256, its metrics and read-back, and the kernel warnings. The
    record holds nothing that changes from run to run, so the same inputs give the same bytes whatever the worker count.
 
-It returns a JSON value, ``{"ok", "record" or "error", "warnings"}``. A failure is a value, not an exception,
+It returns a JSON value, ``{"ok", "record" or "error", "warnings", "logs"}``. A failure is a value, not an exception,
 so the pool's own error, which names the innermost frame of any file, stays for a worker's own faults: the error
 here carries the model file, relative to the project root, and the innermost line in that file. A failed part leaves
 no output behind.
@@ -33,7 +35,7 @@ from typing import Any
 
 from benchhand_sdk import warnings
 
-from benchhand_kernel import adapters, step
+from benchhand_kernel import adapters, quiet, step
 
 CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
@@ -110,13 +112,23 @@ def _record(request: dict[str, Any], read: step.ReadBack, step_path: Path) -> di
     return record
 
 
-def _build(request: dict[str, Any]) -> dict[str, Any]:
-    """Build the part and write its files."""
+def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any]:
+    """Build the part and write its files. ``logs`` takes the OCCT messages of the model's own run, and then those
+    of a warning or an error level from the STEP write and read: the writer's own banners are no news."""
     model = Path(request["model"])
-    shape = adapters.adapter_for(request["kernel"]).load_shape(model)
+    adapter = adapters.adapter_for(request["kernel"])  # imports the kernel, which may change OCCT's printers
+    quiet.install()
+    try:
+        shape = adapter.load_shape(model)
+    finally:
+        logs += quiet.drain()
     step_path, name = Path(request["step"]), request["name"]
-    step.write_step(shape, name, step_path)
-    read = step.read_step(step_path)
+    try:
+        step.write_step(shape, name, step_path)
+        read = step.read_step(step_path)
+    finally:
+        logs += quiet.drain(("warning", "error"))
+        quiet.drain()
     if read.name != name:
         raise step.StepError(f"the product name reads back as {read.name!r}, not {name!r}")
     record = _record(request, read, step_path)
@@ -136,13 +148,15 @@ def build_part(request: dict[str, Any]) -> dict[str, Any]:
     ``kernel`` and ``kernel_version``, ``step`` and ``record`` (the output paths), ``expected_solids`` and
     ``project_root``."""
     warnings.clear()
+    logs: list[dict[str, str]] = []
     try:
-        record = _build(request)
+        record = _build(request, logs)
     except Exception as error:  # noqa: BLE001 - a failing part fails alone, whatever its model raised
         _remove(request)
         return {
             "ok": False,
             "error": failure(error, Path(request["model"]), request["project_root"]),
             "warnings": _kept_warnings(),
+            "logs": logs,
         }
-    return {"ok": True, "record": record, "warnings": record["warnings"]}
+    return {"ok": True, "record": record, "warnings": record["warnings"], "logs": logs}
