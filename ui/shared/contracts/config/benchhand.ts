@@ -14,6 +14,7 @@ export interface BenchhandConfig {
   audit?: AuditSettings;
   envelope?: EnvelopeSettings;
   server?: ServerSettings;
+  freecad?: FreecadSettings;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
@@ -266,6 +267,23 @@ export interface ServerSettings {
   roots_discovery_timeout_s?: number;
 }
 /**
+ * The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026)
+ */
+export interface FreecadSettings {
+  /**
+   * How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007)
+   */
+  version_read_timeout_s?: number;
+  /**
+   * How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038)
+   */
+  probe_timeout_s?: number;
+  /**
+   * How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021)
+   */
+  addon_fetch_timeout_s?: number;
+}
+/**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
  */
 export interface FlowSettings1 {
@@ -345,4 +363,21 @@ export interface ServerSettings1 {
    * How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026)
    */
   roots_discovery_timeout_s?: number;
+}
+/**
+ * The freecad table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 015, FR-040; research R12)
+ */
+export interface FreecadSettings1 {
+  /**
+   * How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007)
+   */
+  version_read_timeout_s?: number;
+  /**
+   * How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038)
+   */
+  probe_timeout_s?: number;
+  /**
+   * How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021)
+   */
+  addon_fetch_timeout_s?: number;
 }

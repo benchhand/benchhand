@@ -123,6 +123,29 @@ class ServerSettings(ContractModel):
     """
 
 
+class FreecadSettings(ContractModel):
+    """
+    The freecad table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 015, FR-040; research R12)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version_read_timeout_s: Annotated[int, Field(ge=1)] = 15
+    """
+    How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007)
+    """
+    probe_timeout_s: Annotated[int, Field(ge=1)] = 120
+    """
+    How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038)
+    """
+    addon_fetch_timeout_s: Annotated[int, Field(ge=1)] = 600
+    """
+    How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021)
+    """
+
+
 class BenchhandConfig(ContractModel):
     """
     Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused
@@ -168,4 +191,8 @@ class BenchhandConfig(ContractModel):
     server: ServerSettings | None = None
     """
     The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040)
+    """
+    freecad: FreecadSettings | None = None
+    """
+    The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026)
     """

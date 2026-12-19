@@ -127,6 +127,7 @@ _OWN: Mapping[str, str] = {
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
+    "freecad.extract_refused": "a FreeCAD download or an addon archive can't be extracted inside its staging folder within the fixed caps",
     "jobs.executable_not_approved": "a job kind's work runs an executable that its registration doesn't list",
     "jobs.journal_unavailable": "the job journal can't be used, so a start with an idempotency key is refused",
     "jobs.key_conflict": "an idempotency key already belongs to a job with other inputs",

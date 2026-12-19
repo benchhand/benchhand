@@ -31,6 +31,9 @@
           "server": {
             "max_in_flight_calls": 4,
             "shutdown_grace_s": 30
+          },
+          "freecad": {
+            "probe_timeout_s": 300
           }
         }
       ],
@@ -82,6 +85,9 @@
               "max_in_flight_calls": 4,
               "shutdown_grace_s": 30
             },
+            "freecad": {
+              "probe_timeout_s": 300
+            },
             "x-conformance-unknown": true
           }
         },
@@ -106,6 +112,9 @@
             "server": {
               "max_in_flight_calls": 4,
               "shutdown_grace_s": 30
+            },
+            "freecad": {
+              "probe_timeout_s": 300
             }
           }
         }

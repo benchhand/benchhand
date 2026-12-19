@@ -441,14 +441,16 @@ def test_an_approval_call_reads_each_snapshot_file_of_its_version_once(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The gates, the evidence digest and the snapshot the approval binds share one check of the version folder:
-    two calls (the first refused as view_stale, then the replay) open the file twice in all."""
+    each run of the steps opens the file once. Two calls run them, the first refused as view_stale and then the
+    replay, and the preflight runs them once more to judge the refusal's next action with an approval of the gate
+    view it names (`vetted_actions`): three in all."""
     _at(lamp_arm, "intent")
     build(lamp_arm)
     opened = _opens(monkeypatch, lamp_arm / SNAPSHOT_REQUIREMENTS)
 
     assert _approve_intent(lamp_arm, intent_flow).decision_id == "DR-011"
 
-    assert len(opened) == 2
+    assert len(opened) == 3
 
 
 def test_the_sealed_snapshot_reads_each_file_once(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:

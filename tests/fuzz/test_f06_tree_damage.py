@@ -312,9 +312,18 @@ def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
     }
 
 
+# The `unreadable` damage is `chmod 000`, which root reads through: on a runner that runs as root (the self-hosted pool)
+# the file stays readable and the damage does not exist.
+ROOT_READS_ANY_FILE = pytest.mark.skipif(
+    os.geteuid() == 0, reason="root reads any file, so chmod 000 damages nothing"
+)
+
+
 @pytest.mark.parametrize("case", MATRIX_CASES)
 def test_f06_matrix_cell(case: str, f06_run: FuzzRun, f06_context: TreeContext, round_dir: Path) -> None:
     kind, family = case.split("/")[1:]
+    if kind == DamageKind.unreadable and os.geteuid() == 0:
+        pytest.skip("root reads any file, so chmod 000 damages nothing")
     f06_context.families.require(family)
     cell = f06_run.cell(case)
 
@@ -500,6 +509,7 @@ def test_a_fixture_tool_that_passes_a_check_on_an_unreadable_stamp_fails_o4_as_a
     assert judged.results[OracleId.O3].outcome is Outcome.passed
 
 
+@ROOT_READS_ANY_FILE
 def test_the_real_tool_on_the_same_unreadable_stamp_is_malformed_and_passes_o4(
     debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
 ) -> None:
@@ -558,11 +568,12 @@ def stamp_state(root: Path, planted: bytes) -> dict[str, Any]:
             MALFORMED,
             STAMP_REFUSED,
         ),
-        (
+        pytest.param(
             "unreadable",
             {"is_dir": False, "readable": False},
             MALFORMED,
             STAMP_REFUSED,
+            marks=ROOT_READS_ANY_FILE,
         ),
         ("empty", {"size": 0, "is_dir": False}, MALFORMED, STAMP_REFUSED),
         (

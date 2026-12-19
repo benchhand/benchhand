@@ -20,7 +20,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.18.0")
+@extension("x-version", "0.19.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -49,6 +49,9 @@ model BenchhandConfig {
 
   /** The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040) */
   server?: ServerSettings;
+
+  /** The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) */
+  freecad?: FreecadSettings;
 }
 
 /** The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19) */
@@ -122,6 +125,21 @@ model ServerSettings {
   roots_discovery_timeout_s?: integer = 2;
 }
 
+/** The freecad table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 015, FR-040; research R12) */
+model FreecadSettings {
+  /** How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007) */
+  @minValue(1)
+  version_read_timeout_s?: integer = 15;
+
+  /** How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038) */
+  @minValue(1)
+  probe_timeout_s?: integer = 120;
+
+  /** How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021) */
+  @minValue(1)
+  addon_fetch_timeout_s?: integer = 600;
+}
+
 @@example(BenchhandConfig, #{});
 @@example(
   BenchhandConfig,
@@ -140,5 +158,6 @@ model ServerSettings {
     record: #{ quote_max_chars: 200 },
     audit: #{ retention_days: 60 },
     server: #{ max_in_flight_calls: 4, shutdown_grace_s: 30 },
+    freecad: #{ probe_timeout_s: 300 },
   }
 );

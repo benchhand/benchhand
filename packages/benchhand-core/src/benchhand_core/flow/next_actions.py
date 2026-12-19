@@ -1,0 +1,538 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Next actions from the gate state (spec 001, FR-038 to FR-041; research R13; US6).
+
+`next_actions(context, version, preflight)` gives the calls that make sense next in the gate state `context` holds,
+most useful first, as generated `EnvelopeNextAction` models. The gate state proposes the steps, and the transition's
+own preflight decides each one (`check_transition`, which runs every check `transition` runs before it writes), so
+no rule of which step is allowed is kept twice and no step is named that the transition refuses. A transition
+result, a check result that changes what the gate state allows and spec 008's guide all get the same calls from one
+state (FR-038; 008 FR-017), and `transition.next_actions_for` gives them for a project. Spec 008's builder puts
+them into the envelope (FR-037). `version` is the version the result is on, such as the request's or the check's.
+
+What the gate state proposes, in order:
+
+1. while a gate reads `void`, the reopened gate's first step: the first edge through the earliest such gate, else
+   the first edge out of its stage (FR-017; critique C6). A gate whose pending VOID the engine can't record, as the
+   decision it withdraws holds no evidence digest, takes no step, so it proposes the question for the user instead
+   (`held_question`), the edge-less release gate too;
+2. on a stage that stands past a gate no decision closes (a hand edit, FR-018), the first such gate's step, and
+   nothing else. The transition refuses every step from there, so the preflight turns it into the refusal's
+   question for the user (`stage_repair`);
+3. the human step of each staged gate whose full check passed (FR-040);
+4. the full check of each staged gate that is provisional, which opens its human step (FR-015);
+5. each edge out of the stage, in flow order (FR-039, FR-040).
+
+A step names `to`, and the version: a staged gate's recorded step names the version its provisional decision is
+on, a plain edge none, and any other gate step `version`. Whether it waits for the user is the gate's own rule
+(`asks_user`): a gate step that needs an approval does. The preflight then judges the exact call the step names.
+It judges it once, but for a step that waits for the user and names no gate view, which it judges a second time
+with the fresh view the first refusal shows (`_approved`):
+
+- a step that doesn't wait for the user, as it stands: taken, it is the step's call with `needs_user` false;
+- a step that waits for the user, with the user's approval of the gate view it shows: taken, it is the step's call
+  with `needs_user` true. The approval the preflight judges with is a stand-in, never written, and a call that
+  passes without it doesn't count;
+- refused: the prerequisites the refusal names, a check to run or a question for the user, and never a step, so a
+  guard that fails, a skipped gate, a sweep with an unproved interval or an incomplete recheck window names nothing.
+
+Each call is listed once.
+
+`vetted_actions` holds a refusal's own next actions to the same rule: the transition builds them from the call it
+refused, and each step among them is judged by the preflight for its exact arguments before the refusal gives it,
+with the stand-in approval when it `needs_user`, and its own `listing_sha256` when it carries one. A step the
+preflight refuses gives that refusal's prerequisites instead, or nothing. The preflight that judges them doesn't
+judge its own refusals' actions.
+
+`stage_findings` reports each gate a stage stands past, with its subject and the `path:line` of `flow.stage` in
+product.yaml that spec 008's order reads, and `decision_line` the front-matter line of a decision file (FR-041).
+`unapproved_edges` is the order check the transition and these next actions share.
+
+What this leaves to later beads, naming no call rather than a wrong one:
+
+- STUB(bhn-9fbb): the release step has no edge and the transition doesn't take it yet, so the `release` stage
+  lists nothing but a held gate's question.
+- STUB(bhn-bdbzh): the commitment states are empty, so no stale commitment's re-confirmation is listed (FR-040,
+  amended).
+- Finding routes and escalation (FR-040, amended; FR-070): no activity names its next call yet, and no producer
+  routes a version's findings into the gate state, so neither is listed.
+- No step repairs a hand-edited stage: the question asks the user to set `flow.stage` back by hand.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
+from benchhand_contracts.models.flow.activation_schema import Kind
+from benchhand_contracts.models.flow.flow_schema import (
+    FlowEdge,
+    GateView,
+    TransitionApproval,
+    TransitionRequest,
+)
+from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.decision_schema import GateDecision, Status
+from pydantic import ValidationError
+
+from benchhand_core.flow.activation import FULL_CHECK_BUNDLE, GateContext
+from benchhand_core.flow.decision_request import CHECKS_TOOL, GUIDE_TOOL, TRANSITION_TOOL
+from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.flow.findings import STAGE_UNAPPROVED
+from benchhand_core.flow.gates import STAGES, DerivedGate, effective_gate_decisions, judged_on
+from benchhand_core.flow.locate import YamlLocator, compose
+from benchhand_core.flow.migration import migrated_gate_approvals
+from benchhand_core.record import documents
+from benchhand_core.record.finding import error, pointer
+from benchhand_core.record.formats import FRONT_MATTER, FormatError
+from benchhand_core.record.model import Record
+
+__all__ = [
+    "Judged",
+    "Preflight",
+    "asks_user",
+    "decision_line",
+    "describe",
+    "held_question",
+    "next_actions",
+    "stage_findings",
+    "stage_line",
+    "stage_question",
+    "stage_repair",
+    "step_version",
+    "traced_edges",
+    "unapproved_edges",
+    "vetted_actions",
+    "withdrawn_decision",
+]
+
+PRODUCT = documents.PRODUCT.path
+_STAGE_POINTER = pointer("flow", "stage")
+_UNAPPROVED = "the stage is past a gate that no decision approves"
+_UNAPPROVED_ACTION = (
+    "Ask the user: flow.transition refuses every step from this stage. Setting flow.stage back to {stage} by hand "
+    "lets gate {gate}'s step be taken."
+)
+_EVIDENCE_POINTER = pointer("evidence_sha256")
+# The states of a staged gate whose recorded edge is a step still to take.
+_RECORDED = ("provisional", "full_passed")
+_UNPASSED = ("open", "void")
+
+
+def describe(edge: FlowEdge) -> str:
+    through = "" if edge.gate is None else f" through gate {edge.gate}"
+    return f"{edge.from_.value} to {edge.to.value}{through}"
+
+
+# --- the order check (FR-018) --------------------------------------------------------------------------------
+
+
+def _closed(gate: DerivedGate, edge: FlowEdge) -> bool:
+    """Whether the stage may stand past `edge`: a single human gate holds a decision that approves this very edge, and a
+    staged gate has begun, so it isn't open or void, on a decision that names this very edge (FR-063)."""
+    named = (edge.from_.value, edge.to.value)
+    if gate.kind is Kind.provisional_full_human:
+        return gate.state not in _UNPASSED and gate.transition == named
+    return judged_on(gate, named).approved
+
+
+def unapproved_edges(
+    flow: LoadedFlow, gates: Sequence[DerivedGate], stage: Stage, traced: Collection[tuple[str, str]] = ()
+) -> tuple[FlowEdge, ...]:
+    """The gated edges the stage `stage` stands past, in stage order, whose gate no decision closes: the state a hand
+    edit of `flow.stage` leaves (FR-018). A gate on more than one edge is closed by a decision that names any one of
+    them, so the edge the record didn't take needs none; it is reported once, by its first edge. `traced` holds the
+    (from, to) edge each migrated gate approval's trace names (spec 012, FR-053): for this order check only, a trace
+    closes the gate of the very edge it names (lead ruling 2026-12-17, FR-039)."""
+    by_id = {gate.id: gate for gate in gates}
+    behind = [
+        edge
+        for edge in flow.flow.edges
+        if edge.gate is not None and STAGES.index(edge.to) <= STAGES.index(stage)
+    ]
+    closed = {
+        edge.gate
+        for edge in behind
+        if _closed(by_id[edge.gate or ""], edge) or (edge.from_.value, edge.to.value) in traced
+    }
+    behind.sort(key=lambda edge: STAGES.index(edge.to))
+    first: dict[str, FlowEdge] = {}
+    for edge in behind:
+        if edge.gate not in closed:
+            first.setdefault(edge.gate or "", edge)
+    return tuple(first.values())
+
+
+def traced_edges(record: Record) -> frozenset[tuple[str, str]]:
+    """The (from, to) edge each migrated gate approval of `record` names in its trace, which only `record migrate`
+    writes (FR-053). An approval the trace doesn't find, such as a proposed or rejected one, gives none."""
+    return frozenset(
+        (front.migrated_gate.from_.value, front.migrated_gate.to.value)
+        for front in migrated_gate_approvals(record.decisions)
+        if front.migrated_gate is not None
+    )
+
+
+def stage_line(product_text: str | None) -> int | None:
+    """The line of `flow.stage` in the text of product.yaml; None with no text, or text that doesn't compose or
+    holds no `flow.stage`, so no finding names a line it can't tell."""
+    if product_text is None:
+        return None
+    try:
+        root = compose(product_text)
+    except FormatError:
+        return None
+    locator = YamlLocator(product_text, root)
+    found = locator.at(_STAGE_POINTER)
+    return found.line if locator.at(pointer("flow")) != found else None
+
+
+def decision_line(decision_text: str | None) -> int | None:
+    """The line of `evidence_sha256` in the front matter of a decision file's text, or of the front matter's first
+    line when it holds none; None with no text, or text whose front matter doesn't compose (FR-041)."""
+    match = None if decision_text is None else FRONT_MATTER.match(decision_text)
+    if match is None:
+        return None
+    front = match["front"] or ""
+    try:
+        root = compose(front)
+    except FormatError:
+        return None
+    return YamlLocator(front, root).at(_EVIDENCE_POINTER).line + 1  # the front matter starts after `---`
+
+
+def stage_findings(edges: Sequence[FlowEdge], line: int | None = None) -> tuple[Finding, ...]:
+    """One `flow.stage.unapproved` for the gate of each edge of `unapproved_edges`: its subject is the gate, and its
+    location product.yaml at `flow.stage`, on `line` when it is known (`stage_line`; FR-041). Its action names the
+    repair of the first such gate, which the transition's question names too (`stage_repair`)."""
+    if not edges:
+        return ()
+    action = _UNAPPROVED_ACTION.format(stage=edges[0].from_.value, gate=edges[0].gate)
+    return tuple(
+        error(
+            STAGE_UNAPPROVED,
+            PRODUCT,
+            _UNAPPROVED,
+            pointer=_STAGE_POINTER,
+            line=line,
+            subject=edge.gate,
+            action=action,
+        )
+        for edge in edges
+    )
+
+
+# --- a held gate (FR-017) -------------------------------------------------------------------------------------
+
+
+def withdrawn_decision(flow: LoadedFlow, record: Record, gate: DerivedGate) -> GateDecision | None:
+    """The decision the gate's pending VOID withdraws: its latest effective decision on the version it voids."""
+    found = [
+        front
+        for front in effective_gate_decisions(flow, record)
+        if front.gate == gate.id and front.version == gate.version and front.status is not Status.void
+    ]
+    return found[-1] if found else None
+
+
+def _held(context: GateContext, gate: DerivedGate | None) -> bool:
+    """Whether `gate` reads `void` on a pending VOID the engine can't record: the decision it withdraws is gone or
+    holds no evidence digest, so no VOID of it can be written and the gate takes no step."""
+    if gate is None or not gate.pending_void:
+        return False
+    withdrawn = withdrawn_decision(context.flow, context.record, gate)
+    return withdrawn is None or withdrawn.evidence_sha256 is None
+
+
+def held_question(flow: LoadedFlow, record: Record, gate: DerivedGate) -> str:
+    """What the user is told about `gate`'s pending VOID the engine can't record, and what ends the hold: a VOID of
+    the decision it withdraws on the record, which no transition writes, or the end of the result that voids it."""
+    withdrawn = withdrawn_decision(flow, record, gate)
+    named = "the decision it withdraws" if withdrawn is None else withdrawn.id
+    return (
+        f"Ask the user how to go on: gate {gate.id} stays void on {gate.version} and takes no step. The engine "
+        f"can't record the VOID of {named}, which holds no evidence digest, and a VOID the user names through "
+        f"flow.transition needs that digest too. The hold ends once a VOID of {named} is on the record or the "
+        f"result that voids {gate.version} no longer stands. Don't take another step, a wrapper or another tool "
+        "to get past this gate."
+    )
+
+
+# --- a hand-edited stage (FR-018, FR-039) ---------------------------------------------------------------------
+
+
+def stage_repair(edge: FlowEdge) -> str:
+    """What the user is told about a stage that stands past the gate of `edge`, the first gate no decision closes:
+    the transition refuses every step from there, that gate's own step too, and the engine has no step that repairs
+    the stage yet, so the call is the question for the user."""
+    return (
+        f"Ask the user how to go on: flow.stage in {PRODUCT} stands past gate {edge.gate}, which no decision "
+        "approves, so flow.transition refuses every step from this stage, that gate's own step too. Setting "
+        f"flow.stage back to {edge.from_.value} by hand, where the step {describe(edge)} leaves from, lets that "
+        "step be taken; the engine has no step that repairs the stage yet. Don't take another step, a wrapper or "
+        "another tool to get past this gate."
+    )
+
+
+def stage_question(edge: FlowEdge) -> EnvelopeNextAction:
+    """The next action of a stage that stands past the gate of `edge`: the question for the user (`stage_repair`)."""
+    return EnvelopeNextAction(tool=GUIDE_TOOL, reason=stage_repair(edge), needs_user=True)
+
+
+# --- the calls ------------------------------------------------------------------------------------------------
+
+
+class Judged(Protocol):
+    """What the transition's preflight gives for a call it doesn't take as asked: `FlowResult`'s fields that the
+    next actions read."""
+
+    @property
+    def reason(self) -> str | None: ...
+    @property
+    def findings(self) -> tuple[Finding, ...]: ...
+    @property
+    def next_actions(self) -> tuple[EnvelopeNextAction, ...]: ...
+    @property
+    def gate_view(self) -> GateView | None: ...
+
+
+class Preflight(Protocol):
+    """The transition's own check of one call, `check_transition` bound to a project: None when `transition` would
+    take the call as asked and write its step, else the result it would give without writing anything."""
+
+    def __call__(
+        self, to: Stage | None, version: str | None, request: TransitionRequest | None = None
+    ) -> Judged | None: ...
+
+
+@dataclass(frozen=True)
+class _Step:
+    """A step to offer: the edge, the version it names, and why."""
+
+    edge: FlowEdge
+    version: str | None
+    why: str
+
+
+# A stand-in for the user's approval, so the preflight can judge whether a step that waits for the user passes
+# once the user approves the gate view it shows. It is never written: only the call the user makes is.
+_STAND_IN = TransitionApproval.model_validate({"channel": "chat", "by": "the user", "quote": "Approved."})
+_VIEW_STALE = "approval.view_stale"
+
+
+def _gate(context: GateContext, gate_id: str | None) -> DerivedGate | None:
+    return next((gate for gate in context.gates if gate.id == gate_id), None)
+
+
+def _stage(context: GateContext) -> Stage:
+    """The stage the project reads at: the earliest stage a pending VOID reopens when it is earlier than
+    `flow.stage` (FR-017), else `flow.stage`."""
+    stage = context.record.product.flow.stage
+    voided = [gate.stage for gate in context.gates if gate.pending_void]
+    earliest = min(voided, key=STAGES.index, default=stage)
+    return earliest if STAGES.index(earliest) < STAGES.index(stage) else stage
+
+
+def step_version(gate: DerivedGate | None, version: str | None) -> str | None:
+    """The version a step through `gate` names: none on a plain edge, the version a staged gate's recorded step is
+    on, else `version`. Whether the step passes on it is the preflight's to judge."""
+    if gate is None:
+        return None
+    if gate.kind is Kind.provisional_full_human and gate.state in _RECORDED:
+        return gate.version
+    return version
+
+
+def _held_action(context: GateContext, gate: DerivedGate) -> EnvelopeNextAction:
+    return EnvelopeNextAction(
+        tool=GUIDE_TOOL, reason=held_question(context.flow, context.record, gate), needs_user=True
+    )
+
+
+def _reopened(context: GateContext, version: str | None) -> list[_Step | EnvelopeNextAction]:
+    """The earliest gate that reads `void`: its question when its pending VOID holds it, which needs no edge, so the
+    edge-less release gate asks too (`_check_unrecorded`); else its first step, the first edge through it, else the
+    first edge out of its stage (FR-017; critique C6)."""
+    void = sorted((g for g in context.gates if g.state == "void"), key=lambda g: STAGES.index(g.stage))
+    if not void:
+        return []
+    gate = void[0]
+    if _held(context, gate):
+        return [_held_action(context, gate)]
+    edges = context.flow.flow.edges
+    edge = next((e for e in edges if e.gate == gate.id), None) or next(
+        (e for e in edges if e.from_ == gate.stage), None
+    )
+    if edge is None:
+        return []
+    return [_Step(edge, step_version(gate, version), "Take the reopened gate's first step")]
+
+
+def _recorded(context: GateContext, stage: Stage) -> list[tuple[DerivedGate, FlowEdge]]:
+    """Each staged gate's recorded edge that ends at or before `stage`, with its human step still to come, in flow
+    order."""
+    reached = STAGES.index(stage)
+    found = []
+    for edge in context.flow.flow.edges:
+        gate = _gate(context, edge.gate)
+        if (
+            gate is not None
+            and gate.kind is Kind.provisional_full_human
+            and gate.state in _RECORDED
+            and gate.transition == (edge.from_.value, edge.to.value)
+            and STAGES.index(edge.to) <= reached
+        ):
+            found.append((gate, edge))
+    return found
+
+
+def _full_check(gate: DerivedGate) -> EnvelopeNextAction:
+    return EnvelopeNextAction(
+        tool=CHECKS_TOOL,
+        arguments={"version": gate.version, "check": FULL_CHECK_BUNDLE},
+        reason=f"Run the full check on {gate.version}; the human step of gate {gate.id} opens once it passes.",
+        needs_user=False,
+    )
+
+
+def _proposed(context: GateContext, version: str | None) -> list[_Step | EnvelopeNextAction]:
+    """What the gate state proposes, most useful first, before the preflight judges any step (the module docstring
+    gives the order)."""
+    stage = _stage(context)
+    proposed = _reopened(context, version)
+    behind = unapproved_edges(context.flow, context.gates, stage, traced_edges(context.record))
+    if behind:
+        return [*proposed, _Step(behind[0], version, "Take the missing step")]
+    recorded = _recorded(context, stage)
+    proposed += [
+        _Step(edge, gate.version, "Take the human step the passing full check opened")
+        for gate, edge in recorded
+        if gate.state == "full_passed"
+    ]
+    proposed += [
+        _full_check(gate) for gate, _ in recorded if gate.state == "provisional" and not _held(context, gate)
+    ]
+    proposed += [
+        _Step(edge, step_version(_gate(context, edge.gate), version), "Take the next step")
+        for edge in context.flow.flow.edges
+        if edge.from_ == stage
+    ]
+    return proposed
+
+
+def _prerequisites(judged: Judged) -> list[EnvelopeNextAction]:
+    """The calls a refusal names that aren't steps: a check to run or a question for the user. A step it names is
+    judged as a step of its own, if the gate state proposes it, and the guide a refusal that names nothing falls
+    back to is no prerequisite."""
+    return [
+        action
+        for action in judged.next_actions
+        if action.tool != TRANSITION_TOOL
+        and not (action.tool == GUIDE_TOOL and not action.needs_user and action.reason == judged.reason)
+    ]
+
+
+def asks_user(context: GateContext, edge: FlowEdge) -> bool:
+    """Whether the step on `edge` waits for the user: only a gate step that needs an approval does. A staged gate's
+    provisional step, its next step while it is open or void, never takes one (FR-014, FR-040)."""
+    if edge.gate is None:
+        return False
+    gate = _gate(context, edge.gate)
+    if gate is not None and gate.kind is Kind.provisional_full_human and gate.state in _UNPASSED:
+        return False
+    return context.policy.needs_approval(edge.gate)
+
+
+def _stale_view(judged: Judged) -> GateView | None:
+    """The fresh gate view of a refusal for a stale or unnamed view alone, which the user is shown; else None."""
+    if [finding.code for finding in judged.findings] != [_VIEW_STALE]:
+        return None
+    return judged.gate_view
+
+
+def _approved(preflight: Preflight, request: TransitionRequest) -> Judged | None:
+    """The preflight's judgement of `request` with the user's approval, the stand-in when it carries none, of the
+    gate view it names: None when the transition takes it. A request that names no view is judged with the fresh
+    view its first refusal shows, the view the user is shown and approves (FR-073)."""
+    approved = request.model_copy(update={"approval": request.approval or _STAND_IN})
+    judged = preflight(None, None, approved)
+    view = None if judged is None or request.listing_sha256 is not None else _stale_view(judged)
+    if view is None:
+        return judged
+    return preflight(None, None, approved.model_copy(update={"listing_sha256": view.listing_sha256}))
+
+
+def _verdict(preflight: Preflight, request: TransitionRequest, asks: bool) -> Judged | None:
+    """The preflight's judgement of the exact call an action names: with the user's approval when it `asks` for
+    the user (`_approved`), else as it stands. None when the transition takes it."""
+    return _approved(preflight, request) if asks else preflight(None, None, request)
+
+
+def _judge(preflight: Preflight, step: _Step, asks: bool) -> list[EnvelopeNextAction]:
+    """The call that takes `step`, with `needs_user` as `asks` says, when the transition takes that exact call: as
+    it stands, or with the user's approval when it asks; else what the refusal names as a prerequisite, or nothing
+    (FR-039, FR-040)."""
+    to, version = step.edge.to, step.version
+    refusal = _verdict(preflight, TransitionRequest(to=to, version=version), asks)
+    if refusal is not None:
+        return _prerequisites(refusal)
+    arguments = {"to": to.value} | ({} if version is None else {"version": version})
+    reason = f"{step.why}: {describe(step.edge)}."
+    return [EnvelopeNextAction(tool=TRANSITION_TOOL, arguments=arguments, reason=reason, needs_user=asks)]
+
+
+def _vet(preflight: Preflight, action: EnvelopeNextAction) -> list[EnvelopeNextAction]:
+    """`action` when it is no step, or a step the transition takes as its arguments name it: with the user's
+    approval when it `needs_user`, else as it stands. A step it refuses gives what that refusal names as a
+    prerequisite, or nothing. A step whose arguments no request takes is refused too."""
+    if action.tool != TRANSITION_TOOL:
+        return [action]
+    try:
+        request = TransitionRequest.model_validate(action.arguments or {})
+    except ValidationError:
+        return []
+    refusal = _verdict(preflight, request, action.needs_user)
+    return [action] if refusal is None else _prerequisites(refusal)
+
+
+def vetted_actions(
+    actions: Sequence[EnvelopeNextAction], preflight: Preflight
+) -> tuple[EnvelopeNextAction, ...]:
+    """`actions`, each step judged by the transition's own preflight for its exact arguments (`_vet`), so a
+    refusal names no step the transition refuses either; each call once. `preflight` must not vet the actions of
+    the refusals it gives, or it would judge them again without end."""
+    return _once([kept for action in actions for kept in _vet(preflight, action)])
+
+
+def _once(actions: Sequence[EnvelopeNextAction]) -> tuple[EnvelopeNextAction, ...]:
+    """`actions` in order, each call once: a call is its tool and arguments, and a question is its reason too."""
+    seen: set[str] = set()
+    kept = []
+    for action in actions:
+        fields = {"tool", "arguments", "reason"} if action.tool == GUIDE_TOOL else {"tool", "arguments"}
+        key = action.model_dump_json(include=fields)
+        if key not in seen:
+            seen.add(key)
+            kept.append(action)
+    return tuple(kept)
+
+
+def next_actions(
+    context: GateContext, version: str | None, preflight: Preflight
+) -> tuple[EnvelopeNextAction, ...]:
+    """The calls that make sense next in the gate state of `context`, most useful first (FR-038 to FR-040), for a
+    result on `version`. The gate state proposes the steps, and the transition's own preflight decides each one,
+    so no step is named that `transition` refuses. The module docstring gives the order."""
+    actions: list[EnvelopeNextAction] = []
+    for proposed in _proposed(context, version):
+        actions += (
+            _judge(preflight, proposed, asks_user(context, proposed.edge))
+            if isinstance(proposed, _Step)
+            else [proposed]
+        )
+    return _once(actions)

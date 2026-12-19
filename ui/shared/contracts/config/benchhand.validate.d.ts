@@ -9,3 +9,4 @@ export declare const validateAssemblySettings: ValidateFunction;
 export declare const validateRecordSettings: ValidateFunction;
 export declare const validateChainSettings: ValidateFunction;
 export declare const validateServerSettings: ValidateFunction;
+export declare const validateFreecadSettings: ValidateFunction;

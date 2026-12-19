@@ -39,6 +39,9 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | flow.excerpt_max_chars | 001 | 200 | 1 | 3,200 | chars |
 | flow.max_issues | 001 | 100 | 1 | 1,600 | entries |
 | flow.max_view_packets | 001 | 200 | 1 | 3,200 | entries |
+| freecad.addon_fetch_timeout_s | 015 | 600 | 1 | 9,600 | seconds |
+| freecad.probe_timeout_s | 015 | 120 | 1 | 1,920 | seconds |
+| freecad.version_read_timeout_s | 015 | 15 | 1 | 240 | seconds |
 | jobs.journal_max_rows | 004 | 20,000 | 1 | 320,000 | entries |
 | jobs.journal_retention_days | 004 | 30 | 1 | 480 | days |
 | jobs.log_max_bytes | 004 | 16,777,216 | 1 | 268,435,456 | bytes |
@@ -107,6 +110,7 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | env.DOWNLOAD_MAX_BYTES | 009 | 2,147,483,648 | bytes |
 | env.EXTRACT_MAX_BYTES | 009 | 8,589,934,592 | bytes |
 | env.EXTRACT_MAX_ENTRIES | 009 | 200,000 | entries |
+| freecad.ADDON_FETCH_MAX_BYTES | 015 | 536,870,912 | bytes |
 
 ## Record copy
 

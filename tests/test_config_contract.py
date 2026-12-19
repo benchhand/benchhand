@@ -117,3 +117,42 @@ def test_the_versioning_entry_leads_with_the_published_config_version() -> None:
     ]
 
     assert [entry.split("`")[3] for entry in entries] == [version]
+
+
+def test_the_freecad_table_accepts_its_three_waits() -> None:
+    instance = tomllib.loads(
+        "[freecad]\nversion_read_timeout_s = 30\nprobe_timeout_s = 240\naddon_fetch_timeout_s = 900\n"
+    )
+
+    assert violations(CONFIG_ID, instance) == []
+    freecad = BenchhandConfig.model_validate(instance).freecad
+    assert freecad is not None
+    assert (freecad.version_read_timeout_s, freecad.probe_timeout_s, freecad.addon_fetch_timeout_s) == (
+        30,
+        240,
+        900,
+    )
+    defaults = BenchhandConfig.model_validate(tomllib.loads("[freecad]\n")).freecad
+    assert defaults is not None
+    assert (defaults.version_read_timeout_s, defaults.probe_timeout_s, defaults.addon_fetch_timeout_s) == (
+        15,
+        120,
+        600,
+    )
+
+
+def test_the_freecad_table_has_no_addon_byte_cap() -> None:
+    """The addon fetch's byte cap is the fixed constant ``ADDON_FETCH_MAX_BYTES`` (ADR-0026), not a key."""
+    instance = tomllib.loads("[freecad]\naddon_fetch_max_bytes = 1024\n")
+
+    found = violations(CONFIG_ID, instance)
+    assert [violation.pointer for violation in found] == ["/freecad"]
+    assert "addon_fetch_max_bytes" in str(found[0])
+    with pytest.raises(ValidationError, match="addon_fetch_max_bytes"):
+        BenchhandConfig.model_validate(instance)
+
+
+def test_a_freecad_wait_below_one_second_is_refused() -> None:
+    found = violations(CONFIG_ID, tomllib.loads("[freecad]\nprobe_timeout_s = 0\n"))
+
+    assert [violation.pointer for violation in found] == ["/freecad/probe_timeout_s"]
