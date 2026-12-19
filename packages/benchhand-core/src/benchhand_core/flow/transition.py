@@ -104,6 +104,7 @@ from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from pydantic import ValidationError
 
+from benchhand_core.cel.reads import reads
 from benchhand_core.flow.activation import (
     FULL_CHECK_BUNDLE,
     GateContext,
@@ -114,6 +115,7 @@ from benchhand_core.flow.activation import (
     gate_activation,
     gate_context,
     interval_facts,
+    open_profile_findings,
     read_sealed_version,
     refused_sealed_version,
     routed_versions,
@@ -206,6 +208,8 @@ __all__ = [
 ]
 
 PRODUCT = documents.PRODUCT.path
+# What a requirement or guard reads the open profile findings by; a refused one that reads them names them (FR-059).
+_PROFILE_READ = ("record", "profile", "findings")
 
 _NO_DIGEST = "0" * 64
 _NO_EVIDENCE = (
@@ -307,6 +311,9 @@ class TransitionState:
     # The item states the commitments' currency is judged on, read once in `_load`; None for a record with no
     # commitment.
     states: ItemStates | None = None
+    # The open findings of spec 005's profile check (FR-059), read once per public call, in its first `_load`: the
+    # preflight that vets a refusal's next actions judges them on the same findings (`_bare_preflight`).
+    profile: tuple[Finding, ...] | None = None
     # The requested version's folder, re-hashed once in `_load` for the gates, the digest and the snapshot, or why
     # its read refused; None when the request names no version.
     checked: SealedFolder | BuiltVersionError | None = None
@@ -550,7 +557,9 @@ def _load(call: TransitionState) -> FlowResult | None:
         if (found := _sealed_version(call, root, read.record, label))
     }
     call.states = _item_states(call, root, read.record)
-    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states)
+    if call.profile is None:
+        call.profile = open_profile_findings(root)
+    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states, profile=call.profile)
     call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
     call.read_stage = read.record.product.flow.stage
     _derive(call)
@@ -562,7 +571,7 @@ def _derive(call: TransitionState) -> None:
     """The gate states of the record the call judges, and its pending VOIDs with the stage they reopen."""
     record = _record_of(call)
     assert call.policy is not None
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states)
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
     call.context = gate_context(inputs, call.cel, call.sealed)
     call.pending, call.reopened = _pending_voids(call.context.gates, record.product.flow.stage)
 
@@ -1314,7 +1323,7 @@ def _guard_holds(call: TransitionState) -> bool:
     assert edge is not None and call.record is not None
     if edge.guard is None:
         return True
-    data = bindings(edge_activation(call.record, call.facts))
+    data = bindings(edge_activation(call.record, call.facts, _profile_of(call)))
     try:
         program = call.flow.program(pointer("edges", call.edge_index, "guard"))
     except KeyError:
@@ -1347,7 +1356,7 @@ def _check_requirements(call: TransitionState) -> FlowResult | None:
         return None
     if not _guard_holds(call):
         reason = f"the guard of the edge {_describe(edge)} doesn't hold"
-        return _refused(call, reason, ())
+        return _refused(call, reason, (), _profile_blockers(call, (edge.guard or "",)))
     if edge.gate is None:
         return None
     try:
@@ -1361,7 +1370,19 @@ def _check_requirements(call: TransitionState) -> FlowResult | None:
         or "a requirement that can't be evaluated"
     )
     reason = f"the {call.step} step of gate {edge.gate} doesn't hold: {where}"
-    return _refused(call, reason, (), check.unknown)
+    blockers = _profile_blockers(call, tuple(requirement.expression for requirement in check.unmet))
+    return _refused(call, reason, (), (*check.unknown, *blockers))
+
+
+def _profile_of(call: TransitionState) -> tuple[Finding, ...]:
+    assert call.profile is not None
+    return call.profile
+
+
+def _profile_blockers(call: TransitionState, refused: tuple[str, ...]) -> tuple[Finding, ...]:
+    """The open profile findings, when a refused guard or requirement of `refused` reads them (FR-059), so the
+    refusal names each; none otherwise. A rule reads them by its member selections, whatever its spacing."""
+    return _profile_of(call) if any(reads(text, _PROFILE_READ) for text in refused) else ()
 
 
 def _check_freeze(call: TransitionState) -> FlowResult | None:
@@ -1534,7 +1555,7 @@ def _derived_after(call: TransitionState) -> tuple[DerivedGate, ...]:
     except RecordError:  # no id is left: the write refuses with the allocator's finding
         return _context_of(call).gates
     record = _with(_record_of(call), _numbered(call.decision, key), _written_stage(call))
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states)
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
     return gate_context(inputs, call.cel, call.sealed).gates
 
 
@@ -1646,10 +1667,12 @@ def _fresh(
     to: Stage | None,
     version: str | None,
     request: TransitionRequest | None,
-    vet: bool = True,
+    vetting: bool = False,
 ) -> TransitionState:
     """A fresh copy of `state` for one call: the caller's fields, the call's `to`, `version` and `request`, and
-    nothing derived yet. Without `vet`, its refusals give their next actions unjudged."""
+    nothing derived yet. With `vetting`, it is the preflight that judges the next actions of `state`'s refusal: its
+    own refusals give theirs unjudged, and it keeps the open profile findings `state` read, so one public call runs
+    the profile check once."""
     return dataclasses.replace(
         state,
         to=to,
@@ -1659,6 +1682,7 @@ def _fresh(
         record=None,
         policy=None,
         context=None,
+        profile=state.profile if vetting else None,
         sealed={},
         edge=None,
         edge_index=0,
@@ -1673,7 +1697,7 @@ def _fresh(
         read_stage=None,
         reopening=(),
         notes=(),
-        vet=vet,
+        vet=not vetting,
     )
 
 
@@ -1719,22 +1743,24 @@ def _check(
     to: Stage | None,
     version: str | None,
     request: TransitionRequest | None,
-    vet: bool = True,
+    vetting: bool = False,
 ) -> FlowResult | None:
     try:
-        return _preflight(_fresh(state, to, version, request, vet))
+        return _preflight(_fresh(state, to, version, request, vetting))
     except (FlowFileError, RecordTooLargeError) as failure:
         return _file_failure(failure)
 
 
 def _bare_preflight(state: TransitionState) -> Preflight:
     """`check_transition` on the project `state` names, whose refusals give their next actions unjudged: the
-    preflight that judges a refusal's next actions, or the gate state's steps, never judges its own."""
+    preflight that judges a refusal's next actions, or the gate state's steps, never judges its own. It judges
+    them on the open profile findings `state` read, when it read them: one public call runs the profile check
+    once."""
 
     def preflight(
         to: Stage | None, version: str | None, request: TransitionRequest | None = None
     ) -> FlowResult | None:
-        return _check(state, to, version, request, vet=False)
+        return _check(state, to, version, request, vetting=True)
 
     return preflight
 

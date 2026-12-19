@@ -33,6 +33,7 @@ from benchhand_core.flow.activation import (
     gate_activation,
     gate_context,
     gate_phase,
+    open_profile_findings,
     read_sealed_version,
     routed_versions,
 )
@@ -78,7 +79,9 @@ def _context(root: Path, flow: LoadedFlow, *labels: str) -> tuple[GateContext, d
     record = _record(root)
     read = {label: read_sealed_version(root, record, label, legacy_record=True) for label in labels}
     states = current_item_states(root, record) if record.product.flow.commitments else None
-    inputs = GateInputs(flow, record, _policy(root, flow), NoLateFacts(), states)
+    inputs = GateInputs(
+        flow, record, _policy(root, flow), NoLateFacts(), states, profile=open_profile_findings(root)
+    )
     sealed = routed_versions(inputs, {label: found for label, found in read.items() if found is not None})
     return gate_context(inputs, SyntaxOnlyCel(), sealed), sealed
 
@@ -314,7 +317,9 @@ def _judged_activation(root: Path, flow: LoadedFlow, history: BasisHistory) -> d
     """What a requirement of the layout_freeze gate sees when the gate inputs carry `history`."""
     record = _record(root)
     states = current_item_states(root, record)
-    inputs = GateInputs(flow, record, _policy(root, flow), NoLateFacts(), states, history)
+    inputs = GateInputs(
+        flow, record, _policy(root, flow), NoLateFacts(), states, history, profile=open_profile_findings(root)
+    )
     context = gate_context(inputs, SyntaxOnlyCel(), {})
     return bindings(gate_activation(context, "layout_freeze"))
 

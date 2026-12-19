@@ -1,9 +1,11 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Each action is pinned to a full SHA with its version as a comment,
-# which zizmor and Dependabot read; those lines exceed 80 columns.
+# Each action and shared workflow is pinned to a full SHA with its version as a comment,
+# which zizmor and Renovate read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: ci
 # A pull request runs a fast subset; the merge queue (`merge_group`) and every other trigger run everything. `main`
@@ -18,8 +20,11 @@ name: ci
 # the whole of CI before anything is built from it. The call takes no inputs: under `workflow_call` this run's
 # `github.sha` is the caller's, the commit the tag pointed at when it was pushed, so the default checkout of every
 # job here tests the candidate's commit. A commit taken from an input would be one CodeQL cannot trust.
+# `ready_for_review` runs the workflow again when a draft is marked ready: the shared ci-gate fails on a draft pull
+# request ("Mark the PR ready for review"). The jobs still run on a draft, so their results show early.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   schedule:
     - cron: "17 3 * * *"
@@ -41,67 +46,126 @@ permissions:
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `tests` matrix, and `lint` (one step per check) runs beside them. A pull request gets an answer fast and leaves
 # the slower jobs to the queue (bead bhn-3ea2p): the same six shards without coverage, the fuzz targets' fixed matrix only,
-# and no `shards`, `wheels` or `provider-conformance`. The queue runs all of it, the shards with coverage, before anything lands. The `check` job
-# needs every job, merges the shard coverage outside pull requests and fails unless every job this event runs
-# passed; `check` was the single job before the split, so a branch rule that requires it still gates everything it
-# gated (the `main` ruleset requires only `check`).
+# and no `shards`, `wheels` or `provider-conformance`. The queue runs all of it, the shards with coverage, before anything lands.
+# `changes` plans the run: one boolean per gated job, and the shard count. The shared `ci-gate` fails unless every job
+# the plan selected passed and every job it left out was skipped. `check` merges the shard coverage outside pull
+# requests and passes only when `ci-gate` passed. The `main` ruleset requires only `check`; once it requires
+# `ci-gate / verdict` instead, `check` keeps only the coverage report.
 #
-# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests` and `lint` run on the org's
-# self-hosted pool when a selector job (`select-runner-*`, one per job class) finds enough idle runners at selection
-# time, and on ubuntu-latest otherwise. Another run can take the runners between selection and dispatch, and a
-# routed job then waits for a free slot. `lint` routes on every event. `tests` never routes on a pull request, so
-# the heavy runners stay free for the merge queue, and routes on the other events only while the repository variable
-# POOL_TESTS is 'true' (see `select-runner-tests`). Fork pull requests and
-# Dependabot always get ubuntu-latest, with no API call. A missing key (a `workflow_call` caller that passes no
-# secrets), a selector error or an unreachable API also gives ubuntu-latest. A selector's `min-idle` is the number of
-# jobs in its class, so a class goes to the pool only when the pool can take all of it. The tests class has six jobs
-# because an org owns exactly six heavy runners: more shards could never all get a pool slot. `check` needs the jobs
-# themselves, never a selector, and a selector's failure never fails the run. `fuzz` stays on ubuntu-latest: on the pool
-# its oracle check fails in every merge-queue run (#667).
+# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests` and `lint` run on the org's self-hosted
+# pool when their selector (the shared select-runner.yml) sees an idle runner at selection time, and on ubuntu-latest
+# otherwise. Another run can take the runner between selection and dispatch, and a routed job then waits for a free
+# slot. `lint` routes on every event through `select-light`. Each test shard has its own heavy selector
+# (`select-tests-<k>`, `min-idle: 1`), so a shard goes to the pool when one heavy runner is idle, whatever the other
+# shards get. The shard selectors never run on a pull request, so the heavy runners stay free for the merge queue,
+# and run on the other events only while the repository variable POOL_TESTS is 'true'. A skipped selector leaves its
+# output empty and its shard on ubuntu-latest. Fork pull requests and Dependabot always get ubuntu-latest (the
+# selector's `untrusted` default). A missing key (a `workflow_call` caller that passes no secrets), a selector error
+# or an unreachable API also gives ubuntu-latest. `ci-gate` and `check` never need a selector, and a selector's
+# failure never fails the run. `fuzz` stays on ubuntu-latest: on the pool its oracle check fails in every merge-queue
+# run (#667). `shards`, `wheels` and `provider-conformance` stay hosted.
 
 jobs:
-  # Heavy class: the six test shards (the matrix of `tests`). Best-effort routing, see the top of this file.
-  select-runner-tests:
+  # The plan of this run: which gated job runs on this event, and the shard count. Its `plan` output is ci-gate's plan.
+  changes:
+    name: plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     outputs:
-      runs-on: ${{ steps.select.outputs.runs-on }}
-      # The one place that sets the shard count: `tests` takes its matrix from here, this job's `min-idle` is the same
-      # count, and the `shards` and `check` jobs read it too. An org has six heavy runners, so six is the most the pool
-      # can take at once; a seventh shard would keep every run from routing.
+      plan: ${{ steps.plan.outputs.plan }}
+      # The one place that sets the shard count: `tests` takes its matrix from here, and the `shards` and `check`
+      # jobs read the count. Each shard has its own selector below, `select-tests-1` to `select-tests-<count>`.
       splits: ${{ steps.plan.outputs.splits }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - id: plan
         env:
           SPLITS: "6"
+          IS_PR: ${{ github.event_name == 'pull_request' }}
         run: |
+          set -euo pipefail
+          if [ "$IS_PR" = true ]; then full=false; else full=true; fi
           groups=$(seq -s, 1 "$SPLITS")
-          echo "splits=$SPLITS" >> "$GITHUB_OUTPUT"
-          echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}" >> "$GITHUB_OUTPUT"
-      - id: select
-        # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
-        # Pull requests skip the selection and run the shards on ubuntu-latest, so the six heavy runners stay free for
-        # the merge queue: a PR run would take all six and send every queued group to hosted runners (owner, 2026-12-19).
-        # The repository variable POOL_TESTS turns the pool on for the other events. While it is unset, every shard runs
-        # hosted: the pool caps heavy jobs host-wide, which the selector cannot see, so a routed group could wait for a
-        # slot until its timeout. Set POOL_TESTS to 'true' once the pool registers runners only with a free slot.
-        if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-        continue-on-error: true
-        uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
-        with:
-          app-client-id: Iv23liL0O77mmlrJuQgw # gh-runner-pool-select (Self-hosted runners: read)
-          app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
-          labels: self-hosted, linux, x64, pool-x86-large
-          fallback: ubuntu-latest
-          min-idle: ${{ steps.plan.outputs.splits }}
+          plan='{"lint":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$full"',"provider-conformance":'"$full"'}'
+          echo "$plan"
+          {
+            echo "plan=$plan"
+            echo "splits=$SPLITS"
+            echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
+          } >> "$GITHUB_OUTPUT"
+
+  # Heavy class: one selector per test shard, `min-idle: 1` each. Best-effort routing, see the top of this file.
+  # Never on a pull request: a PR run would take the heavy runners and send the queued groups to hosted runners
+  # (owner, 2026-12-19). POOL_TESTS turns the pool on for the other events: the pool caps heavy jobs host-wide, which
+  # the selector cannot see, so a routed shard can wait for a slot.
+  select-tests-1:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      class: heavy
+      min-idle: 1
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-tests-2:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      class: heavy
+      min-idle: 1
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-tests-3:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      class: heavy
+      min-idle: 1
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-tests-4:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      class: heavy
+      min-idle: 1
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-tests-5:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      class: heavy
+      min-idle: 1
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-tests-6:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      class: heavy
+      min-idle: 1
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
 
   # The tests, side by side: six shards, without coverage on a pull request and with it on every other run.
+  # Stays local: test.yml takes one runner for every leg, but each shard reads its own selector, and the shards need
+  # the prototype checkout, Chrome and the coverage data steps below.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
   # shorten the run until that fixed part dominates; six is also the number of heavy runners an org has. The count
-  # is set once, in `select-runner-tests`: the matrix below, that job's `min-idle`, the `shards` job and `check`'s
-  # coverage step all read it. pytest-split deals the tests out by the
+  # is set once, in `changes`: the matrix below, the `shards` job and `check`'s coverage step all read it.
+  # pytest-split deals the tests out by the
   # durations committed in tests/.test_durations (`just test-durations` refreshes them; a test missing from the file
   # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in
   # parallel. Outside pull requests it collects coverage and uploads the data for the `check` job to merge. The tests
@@ -109,17 +173,16 @@ jobs:
   # set and CI=true the map's coverage and the inventory against the prototype are required, not skipped.
   tests:
     name: tests (${{ matrix.group }}/${{ matrix.splits }})
-    needs: select-runner-tests
-    if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.select-runner-tests.outputs.runs-on || '"ubuntu-latest"') }}
+    needs: [changes, select-tests-1, select-tests-2, select-tests-3, select-tests-4, select-tests-5, select-tests-6]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
+    # Shard k runs where `select-tests-k` sent it; an empty output (a skipped or failed selector) means ubuntu-latest.
+    runs-on: ${{ fromJSON(needs[format('select-tests-{0}', matrix.group)].outputs.runs-on || '"ubuntu-latest"') }}
     # 20 minutes: with coverage, six shards took 480-808 s on the pool (workflow_dispatch runs 50373904189 and
     # 50396950057), too close to the former 15-minute cap.
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # The defaults repeat the plan (a test checks they match), so a selector job that fails before its plan step
-      # publishes still leaves the shards running, on ubuntu-latest.
-      matrix: ${{ fromJSON(needs.select-runner-tests.outputs.matrix || '{"splits":[6],"group":[1,2,3,4,5,6]}') }}
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -194,15 +257,12 @@ jobs:
   # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
   # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
   # the job runs beside the shards, so it adds nothing to the run time. Like the other jobs below it, it runs outside
-  # pull requests only. It needs `select-runner-tests` for the shard count, not for a runner: it stays hosted, and runs
-  # whatever the selector did.
+  # pull requests only, on ubuntu-latest.
+  # Stays local, like `wheels` and `provider-conformance`: each runs repository recipes no shared block covers.
   shards:
-    needs: select-runner-tests
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).shards }}
     runs-on: ubuntu-latest
-    outputs:
-      # `check` reads the count from here, so it needs no selector.
-      splits: ${{ needs.select-runner-tests.outputs.splits || '6' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -212,11 +272,12 @@ jobs:
       - run: uv sync --all-packages --locked
       - name: The shards collect the same tests as the full run
         env:
-          SPLITS: ${{ needs.select-runner-tests.outputs.splits || '6' }}
+          SPLITS: ${{ needs.changes.outputs.splits }}
         run: just test-shards-complete "$SPLITS"
 
   wheels:
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).wheels }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -231,9 +292,10 @@ jobs:
   # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001). The
   # providers with a real kernel run their own suites here too, each in its own environment: sheet-flatmat, and the
   # CadQuery, build123d and standalone suites of providers/kernel (spec 016, FR-006). The pull request jobs stay
-  # kernel-free (docs/testing.md).
+  # kernel-free (docs/testing.md). Hosted, and outside pull requests only.
   provider-conformance:
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['provider-conformance'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -260,7 +322,10 @@ jobs:
   # request runs the fixed cases only: the seeds, the matrices and the harness checks, not the generated or random
   # examples that spend a target's budget (`just test-fuzz-matrix`). Every other run runs them all. Go builds the
   # compile tool, which F5's valid seed (a fixed case, so on every path) needs to reach `rules.compile`'s intended result.
+  # Stays local: the fuzz recipes are repository-specific.
   fuzz:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).fuzz }}
     # Hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every merge-queue run
     # (gh-runner-pool, 2026-12-18). Route it back once the pool and hosted environments agree.
     runs-on: ubuntu-latest
@@ -284,31 +349,24 @@ jobs:
           fi
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
-  select-runner-lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  select-light:
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
     permissions: {}
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on }}
-    steps:
-      - id: select
-        # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
-        continue-on-error: true
-        uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
-        with:
-          app-client-id: Iv23liL0O77mmlrJuQgw # gh-runner-pool-select (Self-hosted runners: read)
-          app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
-          labels: self-hosted, linux, x64, pool-x86
-          fallback: ubuntu-latest
-          min-idle: 1
+    with:
+      class: light
+      min-idle: 1 # lint
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
 
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
   # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the
   # run's own commits. One job pays for the toolchain once.
+  # Stays local: lint.yml installs the ui/ and contracts/ packages only for its built-in checks, but the hooks here
+  # need them, and the contract and secret checks need the full history on every event.
   lint:
-    needs: select-runner-lint
-    if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.select-runner-lint.outputs.runs-on || '"ubuntu-latest"') }}
+    needs: [changes, select-light]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).lint }}
+    runs-on: ${{ fromJSON(needs.select-light.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -384,7 +442,8 @@ jobs:
       # checks to `contracts-check` above.
       - name: Every hook on every file
         run: just hooks
-      # The full history scan runs nightly, in secrets.yml.
+      # The full history scan runs nightly, in secrets.yml. This range scan stays here rather than in the shared
+      # secrets-scan.yml: `just secrets-range` also scans what a merge's resolution added.
       - name: Secrets in the commits of this pull request or merge group
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
@@ -397,10 +456,23 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: just lint-workflows-online
 
-  # The gate of the run: the coverage of every shard in the job summary (no threshold), and a failure unless every
-  # job this event runs passed. Its name is what the branch rule required when this was one job.
+  # The gate of the run: it fails unless every job the plan selected passed and every job it left out was skipped.
+  # Its context is `ci-gate / verdict`.
+  ci-gate:
+    if: ${{ always() }}
+    needs: [changes, lint, tests, shards, wheels, provider-conformance, fuzz]
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      needs: ${{ toJSON(needs) }}
+      plan: ${{ needs.changes.outputs.plan }}
+      planner: changes
+
+  # The context the `main` ruleset requires. It passes only when `ci-gate` passed, and outside pull requests it puts
+  # the coverage of every shard in the job summary (no threshold). Stays local: no shared block merges coverage.py
+  # data. Once the ruleset requires `ci-gate / verdict`, this job keeps only the coverage report.
   check:
-    needs: [lint, tests, shards, wheels, provider-conformance, fuzz]
+    needs: [changes, tests, ci-gate]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -419,7 +491,7 @@ jobs:
       - name: Line coverage of all shards in the job summary
         if: needs.tests.result == 'success' && github.event_name != 'pull_request'
         env:
-          SPLITS: ${{ needs.shards.outputs.splits }}
+          SPLITS: ${{ needs.changes.outputs.splits }}
         run: |
           if [ -z "$SPLITS" ]; then
             echo "::error::the shard count is unknown: the coverage report could not be checked for a missing shard"
@@ -435,22 +507,12 @@ jobs:
           uv sync --all-packages --locked
           uv run coverage combine coverage-shard-*.data
           { echo "### Line coverage"; echo; uv run coverage report --format=markdown --skip-covered; } >> "$GITHUB_STEP_SUMMARY"
-      # A pull request skips the jobs in SKIPPED_ON_PR, and `check` accepts that skip on a pull request only. Any
-      # other result fails: a job that should run on this event and was skipped, cancelled or failed.
-      - name: Every job this event runs passed
+      - name: The shared ci-gate passed
         env:
-          RESULTS: lint=${{ needs.lint.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} provider-conformance=${{ needs.provider-conformance.result }} fuzz=${{ needs.fuzz.result }}
-          SKIPPED_ON_PR: shards wheels provider-conformance
-          EVENT: ${{ github.event_name }}
+          GATE: ${{ needs.ci-gate.result }}
         run: |
-          echo "$RESULTS"
-          for result in $RESULTS; do
-            job=${result%=*}
-            if [ "$EVENT" = pull_request ] && [ "${result#*=}" = skipped ] && [[ " $SKIPPED_ON_PR " == *" $job "* ]]; then
-              continue
-            fi
-            case "$result" in
-              *=success) ;;
-              *) echo "::error::$job did not pass: ${result#*=}"; exit 1 ;;
-            esac
-          done
+          echo "ci-gate: $GATE"
+          if [ "$GATE" != success ]; then
+            echo "::error::ci-gate did not pass: $GATE (its verdict job names the job that failed)"
+            exit 1
+          fi

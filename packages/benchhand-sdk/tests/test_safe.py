@@ -768,6 +768,28 @@ def test_the_warnings_of_one_edit_stay_out_of_the_text_of_the_next(
     assert "kernel warnings" not in refusal(lambda: safe_fuse(A, B))
 
 
+@pytest.mark.usefixtures("overlapping_argument")
+def test_a_refused_edit_carries_its_own_warning_once_the_run_holds_the_most_it_keeps() -> None:
+    kernel_warnings.record(f"earlier {index}" for index in range(500))
+    assert len(kernel_warnings.recorded()) == 200
+    message = refusal(lambda: safe_fuse(JOINED, MID, require_change=True))
+    assert message.partition("; kernel warnings: ")[2].startswith(SELF_INTERSECTION)
+    assert "earlier" not in message
+    assert len(kernel_warnings.recorded()) == 200
+
+
+def test_the_warning_buffer_of_one_edit_is_bounded_apart_from_the_run_history() -> None:
+    kernel_warnings.clear()
+    kernel_warnings.record(f"old {index}" for index in range(200))
+    with kernel_warnings.collecting() as kept:
+        kernel_warnings.record(f"new {index}" for index in range(80))
+    assert (len(kept), kept[0], kept[-1]) == (50, "new 0", "new 49")
+    assert (len(kernel_warnings.recorded()), kernel_warnings.recorded()[-1]) == (200, "old 199")
+    kernel_warnings.record(["after"])
+    assert len(kept) == 50
+    kernel_warnings.clear()
+
+
 def test_the_fuzzy_tolerance_passed_to_the_kernel_is_unchanged_by_the_warnings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

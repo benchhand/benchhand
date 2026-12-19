@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The FreeCAD provider, the built-in `cad-app` provider that runs under FreeCAD's bundled Python (spec 015, FR-026,
+# FR-060; ruling D1). It runs under FreeCAD 1.1.4's Python 3.11, so its floor is 3.11, as benchhand-provider's and
+# benchhand-contracts' are. Its runtime dependencies come from requirements.lock, not from the workspace environment.
+[project]
+name = "benchhand-freecad"
+version = "0.0.0"
+license = "MPL-2.0"
+license-files = ["LICENSE"]
+description = "The FreeCAD provider of benchhand: runs FreeCAD jobs headless under FreeCAD's own Python, over provider protocol 1."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Sjors Robroek" }]
+keywords = ["benchhand", "cad", "freecad"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Manufacturing",
+  "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Scientific/Engineering",
+]
+dependencies = ["benchhand-provider"]
+
+[project.urls]
+Homepage = "https://github.com/benchhand/benchhand-next"
+Source = "https://github.com/benchhand/benchhand-next/tree/main/providers/freecad"
+Documentation = "https://benchhand.github.io/benchhand/"
+
+[tool.uv.sources]
+benchhand-provider = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/benchhand_cad_app_freecad"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/benchhand_cad_app_freecad", "requirements.lock", "README.md", "LICENSE"]
