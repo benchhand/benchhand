@@ -16,13 +16,30 @@ web = safe_intersect(body, envelope)
 
 Each takes raw OCCT shapes or CadQuery or build123d ones, in any mix, and returns its result at the level of its first argument: a new workplane for a CadQuery workplane, a `Part` for a build123d part or part builder. It checks its inputs in argument order and its result's volume against the bounds its inputs allow, with a slack of 1e-7 of the largest volume compared and never less than one millionth of a cubic millimetre. A refused edit raises `SafeEditError`, a `ValueError`, and accepts no result: a cut that adds volume, a fuse smaller than its largest input, an empty result, an invalid B-rep, or overlapping solid members. The rules are in `benchhand_sdk/safe.py`.
 
-## Tests
+## Fillets
 
-The safe edits' tests need a kernel, so they run in each kernel provider's environment:
+```python
+from benchhand_sdk import fillet_edge
 
-```sh
-just kernel-test cadquery -- packages/benchhand-sdk/tests/test_safe.py
-just kernel-test build123d -- packages/benchhand-sdk/tests/test_safe.py
+body = fillet_edge(body, seat_edge, 2.0, functional=True, name="seat")  # refused: raises, body unchanged
+body = fillet_edge(body, rim_edge, 1.0, retries=2, name="rim")  # may take 0.5 or 0.25 mm, and says so
 ```
 
-The workspace run skips them and runs `tests/test_imports.py`, which imports every module without a kernel.
+A functional fillet has its one radius: when the kernel refuses it the kernel's failure is raised, so the build fails with a finding and the model is left as it was (FR-047). A cosmetic fillet halves its radius `retries` times, within `min_radius` when given, and logs the radius it got; when every attempt is refused it logs that and returns the shape unchanged. `carry_warnings(build)` adds those warnings to the part's result (FR-046).
+
+## Holes, components and fonts
+
+- `holes.holes(shape)` lists the bores of a shape, and `holes.bore_walls(shape)` the faces it measured.
+- `bind(shape, declared, features)` binds each disconnected solid of a manufacturing state to one declared component, by witness point, feature locator or multiplicity, and raises `BindingError` when it would have to guess.
+- `font_path(path, sha256=None)` gives the path of the font a part's text uses, to pass to the kernel's text call. A standalone model passes its own font path. A missing path or a file the kernel can't load raises `FontError`, with a message that names the path. No system font is ever used (FR-027).
+
+## Tests
+
+Most tests need a kernel, so they run in each kernel provider's environment:
+
+```sh
+just kernel-test cadquery -- packages/benchhand-sdk/tests
+just kernel-test build123d -- packages/benchhand-sdk/tests
+```
+
+The workspace run skips them and runs `tests/test_imports.py`, which imports every module without a kernel, and the fillet cases that use a stand-in shape.

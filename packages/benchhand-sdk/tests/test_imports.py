@@ -30,5 +30,48 @@ def test_the_modules_import_without_kernel() -> None:
     )
     assert done.returncode == 0, done.stderr[-2000:]
     modules, loaded = done.stdout.splitlines()
-    assert {"benchhand_sdk._occ", "benchhand_sdk.safe"} <= set(modules.split(","))
+    assert {
+        "benchhand_sdk._occ",
+        "benchhand_sdk.components",
+        "benchhand_sdk.fillets",
+        "benchhand_sdk.fonts",
+        "benchhand_sdk.holes",
+        "benchhand_sdk.safe",
+        "benchhand_sdk.warnings",
+    } <= set(modules.split(","))
+    assert loaded == ""
+
+
+PUBLIC = """
+import sys
+import benchhand_sdk
+print(",".join(benchhand_sdk.__all__))
+print(",".join(sorted(root for root in ("OCP", "cadquery", "build123d") if root in sys.modules)))
+"""
+
+
+def test_the_public_names_import_from_the_package_without_a_kernel() -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", PUBLIC], capture_output=True, text=True, timeout=60, check=False
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    names, loaded = done.stdout.splitlines()
+    assert names.split(",") == [
+        "BindingError",
+        "FontError",
+        "SafeEditError",
+        "bind",
+        "carry_warnings",
+        "components",
+        "fillet_edge",
+        "fillets",
+        "font_path",
+        "fonts",
+        "holes",
+        "safe",
+        "safe_cut",
+        "safe_fuse",
+        "safe_intersect",
+        "warnings",
+    ]
     assert loaded == ""

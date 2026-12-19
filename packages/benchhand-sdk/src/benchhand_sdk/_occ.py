@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The OCCT operations the safe edits stand on (spec 016, FR-044), on the OCP of the environment they run in.
+"""The OCCT operations the SDK stands on (spec 016, FR-043, FR-044), on the OCP of the environment they run in.
 
 OCP loads on first use, inside each function, never when this module is imported: every SDK module imports without
 a kernel (FR-043). The same code runs on OCP 7.9 (CadQuery) and OCP 8.0 (build123d).
@@ -151,3 +151,109 @@ def occupied(shape: Any) -> tuple[Any, float]:
         return shape, volume(shape)
     fused = run_boolean("fuse", members[0], members[1:])
     return fused, volume(fused)
+
+
+def subshapes(shape: Any, kind: str) -> list[Any]:
+    """The sub-shape occurrences of ``kind`` (``SOLID``, ``SHELL``, ``FACE``, ``WIRE``, ``EDGE`` or ``VERTEX``) in
+    ``shape``, in OCCT's exploration order.
+
+    These are occurrences, not distinct shapes, as OCP 8.0 has no ``TopTools`` map classes. Solids, shells and faces
+    occur once each in a manifold part, and edges and vertices repeat."""
+    from OCP import TopAbs
+    from OCP.TopExp import TopExp_Explorer
+
+    found = []
+    explorer = TopExp_Explorer(shape, getattr(TopAbs, f"TopAbs_{kind}"))
+    while explorer.More():
+        found.append(explorer.Current())
+        explorer.Next()
+    return found
+
+
+def downcast(shape: Any, kind: str) -> Any:
+    """``shape`` as ``TopoDS_<Kind>``: OCP 7.9 spells the cast ``TopoDS.Face_s``, OCP 8.0 ``TopoDS.Face``."""
+    from OCP.TopoDS import TopoDS
+
+    name = kind.capitalize()
+    return (getattr(TopoDS, f"{name}_s", None) or getattr(TopoDS, name))(shape)
+
+
+def _volume_properties(shape: Any) -> Any:
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    properties = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, properties)
+    return properties
+
+
+def mass_properties(shape: Any) -> tuple[float, tuple[float, float, float]]:
+    """The volume of ``shape`` in mm³ and its centre of volume."""
+    properties = _volume_properties(shape)
+    centre = properties.CentreOfMass()
+    return float(properties.Mass()), (centre.X(), centre.Y(), centre.Z())
+
+
+def area(shape: Any) -> float:
+    """The surface area of ``shape`` in mm²."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    properties = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(shape, properties)
+    return float(properties.Mass())
+
+
+def principal_moments(shape: Any) -> tuple[float, float, float]:
+    """The principal moments of inertia of ``shape``'s volume at unit density (mm⁵), ascending. They don't change
+    under a rigid motion, so two congruent solids share them (and so do mirror images)."""
+    moments = sorted(float(moment) for moment in _volume_properties(shape).PrincipalProperties().Moments())
+    return moments[0], moments[1], moments[2]
+
+
+def bbox(shape: Any) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """The tight axis-aligned box of ``shape`` from its exact geometry, without tolerance enlargement. Raises
+    :class:`GeometryError` for a shape with no extent."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    if box.IsVoid():
+        raise GeometryError("shape has no extent")
+    low, high = box.CornerMin(), box.CornerMax()
+    return (low.X(), low.Y(), low.Z()), (high.X(), high.Y(), high.Z())
+
+
+def classify(solid: Any, point: tuple[float, float, float], tolerance: float) -> str:
+    """Where ``point`` lies against ``solid``: ``in``, ``on`` (within ``tolerance`` of its boundary), ``out`` or
+    ``unknown``."""
+    from OCP import TopAbs
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.gp import gp_Pnt
+
+    state = BRepClass3d_SolidClassifier(solid, gp_Pnt(*point), tolerance).State()
+    return {TopAbs.TopAbs_IN: "in", TopAbs.TopAbs_ON: "on", TopAbs.TopAbs_OUT: "out"}.get(state, "unknown")
+
+
+class Adjacency:
+    """The faces of a shape, in :func:`subshapes` order, indexed by their edges, to find the faces across an edge.
+
+    OCP 8.0 hashes a shape by its ``TShape`` and ``Location``, so both orientations of a shared edge land in one
+    bucket, and ``IsSame`` then picks the edge out of it."""
+
+    def __init__(self, shape: Any) -> None:
+        self.faces = [downcast(item, "FACE") for item in subshapes(shape, "FACE")]
+        self._by_edge: dict[int, list[tuple[Any, int]]] = {}
+        for index, face in enumerate(self.faces):
+            for edge in subshapes(face, "EDGE"):
+                self._by_edge.setdefault(hash(edge), []).append((edge, index))
+
+    def across(self, edge: Any, face: Any) -> list[Any]:
+        """The other faces that share ``edge`` with ``face``."""
+        indices = {
+            index
+            for other, index in self._by_edge.get(hash(edge), [])
+            if other.IsSame(edge) and not self.faces[index].IsSame(face)
+        }
+        return [self.faces[index] for index in sorted(indices)]
