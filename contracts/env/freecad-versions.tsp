@@ -60,7 +60,7 @@ model FreecadVersion {
   /** The page of the release the downloads come from */
   release_url: Common.Url.https_url;
 
-  /** The release's published checksum asset. A change to a platform's url or sha256 is checked against it (FR-063); setup never fetches it */
+  /** Where the release publishes the sha256 of each download: a checksum asset of lines of a sha256 and a file name, or, ending in /, the release's download folder, where FreeCAD publishes <file>-SHA256.txt beside each download. A change to a platform's url or sha256 is checked against it (FR-063); setup never fetches it */
   checksums_url: Common.Url.https_url;
 
   /** One entry for each platform the release has a download for, with no platform twice */
@@ -118,7 +118,7 @@ model FreecadPlatform {
         version: "1.1.4",
         status: "candidate",
         release_url: "https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4",
-        checksums_url: "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-SHA256.txt",
+        checksums_url: "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/",
         platforms: #[
           #{
             name: "macos-arm64",
@@ -136,7 +136,7 @@ model FreecadPlatform {
             name: "linux-aarch64",
             kind: "appimage",
             url: "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-Linux-aarch64-py311.AppImage",
-            sha256: "3b8e0f6d2c4a19e7f5d3b1a0c9e8f7d6b5a4c3e2f1d0b9a8c7e6f5d4c3b2a190",
+            sha256: "675d1a4295b2183e0e1d816a4b5557dcb63aeced4e60aaa28d6c3686f4c71dc9",
           }
         ],
       },
@@ -144,13 +144,13 @@ model FreecadPlatform {
         version: "1.0.2",
         status: "deprecated",
         release_url: "https://github.com/FreeCAD/FreeCAD/releases/tag/1.0.2",
-        checksums_url: "https://github.com/FreeCAD/FreeCAD/releases/download/1.0.2/FreeCAD_1.0.2-SHA256.txt",
+        checksums_url: "https://github.com/FreeCAD/FreeCAD/releases/download/1.0.2/",
         platforms: #[
           #{
             name: "linux-x86_64",
             kind: "appimage",
             url: "https://github.com/FreeCAD/FreeCAD/releases/download/1.0.2/FreeCAD_1.0.2-conda-Linux-x86_64-py311.AppImage",
-            sha256: "a3c1f0e29b8d47c6a5e2d1b0938f7e6c5d4a3b2c1e0f9a8b7c6d5e4f3a2b1c0d",
+            sha256: "e00be00ad9fdb12b05c5002bfd1aa2ea8126f2c1d4e2fb603eb7423b72904f61",
           }
         ],
       }

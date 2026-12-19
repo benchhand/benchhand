@@ -196,7 +196,7 @@ Example:
       "value": "TechDraw"
     }
   ],
-  "fix": "Install a FreeCAD 1.2.0 build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.2.0."
+  "fix": "Install a FreeCAD 1.2.0 build with the TechDraw workbench."
 }
 ```
 

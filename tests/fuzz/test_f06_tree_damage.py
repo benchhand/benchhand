@@ -11,8 +11,8 @@ runnable tool of its family with its seed arguments on a fresh damaged copy, thr
 O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``recheck`` family
-(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.write_decision``) the ``result`` family (``result.retrieve``)
-and the ``version`` family (``version.verify``) run."""
+(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.read`` and ``record.write_decision``),
+the ``result`` family (``result.retrieve``) and the ``version`` family (``version.verify``) run."""
 
 from __future__ import annotations
 
@@ -86,9 +86,9 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
         return ExpectedOutcome("ok", (), verdict="pass")
     if tool == "recheck.stamp":
         return ExpectedOutcome("refused", (STRAY_FILE if stray else NOT_STAGED,))
-    if (
-        tool == "record.write_decision"
-    ):  # a new decision reads no part file and no stamp, so no damage reaches it
+    # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
+    # reaches either.
+    if tool in {"record.read", "record.write_decision"}:
         return ExpectedOutcome("ok", ())
     if (
         tool == "result.retrieve"
@@ -306,7 +306,7 @@ def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
 ) -> None:
     assert f06_context.families.runnable == {
         "recheck": ("recheck.stamp", "recheck.verify"),
-        "record": ("record.write_decision",),
+        "record": ("record.read", "record.write_decision"),
         "result": ("result.retrieve",),
         "version": ("version.verify",),
     }
