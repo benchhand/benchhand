@@ -170,14 +170,15 @@ def _component(record: RecordIndex, pn: str, component: str, where: Where) -> _R
 
 
 def _feature(record: RecordIndex, pn: str, feature: JsonMap, where: Where) -> Iterator[_Ref]:
-    """The feature `feature` names on `pn`, on its component when it names one, and its region. A feature on a
-    component the part lacks isn't checked further: the component is the dangling id."""
+    """The feature `feature` names on `pn`, on its component when it names one, and its region. On a component
+    the part lacks, the component is a dangling id and the feature is checked on the part alone, so a feature the
+    part lost too is a second one."""
     name, component = feature["feature"], feature.get("component")
     if component is not None:
         held = _component(record, pn, component, (*where, "component"))
         yield held
         if not held.resolves:
-            return
+            component = None
     on = f"{pn} feature {name}" if component is None else f"{pn} component {component} feature {name}"
     yield _Ref("feature", on, (*where, "feature"), record.has_feature(pn, name, component))
     if "region" in feature:

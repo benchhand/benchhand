@@ -12,8 +12,11 @@ read resolves by its number, and nothing it would declare is checked.
 
 A feature is declared by its part: a `drawing.features` name, a datum feature or a critical surface; or by a
 contract field of interfaces.yaml: a fit's hole or shaft, a heat-set bore on the host its pair names first, a
-functional surface or a print-in-place gap face. Extension data under `limits` declares nothing. A critical surface
-or an interface face that names a component declares the feature on that component only. The record states a
+functional surface or a print-in-place gap face. A heat-set pair's host resolves through the assembly inventory
+(rules/assembly.py), as the interface rule resolves it, so a host the inventory rejects (a PN placed more than once,
+an occurrence in no subassembly) declares no bore. Extension data under `limits` declares nothing. A critical surface
+or an interface face that names a component declares the feature on that component only, and once any
+declaration does, a reference to the feature on a component resolves only on a component one names. The record states a
 feature's kind in four ways: a drawing feature with a `thread` is a thread, the hole or shaft of an interface fit is
 a fit, and its hole a hole, a heat-set bore is a hole, and a critical surface of role `seal` is a sealing face. The
 record has no way to state a slot, so a callout on a slot can't be confirmed.
@@ -36,7 +39,7 @@ from benchhand_contracts.models.record.interfaces_schema import Face, Interface,
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordMissingError
 from benchhand_core.record.model import as_json
-from benchhand_core.record.rules.assembly import Inventory, inventory
+from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory
 from benchhand_core.record.rules.roles import ResolvedOccurrence
 from benchhand_core.record.store import RecordRead
 
@@ -55,6 +58,7 @@ class RecordIndex:
     unread_parts: frozenset[str]  # the part numbers whose part.yaml didn't read: they resolve, unchecked
     features: frozenset[Feature]
     scoped: frozenset[Scoped]  # each feature with the component a declaration puts it on
+    located: frozenset[Feature]  # each feature some declaration puts on a named component
     regions: frozenset[tuple[str, str, str]]  # a part number, a feature and a region of it
     kinds: Mapping[Feature, frozenset[str]]  # each feature the record gives a callout kind
     occurrences: Mapping[str, str] | None  # each explicit occurrence's part number, by its id without the `@`
@@ -71,10 +75,12 @@ class RecordIndex:
 
     def has_feature(self, pn: str, feature: str, component: str | None) -> bool:
         """Whether `pn` declares `feature`, on `component` when one is named. A declaration that names no
-        component doesn't say which one the feature lies on, so it holds for each."""
+        component holds for each component only while no declaration puts the feature on a named one."""
         if component is None:
             return (pn, feature) in self.features
-        return (pn, feature, component) in self.scoped or (pn, feature, None) in self.scoped
+        if (pn, feature) in self.located:
+            return (pn, feature, component) in self.scoped
+        return (pn, feature, None) in self.scoped
 
     def role(self, ref: str) -> tuple[Role, ContextGroup | None] | None:
         """The role and context group of the occurrence `ref` names (a PN for an implicit one), or its part's
@@ -150,12 +156,14 @@ def _part_features(pn: str, part: JsonMap) -> Iterator[_Declaration]:
         yield _Declaration(pn, surface["feature"], surface.get("region"), surface.get("component"), kinds)
 
 
-def _host(ref: str, occurrences: Mapping[str, str] | None) -> str | None:
-    """The part number a heat-set pair's host `ref` names: a PN, or an explicit occurrence's part."""
-    return (occurrences or {}).get(ref[1:]) if ref.startswith("@") else ref
+def _host(ref: str, placed: Inventory | None) -> str | None:
+    """The part number of the one occurrence a heat-set pair's host `ref` resolves to in the inventory, or None
+    when it resolves to none or the inventory is unknown."""
+    found = placed.resolve(ref) if placed is not None else None
+    return found.pn if isinstance(found, Occurrence) else None
 
 
-def _limit_features(interface: Interface, occurrences: Mapping[str, str] | None) -> Iterator[_Declaration]:
+def _limit_features(interface: Interface, placed: Inventory | None) -> Iterator[_Declaration]:
     """Each feature the typed `limits` of `interface` declares: its fits' holes and shafts and its heat-set bores."""
     limits = interface.limits
     if limits is None:
@@ -166,7 +174,7 @@ def _limit_features(interface: Interface, occurrences: Mapping[str, str] | None)
             yield _Declaration(hole.pn, hole.feature, hole.region, kinds=("fit", "hole"))
             yield _Declaration(shaft.pn, shaft.feature, shaft.region, kinds=("fit",))
     for heat_set in limits.heat_set or ():
-        host = _host(heat_set.pair[0].root, occurrences)
+        host = _host(heat_set.pair[0].root, placed)
         if heat_set.feature is not None and host is not None:
             yield _Declaration(host, heat_set.feature, kinds=("hole",))
 
@@ -189,6 +197,7 @@ class _Declared:
     def __init__(self) -> None:
         self.features: set[Feature] = set()
         self.scoped: set[Scoped] = set()
+        self.located: set[Feature] = set()
         self.regions: set[tuple[str, str, str]] = set()
         self.kinds: dict[Feature, set[str]] = {}
 
@@ -196,21 +205,21 @@ class _Declared:
         feature = (found.pn, found.feature)
         self.features.add(feature)
         self.scoped.add((*feature, found.component))
+        if found.component is not None:
+            self.located.add(feature)
         if isinstance(found.region, str):
             self.regions.add((*feature, found.region))
         if found.kinds:
             self.kinds.setdefault(feature, set()).update(found.kinds)
 
 
-def _declared(
-    read: RecordRead, parts: Mapping[str, JsonMap], occurrences: Mapping[str, str] | None
-) -> _Declared:
+def _declared(read: RecordRead, parts: Mapping[str, JsonMap], placed: Inventory | None) -> _Declared:
     declared = _Declared()
     for pn, part in parts.items():
         for found in _part_features(pn, part):
             declared.add(found)
     for interface in read.interfaces.interfaces if read.interfaces is not None else ():
-        for found in (*_limit_features(interface, occurrences), *_functional_features(interface)):
+        for found in (*_limit_features(interface, placed), *_functional_features(interface)):
             declared.add(found)
     return declared
 
@@ -288,16 +297,18 @@ def index(
     its assembly's inventory, built here when not given."""
     parts = {pn: as_json(part) for pn, part in read.parts.items()}
     assembly = _assembly_ids(read)
-    declared = _declared(read, parts, assembly.occurrences)
+    placed = _inventory(read, placed)
+    declared = _declared(read, parts, placed)
     return RecordIndex(
         parts=parts,
         unread_parts=_unread_parts(read),
         features=frozenset(declared.features),
         scoped=frozenset(declared.scoped),
+        located=frozenset(declared.located),
         regions=frozenset(declared.regions),
         kinds={feature: frozenset(kinds) for feature, kinds in declared.kinds.items()},
         occurrences=assembly.occurrences,
-        inventory=_inventory(read, placed),
+        inventory=placed,
         subassemblies=assembly.subassemblies,
         joints=assembly.joints,
         steps=assembly.steps,

@@ -404,28 +404,34 @@ def _two_components(document: Document) -> None:
     ]
 
 
+def _also_a_drawing_feature(document: Document) -> None:
+    """lip is also a drawing feature, which names no component."""
+    _two_components(document)
+    document.setdefault("drawing", {}).setdefault("features", {})["lip"] = {"size": "general"}
+
+
+_ON_CORE = (
+    DANGLING,
+    "error",
+    "LMP-0001 component core feature lip",
+    "/sets/LMP-0001/finishes/0/entry/target/feature/feature",
+)
+
+
 @pytest.mark.parametrize(
-    ("component", "expected"),
+    ("part", "component", "expected"),
     [
-        pytest.param("shell", [], id="its-component"),
-        pytest.param(
-            "core",
-            [
-                (
-                    DANGLING,
-                    "error",
-                    "LMP-0001 component core feature lip",
-                    "/sets/LMP-0001/finishes/0/entry/target/feature/feature",
-                )
-            ],
-            id="another-component",
-        ),
+        pytest.param(_two_components, "shell", [], id="its-component"),
+        pytest.param(_two_components, "core", [_ON_CORE], id="another-component"),
+        pytest.param(_also_a_drawing_feature, "shell", [], id="drawing-feature-its-component"),
+        pytest.param(_also_a_drawing_feature, "core", [_ON_CORE], id="drawing-feature-another-component"),
     ],
 )
 def test_a_feature_resolves_only_on_the_component_it_lies_on(
-    lamp_arm: Path, component: str, expected: list[Any]
+    lamp_arm: Path, part: Callable[[Document], None], component: str, expected: list[Any]
 ) -> None:
-    _edit_yaml(lamp_arm / "design" / "parts" / "LMP-0001" / "part.yaml", _two_components)
+    # A drawing feature names no component, so it doesn't put lip on core while a critical surface puts it on shell
+    _edit_yaml(lamp_arm / "design" / "parts" / "LMP-0001" / "part.yaml", part)
     document = _fixture()
     target = document["sets"]["LMP-0001"]["finishes"][0]["entry"]["target"]
     target["feature"] = {"feature": "lip", "component": component}
@@ -471,6 +477,102 @@ def test_a_hole_callout_on_a_heat_set_bore_the_interface_names_gives_no_finding(
     document["sets"]["arm_sub"]["callouts"].append(callout)
     _write(lamp_arm, document)
     assert _at_annotations(validate(lamp_arm)) == []
+
+
+def _without_shell(document: Document) -> None:
+    """The two-component part, with its component shell deleted."""
+    _two_components(document)
+    document["intent"]["components"] = [{"id": "core", "witness": [0, 0, 2]}]
+
+
+def _without_shell_or_lip(document: Document) -> None:
+    """The two-component part, with its component shell and its feature lip deleted."""
+    _without_shell(document)
+    surface = document["intent"]["critical_surfaces"][0]
+    surface["id"], surface["feature"], surface["component"] = "rim_face", "rim", "core"
+
+
+_NO_SHELL = (
+    DANGLING,
+    "error",
+    "LMP-0001 component shell",
+    "/sets/LMP-0001/finishes/0/entry/target/feature/component",
+)
+_NO_LIP = (
+    DANGLING,
+    "error",
+    "LMP-0001 feature lip",
+    "/sets/LMP-0001/finishes/0/entry/target/feature/feature",
+)
+
+
+@pytest.mark.parametrize(
+    ("part", "expected"),
+    [
+        pytest.param(_without_shell, [_NO_SHELL], id="component"),
+        pytest.param(_without_shell_or_lip, [_NO_SHELL, _NO_LIP], id="component-and-feature"),
+    ],
+)
+def test_a_deleted_component_and_a_deleted_feature_each_give_one_dangling_reference(
+    lamp_arm: Path, part: Callable[[Document], None], expected: list[Any]
+) -> None:
+    _edit_yaml(lamp_arm / "design" / "parts" / "LMP-0001" / "part.yaml", part)
+    document = _fixture()
+    target = document["sets"]["LMP-0001"]["finishes"][0]["entry"]["target"]
+    target["feature"] = {"feature": "lip", "component": "shell"}
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == expected
+
+
+def _spare_ring(member: bool) -> Callable[[Document], None]:
+    """An explicit occurrence ring-spare of LMP-0011, in arm_sub when `member`."""
+
+    def change(document: Document) -> None:
+        document["occurrences"].append({"id": "ring-spare", "PN": "LMP-0011"})
+        if member:
+            next(sub for sub in document["subassemblies"] if sub["id"] == "arm_sub")["occurrences"].append(
+                "@ring-spare"
+            )
+
+    return change
+
+
+_SPARE_BORE = (
+    DANGLING,
+    "error",
+    "LMP-0011 feature spare_bore",
+    "/sets/arm_sub/callouts/3/entry/target/feature/feature",
+)
+
+
+@pytest.mark.parametrize(
+    ("assembly", "host", "expected"),
+    [
+        pytest.param(_spare_ring(member=True), "@ring-spare", [], id="placed-occurrence"),
+        pytest.param(
+            _spare_ring(member=False), "@ring-spare", [_SPARE_BORE], id="occurrence-in-no-subassembly"
+        ),
+        pytest.param(None, "LMP-0011", [_SPARE_BORE], id="pn-placed-three-times"),
+    ],
+)
+def test_a_heat_set_bore_is_declared_only_on_a_host_the_inventory_resolves(
+    lamp_arm: Path, assembly: Callable[[Document], None] | None, host: str, expected: list[Any]
+) -> None:
+    # The interface rule reports a host the inventory rejects; the bore it would hold is declared nowhere.
+    def host_bore(document: Document) -> None:
+        heat_set = document["interfaces"][4]["limits"]["heat_set"][0]
+        heat_set["pair"][0], heat_set["feature"] = host, "spare_bore"
+
+    if assembly is not None:
+        _edit_yaml(lamp_arm / "design" / "assembly.yaml", assembly)
+    _edit_yaml(lamp_arm / "design" / "interfaces.yaml", host_bore)
+    document = _fixture()
+    bore = {"PN": "LMP-0011", "feature": {"feature": "spare_bore"}, "feature_kind": "hole"}
+    label = {"PN": "LMP-0004", "name": "Head", "material": "PETG", "finish": "As printed"}
+    callout = {"id": "spare_bore", "op": "add", "entry": {"target": bore, "label": label}}
+    document["sets"]["arm_sub"]["callouts"].append(callout)
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == expected
 
 
 def _derived_set(groups: list[dict[str, Any]]) -> AnnotationSet:
