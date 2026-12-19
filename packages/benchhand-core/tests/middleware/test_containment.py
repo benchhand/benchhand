@@ -46,7 +46,7 @@ def context(roots: dict[str, Path]) -> CallContext:
         surface=Surface.cli,
         user_config_root=roots["user"],
         package_root=roots["package"],
-        provider_root=roots["provider"],
+        provider_roots=(roots["provider"],),
     )
 
 
@@ -77,6 +77,20 @@ def test_an_absolute_path_under_a_named_root_is_named_by_that_root(
     (roots[name] / "sub" / "b.toml").write_bytes(b"b")
 
     assert opened(roots[name] / "sub" / "b.toml", context) == (root, "sub/b.toml", b"b")
+
+
+def test_a_file_under_a_second_provider_folder_is_named_by_the_provider_root(
+    roots: dict[str, Path], context: CallContext, tmp_path: Path
+) -> None:
+    second = tmp_path / "platlib"
+    (second / "pkg").mkdir(parents=True)
+    (second / "pkg" / "m.toml").write_bytes(b"m")
+    both = CallContext(**{**vars(context), "provider_roots": (roots["provider"], second)})
+
+    assert opened(second / "pkg" / "m.toml", both) == (NamedRoot.provider, "pkg/m.toml", b"m")
+    check_contained(NamedRoot.provider, "pkg/m.toml", both)
+    with pytest.raises(InputOutsideRoots):
+        open_contained(tmp_path / "above.toml", both)
 
 
 def test_where_roots_nest_the_project_names_the_file(roots: dict[str, Path], context: CallContext) -> None:

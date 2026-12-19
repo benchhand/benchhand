@@ -131,7 +131,7 @@ def provider_context(
         call_id="c",
         benchhand_version="0.0.0",
         surface=Surface.cli,
-        provider_root=root,
+        provider_roots=() if root is None else (root,),
         package_root=package_root,
     )
 

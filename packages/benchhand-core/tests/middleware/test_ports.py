@@ -121,7 +121,7 @@ def test_call_context_keeps_the_fields_spec_011_fixes() -> None:
         "surface",
         "user_config_root",
         "package_root",
-        "provider_root",
+        "provider_roots",
         "state_dir",
     ]
 

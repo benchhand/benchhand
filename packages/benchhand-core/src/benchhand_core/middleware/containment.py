@@ -118,8 +118,8 @@ def _roots(context: CallContext) -> list[tuple[NamedRoot | None, Path]]:
         (None, context.project_root),
         (NamedRoot.user_config, context.user_config_root),
         (NamedRoot.package, context.package_root),
-        (NamedRoot.provider, context.provider_root),
     ]
+    roots += [(NamedRoot.provider, folder) for folder in context.provider_roots]
     return [(name, folder) for name, folder in roots if folder is not None]
 
 
@@ -155,14 +155,15 @@ def check_contained(root: NamedRoot | None, path: str, context: CallContext) -> 
 
 def _under_named(root: NamedRoot, path: str, context: CallContext) -> str:
     folders = {
-        NamedRoot.user_config: context.user_config_root,
-        NamedRoot.package: context.package_root,
-        NamedRoot.provider: context.provider_root,
+        NamedRoot.user_config: (context.user_config_root,),
+        NamedRoot.package: (context.package_root,),
+        NamedRoot.provider: context.provider_roots,
     }
-    folder = folders[root]
-    if folder is None:
+    held = [folder.resolve() for folder in folders[root] if folder is not None]
+    if not held:
         raise _refusal("", _OUTSIDE, action=_OUTSIDE_ACTION)
-    return os.path.join(folder.resolve(), path)
+    joined = [os.path.join(folder, path) for folder in held]
+    return next((each for each in joined if os.path.lexists(each)), joined[0])
 
 
 def _adopt(fd: int) -> BufferedReader:

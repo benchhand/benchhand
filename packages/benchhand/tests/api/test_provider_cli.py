@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -139,7 +140,7 @@ class World:
             project=self.project,
             user_config=self.user,
             package=self.root / "builtin",
-            provider=self.root / "site",
+            provider=(self.root / "site",),
         )
 
     def host(self, extra: str = "", **options: Any) -> ProviderHost:
@@ -169,7 +170,7 @@ class World:
             surface=surface,
             user_config_root=roots.user_config,
             package_root=roots.package,
-            provider_root=roots.provider,
+            provider_roots=roots.provider,
         )
 
 
@@ -1207,6 +1208,35 @@ def test_mount_a_listed_provider_runs_beside_an_installed_one_whose_manifest_is_
         inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
         assert ("provider", "inst_pkg/benchhand-provider.toml") in inputs
         assert ("user-config", "probe-prov/benchhand-provider.toml") in inputs
+
+
+def test_mount_an_installed_provider_under_a_distinct_platlib_is_mounted_and_its_manifest_is_stamped(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # bead bhn-92fxb: a server environment whose platlib differs from its purelib has providers in both. The edge
+    # gives the host and the call's context each folder as a provider root, and no folder above them.
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    purelib, platlib = tmp_path / "lib" / "purelib", tmp_path / "lib" / "platlib"
+    info = platlib / "plat_dist-1.0.dist-info"
+    info.mkdir(parents=True)
+    purelib.mkdir(parents=True)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: plat-dist\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text("[benchhand.providers]\nplat-prov = plat_pkg:main\n")
+    (platlib / "plat_pkg").mkdir()
+    (platlib / "plat_pkg" / "benchhand-provider.toml").write_text(manifest_text("plat-prov"))
+    monkeypatch.syspath_prepend(str(platlib))
+    real = sysconfig.get_paths
+    monkeypatch.setattr(
+        sysconfig, "get_paths", lambda *a, **k: {**real(*a, **k), "purelib": str(purelib), "platlib": str(platlib)}
+    )
+    at(where)
+    assert Host.current().provider_dirs == (purelib.resolve(), platlib.resolve())
+    code, out, _ = cli(["plat-prov", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 0, envelope["findings"]
+    assert envelope["verdict"] == "pass"
+    inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
+    assert ("provider", "plat_pkg/benchhand-provider.toml") in inputs
 
 
 BUILT_PROVIDER = SYNTHETIC.parent / "built_provider.py"

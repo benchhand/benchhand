@@ -67,22 +67,23 @@ InputKind = Literal["settings", "manifest", "lock"]
 class InputRoots:
     """The folders of the roots a call's context names, as the edge sets them in ``CallContext`` (spec 011,
     FR-065). A file is placed under the first that holds it, in the order the opener tries them: the project, then
-    ``user-config``, ``package`` and ``provider``."""
+    ``user-config``, ``package`` and ``provider``, which has a folder for each site-packages folder of the server
+    environment, tried in order."""
 
     project: Path | None = None
     user_config: Path | None = None
     package: Path | None = None
-    provider: Path | None = None
+    provider: tuple[Path, ...] = ()
 
     def place(self, real: Path) -> tuple[NamedRoot | None, str]:
         """The root and the ``/``-separated path relative to it that name ``real``, a path with its links already
         resolved. A file under no root is named by its path as it is, which the opener refuses."""
-        folders = (
+        folders = [
             (None, self.project),
             (NamedRoot.user_config, self.user_config),
             (NamedRoot.package, self.package),
-            (NamedRoot.provider, self.provider),
-        )
+            *((NamedRoot.provider, each) for each in self.provider),
+        ]
         for root, folder in folders:
             if folder is not None and real.is_relative_to(top := folder.resolve()):
                 return root, real.relative_to(top).as_posix()

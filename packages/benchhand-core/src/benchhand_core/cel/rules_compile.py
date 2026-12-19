@@ -176,10 +176,9 @@ def _origin(directory: Path, project: Path | None, context: CallContext) -> _Tar
             return _Target(Origin.project, project, directory, lists)
         if directory.is_relative_to(project):
             return None
-    for origin, folder in (
-        (Origin.benchhand, context.package_root),
-        (Origin.provider, context.provider_root),
-    ):
+    folders = [(Origin.benchhand, context.package_root)]
+    folders += [(Origin.provider, folder) for folder in context.provider_roots]
+    for origin, folder in folders:
         resolved = _resolved(folder)
         if resolved is not None and directory.is_relative_to(resolved):
             return _Target(origin, directory, directory, directory)

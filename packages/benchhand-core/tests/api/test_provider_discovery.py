@@ -2116,7 +2116,7 @@ def roots_of(tmp_path: Path, site: Path) -> InputRoots:
         project=tmp_path / "project",
         user_config=tmp_path / "user",
         package=tmp_path / "builtin",
-        provider=site,
+        provider=(site,),
     )
 
 
@@ -2130,7 +2130,7 @@ def context_of(tmp_path: Path, site: Path) -> CallContext:
         surface=Surface.cli,
         user_config_root=tmp_path / "user",
         package_root=tmp_path / "builtin",
-        provider_root=site,
+        provider_roots=(site,),
     )
 
 

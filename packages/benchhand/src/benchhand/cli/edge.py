@@ -175,9 +175,9 @@ class Host:
     environ: Mapping[str, str] = field(default_factory=dict)
     """The process environment, read for ``BENCHHAND_STATE_DIR`` and ``BENCHHAND_CACHE_DIR``, once, when the edge is
     built."""
-    provider_dir: Path | None = None
-    """The site-packages folder an installed provider's manifest must lie under, the folder of the ``provider`` root
-    (spec 011, FR-065), or None: then no installed provider is read."""
+    provider_dirs: tuple[Path, ...] = ()
+    """The site-packages folders an installed provider's manifest must lie under, the folders of the ``provider`` root
+    (spec 011, FR-065): ``purelib`` and, when it differs, ``platlib``. Empty: no installed provider is read."""
     uv: str | None = None
     """The ``uv`` program the environment builder runs, found once as an absolute path, or None: then no ``uv``
     provider is started."""
@@ -191,7 +191,7 @@ class Host:
     def current(cls) -> Host:
         """This process's host: the working directory, the platform's folders, the shipped flags file, the process
         environment, the server environment's site-packages, where discovery looks for an installed provider's
-        manifest (its first, the pure-Python one), and the ``uv`` on ``PATH``, made absolute."""
+        manifest (``purelib`` and, when it differs, ``platlib``), and the ``uv`` on ``PATH``, made absolute."""
         return cls(
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
@@ -199,7 +199,7 @@ class Host:
             package_dir=Path(benchhand.__file__).parent,
             flag_provider=file_provider,
             environ=os.environ,
-            provider_dir=discovery.provider_roots()[0],
+            provider_dirs=discovery.provider_roots(),
             uv=_absolute(shutil.which("uv", path=os.environ.get("PATH"))),
         )
 
@@ -275,7 +275,7 @@ class Edge:
     """The resolved project folder, or None outside a project."""
     user_config_root: Path
     package_root: Path
-    provider_root: Path | None
+    provider_roots: tuple[Path, ...]
     home: Path | None
     """The host's home folder, resolved, which every human-readable output shows as ``~`` (FR-065), or None."""
     state_dir: Path | None
@@ -299,7 +299,7 @@ class Edge:
             surface=Surface.cli,
             user_config_root=self.user_config_root,
             package_root=self.package_root,
-            provider_root=self.provider_root,
+            provider_roots=self.provider_roots,
             state_dir=self.state_dir,
         )
 
@@ -481,7 +481,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         project=project,
         user_config=user_config_root,
         package=package_root,
-        provider=None if host.provider_dir is None else _resolved(host.provider_dir),
+        provider=tuple(_resolved(each) for each in host.provider_dirs),
     )
     providers = _provider_host(loaded, roots, host, limits)
     inputs = EdgeInputs(
@@ -504,7 +504,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         project_root=project,
         user_config_root=user_config_root,
         package_root=package_root,
-        provider_root=roots.provider,
+        provider_roots=roots.provider,
         home=host.resolved_home(),
         state_dir=state_dir,
         registry=registry,
@@ -525,7 +525,7 @@ def _provider_host(
     asked, and starts nothing (FR-074)."""
     if roots.project is None:
         return None
-    installed = [] if roots.provider is None else [roots.provider]
+    installed = list(roots.provider)
     return ProviderHost(
         loaded,
         project_root=roots.project,

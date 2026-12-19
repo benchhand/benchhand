@@ -1829,7 +1829,7 @@ def call_report(root: Path, *, provider: Path | None = None, package: bool = Tru
         benchhand_version="0",
         surface=Surface.cli,
         package_root=packages,
-        provider_root=provider,
+        provider_roots=() if provider is None else (provider,),
     )
     return ToolReport(context)
 
