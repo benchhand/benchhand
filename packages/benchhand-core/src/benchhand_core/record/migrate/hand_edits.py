@@ -89,7 +89,9 @@ def fits(interface: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
     (press_fit, running_fit, locating_fit). Any other key of `limits` is an extension field, which the record
     holds as it is written, so neither the rule nor a sealed read touches it."""
     limits = interface.get("limits")
-    for name in FITS if isinstance(limits, dict) else ():
+    if not isinstance(limits, dict):
+        return
+    for name in FITS:
         fit = limits.get(name)
         if isinstance(fit, dict):
             yield name, fit
