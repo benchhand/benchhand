@@ -141,24 +141,29 @@ MAX_COPY_BYTES = 512 * 1024 * 1024
 """The bytes the dry run's validation copy may hold in all (CWE-400): a large honest record can't fill the temporary
 volume. Past it the copy stops with `migrate.copy_too_large`, before the file that would pass it is copied whole.
 The count is of the bytes the copy holds, each file's rewritten bytes in place of its own where a rule changed it.
-A large file that no record document names (a motion capture, a scan) is held as an empty file of the same name, so
-it takes no bytes: see `_stands_in`."""
+A large file in a folder no validation rule reads (`UNREAD_FOLDERS`) is held as an empty file of its name, so it
+takes no bytes: see `_stand_in`."""
 _CHUNK = 1024 * 1024
 _STAND_IN_OVER = 1024 * 1024
-"""A file above this many bytes that is no record document and that no record document cites is not copied whole."""
-_RECORD_TEXT = (
-    ".yaml",
-    ".yml",
-    ".csv",
-)  # the record's documents: read by name, never cited, always copied whole
-_CITING_MAX = 16 * 1024 * 1024  # the most bytes of one record document read to find the files it names
+"""A file in an `UNREAD_FOLDERS` folder above this many bytes is held empty; one at or below it is copied whole."""
+UNREAD_FOLDERS = frozenset({"motion"})
+"""The closed allow-list of folders, each directly below hw/ (design/ in the copy), whose large files the validation
+copy holds empty (docs/contract/record-migration.md, Dry run). A folder is on it only when no validation rule reads
+a file in it by its bytes: the record reader opens fixed names and the parts/, decisions/ and
+manufacturing/guidelines/ folders only; a fact's source artifact lies under manufacturing/sources/ or a part's
+sources/ (Common.artifact_path, with no `..` part, and the scan refuses a linked folder); the anchor and the
+downgrade rule read sealed history, which the copy doesn't hold, of a frozen record, which the dry run refuses before
+it copies. The one rule that may open a file there is a verification evidence cell, which judges only that the file
+is a regular file it can open (`evidence_cells._probe`): an empty file it can open gives the same verdict. Every
+other file, a record document or a file whose folder is not on this list, is copied whole and counted."""
 
 
 def _over_budget(relative: str) -> RecordError:
     return RecordError(
         relative,
-        f"the validation copy would pass {MAX_COPY_BYTES:,} bytes with this file; the dry run copies every record "
-        "document, every file a record document names and every file under 1 MiB, outside sealed history",
+        f"the validation copy would pass {MAX_COPY_BYTES:,} bytes with this file; the dry run copies every file "
+        "under hw/ outside sealed history whole, except a file over 1 MiB in a folder no validation rule reads "
+        f"({', '.join(f'{name}/' for name in sorted(UNREAD_FOLDERS))})",
         code="migrate.copy_too_large",
     )
 
@@ -205,60 +210,29 @@ def _copy_file(source: Path, copy: Path, relative: str, budget: int, rewritten: 
     return _stream(source, copy, relative, budget)
 
 
-def _citing_text(root: Path, inventory: Inventory, rewritten: Mapping[str, bytes]) -> bytes:
-    """The text of every record document the dry run copies (YAML and CSV, as rewritten), up to `_CITING_MAX` bytes
-    of each: where a file is named. A document that can't be read here is left out, and the copy loop reports it. A
-    file named only past the cap reads as uncited, so it is held empty and the validation finds it differs: a refusal."""
-    texts: list[bytes] = []
-    for relative in inventory.readable():
-        if not relative.endswith(_RECORD_TEXT):
-            continue
-        if relative in rewritten:
-            texts.append(rewritten[relative][:_CITING_MAX])
-            continue
-        try:
-            source = project_file(root, relative)
-            if stat.S_ISREG(source.lstat().st_mode):
-                with source.open("rb") as reader:
-                    texts.append(reader.read(_CITING_MAX))
-        except (OSError, RecordError):
-            continue
-    return b"\n".join(texts)
-
-
-class _Citations:
-    """Whether a record document names a file: its path below hw/ (a project path `hw/...` holds it) appears in the
-    text of the record's documents. The text is read once, on the first large file. A name found by chance only keeps
-    a file whole, which is the safe side."""
-
-    def __init__(self, root: Path, inventory: Inventory, rewritten: Mapping[str, bytes]) -> None:
-        self._args = (root, inventory, rewritten)
-        self._text: bytes | None = None
-
-    def names(self, relative: str) -> bool:
-        if self._text is None:
-            self._text = _citing_text(*self._args)
-        below = PurePosixPath(relative).relative_to(documents.LEGACY).as_posix()
-        return below.encode("utf-8") in self._text
-
-
-def _stands_in(source: Path, relative: str, citations: _Citations) -> bool:
-    """Whether the validation copy holds `source` as an empty file of its name: it is above `_STAND_IN_OVER` bytes,
-    it is no record document, and no record document names it. Nothing the validator reads is
-    left out: it reads the record documents by name, and a file only where a document cites it (an evidence cell, a
-    STEP artifact), so a file nothing cites is never opened. The name stays, so the copy still holds every file."""
-    if relative.endswith(_RECORD_TEXT) or source.lstat().st_size <= _STAND_IN_OVER:
+def _stand_in(source: Path, copy: Path, relative: str) -> bool:
+    """Hold `source`, the resolved place of `relative`, at `copy` as an empty file of its name, and say so, when it
+    lies in an `UNREAD_FOLDERS` folder and is a regular file above `_STAND_IN_OVER` bytes. It is opened first, as
+    the copier would open it, so one that can't be read still refuses the copy; the name stays, so the copy still
+    holds every file. Anything else is left to `_copy_file`: it is copied whole, or refused."""
+    below = PurePosixPath(relative).relative_to(documents.LEGACY).parts
+    if len(below) < 2 or below[0] not in UNREAD_FOLDERS:
         return False
-    return not citations.names(relative)
+    status = source.lstat()
+    if not stat.S_ISREG(status.st_mode) or status.st_size <= _STAND_IN_OVER:
+        return False
+    with source.open("rb"):
+        pass
+    copy.write_bytes(b"")
+    return True
 
 
 def copy_for_validation(
     root: Path, inventory: Inventory, target: Path, rewritten: Mapping[str, bytes] | None = None
 ) -> None:
     """Copy every file of `inventory` outside sealed history to `target`, a fresh project root, each from
-    hw/ to its place under design/ (`copied`). The dry run copies each whole, except a large file nothing cites
-    (`_stands_in`), which it holds empty: what validation reads is found by validating, so a file a record
-    document names is never left out. Each is resolved
+    hw/ to its place under design/ (`copied`). The dry run copies each whole, except a large file in a folder no
+    validation rule reads (`UNREAD_FOLDERS`), which it holds empty (`_stand_in`). Each is resolved
     inside the project first, as the record reader resolves it (`project_file`): one that resolves outside it now,
     though the scan found it inside, gives `record.path_refused`. A symbolic link becomes a copy of the file it
     resolves to, so the copy holds no link out of itself. Anything that resolves to other than a regular file is
@@ -269,19 +243,13 @@ def copy_for_validation(
     (`migrate.copy_too_large`); a failed read or write is an OSError."""
     (target / documents.DESIGN).mkdir(parents=True)
     budget = MAX_COPY_BYTES
-    citations = _Citations(root, inventory, rewritten or {})
     for relative in [*inventory.readable(), *sorted(inventory.links - set(inventory.files))]:
         if is_sealed(relative):
             continue
         source, copy = project_file(root, relative), target / copied(relative)
         copy.parent.mkdir(parents=True, exist_ok=True)
         changed = (rewritten or {}).get(relative)
-        if (
-            changed is None
-            and stat.S_ISREG(source.lstat().st_mode)
-            and _stands_in(source, relative, citations)
-        ):
-            copy.write_bytes(b"")
+        if changed is None and _stand_in(source, copy, relative):
             continue
         budget -= _copy_file(source, copy, relative, budget, changed)
 
