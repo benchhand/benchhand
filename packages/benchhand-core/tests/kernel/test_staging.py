@@ -21,7 +21,6 @@ from benchhand_core.kernel.staging import (
     KERNEL_ARTIFACT_UNMATCHED,
     KERNEL_DESTINATION_REFUSED,
     KERNEL_RECORD_REFUSED,
-    KERNEL_REPLY_TOO_LARGE,
     BuildContents,
     BuiltModel,
     BuiltPart,
@@ -32,12 +31,13 @@ from benchhand_core.kernel.staging import (
     new_request_root,
     part_outputs,
     prepare_destinations,
-    refuse_oversized,
     stage_build,
-    verify_reply,
 )
-from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers import calls
+from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
+from benchhand_core.providers.connection import HookRequest
 from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.kernel_reply import KERNEL_REPLY_TOO_LARGE
 from benchhand_core.storage import staging as storage_staging
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.staging import StagingError
@@ -329,6 +329,18 @@ def test_a_part_built_twice_or_missing_an_artifact_is_refused(layout: ProjectLay
     assert not layout.staging.exists()
 
 
+def test_models_whose_names_differ_only_in_case_are_refused_at_staging(layout: ProjectLayout) -> None:
+    """At staging too: ``lmp-0001`` and ``LMP-0001`` would share ``models/<model>/`` on a case-insensitive volume,
+    and ``build.json`` would vouch for files of which one set replaced the other. Nothing is staged."""
+    models = (built_model("lmp-0001"), built_model("LMP-0001"))
+
+    with pytest.raises(KernelStagingError, match="differ only in case") as raised:
+        stage_build(layout, "build-01", contents(built_part("LMP-0001"), models=models))
+
+    assert raised.value.code == "kernel.output_alias"
+    assert not layout.staging.exists()
+
+
 def test_a_folder_that_already_exists_is_left_as_it_is(layout: ProjectLayout) -> None:
     layout.staged_build("build-01").mkdir(parents=True)
     (layout.staged_build("build-01") / "note").write_text("someone else's")
@@ -431,6 +443,21 @@ def test_duplicate_step_or_glb_destinations_are_refused(tmp_path: Path) -> None:
     assert os.listdir(out_dir) == []
 
 
+def test_models_whose_names_differ_only_in_case_are_refused_before_dispatch(tmp_path: Path) -> None:
+    """The subassembly ``lmp-0001`` and the part ``LMP-0001`` are both valid model names, and on a case-insensitive
+    volume ``models/lmp-0001/`` and ``models/LMP-0001/`` are one folder, so one model's files would replace the
+    other's. The request is refused before any provider writes."""
+    out_dir = new_request_root(tmp_path)
+
+    with pytest.raises(KernelStagingError, match="differ only in case") as raised:
+        prepare_destinations(
+            out_dir, [*model_outputs(out_dir, "lmp-0001"), *model_outputs(out_dir, "LMP-0001")]
+        )
+
+    assert raised.value.code == "kernel.output_alias"
+    assert os.listdir(out_dir) == []
+
+
 def test_each_destination_has_its_folder_under_a_fresh_root(tmp_path: Path) -> None:
     out_dir = new_request_root(tmp_path)
 
@@ -483,7 +510,7 @@ def test_a_reply_matches_each_expected_output_to_one_verified_artifact(tmp_path:
         },
     )
 
-    matched = match_outputs(out_dir, expected, verify_reply(out_dir, entries))
+    matched = match_outputs(out_dir, expected, verify_artifacts(out_dir, entries))
 
     assert {role: found.data for role, found in matched["LMP-0001"].items()} == {
         "step": b"step",
@@ -507,7 +534,7 @@ def test_a_provider_artifact_whose_path_is_outside_its_out_dir_is_refused(tmp_pa
 
     for entry in (stray, dotdot):
         with pytest.raises(ProviderFailure, match="not beneath the request's outDir|not a plain path"):
-            verify_reply(out_dir, [entry])
+            verify_artifacts(out_dir, [entry])
 
 
 def test_swapped_roles_stage_nothing(tmp_path: Path, layout: ProjectLayout) -> None:
@@ -523,7 +550,7 @@ def test_swapped_roles_stage_nothing(tmp_path: Path, layout: ProjectLayout) -> N
     )
 
     with pytest.raises(KernelStagingError, match="listed under the role glb, not step") as raised:
-        match_outputs(out_dir, expected, verify_reply(out_dir, entries))
+        match_outputs(out_dir, expected, verify_artifacts(out_dir, entries))
 
     assert raised.value.code == KERNEL_ARTIFACT_UNMATCHED
     # Even handed over by hand, the swapped copies are no part: the record names the other file's hash.
@@ -551,7 +578,7 @@ def test_an_expected_output_with_no_artifact_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(KernelStagingError, match="no artifact at parts/LMP-0001/part.glb") as raised:
         match_outputs(
-            out_dir, part_outputs(out_dir, "LMP-0001"), verify_reply(out_dir, write_reply(out_dir, files))
+            out_dir, part_outputs(out_dir, "LMP-0001"), verify_artifacts(out_dir, write_reply(out_dir, files))
         )
 
     assert raised.value.code == KERNEL_ARTIFACT_UNMATCHED
@@ -563,7 +590,7 @@ def test_an_artifact_listed_twice_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(KernelStagingError, match="lists parts/LMP-0001/part.step twice"):
         match_outputs(
-            out_dir, part_outputs(out_dir, "LMP-0001"), verify_reply(out_dir, [*entries, entries[0]])
+            out_dir, part_outputs(out_dir, "LMP-0001"), verify_artifacts(out_dir, [*entries, entries[0]])
         )
 
 
@@ -573,25 +600,64 @@ def test_an_artifact_no_output_expects_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(KernelStagingError, match="extra.step, which no output expects"):
         match_outputs(
-            out_dir, part_outputs(out_dir, "LMP-0001"), verify_reply(out_dir, write_reply(out_dir, files))
+            out_dir, part_outputs(out_dir, "LMP-0001"), verify_artifacts(out_dir, write_reply(out_dir, files))
         )
 
 
-def test_an_oversized_reply_is_refused_before_copying(tmp_path: Path) -> None:
+def kernel_outcome(out_dir: str, entries: list[dict[str, Any]]) -> calls.HookOutcome:
+    """The host's outcome of a kernel/build reply listing ``entries``, as the production route reaches it."""
+    result = {"coverage": {"status": "pass"}, "artifacts": entries}
+    return calls.outcome_of(result, HookRequest("kernel", "build", {"outDir": out_dir}))
+
+
+def test_an_oversized_reply_is_refused_at_the_hosts_verification_before_copying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-069: the host's verification boundary refuses advertised sizes past 1 GiB for a file or 4 GiB for the
+    request before it copies a byte: the copy is never started."""
     out_dir = new_request_root(tmp_path)
-    missing = f"{out_dir}/parts/LMP-0001/part.step"  # no such file: copying would fail with another finding
-    big = {"path": missing, "mediaType": "model/step", "role": "step", "bytes": GIB + 1, "sha256": "0" * 64}
+    copied: list[int] = []
+    real = calls.verify_artifacts
 
-    with pytest.raises(KernelStagingError, match="over 1 GiB") as raised:
-        verify_reply(out_dir, [big])
-    assert raised.value.code == KERNEL_REPLY_TOO_LARGE
+    def counting(root: str, found: list[dict[str, Any]]) -> tuple[VerifiedArtifact, ...]:
+        copied.append(1)
+        return real(root, found)
 
-    each = {**big, "bytes": GIB}
-    with pytest.raises(KernelStagingError, match="more than 4 GiB"):
-        verify_reply(out_dir, [each] * 5)
-    refuse_oversized([each] * 4)  # exactly 4 GiB, and 1 GiB each, passes the gate
-    with pytest.raises(KernelStagingError, match="advertises no size"):
-        verify_reply(out_dir, [{k: v for k, v in big.items() if k != "bytes"}])
+    monkeypatch.setattr(calls, "verify_artifacts", counting)
+    big = {
+        "path": f"{out_dir}/parts/LMP-0001/part.step",
+        "mediaType": "model/step",
+        "role": "step",
+        "bytes": GIB + 1,
+        "sha256": "0" * 64,
+    }
+    each = [{**big, "path": f"{out_dir}/parts/LMP-000{n}/part.step", "bytes": GIB} for n in range(5)]
+    unsized = {k: v for k, v in big.items() if k != "bytes"}
+
+    for entries, why in (([big], "over 1 GiB"), (each, "more than 4 GiB"), ([unsized], "advertises no size")):
+        outcome = kernel_outcome(out_dir, entries)
+        assert outcome.failure is not None
+        assert (outcome.failure.code, outcome.coverage) == (KERNEL_REPLY_TOO_LARGE, "unknown")
+        assert why in outcome.failure.message
+    assert copied == []
+    outcome = kernel_outcome(out_dir, each[:4])  # exactly 4 GiB, and 1 GiB each, passes the gate to the copy
+    assert copied == [1]
+    assert outcome.failure is not None and outcome.failure.code != KERNEL_REPLY_TOO_LARGE
+
+
+def test_a_build_whose_replies_add_up_past_4_gib_is_staged(layout: ProjectLayout) -> None:
+    """FR-069's 4 GiB is a cap per request, not per build: five parts of 1 GiB each, from requests that each
+    passed the gate, stage."""
+    parts = []
+    for n in range(1, 6):
+        part = built_part(f"LMP-000{n}")
+        glb = part.artifacts["glb"]
+        sized = VerifiedArtifact(glb.name, glb.media_type, glb.role, GIB, glb.sha256, glb.data)
+        parts.append(BuiltPart(part.pn, part.source_sha256, {**part.artifacts, "glb": sized}, part.part_key))
+
+    stage_build(layout, "build-01", contents(*parts))
+
+    assert storage_staging.is_complete(layout, "build-01")
 
 
 def test_copies_over_the_cap_are_refused_before_a_folder_is_made(layout: ProjectLayout) -> None:

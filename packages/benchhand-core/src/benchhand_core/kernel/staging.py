@@ -8,19 +8,23 @@ security review S4).
 Before a kernel request is dispatched, the host makes every output destination under a fresh request root,
 ``outDir`` (``new_request_root``, ``part_outputs``, ``model_outputs``, ``prepare_destinations``). A destination
 outside the root, or one that two outputs share, is refused with ``kernel.destination_refused`` before any
-provider writes. A part's files are ``outDir/parts/<pn>/part.step``, ``part.glb``, ``manufacture.step`` and
+provider writes. Two destinations whose names differ only in case, such as those of the subassembly ``lmp-0001``
+and the part ``LMP-0001``, are one file on a case-insensitive volume, so they are refused with
+``kernel.output_alias``; names are compared by their case fold, before dispatch and again at staging. A part's files are ``outDir/parts/<pn>/part.step``, ``part.glb``, ``manufacture.step`` and
 ``build.json``, listed under the roles ``step``, ``glb``, ``manufacture-step`` and ``part-build``; a model's are
 ``outDir/models/<model>/product.step``, ``scene.step``, ``product.glb`` and ``scene.glb``, under the roles
 ``product-step``, ``scene-step``, ``product-glb`` and ``scene-glb``.
 
-At the reply, ``verify_reply`` refuses advertised sizes past 1 GiB for a file or 4 GiB for the request before it
-copies a byte, then takes spec 010's verified copies (FR-015). ``match_outputs`` matches each expected output, by
+At the reply, the host's verification (``providers.calls.outcome_of``) refuses advertised sizes past 1 GiB for a
+file or 4 GiB for the request with ``kernel.reply_too_large`` before it copies a byte
+(``providers.kernel_reply``), then takes spec 010's verified copies (FR-015). ``match_outputs`` matches each expected output, by
 part or model and by role, to exactly one verified artifact; a missing, swapped, duplicated or unexpected one is
 refused with ``kernel.artifact_unmatched``. Only that verified copy is staged, never the provider's path.
 
 ``stage_build`` writes nothing until the last child has finished and every record has been read. It then writes the
 copies and one ``PartBuildRecord`` per part through spec 003's ``BuildWriter``, and ``build.json`` last, listing
-each part's outputs. The staged layout is ``parts/<pn>.step``, ``.glb``, ``.manufacture.step`` and
+each part's outputs. A copy past 1 GiB is refused again; the 4 GiB cap is per request, so the requests of a build
+may pass it together. The staged layout is ``parts/<pn>.step``, ``.glb``, ``.manufacture.step`` and
 ``.build.json``, and ``models/<model>/<file>``. A failure, a full disk included, removes the staging folder this
 build made, so a failed build leaves nothing and no ``build.json``; a folder that already holds ``build.json`` is
 left alone, because that is the publication point (FR-071). No provider writes into the record, staging or
@@ -51,20 +55,17 @@ from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from pydantic import ValidationError
 
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.providers.artifacts import VerifiedArtifact, relative_parts, verify_artifacts
+from benchhand_core.providers.artifacts import VerifiedArtifact, relative_parts
 from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.kernel_reply import KERNEL_REPLY_TOO_LARGE, MAX_FILE_BYTES
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.staging import BuildWriter
 
 KERNEL_DESTINATION_REFUSED = "kernel.destination_refused"
 KERNEL_ARTIFACT_UNMATCHED = "kernel.artifact_unmatched"
-KERNEL_REPLY_TOO_LARGE = "kernel.reply_too_large"
+KERNEL_OUTPUT_ALIAS = "kernel.output_alias"
 KERNEL_RECORD_REFUSED = "kernel.record_refused"
 
-MAX_FILE_BYTES: Final = 1 << 30
-"""The most bytes one advertised artifact may have: 1 GiB (FR-069). A fixed cap, not a setting (ADR-0026)."""
-MAX_REQUEST_BYTES: Final = 4 << 30
-"""The most bytes one request's advertised artifacts may add up to: 4 GiB (FR-069)."""
 REPORT_MAX_BYTES: Final = 102_400
 """The most bytes of a record's ``report``, as canonical JSON (``PartBuildRecord``, ``x-max-bytes``)."""
 
@@ -182,48 +183,39 @@ def _beneath(out_dir: str, path: str) -> list[str]:
         ) from None
 
 
+def _claim(seen: dict[str, str], name: str, code: str, shared: str) -> None:
+    """Add ``name`` to ``seen``, which maps each name's case fold to the name. A name already there is refused with
+    ``code`` and the message ``shared``, and one that differs from a name there only in case with
+    ``kernel.output_alias``: a case-insensitive volume holds the two as one."""
+    folded = name.casefold()
+    other = seen.get(folded)
+    if other is None:
+        seen[folded] = name
+        return
+    if other == name:
+        raise KernelStagingError(code, shared)
+    raise KernelStagingError(
+        KERNEL_OUTPUT_ALIAS,
+        f"{other} and {name} differ only in case, so a case-insensitive volume would keep one of them",
+    )
+
+
 def prepare_destinations(out_dir: str, expected: Iterable[ExpectedOutput]) -> None:
-    """Refuse a destination outside ``out_dir`` or shared by two outputs, and a root that isn't an empty folder,
+    """Refuse a destination outside ``out_dir`` or shared by two outputs, or two whose names differ only in case,
+    and a root that isn't an empty folder,
     then make each destination's folder. Nothing is made when any destination is refused."""
     root = Path(out_dir)
     if not root.is_absolute() or root.is_symlink() or not root.is_dir() or any(root.iterdir()):
         raise KernelStagingError(KERNEL_DESTINATION_REFUSED, "the request root is not a fresh, empty folder")
-    seen: set[str] = set()
+    seen: dict[str, str] = {}
     for output in expected:
         name = "/".join(_beneath(out_dir, output.path))
-        if name in seen:
-            raise KernelStagingError(KERNEL_DESTINATION_REFUSED, f"two outputs share the destination {name}")
-        seen.add(name)
-    for name in sorted(seen):
+        _claim(seen, name, KERNEL_DESTINATION_REFUSED, f"two outputs share the destination {name}")
+    for name in sorted(seen.values()):
         os.makedirs((root / name).parent, exist_ok=True)
 
 
 # --------------------------------------------------------------------------- at the reply
-
-
-def refuse_oversized(entries: Sequence[Mapping[str, Any]]) -> None:
-    """Refuse a reply whose advertised sizes pass 1 GiB for a file or 4 GiB for the request, or name no size, before
-    any of it is copied."""
-    total = 0
-    for entry in entries:
-        size = entry.get("bytes")
-        if type(size) is not int or size < 0:
-            raise KernelStagingError(KERNEL_REPLY_TOO_LARGE, "an artifact of the reply advertises no size")
-        if size > MAX_FILE_BYTES:
-            raise KernelStagingError(
-                KERNEL_REPLY_TOO_LARGE, f"an artifact advertises {size} bytes, over 1 GiB"
-            )
-        total += size
-        if total > MAX_REQUEST_BYTES:
-            raise KernelStagingError(
-                KERNEL_REPLY_TOO_LARGE, "the reply's artifacts advertise more than 4 GiB"
-            )
-
-
-def verify_reply(out_dir: str, entries: list[dict[str, Any]]) -> tuple[VerifiedArtifact, ...]:
-    """The verified copies of a reply's artifacts (spec 010 FR-015), after the size gate."""
-    refuse_oversized(entries)
-    return verify_artifacts(out_dir, entries)
 
 
 def match_outputs(
@@ -315,17 +307,23 @@ def _stage_model(model: BuiltModel) -> _Staged:
 
 
 def _refuse_duplicates(names: Iterable[str], what: str) -> None:
-    seen: set[str] = set()
+    """Refuse a name built twice, and two names that differ only in case, whose files would share a folder or a
+    name on a case-insensitive volume."""
+    seen: dict[str, str] = {}
     for name in names:
-        if name in seen:
-            raise KernelStagingError(KERNEL_ARTIFACT_UNMATCHED, f"{what} {name} is built twice")
-        seen.add(name)
+        _claim(seen, name, KERNEL_ARTIFACT_UNMATCHED, f"{what} {name} is built twice")
 
 
 def _refuse_oversized_copies(parts: Sequence[BuiltPart], models: Sequence[BuiltModel]) -> None:
-    sizes = [a.size for part in parts for a in part.artifacts.values()]
-    sizes += [a.size for model in models for a in model.artifacts.values()]
-    refuse_oversized([{"bytes": size} for size in sizes])
+    """Refuse a copy past 1 GiB (FR-069). The 4 GiB cap is per request, and the host's verification held each reply
+    to it; the requests of one build may pass it together."""
+    artifacts = [a for part in parts for a in part.artifacts.values()]
+    artifacts += [a for model in models for a in model.artifacts.values()]
+    for artifact in artifacts:
+        if artifact.size > MAX_FILE_BYTES:
+            raise KernelStagingError(
+                KERNEL_REPLY_TOO_LARGE, f"{artifact.name} has {artifact.size} bytes, over 1 GiB"
+            )
 
 
 def _remove_unpublished(writer: BuildWriter) -> None:
