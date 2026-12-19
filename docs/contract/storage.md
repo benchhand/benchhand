@@ -48,6 +48,8 @@ The first table lists every `.benchhand/` path that `ProjectLayout` names. `pack
 | `.benchhand/staging/<job-id>/seal.json` | The seal intent, written before the commit point (FR-060). | No |
 | `.benchhand/staging/.removing-<job-id>/` | A build folder that a removal renamed before it deletes the files, so a removal cut short never leaves a folder that reads as complete. | No |
 | `.benchhand/staging/.seal-<pid>-<identity>/` | Named by the layout's `seal_assembly` only. No code uses it: the seal assembles in `.seal-assembly-<16 hex>/` (below). | No |
+| `.benchhand/exports/` | The meshes that `model.export` writes (spec 016, FR-065). Not sealed. | No |
+| `.benchhand/exports/<V>/` | The STL and 3MF meshes exported from version `<V>`. | No |
 | `.benchhand/work/<unit>/` | A scratch workspace (FR-025). Phase 4, spec 48; nothing writes it yet. | No |
 | `.benchhand/logs/` | Log files that `tail` can read while they grow (FR-044). | No |
 | `.benchhand/logs/audit/` | Spec 011's audit: `<YYYY-MM-DD>.jsonl`, then `<YYYY-MM-DD>.<n>.jsonl`, by UTC day (`middleware/audit.py`). | No |

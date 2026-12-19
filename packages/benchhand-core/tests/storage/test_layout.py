@@ -500,6 +500,8 @@ _DOCUMENTED_MACHINE_PATHS: dict[str, set[str]] = {
     "removing_build": {".benchhand/staging/.removing-<job-id>"},
     "seal_assembly": {".benchhand/staging/.seal-<pid>-<identity>"},
     "work": {".benchhand/work/<unit>"},
+    "exports": {".benchhand/exports"},
+    "export": {".benchhand/exports/<V>"},
     "logs": {".benchhand/logs"},
     "audit_logs": {".benchhand/logs/audit"},
     "job_logs": {".benchhand/logs/jobs"},
