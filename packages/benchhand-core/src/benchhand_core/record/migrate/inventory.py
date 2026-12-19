@@ -14,12 +14,12 @@ the scan reports either.
 from __future__ import annotations
 
 import os
-import shutil
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 from benchhand_core.record import documents
+from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.ignore import is_junk
 from benchhand_core.record.store import project_file, read_bounded
@@ -135,23 +135,57 @@ def scan(root: Path, folder: str = documents.LEGACY) -> tuple[Inventory, list[Fi
     return Inventory(tuple(sorted(files)), frozenset(links)), findings
 
 
+MAX_COPY_BYTES = 512 * 1024 * 1024
+"""The bytes the dry run's validation copy may hold in all (CWE-400): a large honest record can't fill the temporary
+volume. Past it the copy stops with `migrate.copy_too_large`, before the file that would pass it is copied whole."""
+_CHUNK = 1024 * 1024
+
+
+def _over_budget(relative: str) -> RecordError:
+    return RecordError(
+        relative,
+        f"the validation copy would pass {MAX_COPY_BYTES:,} bytes with this file; the dry run copies the record to "
+        "validate it",
+        code="migrate.copy_too_large",
+    )
+
+
+def _stream(source: Path, copy: Path, relative: str, budget: int) -> int:
+    """Copy the regular file `source` to `copy` in chunks, at most `budget` bytes; the bytes copied. Past the budget
+    `migrate.copy_too_large` before the chunk that would pass it is written."""
+    size = 0
+    with source.open("rb") as reader, copy.open("wb") as writer:
+        while chunk := reader.read(_CHUNK):
+            size += len(chunk)
+            if size > budget:
+                raise _over_budget(relative)
+            writer.write(chunk)
+    return size
+
+
 def copy_for_validation(root: Path, inventory: Inventory, target: Path) -> None:
     """Copy every file of `inventory` outside sealed history to `target`, a fresh project root, each from
     hw/ to its place under design/ (`copied`). Each is resolved inside the project first, as the record reader
     resolves it (`project_file`): one that resolves outside it now, though the scan found it inside, gives
     `record.path_refused`. A symbolic link becomes a copy of the file it resolves to, so the copy holds no link
     out of itself. A record YAML file is read bounded (`read_bounded`), so one past `record.yaml_max_bytes` gives
-    RecordTooLargeError unread; any other file, which may be a large binary the record cites, is streamed."""
+    RecordTooLargeError unread; any other file, which may be a large binary the record cites, is streamed. The copy
+    holds at most `MAX_COPY_BYTES` in all (`migrate.copy_too_large`); a failed read or write is an OSError."""
     (target / documents.DESIGN).mkdir(parents=True)
+    budget = MAX_COPY_BYTES
     for relative in [*inventory.readable(), *sorted(inventory.links - set(inventory.files))]:
         if is_sealed(relative):
             continue
         source, copy = project_file(root, relative), target / copied(relative)
         copy.parent.mkdir(parents=True, exist_ok=True)
         if relative.endswith(".yaml"):
-            copy.write_bytes(read_bounded(source, relative))
+            data = read_bounded(source, relative)
+            if len(data) > budget:
+                raise _over_budget(relative)
+            copy.write_bytes(data)
+            budget -= len(data)
         else:
-            shutil.copyfile(source, copy)
+            budget -= _stream(source, copy, relative, budget)
 
 
 def copy_complete(inventory: Inventory, target: Path) -> Finding | None:

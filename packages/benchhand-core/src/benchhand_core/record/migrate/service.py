@@ -19,6 +19,7 @@ under hw/. A future apply copies the authored files from hw/ to design/ and leav
 from __future__ import annotations
 
 import difflib
+import errno
 import os
 import re
 import shutil
@@ -298,22 +299,45 @@ def _validate_copy(
     notes: list[Finding] = []
     try:
         copy = directory / "project"
-        scanning.copy_for_validation(root, inventory, copy)
-        for change in changes:
-            (copy / scanning.copied(change.path)).write_bytes(change.after.encode("utf-8"))
-        incomplete = scanning.copy_complete(inventory, copy)
-        if incomplete is not None:
-            return (), [incomplete]
+        refusals = _copy(root, inventory, changes, copy)
+        if refusals:
+            return (), refusals
         return tuple(validate(copy, stage_outputs=profile.outputs, edges=profile.edges)), notes
-    except ScanError as failure:
-        return (), [failure.finding()]
-    except RecordError as refusal:  # past its byte bound, or resolving outside the project
-        return (), refusal.findings()
     finally:
         try:
             shutil.rmtree(directory)
         except OSError as failure:
             notes.append(_cleanup_failed(failure, f"Delete {directory} by hand."))
+
+
+def _copy(root: Path, inventory: Inventory, changes: tuple[FileChange, ...], copy: Path) -> list[Finding]:
+    """Make the validation copy at `copy`, with `changes` written over it; the refusals that stop it: a file past
+    its byte bound, resolving outside the project or past the copy's byte budget, a read or write that failed, or a
+    copy that doesn't hold what the scan found."""
+    try:
+        scanning.copy_for_validation(root, inventory, copy)
+        for change in changes:
+            (copy / scanning.copied(change.path)).write_bytes(change.after.encode("utf-8"))
+        incomplete = scanning.copy_complete(inventory, copy)
+    except ScanError as failure:
+        return [failure.finding()]
+    except RecordError as refusal:
+        return refusal.findings()
+    except OSError as failure:
+        return [_copy_failed(failure)]
+    return [] if incomplete is None else [incomplete]
+
+
+def _copy_failed(failure: OSError) -> Finding:
+    """A fixed message with the errno's symbolic name: the system's own text can name a host path."""
+    name = errno.errorcode.get(failure.errno) if failure.errno is not None else None
+    return error(
+        "migrate.copy_failed",
+        documents.LEGACY,
+        f"the validation copy of the record could not be made: the system refused it ({name or 'unknown'})",
+        action="Free space on the temporary volume or fix the file's permissions, then migrate again; nothing was "
+        "changed.",
+    )
 
 
 def _cleanup_failed(failure: OSError, fix: str) -> Finding:

@@ -764,12 +764,26 @@ class _Values:
         step = self._steps.get(ident)
         if step is None:
             return {"unresolved": _without(self.assembly, "operations")}
-        after = set(step.present) | ({step.part} if step.operation.installs else set())
         return {
             "operated": self._operated(step),
             "receiving": None if step.into is None else self._occurrence(step.into),
-            "present": {ref: self._occurrence(ref) for ref in sorted(after - {step.part})},
+            # the obstacles: every occurrence present but the operated one
+            "present": self._present(step.present),
+            "operated_present": step.part in step.present,
         }
+
+    def _present(self, present: assembly_steps.Present) -> str:
+        """The digest of the occurrences in `present`, each through `_occurrence`, formed once per snapshot: steps
+        that share their build's state share it (`assembly_steps.MAX_STEP_STATE`)."""
+        kept = self._presents.get(id(present))
+        if kept is None or kept[0] is not present:
+            kept = (present, digest({ref: self._occurrence(ref) for ref in sorted(present)}))
+            self._presents[id(present)] = kept
+        return kept[1]
+
+    @cached_property
+    def _presents(self) -> dict[int, tuple[assembly_steps.Present, str]]:
+        return {}
 
     @cached_property
     def _placements(self) -> Mapping[str, assembly_steps.Placement] | None:
