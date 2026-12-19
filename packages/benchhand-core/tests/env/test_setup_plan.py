@@ -45,7 +45,16 @@ from benchhand_core.env.steps import LIBRARIES_STEP, SystemLibrariesSource, read
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.providers.environments.store import environments_folder
 
-from .provider_support import FREECAD_WITH_FILES, SYSTEM, Session, manifest_text, select, session
+from .provider_support import (
+    FREECAD_WITH_FILES,
+    SYSTEM,
+    Session,
+    manifest_text,
+    select,
+    selected,
+    session,
+    switch_link,
+)
 from .provider_support import UV as UV_ENVIRONMENT
 
 FREECAD_URL = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.0/FreeCAD_1.1.0-Linux-x86_64.AppImage"
@@ -883,7 +892,8 @@ def test_a_root_that_cant_be_resolved_is_refused_before_any_source(machine: Mach
 
 
 def environment_source(live: Session) -> ProviderEnvironmentSource:
-    return ProviderEnvironmentSource(live.host, warm_provider(live.host.discover, live.warmer), live.cache)
+    warm = warm_provider(live.host.discover, live.warmer, live.host.check_inputs)
+    return ProviderEnvironmentSource(live.host, warm, live.cache)
 
 
 def test_environment_step_plans_and_builds_a_missing_environment(
@@ -1038,7 +1048,7 @@ def test_environment_step_an_edit_during_the_warm_up_is_never_reported_done(
         tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha", "beta")
     )
     context = SetupContext(machine.root.resolve(), machine.home)
-    warm = warm_provider(live.host.discover, live.warmer)
+    warm = warm_provider(live.host.discover, live.warmer, live.host.check_inputs)
 
     def warm_then_edit(name: str, wait_s: float) -> bool:
         ended = warm(name, wait_s)
@@ -1079,3 +1089,103 @@ def test_environment_step_that_reuses_another_providers_warm_up_then_warms_its_o
     assert live.requested == ["alpha", "beta"]
     assert live.warmer.state("beta").availability == "ready"
     live.host.close()
+
+
+# --- r2 P1: a settings or manifest link switched after the preview refuses the apply, and nothing is built ---------
+
+
+def switch_manifest(live: Session) -> None:
+    switch_link(
+        live.user / "beta" / "benchhand-provider.toml",
+        manifest_text("beta", UV_ENVIRONMENT).replace('version = "1.0.0"', 'version = "1.0.1"'),
+    )
+
+
+def switch_settings(live: Session) -> None:
+    listing = live.user / "benchhand.toml"
+    switch_link(listing, selected(listing.read_text(), "alpha"))
+
+
+@pytest.mark.parametrize(
+    "switch", [switch_manifest, switch_settings], ids=["manifest link switched", "settings link switched"]
+)
+def test_environment_step_a_link_switched_after_preview_refuses_the_apply_and_builds_nothing(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv, switch: Any
+) -> None:
+    # The old targets stay as discovery read them, so only the link shows the change.
+    live = session(
+        tmp_path,
+        wheels,
+        fake_uv,
+        {"alpha": SYSTEM, "beta": UV_ENVIRONMENT},
+        select=("alpha", "beta"),
+        linked=True,
+    )
+    planner = SetupPlanner([environment_source(live)], machine.home)
+    reviewed = planner.plan(machine.root)
+    assert states(reviewed) == {"provider.environment.beta": "planned"}
+
+    switch(live)
+    applied = approve(planner, machine.root, reviewed, "prompt")
+    live.host.close()
+
+    assert applied.refusal == SOURCE_FAILED
+    (finding,) = applied.findings
+    assert finding.code == SOURCE_FAILED and f"({CHANGED})" in finding.message
+    assert fake_uv.commands() == []
+    assert live.requested == []
+
+
+# --- r2 P3: an edit while the step waits on another provider's warm-up wins over a build or a generic failure -----
+
+
+def test_environment_step_an_edit_during_another_providers_warm_up_starts_no_build_of_its_own(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = session(
+        tmp_path, wheels, fake_uv, {"alpha": UV_ENVIRONMENT, "beta": UV_ENVIRONMENT}, select=("alpha", "beta")
+    )
+    fake_uv.set(FAKE_UV_SLOW="venv", FAKE_UV_SLOW_SECONDS="2")
+    discovery = live.host.discover()
+    alpha = tuple(each for each in discovery.providers if each.name == "alpha")
+    running = live.warmer.start(dataclasses.replace(discovery, providers=alpha))
+    context = SetupContext(machine.root.resolve(), machine.home)
+    source = environment_source(live)
+    (planned,) = source.plan(context)
+    fake_uv.set(FAKE_UV_SLOW="")
+    start = live.warmer.start
+
+    def start_then_edit(narrowed: Any) -> Any:
+        started = start(narrowed)
+        if started.reused:  # the step waits on alpha's warm-up, and beta's manifest is edited meanwhile
+            edit_manifest(live)
+        return started
+
+    monkeypatch.setattr(live.warmer, "start", start_then_edit)
+    outcome = source.run(planned, context)
+    live.host.close()
+
+    assert running.ended.is_set()
+    assert outcome == StepFailed(CHANGED, RESTART_FIX)
+    assert live.requested == ["alpha"]
+    assert live.warmer.state("beta").warm_up == "missing"
+
+
+def test_environment_step_an_edit_during_a_warm_up_that_timed_out_fails_with_manifest_changed(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(
+        tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha", "beta")
+    )
+    context = SetupContext(machine.root.resolve(), machine.home)
+
+    def edit_then_time_out(_name: str, _wait_s: float) -> bool:
+        edit_manifest(live)
+        return False
+
+    source = ProviderEnvironmentSource(live.host, edit_then_time_out, live.cache)
+    (planned,) = source.plan(context)
+    outcome = source.run(planned, context)
+    live.host.close()
+
+    assert outcome == StepFailed(CHANGED, RESTART_FIX)

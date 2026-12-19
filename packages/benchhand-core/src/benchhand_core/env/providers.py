@@ -382,11 +382,16 @@ def _failed_fix(name: str) -> str:
 # --- setup ---------------------------------------------------------------------------------------------------
 
 
-def warm_provider(discover: Callable[[], Discovery], warmer: EnvironmentWarmer) -> WarmOf:
+def warm_provider(
+    discover: Callable[[], Discovery],
+    warmer: EnvironmentWarmer,
+    check: Callable[[], ProviderFailure | None],
+) -> WarmOf:
     """The warm-up of the one runnable provider ``name``, through ``warmer``: a discovery narrowed to it, so no
     other provider's environment is built. A warm-up that already runs is reused, as the warmer says; once it has
-    ended without covering ``name``, the provider's own warm-up starts, all within the seconds given. True once a
-    warm-up that covers ``name`` has ended in time, False when none did."""
+    ended without covering ``name``, the provider's own warm-up starts, all within the seconds given, and only if
+    ``check``, the host's input check, still passes: an edit made while the other warm-up ran starts no build. True
+    once a warm-up that covers ``name`` has ended in time, False when none did or the check refused the retry."""
 
     def warm(name: str, wait_s: float) -> bool:
         due = time.monotonic() + wait_s
@@ -398,7 +403,7 @@ def warm_provider(discover: Callable[[], Discovery], warmer: EnvironmentWarmer) 
                 return False
             if not started.reused or name in started.providers:
                 return True
-            if time.monotonic() >= due:
+            if time.monotonic() >= due or check() is not None:
                 return False
 
     return warm
@@ -414,8 +419,9 @@ class ProviderEnvironmentSource:
     which the plan names as the step's destination. A provider whose warm-up already runs plans no step.
 
     The plan raises, and a step fails without starting a warm-up, when the host's input check refuses the session's
-    discovery; a step that ran fails the same way when the check refuses it after the warm-up, rather than report
-    an environment the settings no longer name."""
+    discovery; a step that ran fails the same way when the check refuses it after the wait for the warm-up, whether
+    the warm-up ended or not, rather than report an environment the settings no longer name or a generic build
+    failure."""
 
     name = "provider.environments"
 
@@ -466,10 +472,11 @@ class ProviderEnvironmentSource:
         name = self._runnable(step)
         if name is None:
             return StepFailed(_ENVIRONMENT_FAILED, _RESTART_FIX)
-        if not self._warm(name, self._wait_s):
-            return StepFailed(_ENVIRONMENT_FAILED, _failed_fix(name))
+        warmed = self._warm(name, self._wait_s)
         if (failure := self._host.check_inputs()) is not None:
             return StepFailed(failure.code, _RESTART_FIX)
+        if not warmed:
+            return StepFailed(_ENVIRONMENT_FAILED, _failed_fix(name))
         return self._outcome(name, context)
 
     def _runnable(self, step: SetupStep) -> str | None:

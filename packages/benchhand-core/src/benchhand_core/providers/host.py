@@ -112,6 +112,8 @@ from benchhand_core.providers.inputs import (
     presence_changed,
     read_file,
     settings_file,
+    settings_target_changed,
+    target_changed,
 )
 from benchhand_core.providers.inspection import Inspection, inspect_discovery
 from benchhand_core.providers.process import Cancellation
@@ -253,13 +255,23 @@ class ProviderHost:
 
     def _presence_refusal(self) -> ProviderFailure | None:
         """``infra.provider.manifest_changed`` when a settings path the loader looked at, or a manifest path
-        discovery looked at, has a file now where it had none, or none where it had one; else None."""
-        settings = [(path, present, "a benchhand.toml") for path, present in self._loaded.looked]
+        discovery looked at, has a file now where it had none, or none where it had one, or a settings or manifest
+        path it read leads to another file now; else None."""
+        settings = [(path, present, "a benchhand.toml", False) for path, present in self._loaded.looked]
+        looked = self.discover().looked
         manifests = [
-            (each.path, each.present, f"the provider manifest {each.label}")
-            for each in self.discover().looked
+            (each.path, each.present, f"the provider manifest {each.label}", each.by_file) for each in looked
         ]
-        return presence_changed([*settings, *manifests])
+        links = [
+            (each.lookup, each.path, f"the provider manifest {each.label}")
+            for each in looked
+            if each.lookup is not None
+        ]
+        return (
+            presence_changed([*settings, *manifests])
+            or settings_target_changed(self._loaded.reads)
+            or target_changed(links)
+        )
 
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """The files the host read, each under its project path or named root with the sha256 of the bytes it

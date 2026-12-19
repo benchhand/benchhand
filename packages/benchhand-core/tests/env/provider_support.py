@@ -84,12 +84,14 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
     select: tuple[str, ...] | None = None,
     raw: dict[str, str] | None = None,
     project_listing: tuple[str, ...] = (),
+    linked: bool = False,
 ) -> Session:
     """A session whose user lists one manifest for each of ``providers`` (name to environment text) and each of
     ``raw`` (folder name to the manifest's own text, which may be broken). ``select`` is ``providers.select``.
     ``project_listing`` are locations only the project's file names. The warmer's request for a provider is its
     ``uv`` lock over the offline wheel, or none for a provider that builds no environment; either way the session
-    records that the warmer asked (``Session.requested``)."""
+    records that the warmer asked (``Session.requested``). With ``linked``, the user's file and each manifest of
+    ``providers`` are links to a file beside them (``as_link``) when the session loads them."""
     user, project = tmp_path / "user", tmp_path / "project"
     project.mkdir(exist_ok=True)
     locations = [write_provider(user / name, name, environment) for name, environment in providers.items()]
@@ -98,6 +100,12 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
     if select is not None:
         listing += f"select = {json.dumps(list(select))}\n"
     (user / "benchhand.toml").write_text(listing)
+    if linked:
+        for each in [
+            user / "benchhand.toml",
+            *(user / name / "benchhand-provider.toml" for name in providers),
+        ]:
+            as_link(each)
     if project_listing:
         (project / "benchhand.toml").write_text(
             f"[providers]\nmanifests = {json.dumps(list(project_listing))}\n"
@@ -131,8 +139,30 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
     return Session(host, warmer, cache, user, project, requested)
 
 
+def selected(text: str, *names: str) -> str:
+    """The user's file ``text`` with its ``providers.select`` set to ``names``, keeping its manifest locations."""
+    kept = [line for line in text.splitlines() if not line.startswith("select =")]
+    return "\n".join([*kept, f"select = {json.dumps(list(names))}", ""])
+
+
 def select(live: Session, *names: str) -> None:
     """Rewrite the user's ``providers.select`` of ``live`` to ``names``, keeping its manifest locations."""
     listing = live.user / "benchhand.toml"
-    kept = [line for line in listing.read_text().splitlines() if not line.startswith("select =")]
-    listing.write_text("\n".join([*kept, f"select = {json.dumps(list(names))}", ""]))
+    listing.write_text(selected(listing.read_text(), *names))
+
+
+def as_link(path: Path) -> None:
+    """Move the file ``path`` to ``<name>.1`` beside it and leave a link to that in its place."""
+    target = path.with_name(f"{path.name}.1")
+    path.rename(target)
+    path.symlink_to(target.name)
+
+
+def switch_link(path: Path, text: str) -> None:
+    """Point the link ``path`` at a new file ``<name>.2`` beside it that holds ``text``, in one rename: the file it
+    led to stays as it was."""
+    target = path.with_name(f"{path.name}.2")
+    target.write_text(text)
+    staged = path.with_name(f"{path.name}.new")
+    staged.symlink_to(target.name)
+    staged.replace(path)
