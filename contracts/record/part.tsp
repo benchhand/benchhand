@@ -13,7 +13,7 @@ namespace Records.Part;
 /** One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */
 @summary("benchhand part record (design/parts/<PN>/part.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/part.schema.json")
-@extension("x-version", "1.6.0")
+@extension("x-version", "2.0.0")
 @extension(
   "allOf",
   #[
@@ -172,6 +172,50 @@ model Part {
 
   purchased_class?: purchased_class;
   bought_geometry?: bought_geometry;
+
+  /** The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id */
+  @extension(
+    "propertyNames",
+    #{ $ref: "common.schema.json#/$defs/semantic_id" }
+  )
+  parameters?: Record<parameter_spec>;
+}
+
+/** One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065) */
+model parameter_spec {
+  /** what the parameter sets */
+  description: Common.text;
+
+  /** the value the part is built with */
+  @extension("not", single_value)
+  @extension("x-dimension", "any")
+  default: Common.quantity_alias;
+
+  /** the smallest value a user may set */
+  @extension("not", single_value)
+  @extension("x-dimension", "any")
+  min: Common.quantity_alias;
+
+  /** the largest value a user may set */
+  @extension("not", single_value)
+  @extension("x-dimension", "any")
+  max: Common.quantity_alias;
+
+  /** whether the value must be whole in its stated unit */
+  integer?: boolean = false;
+
+  role: parameter_role;
+}
+
+/** A quantity's interval form, which a single-value quantity property refuses with `not`. The generated models leave `not` out, so they keep the one quantity shape */
+const single_value = #{
+  anyOf: #[#{ required: #["lower"] }, #{ required: #["upper"] }],
+};
+
+/** editable: the user may change the parameter; derived: the part's script computes it */
+union parameter_role {
+  "editable",
+  "derived",
 }
 
 @extension("x-inline", true)
@@ -426,11 +470,19 @@ model component {
   note?: Common.text;
 }
 
+/** A surface of the part that matters to its function or, as role cosmetic, to how it looks in use. A cosmetic surface states whether the user marked it or a tool derived it (spec 005, FR-074) */
+@extension(
+  "if",
+  #{ properties: #{ role: #{ `const`: "cosmetic" } }, required: #["role"] }
+)
+@extension("then", #{ required: #["marked_by"] })
 model critical_surface {
   id: Common.semantic_id;
   feature: Common.semantic_id;
   region?: Common.semantic_id;
   component?: Common.semantic_id;
+
+  /** cosmetic: the face is visible in use, so supports may not touch it without a trade-off (FR-074, FR-075) */
   role:
     | "datum"
     | "bore"
@@ -444,7 +496,11 @@ model critical_surface {
     | "fastener"
     | "locating"
     | "optical"
+    | "cosmetic"
     | "other";
+
+  /** who marked a cosmetic surface: the user, or a tool that derived it */
+  marked_by?: "user" | "derived";
 
   @minItems(1)
   @uniqueItems
@@ -481,6 +537,17 @@ model critical_surface {
 @extension(
   "else",
   #{ required: #["capability"], not: #{ required: #["purchase"] } }
+)
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "fdm" } } },
+      `else`: #{
+        properties: #{ print_settings: #{ not: #{ type: "object" } } },
+      },
+    }
+  ]
 )
 model operation {
   id: Common.semantic_id;
@@ -533,6 +600,103 @@ model operation {
   evidence?: Common.evidence_id[];
 
   purchase?: purchase;
+
+  /** an FDM operation's print settings; any other kind, a purchase among them, carries none (spec 005, FR-069) */
+  print_settings?: print_settings;
+}
+
+/** An FDM operation's print settings: infill, walls, top and bottom layers and ironing, whether they are the recommendation or the user's override, the requirements or loads they serve, and the modifier regions that override them (spec 005, FR-069 to FR-072). Each modifier id is unique in its list; the record service refuses a repeated id, which the schema can't. The settings are never written into a 3MF (FR-076) */
+@extension("if", #{ properties: #{ basis: #{ `const`: "override" } } })
+@extension("then", #{ required: #["reason"] })
+model print_settings {
+  infill: infill;
+  walls: wall_count;
+  top_layers: layer_count;
+  bottom_layers: layer_count;
+  ironing?: ironing;
+
+  /** recommended: the settings the tools recommend; override: the user's own, with the reason */
+  basis: "recommended" | "override";
+
+  rationale: print_rationale;
+
+  /** why the user overrode the recommendation */
+  reason?: Common.text;
+
+  @minItems(1)
+  modifiers?: print_modifier[];
+}
+
+/** The infill: its pattern and how full it is. A new pattern is a minor bump */
+model infill {
+  pattern: infill_pattern;
+
+  /** how full the infill is, a ratio such as 20 percent; the record service checks it lies in 0 to 100 percent (FR-073) */
+  @extension("not", single_value)
+  @extension("x-dimension", "ratio")
+  percentage: Common.quantity_alias;
+}
+
+union infill_pattern {
+  "gyroid",
+  "cubic",
+  "grid",
+  "honeycomb",
+  "lines",
+  "triangles",
+  "concentric",
+}
+
+/** the wall (perimeter) count */
+@minValue(1)
+scalar wall_count extends integer;
+
+/** a solid layer count */
+@minValue(0)
+scalar layer_count extends integer;
+
+/** Ironing: whether it is on and, when it is, the faces it smooths (FR-072) */
+@extension("if", #{ properties: #{ enabled: #{ `const`: true } } })
+@extension("then", #{ required: #["targets"] })
+model ironing {
+  enabled: boolean;
+
+  @minItems(1)
+  targets?: Common.target[];
+}
+
+/** Why the settings are what they are: at least one requirement or load they serve, and the reasoning (FR-070) */
+@extension(
+  "anyOf",
+  #[#{ required: #["requirements"] }, #{ required: #["loads"] }]
+)
+model print_rationale {
+  requirements?: Common.requirement_ids;
+
+  /** product.yaml use_case.loads ids */
+  loads?: Common.semantic_ids;
+
+  text: Common.text;
+}
+
+/** A modifier region: a feature-tied part of the print that overrides at least one of the operation's settings (FR-071) */
+@extension(
+  "anyOf",
+  #[
+    #{ required: #["infill"] },
+    #{ required: #["walls"] },
+    #{ required: #["top_layers"] },
+    #{ required: #["bottom_layers"] }
+  ]
+)
+model print_modifier {
+  id: Common.semantic_id;
+  target: Common.target;
+  reason: Common.text;
+  infill?: infill;
+  walls?: wall_count;
+  top_layers?: layer_count;
+  bottom_layers?: layer_count;
 }
 
 /** Traceable purchase criteria: the identity, specification and ratings that make a bought item the right one, never an unidentified description. A commodity item names a designation instead of, or beside, an identity */
@@ -766,6 +930,22 @@ model supports {
 
   finish?: Common.text;
   inspection?: Common.semantic_ids;
+
+  /** The appearance trade-offs: each accepts supports on one contact region of a cosmetic surface, one entry per region (FR-075). The record service refuses two entries with one surface and one region, which the schema can't */
+  @minItems(1)
+  tradeoffs?: support_tradeoff[];
+}
+
+/** Why an approved pose keeps supports on one contact region of a cosmetic surface (FR-075) */
+model support_tradeoff {
+  /** the critical_surfaces id of the cosmetic surface */
+  surface: Common.semantic_id;
+
+  /** the contact region the trade-off accepts */
+  region: Common.target;
+
+  reason: Common.text;
+  decision?: Common.decision;
 }
 
 model allowance {
@@ -1190,6 +1370,144 @@ model inspection {
           sha256: "c2a9f5e1b8d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b5d8a1c4f7e0b3d6a9c2",
         },
       },
+    },
+  }
+);
+@@example(
+  Part,
+  #{
+    PN: "LMP-0015",
+    rev: "X1",
+    title: "Clamp knob",
+    material: "PETG",
+    process: "fdm",
+    finish: "As printed",
+    mass_target: 12,
+    make_buy: PartMakeBuy.make,
+    parameters: #{
+      grip_diameter: #{
+        description: "Outside diameter of the knob's grip",
+        default: #{ value: 32, units: "mm" },
+        min: #{ value: 24, units: "mm" },
+        max: #{ value: 45, units: "mm" },
+        role: "editable",
+      },
+      grip_ribs: #{
+        description: "Number of ribs around the grip",
+        default: #{ value: 12, units: "count" },
+        min: #{ value: 6, units: "count" },
+        max: #{ value: 24, units: "count" },
+        integer: true,
+        role: "editable",
+      },
+      rib_pitch_angle: #{
+        description: "Angle between two neighbouring ribs, 360 deg over the rib count",
+        default: #{ value: 30, units: "deg" },
+        min: #{ value: 15, units: "deg" },
+        max: #{ value: 60, units: "deg" },
+        role: "derived",
+      },
+    },
+  }
+);
+@@example(
+  Part,
+  #{
+    PN: "LMP-0016",
+    rev: "X1",
+    title: "Lamp shade",
+    material: "PETG",
+    process: "fdm",
+    finish: "As printed; outer face ironed",
+    mass_target: 85,
+    make_buy: PartMakeBuy.make,
+    decisions: #["DR-012"],
+    intent: #{
+      functions: #{
+        status: "unknown",
+        reason: "not recorded in this example",
+        question: "Q-030",
+      },
+      material_profile: "petg",
+      service: #{
+        status: "unknown",
+        reason: "not recorded in this example",
+        question: "Q-030",
+      },
+      critical_surfaces: #[
+        #{
+          id: "outer_face",
+          feature: "shade_outer",
+          role: "cosmetic",
+          marked_by: "user",
+          dimension_state: "as_manufactured",
+        }
+      ],
+      route: #[
+        #{
+          id: "print",
+          kind: "fdm",
+          title: "Print the shade rim down",
+          capability: "h2d",
+          output_state: "installed",
+          orientation: #{
+            status: "approved",
+            rotation: #{ quaternion: #[1, 0, 0, 0] },
+            decision: "DR-012",
+          },
+          supports: #{
+            strategy: "reachable_noncritical",
+            contact_regions: #[
+              #{ feature: "mount_ring" },
+              #{ feature: "shade_outer", region: "lip" }
+            ],
+            removal: #{
+              tools: #["flush cutters"],
+              access: "from inside the shade",
+            },
+            tradeoffs: #[
+              #{
+                surface: "outer_face",
+                region: #{ feature: "shade_outer", region: "lip" },
+                reason: "the lip overhangs past 60 deg in the only pose that keeps the outer face off the bed; the marks sit under the lamp head",
+                decision: "DR-012",
+              }
+            ],
+          },
+          requirements: #["REQ-004"],
+          print_settings: #{
+            infill: #{
+              pattern: "gyroid",
+              percentage: #{ value: 15, units: "percent" },
+            },
+            walls: 3,
+            top_layers: 4,
+            bottom_layers: 3,
+            ironing: #{
+              enabled: true,
+              targets: #[#{ feature: "shade_outer" }],
+            },
+            basis: "override",
+            rationale: #{
+              requirements: #["REQ-004"],
+              text: "a light shade needs little infill; three walls hold the mount ring's screw load",
+            },
+            reason: "the user wants the outer face ironed, which the recommendation leaves off",
+            modifiers: #[
+              #{
+                id: "mount_ring_solid",
+                target: #{ feature: "mount_ring" },
+                reason: "the screws clamp the mount ring",
+                infill: #{
+                  pattern: "grid",
+                  percentage: #{ value: 60, units: "percent" },
+                },
+                walls: 5,
+              }
+            ],
+          },
+        }
+      ],
     },
   }
 );
