@@ -30,7 +30,7 @@ repos:
       # That includes the Spec Kit install under .specify/ (all but memory/, which this project writes) and the
       # metadata bd rewrites.
       - id: trailing-whitespace
-        exclude: &verbatim ^((.*/)?LICENSE$|LICENSES/|reference/|research/|ui/shared/contracts/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples|tools|cel)/|docs/contract/generated/|tools/gen/contracts_gen/cel_expr/|tools/probe/runs/|tools/equiv/results/|\.pi/|\.specify/(?!memory/)|\.beads/metadata\.json$|packages/benchhand-core/tests/record/evidence/lamp_arm_[a-z_]*\.412b5d9\.json$|tests/fixtures/cel/jcs-vector/canonical\.json$|packages/benchhand/tests/data/main-help-[a-z-]+\.txt$|packages/benchhand-core/tests/record/real_record_fixtures/|uv\.lock$|mise\.lock$|pnpm-lock\.yaml$)
+        exclude: &verbatim ^((.*/)?LICENSE$|LICENSES/|reference/|research/|ui/shared/contracts/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples|tools|cel)/|docs/contract/generated/|tools/gen/contracts_gen/cel_expr/|tools/probe/runs/|tools/equiv/results/|\.pi/|\.specify/(?!memory/)|\.beads/metadata\.json$|packages/benchhand-core/tests/record/evidence/lamp_arm_[a-z_]*\.412b5d9\.json$|tests/fixtures/cel/jcs-vector/canonical\.json$|packages/benchhand/tests/data/main-help-[a-z-]+\.txt$|packages/benchhand-core/tests/record/real_record_fixtures/|providers/kernel/tests/unit/fixtures/3mf-schema/|uv\.lock$|mise\.lock$|pnpm-lock\.yaml$)
       - id: end-of-file-fixer
         exclude: *verbatim
 
