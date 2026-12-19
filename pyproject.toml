@@ -149,6 +149,8 @@ ignore_decorators = [
   "@record.callback", # a typer group callback (packages/benchhand/src/benchhand/cli/app.py)
   "@config.command",  # a typer command (packages/benchhand/src/benchhand/cli/config.py)
   "@config.callback", # a typer group callback (packages/benchhand/src/benchhand/cli/config.py)
+  "@debug.command",   # a typer command (packages/benchhand/src/benchhand/cli/debug.py)
+  "@debug.callback",  # a typer group callback (packages/benchhand/src/benchhand/cli/debug.py)
   "@model_validator", # called by pydantic when it builds the model (benchhand_contracts/checked.py)
   "@field_validator", # called by pydantic when it validates the field (benchhand-contracts/tests/test_checked.py)
   "@case",            # a conformance case, registered in CASES and run by name (benchhand_provider/conformance)

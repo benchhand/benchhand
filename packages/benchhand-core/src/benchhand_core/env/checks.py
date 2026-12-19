@@ -323,15 +323,23 @@ class FeaSolverCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, project_root: Path | None) -> None:
+    def __init__(
+        self, project_root: Path | None, on_read: Callable[[str, bytes], None] | None = None
+    ) -> None:
         self._root = project_root
+        self._on_read = on_read
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if self._root is None:
             return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROJECT)]
         try:
-            product = store.read_document(self._root, documents.PRODUCT)
+            data = store.read_bytes(self._root, documents.PRODUCT.path)
+            if self._on_read is not None:
+                self._on_read(documents.PRODUCT.path, data)
+            product = store.document_from_text(
+                documents.PRODUCT, store.decoded_text(documents.PRODUCT.path, data)
+            )
         except RecordError as error:
             return [check_from_findings([_value_free(finding) for finding in error.findings()], **identity)]
         profile = product.flow.profile
@@ -391,16 +399,19 @@ FREECAD_PLACEHOLDER = _owner_missing("freecad", "FreeCAD", "freecad-runtime", Fa
 """Spec 28, swap bhn-mfw8; not required (ledger 009-Q4), so its status never changes the report (FR-028 case 1)."""
 
 
-def phase3_sources(
+def phase3_sources(  # noqa: PLR0913  (each source takes only what it needs, all by keyword)
     *,
     environ: Mapping[str, str],
     config: ConfigCheck,
     project_root: Path | None,
     providers: Sequence[CheckSource] = (),
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
+    on_read: Callable[[str, bytes], None] | None = None,
 ) -> tuple[CheckSource, ...]:
     """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
-    (``provider_checks``). ``host.<harness>`` has no source until spec 41 (Phase 6)."""
+    (``provider_checks``). ``host.<harness>`` has no source until spec 41 (Phase 6). ``on_read`` is given the
+    project-relative path and the bytes of each project file a source read, so the caller can report them to
+    the call's provenance (FR-058)."""
     return (
         UvCheck(environ, budget=budget),
         config,
@@ -408,5 +419,5 @@ def phase3_sources(
         CHROMIUM_PLACEHOLDER,
         VIEWER_PLACEHOLDER,
         FREECAD_PLACEHOLDER,
-        FeaSolverCheck(project_root),
+        FeaSolverCheck(project_root, on_read),
     )
