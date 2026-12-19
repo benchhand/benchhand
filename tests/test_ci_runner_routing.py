@@ -66,13 +66,18 @@ def test_a_selector_calls_the_pinned_shared_selector_with_its_class(selector: st
     # The queue-trust check reads the merge queue with this grant; nothing more.
     assert job["permissions"] == {"contents": "read", "pull-requests": "read"}
     # min-idle stays at its default of 1 and the fallback is computed; the shared selector never forces a route.
-    assert job["with"] == {"class": SELECTORS[selector], "blacksmith": "${{ vars.BLACKSMITH_ENABLED || 'false' }}"}
+    assert job["with"] == {
+        "class": SELECTORS[selector],
+        "blacksmith": "${{ vars.BLACKSMITH_ENABLED || 'false' }}",
+    }
     assert job["secrets"] == {"app-private-key": "${{ secrets.RUNNER_SELECT_APP_KEY }}"}
     assert "needs" not in job
 
 
 def test_every_selector_call_is_pinned_with_its_version() -> None:
-    uses_lines = [line for line in CI_TEXT.splitlines() if "ci-workflows/.github/workflows/select-runner.yml" in line]
+    uses_lines = [
+        line for line in CI_TEXT.splitlines() if "ci-workflows/.github/workflows/select-runner.yml" in line
+    ]
 
     assert len(uses_lines) == len(SELECTORS)
     assert len(SELECT_RUNNER_LINE.findall(CI_TEXT)) == len(SELECTORS)
@@ -91,7 +96,9 @@ def test_lint_runs_whatever_its_selector_did_and_falls_back_to_hosted() -> None:
 
     assert job["needs"] == "select-runner-lint"
     assert job["if"] == "${{ !cancelled() }}"
-    assert job["runs-on"] == "${{ fromJSON(needs.select-runner-lint.outputs.runs-on || '\"ubuntu-latest\"') }}"
+    assert (
+        job["runs-on"] == "${{ fromJSON(needs.select-runner-lint.outputs.runs-on || '\"ubuntu-latest\"') }}"
+    )
 
 
 def test_each_shard_reads_its_own_selector_and_falls_back_to_hosted(tmp_path: Path) -> None:
@@ -123,11 +130,17 @@ def test_the_shard_count_has_one_source_and_one_selector_per_shard(tmp_path: Pat
 
     # `tests` takes its whole matrix from the plan, on every event.
     assert matrix == {"splits": [splits], "group": list(range(1, splits + 1))}
-    assert plan["outputs"] == {"splits": "${{ steps.plan.outputs.splits }}", "matrix": "${{ steps.plan.outputs.matrix }}"}
+    assert plan["outputs"] == {
+        "splits": "${{ steps.plan.outputs.splits }}",
+        "matrix": "${{ steps.plan.outputs.matrix }}",
+    }
     assert plan["permissions"] == {}
     # A plan job that fails before its step publishes leaves the outputs empty; the defaults keep the shards running.
     default_matrix = json.dumps(matrix, separators=(",", ":"))
-    assert JOBS["tests"]["strategy"]["matrix"] == f"${{{{ fromJSON(needs.tests-plan.outputs.matrix || '{default_matrix}') }}}}"
+    assert (
+        JOBS["tests"]["strategy"]["matrix"]
+        == f"${{{{ fromJSON(needs.tests-plan.outputs.matrix || '{default_matrix}') }}}}"
+    )
     # Every shard has a selector call, and an org's heavy runners can take every shard at once.
     assert len(SHARD_SELECTORS) == splits == HEAVY_RUNNERS_PER_ORG
 
