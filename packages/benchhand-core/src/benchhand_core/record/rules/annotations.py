@@ -9,7 +9,9 @@ no finding (FR-042).
 - Each edit's id appears once in its subject's set, across every entry kind: `annotations.duplicate_id`.
 - Every part, occurrence, feature, interface, joint and step an edit names, in its key or its entry, resolves in
   the record, and so does each set's subject: `annotations.dangling_reference`, one per edit and id, at the first
-  place the edit names it. An edit whose key or target no longer resolves stays in the file: no rule writes it.
+  place the edit names it. A feature named with a component resolves on that component (annotation_index). An
+  assembly step's part reference resolves through the assembly inventory, so a PN placed more than once names no
+  occurrence. An edit whose key or target no longer resolves stays in the file: no rule writes it.
   A group's key is a derived group's id, which only the derived set holds, so `check_set` checks it.
 - A material, and a callout label's material, is the part record's: `annotations.material_mismatch`. A component
   states no material of its own, so a component's material is its part's.
@@ -41,6 +43,7 @@ from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import AnnotationEdits, AnnotationSet, as_json
 from benchhand_core.record.rules import annotation_index
 from benchhand_core.record.rules.annotation_index import JsonMap, RecordIndex
+from benchhand_core.record.rules.assembly import Inventory, Occurrence
 from benchhand_core.record.rules.roles import ResolvedOccurrence
 from benchhand_core.record.store import RecordRead
 from benchhand_core.record.units import Ordering, compare
@@ -100,12 +103,14 @@ class _Edit:
 
 @dataclass(frozen=True)
 class _Ref:
-    """One id an edit names. `resolves` is None when the record document that holds it didn't read."""
+    """One id an edit names. `resolves` is None when the record document that holds it didn't read; `reason`
+    says why one that doesn't resolve names nothing, when the resolver gives one."""
 
     what: str
     ident: str
     where: Where
     resolves: bool | None
+    reason: str | None = None
 
 
 def _duplicate_ids(subject: str, edits: AnnotationEdits) -> Iterator[Finding]:
@@ -142,10 +147,43 @@ def _part_ref(record: RecordIndex, ref: str, where: Where) -> Iterator[_Ref]:
         yield _Ref("occurrence", ref, where, None if occurrences is None else ref[1:] in occurrences)
 
 
-def _component(record: RecordIndex, pn: str, component: str, where: Where) -> Iterator[_Ref]:
+def _step_part(record: RecordIndex, ref: str, where: Where) -> Iterator[_Ref]:
+    """An assembly step's part reference: a PN's part, and the one occurrence the inventory resolves it to
+    (rules/assembly.py). It is unchecked while assembly.yaml doesn't read."""
+    if not ref.startswith("@"):
+        yield from _part(record, ref, where)
+    placed: Inventory | None = record.inventory
+    if placed is None:
+        yield _Ref("occurrence", ref, where, None)
+        return
+    found = placed.resolve(ref)
+    if isinstance(found, Occurrence):
+        yield _Ref("occurrence", ref, where, True)
+    else:
+        yield _Ref("occurrence", ref, where, False, found)
+
+
+def _component(record: RecordIndex, pn: str, component: str, where: Where) -> _Ref:
     components = (record.parts[pn].get("intent") or {}).get("components") or []
     held = {item.get("id") for item in components if isinstance(item, Mapping)}
-    yield _Ref("component", f"{pn} component {component}", where, component in held)
+    return _Ref("component", f"{pn} component {component}", where, component in held)
+
+
+def _feature(record: RecordIndex, pn: str, feature: JsonMap, where: Where) -> Iterator[_Ref]:
+    """The feature `feature` names on `pn`, on its component when it names one, and its region. A feature on a
+    component the part lacks isn't checked further: the component is the dangling id."""
+    name, component = feature["feature"], feature.get("component")
+    if component is not None:
+        held = _component(record, pn, component, (*where, "component"))
+        yield held
+        if not held.resolves:
+            return
+    on = f"{pn} feature {name}" if component is None else f"{pn} component {component} feature {name}"
+    yield _Ref("feature", on, (*where, "feature"), record.has_feature(pn, name, component))
+    if "region" in feature:
+        region = feature["region"]
+        ident = f"{pn} feature {name} region {region}"
+        yield _Ref("region", ident, (*where, "region"), (pn, name, region) in record.regions)
 
 
 def _target(record: RecordIndex, target: JsonMap, where: Where) -> Iterator[_Ref]:
@@ -154,24 +192,15 @@ def _target(record: RecordIndex, target: JsonMap, where: Where) -> Iterator[_Ref
     pn = target["PN"]
     yield from _part(record, pn, (*where, "PN"))
     feature = target.get("feature")
-    if feature is None or pn not in record.parts:
-        return
-    name = feature["feature"]
-    at = (*where, "feature")
-    yield _Ref("feature", f"{pn} feature {name}", (*at, "feature"), (pn, name) in record.features)
-    if "region" in feature:
-        region = feature["region"]
-        ident = f"{pn} feature {name} region {region}"
-        yield _Ref("region", ident, (*at, "region"), (pn, name, region) in record.regions)
-    if "component" in feature:
-        yield from _component(record, pn, feature["component"], (*at, "component"))
+    if feature is not None and pn in record.parts:
+        yield from _feature(record, pn, feature, (*where, "feature"))
 
 
 def _body(record: RecordIndex, body: JsonMap, where: Where) -> Iterator[_Ref]:
     pn = body["PN"]
     yield from _part(record, pn, (*where, "PN"))
     if "component" in body and pn in record.parts:
-        yield from _component(record, pn, body["component"], (*where, "component"))
+        yield _component(record, pn, body["component"], (*where, "component"))
 
 
 def _joint(record: RecordIndex, joint: str, where: Where) -> Iterator[_Ref]:
@@ -231,9 +260,9 @@ def _edit_refs(record: RecordIndex, edit: _Edit) -> Iterator[_Ref]:
 
 def _step_refs(record: RecordIndex, entry: JsonMap) -> Iterator[_Ref]:
     yield from _step(record, entry["step"], ("entry", "step"))
-    yield from _members(_part_ref, entry["adds"], ("entry", "adds"))(record)
+    yield from _members(_step_part, entry["adds"], ("entry", "adds"))(record)
     for position, fastener in enumerate(entry["fasteners"]):
-        yield from _part_ref(record, fastener["occurrence"], ("entry", "fasteners", position, "occurrence"))
+        yield from _step_part(record, fastener["occurrence"], ("entry", "fasteners", position, "occurrence"))
 
 
 def _dangling(record: RecordIndex, edit: _Edit) -> Iterator[Finding]:
@@ -244,6 +273,8 @@ def _dangling(record: RecordIndex, edit: _Edit) -> Iterator[Finding]:
             continue
         reported.add(ref.ident)
         message = f"{edit.name} names the {ref.what} {ref.ident}, which the record doesn't hold"
+        if ref.reason is not None:
+            message = f"{edit.name} names {ref.ident}, which resolves to no one {ref.what}: {ref.reason}"
         yield error(DANGLING, ANNOTATIONS, message, pointer=edit.at(*ref.where), subject=ref.ident)
 
 
@@ -393,11 +424,13 @@ def check(
     edits: AnnotationEdits,
     read: RecordRead,
     resolved: Mapping[str, ResolvedOccurrence] | None = None,
+    placed: Inventory | None = None,
 ) -> list[Finding]:
     """The annotation findings on a contract-valid design/annotations.yaml, against the record `read`;
-    `resolved` is its occurrences' role resolution, None where that can't run."""
+    `resolved` is its occurrences' role resolution, None where that can't run, and `placed` its assembly's
+    inventory, built from `read` when not given."""
     findings = [finding for subject in edits.sets for finding in _duplicate_ids(subject, edits)]
-    record = annotation_index.index(read, resolved)
+    record = annotation_index.index(read, resolved, placed)
     document = as_json(edits)
     for subject in document["sets"]:
         findings.extend(_subject(record, subject))

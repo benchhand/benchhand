@@ -19,6 +19,7 @@ import yaml
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import AnnotationEdits, AnnotationSet
 from benchhand_core.record.rules.annotations import check_set
+from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.validate import validate
 
 FIXTURE = Path(__file__).parent / "annotation_fixtures" / "annotations.yaml"
@@ -321,6 +322,155 @@ def test_a_set_for_a_subject_the_record_lacks_gives_one_dangling_reference(lamp_
     }
     _write(lamp_arm, document)
     assert _at_annotations(validate(lamp_arm)) == [(DANGLING, "error", "gone_sub", "/sets/gone_sub")]
+
+
+def _at_stage(root: Path, stage: str) -> None:
+    def change(document: Document) -> None:
+        document["flow"]["stage"] = stage
+        document["flow"]["recheck_from"] = stage
+
+    _edit_yaml(root / "design" / "product.yaml", change)
+
+
+def test_deleting_assembly_yaml_before_layout_leaves_every_assembly_id_dangling(lamp_arm: Path) -> None:
+    # An absent assembly.yaml holds no id; the concept stage doesn't report it missing, so these are the only
+    # findings that name what the edits lost.
+    _at_stage(lamp_arm, "concept")
+    (lamp_arm / "design" / "assembly.yaml").unlink()
+    shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
+    findings = validate(lamp_arm, stage_outputs=shipped_stage_outputs())
+    assert not [f for f in findings if f.path == "design/assembly.yaml" and f.severity.value == "error"]
+    assert _at_annotations(findings) == [
+        (DANGLING, "error", "arm_sub", "/sets/arm_sub"),
+        (DANGLING, "error", "@ring-elbow", "/sets/arm_sub/groups/1/entry/members/0"),
+        (DANGLING, "error", "@ring-head", "/sets/arm_sub/groups/1/entry/members/1"),
+        (DANGLING, "error", "press_base_pin", "/sets/arm_sub/assembly_steps/0/key"),
+        (DANGLING, "error", "LMP-0005", "/sets/arm_sub/assembly_steps/0/entry/adds/0"),
+        (DANGLING, "error", "ring_base", "/sets/arm_sub/assembly_steps/1/entry/step"),
+        (DANGLING, "error", "@ring-base", "/sets/arm_sub/assembly_steps/1/entry/fasteners/0/occurrence"),
+        (DANGLING, "error", "ring_head", "/sets/arm_sub/assembly_steps/2/key"),
+        (DANGLING, "error", "J-001", "/sets/LMP-0001/welds/0/entry/joint"),
+    ]
+
+
+def test_deleting_interfaces_yaml_before_specify_leaves_every_interface_id_dangling(lamp_arm: Path) -> None:
+    # An absent interfaces.yaml holds no id and states no fit, so the fit callouts lose their kind too.
+    _at_stage(lamp_arm, "intent")
+    (lamp_arm / "design" / "interfaces.yaml").unlink()
+    shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
+    findings = validate(lamp_arm, stage_outputs=shipped_stage_outputs())
+    assert not [f for f in findings if f.path == "design/interfaces.yaml" and f.severity.value == "error"]
+    assert _at_annotations(findings) == [
+        (
+            "annotations.callout_kind",
+            "error",
+            "elbow_bore",
+            "/sets/arm_sub/callouts/0/entry/target/feature_kind",
+        ),
+        (
+            "annotations.callout_kind",
+            "error",
+            "journal",
+            "/sets/arm_sub/callouts/2/entry/target/feature_kind",
+        ),
+        (DANGLING, "error", "IF-001", "/sets/LMP-0001/welds/1/key"),
+    ]
+
+
+def test_a_bare_pn_placed_several_times_as_a_fastener_gives_one_dangling_reference(lamp_arm: Path) -> None:
+    # LMP-0011 is placed three times (@ring-base, @ring-elbow, @ring-head), so its PN names no one occurrence
+    document = _fixture()
+    document["sets"]["arm_sub"]["assembly_steps"][1]["entry"]["fasteners"][0]["occurrence"] = "LMP-0011"
+    _write(lamp_arm, document)
+    findings = validate(lamp_arm)
+    location = "/sets/arm_sub/assembly_steps/1/entry/fasteners/0/occurrence"
+    assert _at_annotations(findings) == [(DANGLING, "error", "LMP-0011", location)]
+    [message] = _messages(findings)
+    assert "placed 3 times" in message
+
+
+def _two_components(document: Document) -> None:
+    """LMP-0001 has the components shell and core, and a critical surface lip that lies on shell only."""
+    intent = document["intent"]
+    intent["components"] = [{"id": "shell", "witness": [0, 0, 1]}, {"id": "core", "witness": [0, 0, 2]}]
+    intent["critical_surfaces"] = [
+        {
+            "id": "lip_face",
+            "feature": "lip",
+            "component": "shell",
+            "role": "other",
+            "dimension_state": "as_manufactured",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("component", "expected"),
+    [
+        pytest.param("shell", [], id="its-component"),
+        pytest.param(
+            "core",
+            [
+                (
+                    DANGLING,
+                    "error",
+                    "LMP-0001 component core feature lip",
+                    "/sets/LMP-0001/finishes/0/entry/target/feature/feature",
+                )
+            ],
+            id="another-component",
+        ),
+    ],
+)
+def test_a_feature_resolves_only_on_the_component_it_lies_on(
+    lamp_arm: Path, component: str, expected: list[Any]
+) -> None:
+    _edit_yaml(lamp_arm / "design" / "parts" / "LMP-0001" / "part.yaml", _two_components)
+    document = _fixture()
+    target = document["sets"]["LMP-0001"]["finishes"][0]["entry"]["target"]
+    target["feature"] = {"feature": "lip", "component": component}
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == expected
+
+
+def test_a_fit_endpoint_kept_only_in_extension_metadata_declares_no_feature(lamp_arm: Path) -> None:
+    # previous_fit is no contract field of limits, so its endpoints are no fit and old_band is declared nowhere
+    def obsolete_fit(document: Document) -> None:
+        limits = document["interfaces"][0]["limits"]
+        limits["previous_fit"] = {
+            "fit": "5 H7/p6",
+            "hole": {"PN": "LMP-0002", "feature": "hub_bore"},
+            "shaft": {"PN": "LMP-0005", "feature": "old_band"},
+        }
+
+    _edit_yaml(lamp_arm / "design" / "interfaces.yaml", obsolete_fit)
+    document = _fixture()
+    target = document["sets"]["arm_sub"]["callouts"][2]["entry"]["target"]
+    target["feature"] = {"feature": "old_band"}
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == [
+        (
+            DANGLING,
+            "error",
+            "LMP-0005 feature old_band",
+            "/sets/arm_sub/callouts/2/entry/target/feature/feature",
+        )
+    ]
+
+
+def test_a_hole_callout_on_a_heat_set_bore_the_interface_names_gives_no_finding(lamp_arm: Path) -> None:
+    # IF-005's heat_set names its host LMP-0004 by the pair and its bore by feature; no part declares insert_bore
+    def rename_bore(document: Document) -> None:
+        document["interfaces"][4]["limits"]["heat_set"][0]["feature"] = "insert_bore"
+
+    _edit_yaml(lamp_arm / "design" / "interfaces.yaml", rename_bore)
+    document = _fixture()
+    bore = {"PN": "LMP-0004", "feature": {"feature": "insert_bore"}, "feature_kind": "hole"}
+    label = {"PN": "LMP-0004", "name": "Head", "material": "PETG", "finish": "As printed"}
+    callout = {"id": "insert_bore", "op": "add", "entry": {"target": bore, "label": label}}
+    document["sets"]["arm_sub"]["callouts"].append(callout)
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == []
 
 
 def _derived_set(groups: list[dict[str, Any]]) -> AnnotationSet:

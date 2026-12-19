@@ -115,7 +115,7 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     findings.extend(completeness_check(read, placed, resolved))
     findings.extend(print_settings.check(read.parts))
     if read.annotations is not None:
-        findings.extend(annotations.check(read.annotations, read, resolved))
+        findings.extend(annotations.check(read.annotations, read, resolved, placed))
     if read.bom is not None:
         findings.extend(bom.check(read.bom, read.parts, placed, read.refused_parts, resolved))
     elif documents.BOM.path in read.refused_paths:

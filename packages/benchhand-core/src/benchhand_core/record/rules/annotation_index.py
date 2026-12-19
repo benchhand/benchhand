@@ -7,13 +7,19 @@ the parts and what each declares, the assembly's occurrences, subassemblies, joi
 
 A document that didn't read, or is past a work bound, already has its own error finding, so its ids are unknown
 (None here) and no reference to them is reported (FR-026). A document that is absent holds no id, so every
-reference to it is dangling. A part whose part.yaml didn't read resolves by its number, and nothing it would
-declare is checked.
+reference to it is dangling, whether or not the record's stage reports it missing. A part whose part.yaml didn't
+read resolves by its number, and nothing it would declare is checked.
 
-A feature is declared by its part: a `drawing.features` name, a datum feature, a critical surface, or an
-interfaces.yaml target `{PN, feature}`. The record states a feature's kind in three ways: a drawing feature with a
-`thread` is a thread, the hole or shaft of an interface fit is a fit, and its hole a hole, and a critical surface of
-role `seal` is a sealing face. The record has no way to state a slot, so a callout on a slot can't be confirmed.
+A feature is declared by its part: a `drawing.features` name, a datum feature or a critical surface; or by a
+contract field of interfaces.yaml: a fit's hole or shaft, a heat-set bore on the host its pair names first, a
+functional surface or a print-in-place gap face. Extension data under `limits` declares nothing. A critical surface
+or an interface face that names a component declares the feature on that component only. The record states a
+feature's kind in four ways: a drawing feature with a `thread` is a thread, the hole or shaft of an interface fit is
+a fit, and its hole a hole, a heat-set bore is a hole, and a critical surface of role `seal` is a sealing face. The
+record has no way to state a slot, so a callout on a slot can't be confirmed.
+
+A step's occurrence reference resolves through the assembly inventory (rules/assembly.py), so a PN placed more
+than once names no occurrence.
 STUB(bhn-0hfs): references resolve against the assembly contract as it is now, by operation id; spec 006's step
 ids and stable identity replace that (spec 005 T027).
 """
@@ -25,15 +31,20 @@ from dataclasses import dataclass
 from typing import Any
 
 from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
+from benchhand_contracts.models.record.interfaces_schema import Face, Interface, Surface
 
 from benchhand_core.record import documents
+from benchhand_core.record.errors import RecordMissingError
 from benchhand_core.record.model import as_json
+from benchhand_core.record.rules.assembly import Inventory, inventory
 from benchhand_core.record.rules.roles import ResolvedOccurrence
 from benchhand_core.record.store import RecordRead
 
 JsonMap = Mapping[str, Any]
 # A feature of a part: its part number and the feature's name.
 Feature = tuple[str, str]
+# A feature declared on a component of its part, or on no component (None).
+Scoped = tuple[str, str, str | None]
 
 
 @dataclass(frozen=True)
@@ -43,9 +54,11 @@ class RecordIndex:
     parts: Mapping[str, JsonMap]  # each part record that read, by its number, as its file states it
     unread_parts: frozenset[str]  # the part numbers whose part.yaml didn't read: they resolve, unchecked
     features: frozenset[Feature]
+    scoped: frozenset[Scoped]  # each feature with the component a declaration puts it on
     regions: frozenset[tuple[str, str, str]]  # a part number, a feature and a region of it
     kinds: Mapping[Feature, frozenset[str]]  # each feature the record gives a callout kind
     occurrences: Mapping[str, str] | None  # each explicit occurrence's part number, by its id without the `@`
+    inventory: Inventory | None  # the assembly's occurrences; None when assembly.yaml is unread or too large
     subassemblies: frozenset[str] | None
     joints: frozenset[str] | None
     steps: Mapping[str, JsonMap] | None  # each assembly step by its id
@@ -55,6 +68,13 @@ class RecordIndex:
 
     def has_part(self, pn: str) -> bool:
         return pn in self.parts or pn in self.unread_parts
+
+    def has_feature(self, pn: str, feature: str, component: str | None) -> bool:
+        """Whether `pn` declares `feature`, on `component` when one is named. A declaration that names no
+        component doesn't say which one the feature lies on, so it holds for each."""
+        if component is None:
+            return (pn, feature) in self.features
+        return (pn, feature, component) in self.scoped or (pn, feature, None) in self.scoped
 
     def role(self, ref: str) -> tuple[Role, ContextGroup | None] | None:
         """The role and context group of the occurrence `ref` names (a PN for an implicit one), or its part's
@@ -79,8 +99,11 @@ class RecordIndex:
 
 
 def _unavailable(read: RecordRead, path: str) -> bool:
-    """Whether the document at `path` exists but didn't read: its own finding names it."""
-    return path in read.refused_paths or any(found.path == path for found in read.errors)
+    """Whether the document at `path` exists but didn't read: its own finding names it. An absent one is no
+    unread one: it holds no id."""
+    return path in read.refused_paths or any(
+        found.path == path and not isinstance(found, RecordMissingError) for found in read.errors
+    )
 
 
 def _unread_parts(read: RecordRead) -> frozenset[str]:
@@ -92,31 +115,6 @@ def _unread_parts(read: RecordRead) -> frozenset[str]:
     return frozenset(unread - read.parts.keys())
 
 
-def _targets(node: Any) -> Iterator[JsonMap]:
-    """Every object in `node` that names a part's feature: a `{PN, feature}` with both as text."""
-    if isinstance(node, Mapping):
-        if isinstance(node.get("PN"), str) and isinstance(node.get("feature"), str):
-            yield node
-        for value in node.values():
-            yield from _targets(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _targets(value)
-
-
-def _fits(node: Any) -> Iterator[tuple[JsonMap, JsonMap]]:
-    """The hole and shaft of every fit in `node`: an object that holds both as targets."""
-    if isinstance(node, Mapping):
-        hole, shaft = node.get("hole"), node.get("shaft")
-        if isinstance(hole, Mapping) and isinstance(shaft, Mapping):
-            yield hole, shaft
-        for value in node.values():
-            yield from _fits(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _fits(value)
-
-
 def _surfaces(part: JsonMap) -> list[JsonMap]:
     surfaces = (part.get("intent") or {}).get("critical_surfaces")
     return (
@@ -126,20 +124,63 @@ def _surfaces(part: JsonMap) -> list[JsonMap]:
     )
 
 
-def _part_features(pn: str, part: JsonMap) -> Iterator[tuple[str, str | None, str | None]]:
-    """Each feature `part` declares, with the region and the callout kind the declaration gives, if any."""
+@dataclass(frozen=True)
+class _Declaration:
+    """One declaration of a feature of `pn`: the region and component it names and the callout kinds it gives."""
+
+    pn: str
+    feature: str
+    region: str | None = None
+    component: str | None = None
+    kinds: tuple[str, ...] = ()
+
+
+def _part_features(pn: str, part: JsonMap) -> Iterator[_Declaration]:
+    """Each feature `part` declares."""
     drawing = part.get("drawing") or {}
     for name, intent in (drawing.get("features") or {}).items():
-        yield name, None, "thread" if isinstance(intent, Mapping) and "thread" in intent else None
+        yield _Declaration(
+            pn, name, kinds=("thread",) if isinstance(intent, Mapping) and "thread" in intent else ()
+        )
     for datum in (drawing.get("datum_features") or {}).values():
         if isinstance(datum, Mapping) and isinstance(datum.get("feature"), str):
-            yield datum["feature"], None, None
+            yield _Declaration(pn, datum["feature"])
     for surface in _surfaces(part):
-        yield (
-            surface["feature"],
-            surface.get("region"),
-            "sealing_face" if surface.get("role") == "seal" else None,
-        )
+        kinds = ("sealing_face",) if surface.get("role") == "seal" else ()
+        yield _Declaration(pn, surface["feature"], surface.get("region"), surface.get("component"), kinds)
+
+
+def _host(ref: str, occurrences: Mapping[str, str] | None) -> str | None:
+    """The part number a heat-set pair's host `ref` names: a PN, or an explicit occurrence's part."""
+    return (occurrences or {}).get(ref[1:]) if ref.startswith("@") else ref
+
+
+def _limit_features(interface: Interface, occurrences: Mapping[str, str] | None) -> Iterator[_Declaration]:
+    """Each feature the typed `limits` of `interface` declares: its fits' holes and shafts and its heat-set bores."""
+    limits = interface.limits
+    if limits is None:
+        return
+    for fit in (limits.press_fit, limits.running_fit, limits.locating_fit):
+        hole, shaft = getattr(fit, "hole", None), getattr(fit, "shaft", None)
+        if hole is not None and shaft is not None:
+            yield _Declaration(hole.pn, hole.feature, hole.region, kinds=("fit", "hole"))
+            yield _Declaration(shaft.pn, shaft.feature, shaft.region, kinds=("fit",))
+    for heat_set in limits.heat_set or ():
+        host = _host(heat_set.pair[0].root, occurrences)
+        if heat_set.feature is not None and host is not None:
+            yield _Declaration(host, heat_set.feature, kinds=("hole",))
+
+
+def _functional_features(interface: Interface) -> Iterator[_Declaration]:
+    """Each feature the functional contract of `interface` declares: its surfaces and print-in-place gap faces."""
+    functional = interface.functional
+    if functional is None:
+        return
+    faces: list[Surface | Face] = [*(functional.surfaces or ())]
+    for joint in functional.print_in_place or ():
+        faces.extend(face for pair in joint.gap_features for face in pair.root)
+    for face in faces:
+        yield _Declaration(face.pn, face.feature, face.region, face.component)
 
 
 class _Declared:
@@ -147,34 +188,30 @@ class _Declared:
 
     def __init__(self) -> None:
         self.features: set[Feature] = set()
+        self.scoped: set[Scoped] = set()
         self.regions: set[tuple[str, str, str]] = set()
         self.kinds: dict[Feature, set[str]] = {}
 
-    def add(self, pn: str, feature: str, region: str | None = None, kind: str | None = None) -> None:
-        self.features.add((pn, feature))
-        if isinstance(region, str):
-            self.regions.add((pn, feature, region))
-        if kind is not None:
-            self.kinds.setdefault((pn, feature), set()).add(kind)
-
-    def add_target(self, target: JsonMap, *kinds: str) -> None:
-        if isinstance(target.get("PN"), str) and isinstance(target.get("feature"), str):
-            for kind in kinds or (None,):
-                self.add(target["PN"], target["feature"], target.get("region"), kind)
+    def add(self, found: _Declaration) -> None:
+        feature = (found.pn, found.feature)
+        self.features.add(feature)
+        self.scoped.add((*feature, found.component))
+        if isinstance(found.region, str):
+            self.regions.add((*feature, found.region))
+        if found.kinds:
+            self.kinds.setdefault(feature, set()).update(found.kinds)
 
 
-def _declared(read: RecordRead, parts: Mapping[str, JsonMap]) -> _Declared:
+def _declared(
+    read: RecordRead, parts: Mapping[str, JsonMap], occurrences: Mapping[str, str] | None
+) -> _Declared:
     declared = _Declared()
     for pn, part in parts.items():
-        for feature, region, kind in _part_features(pn, part):
-            declared.add(pn, feature, region, kind)
-    if read.interfaces is not None:
-        document = as_json(read.interfaces)
-        for target in _targets(document):
-            declared.add_target(target)
-        for hole, shaft in _fits(document):
-            declared.add_target(hole, "fit", "hole")
-            declared.add_target(shaft, "fit")
+        for found in _part_features(pn, part):
+            declared.add(found)
+    for interface in read.interfaces.interfaces if read.interfaces is not None else ():
+        for found in (*_limit_features(interface, occurrences), *_functional_features(interface)):
+            declared.add(found)
     return declared
 
 
@@ -225,24 +262,42 @@ def _assembly_ids(read: RecordRead) -> _AssemblyIds:
     )
 
 
+def _inventory(read: RecordRead, placed: Inventory | None) -> Inventory | None:
+    """The assembly's inventory, which resolves a step's occurrence reference; empty when assembly.yaml is absent,
+    None when it didn't read or is past the size budget."""
+    known = frozenset(read.parts) | frozenset(read.refused_parts)
+    if read.assembly is None:
+        return None if _unavailable(read, documents.ASSEMBLY.path) else Inventory({}, known)
+    if placed is None:
+        placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    return None if placed.too_large else placed
+
+
 def _interface_ids(read: RecordRead) -> frozenset[str] | None:
     if read.interfaces is not None:
         return frozenset(interface.id for interface in read.interfaces.interfaces)
     return None if _unavailable(read, documents.INTERFACES.path) else frozenset()
 
 
-def index(read: RecordRead, resolved: Mapping[str, ResolvedOccurrence] | None) -> RecordIndex:
-    """The ids of the record `read`; `resolved` is its role resolution, None where that can't run."""
+def index(
+    read: RecordRead,
+    resolved: Mapping[str, ResolvedOccurrence] | None,
+    placed: Inventory | None = None,
+) -> RecordIndex:
+    """The ids of the record `read`; `resolved` is its role resolution, None where that can't run, and `placed`
+    its assembly's inventory, built here when not given."""
     parts = {pn: as_json(part) for pn, part in read.parts.items()}
-    declared = _declared(read, parts)
     assembly = _assembly_ids(read)
+    declared = _declared(read, parts, assembly.occurrences)
     return RecordIndex(
         parts=parts,
         unread_parts=_unread_parts(read),
         features=frozenset(declared.features),
+        scoped=frozenset(declared.scoped),
         regions=frozenset(declared.regions),
         kinds={feature: frozenset(kinds) for feature, kinds in declared.kinds.items()},
         occurrences=assembly.occurrences,
+        inventory=_inventory(read, placed),
         subassemblies=assembly.subassemblies,
         joints=assembly.joints,
         steps=assembly.steps,
