@@ -1640,9 +1640,13 @@ capabilities:
     note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md:54);
       not on main.
     owner:
+      - packages/benchhand-core
       - providers/freecad
     contracts:
       - provider/manifest.schema.json
+      - env/freecad-versions.schema.json
+      - env/freecad-install.schema.json
+      - env/freecad-probe.schema.json
     prototype:
       - skills/cad-drawings/scripts/freecad_runtime.py
       - skills/cad-analysis/scripts/freecad_lookup.py
@@ -3224,6 +3228,35 @@ capabilities:
       - sketch-mode-checks
     adrs:
       - 18
+  - id: concept-overlay
+    title: Concept overlay
+    purpose: Show a design alternative on a built version. Core applies
+      named edits (move or hide an occurrence, add a primitive or a
+      STEP solid) to the version's scene and writes a derived,
+      stamped overlay scene that the render tool and the viewer show.
+      It never stretches a real part, rebuilds nothing, writes no
+      version and never counts as record geometry or evidence.
+    layer: core
+    container: containers.md:record
+    phase: 5
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/adr/0030-concept-overlay.md:1
+    owner:
+      - packages/benchhand-core
+      - providers/render-chromium
+      - ui/viewer
+    depends_on:
+      - model-build
+      - render-output
+      - viewer
+    note: 'ADR-0030 (proposed) decides that the overlay is a scene
+      transform in core, with render and viewer as consumers. Register
+      entry IR-213 and RULE-47 carry the acceptance; Spec 48 owns it.'
+    adrs:
+      - 30
   - id: shared-parts
     title: Shared parts across projects
     purpose: A library project releases parts at revisions. Another
@@ -3299,6 +3332,45 @@ capabilities:
     adrs:
       - 17
     no_tool_reason: A library the record service and the validator call;
+      it has no tool of its own.
+
+  - id: design-parameters
+    title: Design-parameter specs
+    purpose: 'A part record states the design parameters of its script:
+      for each named parameter its description, its default, min and
+      max as single-value quantities, whether it must be whole, and
+      whether the user may change it (editable) or the script computes
+      it (derived). The record holds the default (lead decision
+      005-Q4). On main, record/part carries the parameters map.
+      Planned: the range, dimension and integer checks in validate()
+      (record/rules/parameters.py) and record/parameters.py, which
+      gives each spec in the canonical unit to spec 002''s rules.'
+    layer: core
+    container: containers.md:record
+    phase: 2
+    status: partial
+    scope: baseline
+    evidence:
+      - contracts/record/part.tsp:181
+      - contracts/record/part.tsp:185
+    note: 'Decision bead bhn-hdy4. Spec 002 adds the CEL rules across
+      parameters beside the map (ledger 005-M12), spec 29 compares a
+      script''s PARAMS with the record''s defaults, and spec 36 writes the
+      parameters file (ledger 005-M13).'
+    source:
+      kind: plan
+      ref: specs/005-record-model-extensions/plan.md:273
+    owner:
+      - packages/benchhand-contracts
+      - packages/benchhand-core
+    contracts:
+      - record/part.schema.json
+    depends_on:
+      - units-model
+      - record-store
+    adrs:
+      - 17
+    no_tool_reason: Record data the record service reads and validates;
       it has no tool of its own.
 
 # MCP tools. input and output are contract references or `not yet defined`;
@@ -3434,28 +3506,28 @@ tools:
   - name: project.open
     capability: project-session
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: server/project-open.schema.json
+    output: server/project-open.schema.json#/$defs/ProjectOpenPayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:301
+      kind: contract
+      ref: contracts/server/project-open.tsp:15
     note: Sets the session's project; writes nothing in it.
   - name: contracts.describe
     capability: mcp-server
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: server/contracts-describe.schema.json
+    output: server/contracts-describe.schema.json#/$defs/DescribePayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: specs/014-mcp-server/spec.md:311
+      kind: contract
+      ref: contracts/server/contracts-describe.tsp:16
     note: The baseline of the schemas and accepted-values resources
       (owner, 2026-12-03, spec 014 clarify Q5).
   - name: project.questions

@@ -19,7 +19,8 @@ provider, makes its calls through it and releases it. The provider process start
   the next lease starts a replacement. A lease waits meanwhile, and while another lease starts the process.
 - `close()` cancels a start that is under way: `begin_close()` sends SIGKILL to its supervisor through the handle,
   from the moment the supervisor runs, which ends its handshake, and the start closes what it started; a handle
-  already reaped sends nothing. `close()` then reaps that supervisor, waits for the start and for every stop, and
+  already reaped sends nothing. A start that is still preparing, before its spawn, is cancelled through the
+  `closing` event the starter watches, and spawns nothing. `close()` then reaps that supervisor, waits for the start and for every stop, and
   closes the host's deadline scheduler, which the provider's connections share. One deadline, set by the first
   close, bounds the whole close, the reap and the scheduler's close included. When it returns no provider process
   that it started is left, and no timer thread of its, unless a stop outlived the deadline. There is one close: a
@@ -240,7 +241,9 @@ class ManagedProvider:
     """One registered provider in one session: its process, its leases, its crashes and its deadline scheduler.
 
     `deadlines` is the scheduler the provider's connections share, passed to the starter. Without one the host makes
-    its own, from `policy`, and `close()` closes it once the connections are closed."""
+    its own, from `policy`, and `close()` closes it once the connections are closed. `closing` is the event the
+    starter watches while it prepares a start, such as a download of the environment's files: `begin_close()` sets
+    it, so that preparation ends and the start spawns nothing."""
 
     def __init__(
         self,
@@ -248,10 +251,12 @@ class ManagedProvider:
         start: Starter,
         *,
         deadlines: Deadlines | None = None,
+        closing: threading.Event | None = None,
         policy: DeadlinePolicy | None = None,
     ) -> None:
         self._manifest = manifest
         self._start = start
+        self._closing = closing or threading.Event()
         self._owns_deadlines = deadlines is None
         self._deadlines = deadlines or Deadlines(policy)
         self._lock = threading.Lock()
@@ -277,6 +282,11 @@ class ManagedProvider:
         return str(self._manifest.name)
 
     @property
+    def closing(self) -> threading.Event:
+        """The event `begin_close()` sets, which a starter watches while it prepares a start."""
+        return self._closing
+
+    @property
     def leases(self) -> int:
         """How many leases hold the provider's process now; 0 while none is up."""
         with self._lock:
@@ -291,13 +301,15 @@ class ManagedProvider:
 
     # ---- leases
 
-    def lease(self) -> ProviderLease:
+    def lease(self, start: Starter | None = None) -> ProviderLease:
         """A lease on the provider, starting its process when none is up. Never raises: a lease that can't have the
         provider, because it is unavailable, failed to start or the host is closed, gives UNKNOWN calls. Waits
-        while another lease starts the process, and while the last one is being stopped."""
+        while another lease starts the process, and while the last one is being stopped. `start` is this lease's
+        own starter, which runs when this lease wins the start, such as one over the bytes its call opened; without
+        one the provider's starter runs."""
         with self._lock:
             ready = self._lease_or_turn()
-        return ready if ready is not None else self._start_and_adopt()
+        return ready if ready is not None else self._start_and_adopt(start or self._start)
 
     def _lease_or_turn(self) -> ProviderLease | None:
         """A lease on the process that is up, or a refusal; None when the caller is to start the process, which is
@@ -340,11 +352,11 @@ class ManagedProvider:
             self._crashes += 1
             self._unavailable = self._crashes >= 2  # noqa: PLR2004 - FR-027: the second crash
 
-    def _start_and_adopt(self) -> ProviderLease:
-        """Start the process, as the one lease whose turn it is, and hold it. A start the host's close overtook
-        is closed before the turn ends, so the close that waits for the turn finds nothing left running."""
+    def _start_and_adopt(self, start: Starter) -> ProviderLease:
+        """Start the process with `start`, as the one lease whose turn it is, and hold it. A start the host's close
+        overtook is closed before the turn ends, so the close that waits for the turn finds nothing left running."""
         try:
-            started = self._start(deadlines=self._deadlines, on_spawn=self._on_spawn)
+            started = start(deadlines=self._deadlines, on_spawn=self._on_spawn)
         except (
             Exception
         ) as error:  # the start broke after its spawn, maybe: its group mustn't outlive the turn
@@ -449,13 +461,15 @@ class ManagedProvider:
 
     def begin_close(self) -> bool:
         """Mark the provider closing, the first step of the close: later leases are refused, the supervisor of a
-        start under way is sent SIGKILL through its handle, which does nothing once it is reaped, and the process
+        start under way is sent SIGKILL through its handle, which does nothing once it is reaped, a start still preparing
+        is cancelled through `closing`, and the process
         that is up is stopped on a thread of its own. Joins nothing. Idempotent: the first call sets the close's
         deadline, and says so."""
         with self._lock:
             if self._closed:
                 return False
             self._closed = True
+            self._closing.set()  # a start still preparing ends and spawns nothing
             self._close_due = time.monotonic() + CLOSE_JOIN_SECONDS
             if self._spawned is not None:
                 self._spawned.signal_kill()

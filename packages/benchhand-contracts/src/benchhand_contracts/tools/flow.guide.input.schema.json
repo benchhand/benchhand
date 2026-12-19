@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/tools/flow.guide.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.1",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json",
-    "version": "0.2.0"
+    "version": "0.3.1"
   },
   "title": "benchhand guide request, provisional",
   "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
@@ -18,9 +18,13 @@
       "minLength": 1
     },
     "unit": {
-      "description": "One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold",
+      "description": "One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold, and echoes the unit it validated. For reference guidance the unit narrows nothing: the steps and tools depend only on the stage and the role",
       "type": "string",
       "minLength": 1
+    },
+    "stage": {
+      "description": "A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions",
+      "$ref": "#/$defs/record.common.stage"
     }
   },
   "examples": [
@@ -28,6 +32,30 @@
     {
       "role": "cad-part-designer",
       "unit": "PN-0001"
+    },
+    {
+      "stage": "layout"
     }
-  ]
+  ],
+  "$defs": {
+    "record.common.stage": {
+      "description": "A flow stage, in flow order",
+      "type": "string",
+      "enum": [
+        "ground",
+        "intent",
+        "specify",
+        "concept",
+        "layout",
+        "parts",
+        "detail",
+        "bom",
+        "analysis",
+        "critique",
+        "reconcile",
+        "design_freeze",
+        "release"
+      ]
+    }
+  }
 }

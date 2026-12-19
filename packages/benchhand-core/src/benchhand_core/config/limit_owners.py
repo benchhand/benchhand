@@ -17,6 +17,9 @@ LIMIT_OWNERS: tuple[str, ...] = (
     "benchhand_core.config.provider_limits",
     "benchhand_core.middleware.limits",
     "benchhand_core.envelope.limits",
+    "benchhand_core.config.server_limits",
+    "benchhand_core.freecad.limits",
 )
-"""The owner modules, by import name: those of specs 001, 004, 006 and 007, 008, 010 and 011. Spec 009's bounds are
-fixed constants in ``benchhand_core.env.limits`` (security cut S24), and spec 003 declares none (security cut S18)."""
+"""The owner modules, by import name: those of specs 001, 004, 006 and 007, 008, 010, 011, 014 and 015. Spec
+009's bounds are fixed constants in ``benchhand_core.env.limits`` (security cut S24), and spec 003 declares
+none (security cut S18)."""

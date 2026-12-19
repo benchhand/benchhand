@@ -39,13 +39,14 @@ In diagram 1.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `role` | `string` | no | An agent profile, such as cad-part-designer. The service refuses a role that the flow doesn't name |
-| `unit` | `string` | no | One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold |
+| `unit` | `string` | no | One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold, and echoes the unit it validated. For reference guidance the unit narrows nothing: the steps and tools depend only on the stage and the role |
+| `stage` | `stage` | no | A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions |
 
 ### `GuideTool`
 
 In diagram 2.
 
-A tool relevant now, with its note
+A tool of the guide, with its note
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -68,13 +69,14 @@ The guide with a project open: where the project is, the steps for a role, the t
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `stage` | `stage` | yes | The current stage |
+| `stage` | `stage` | yes | The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true |
 | `goal` | `string` | yes | The stage's goal: the first paragraph of the lead fragment |
 | `role` | `string` | yes | The role asked for, or lead |
 | `fragment` | `FlowGuideFragment` | yes | The fragment rendered, which shows when the lead's fragment stood in |
-| `unit` | `string` | no | The unit asked for |
+| `reference` | `const true` | no | True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage |
+| `unit` | `string` | no | The unit asked for, validated against the record and echoed. For reference guidance it narrows nothing: the steps and tools depend only on the stage and the role |
 | `steps` | `string` | yes | The fragment's Markdown |
-| `tools` | `GuideTool[]` | yes | The tools relevant now, each with its note |
+| `tools` | `GuideTool[]` | yes | The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance |
 | `open_gates` | `gate-state[]` | yes | The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061) |
 
 ### `GuideNoProjectPayload`

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import CancelledError, Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
@@ -310,6 +310,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     deadlines: Deadlines | None = None,
     on_spawn: Callable[[Cancellation], None] | None = None,
     discovered: DiscoveredProvider | None = None,
+    host_variables: Mapping[str, str] | None = None,
     selection: FreeCADInterpreter | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
@@ -320,7 +321,8 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     so a host that closes meanwhile can kill it. On a
     platform that can't run providers nothing is started and the failure is `infra.provider.platform_unsupported`.
     A provider found by discovery is passed as `discovered`: its launch check runs next, and a refusal is the
-    value returned with nothing built, hashed or spawned (FR-074). A `freecad` provider is started with the
+    value returned with nothing built, hashed or spawned (FR-074). `host_variables` are the runtime variables the
+    host sets for this provider, which win over an inherited one (FR-002). A `freecad` provider is started with the
     `selection` the locator made: its status is kept with the process, and every verdict of an unlisted one, or
     one with no known status, is UNKNOWN (FR-077). One started without a selection is refused with
     `infra.provider.environment_failed`, with nothing spawned. The manifest's environment kind, not the selection,
@@ -338,7 +340,9 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
         if (refusal := check_launch(discovered)) is not None:
             return refusal
     try:
-        process = ProviderProcess(command, project_root=project_root, on_spawn=on_spawn)
+        process = ProviderProcess(
+            command, project_root=project_root, on_spawn=on_spawn, host_variables=host_variables
+        )
     except (OSError, TimeoutError, ValueError) as exc:
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")
     connection: Connection | None = None

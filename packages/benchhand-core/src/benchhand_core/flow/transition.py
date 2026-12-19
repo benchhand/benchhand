@@ -671,13 +671,15 @@ def _resolve_edge(call: TransitionState) -> FlowResult | None:
 
 def _recorded_ambiguous(call: TransitionState, steps: Sequence[FlowEdge]) -> FlowResult:
     """The refusal of a call without `to` that a recorded step and another step could both take (spec 012, FR-062):
-    one call per candidate edge, with its `to` and the version."""
+    one call per candidate edge, with its `to` and the version. A candidate waits for the user as its gate says
+    (`asks_user`): a gate whose full check passed asks for its human step's approval, and a provisional step, which
+    replays plain, asks for none."""
     actions = [
         EnvelopeNextAction(
             tool=TRANSITION_TOOL,
             arguments={"to": edge.to.value, "version": call.request.version},
             reason=f"A candidate step: {_describe(edge)}; name it with `to`.",
-            needs_user=False,
+            needs_user=_asks(call, edge),
         )
         if (held := _held(call, edge.gate)) is None
         else _ask_unrecorded(call, held)

@@ -1,0 +1,2 @@
+error migrate.bench_sub_build hw/assembly.yaml /operations/0
+error migrate.bench_sub_build hw/assembly.yaml /operations/2

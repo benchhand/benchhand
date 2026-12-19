@@ -1,0 +1,35 @@
+...@../../classes
+direction: right
+
+"aggregate__env_freecad_versions": {
+  class: aggregate
+  label: "freecad-versions"
+  "env_freecad_versions": {
+    class: document
+    label: "freecad-versions  «document»"
+    shape: sql_table
+    "versions": "FreecadVersion[1..*]" { constraint: "req" }
+  }
+  "env_freecad_versions__FreecadVersion": {
+    class: owned
+    label: "FreecadVersion  «type»"
+    shape: sql_table
+    "version": "FreecadVersionNumber" { constraint: "req" }
+    "status": "FreecadVersionStatus = candidate|supported|deprecated|remov…" { constraint: "req" }
+    "release_url": "https_url" { constraint: "req" }
+    "checksums_url": "https_url" { constraint: "req" }
+    "platforms": "FreecadPlatform[1..*]" { constraint: "req" }
+  }
+  "env_freecad_versions__FreecadPlatform": {
+    class: owned
+    label: "FreecadPlatform  «type»"
+    shape: sql_table
+    "name": "FreecadPlatformName = macos-arm64|linux-x86_64|linux-aarch64" { constraint: "req" }
+    "kind": "FreecadArchiveKind = dmg|appimage" { constraint: "req" }
+    "url": "https_url" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+}
+
+"aggregate__env_freecad_versions"."env_freecad_versions__FreecadVersion"."platforms" -> "aggregate__env_freecad_versions"."env_freecad_versions__FreecadPlatform": "platforms [1..*]" { class: composition }
+"aggregate__env_freecad_versions"."env_freecad_versions"."versions" -> "aggregate__env_freecad_versions"."env_freecad_versions__FreecadVersion": "versions [1..*]" { class: composition }
