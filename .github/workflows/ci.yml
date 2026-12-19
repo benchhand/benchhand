@@ -153,11 +153,8 @@ jobs:
   # the selector cannot see, so a routed shard can wait for a slot.
   select-tests-1:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
-    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
-    permissions:
-      contents: read
-      pull-requests: read
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
     with:
       class: heavy
       min-idle: 1
@@ -166,11 +163,8 @@ jobs:
 
   select-tests-2:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
-    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
-    permissions:
-      contents: read
-      pull-requests: read
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
     with:
       class: heavy
       min-idle: 1
@@ -179,11 +173,8 @@ jobs:
 
   select-tests-3:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
-    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
-    permissions:
-      contents: read
-      pull-requests: read
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
     with:
       class: heavy
       min-idle: 1
@@ -192,11 +183,8 @@ jobs:
 
   select-tests-4:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
-    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
-    permissions:
-      contents: read
-      pull-requests: read
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
     with:
       class: heavy
       min-idle: 1
@@ -205,11 +193,8 @@ jobs:
 
   select-tests-5:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
-    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
-    permissions:
-      contents: read
-      pull-requests: read
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
     with:
       class: heavy
       min-idle: 1
@@ -218,11 +203,8 @@ jobs:
 
   select-tests-6:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
-    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
-    permissions:
-      contents: read
-      pull-requests: read
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
     with:
       class: heavy
       min-idle: 1
@@ -421,11 +403,8 @@ jobs:
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-light:
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
-    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
-    permissions:
-      contents: read
-      pull-requests: read
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
     with:
       class: light
       min-idle: 1 # lint
@@ -535,7 +514,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, lint, tests, shards, wheels, provider-conformance, fuzz]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}

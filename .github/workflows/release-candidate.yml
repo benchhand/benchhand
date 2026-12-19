@@ -115,15 +115,13 @@ jobs:
 
   # build needs ci, so a candidate is built only after ci.yml passed with its heavy tier: the coverage of the shards,
   # every fuzz example and provider-conformance with the kernel suites. ci.yml fails a candidate's run that has the
-  # heavy tier off. The extra read grants are for the jobs ci.yml calls: the nightly check reads the Actions runs
-  # (schedule only) and the runner selectors read the merge queue (merge groups only); a called workflow cannot ask
-  # for more than this grant.
+  # heavy tier off. `actions: read` is for ci.yml's nightly check, which reads the Actions runs on a schedule only:
+  # a called workflow can't ask for more than this grant, even for a job that doesn't run.
   ci:
     needs: validate
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/ci.yml
 
   release-gate:

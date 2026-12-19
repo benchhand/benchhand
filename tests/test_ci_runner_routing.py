@@ -226,8 +226,7 @@ def test_a_selector_is_an_unprivileged_best_effort_call_of_the_shared_workflow(s
     heavy = selector.startswith("select-tests-")
 
     assert job["uses"].startswith(SELECT_RUNNER)
-    # The shared selector reads the merge queue with the caller's token; with less, every merge group runs hosted.
-    assert job["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert job["permissions"] == {}
     assert "needs" not in job
     assert job["secrets"] == {"app-private-key": "${{ secrets.RUNNER_SELECT_APP_KEY }}"}
     # One idle runner per job: each heavy selector serves one shard, and the light class is `lint` alone.
@@ -239,16 +238,23 @@ def test_a_selector_is_an_unprivileged_best_effort_call_of_the_shared_workflow(s
         assert "if" not in job
 
 
-def test_every_shared_workflow_call_uses_the_same_pinned_release() -> None:
-    calls = [
-        job["uses"] for job in JOBS.values() if str(job.get("uses", "")).startswith("srobroek/ci-workflows/")
-    ]
-    shas = {call.rsplit("@", 1)[1] for call in calls}
+def test_the_routing_calls_and_the_tier_calls_each_use_one_pinned_release() -> None:
+    calls = {
+        name: job["uses"]
+        for name, job in JOBS.items()
+        if str(job.get("uses", "")).startswith("srobroek/ci-workflows/")
+    }
+    # The selectors and ci-gate keep their release: from v1.3.0 the selector reads the merge queue and needs
+    # `pull-requests: read`, which its `permissions: {}` doesn't grant. The heavy tier needs plan.yml's tiers (v1.4.0).
+    routing = selectors() | {"ci-gate"}
+    tier = {"tier", "since"}
 
-    assert len(calls) == len(selectors()) + 3  # the selectors, ci-gate, the shared plan and the nightly check
-    assert len(shas) == 1
-    (sha,) = shas
-    assert len(sha) == 40
+    assert set(calls) == routing | tier
+    for group in (routing, tier):
+        shas = {calls[name].rsplit("@", 1)[1] for name in group}
+        assert len(shas) == 1, group
+        (sha,) = shas
+        assert len(sha) == 40
 
 
 def test_lint_runs_whatever_the_light_selector_did_and_falls_back_to_hosted() -> None:
