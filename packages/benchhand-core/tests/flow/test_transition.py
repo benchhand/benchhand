@@ -1647,6 +1647,22 @@ def test_a_full_check_on_another_version_does_not_open_the_human_step(
     assert _project(lamp_arm) == before
 
 
+def test_a_human_step_on_another_version_binds_its_replacement_to_the_provisional_version(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _staged_record(lamp_arm)
+    _provisional_on_v1(lamp_arm)
+    v2 = build(lamp_arm, "v2")
+    _bundle(lamp_arm, "v2", "full", _packet(_record(lamp_arm), "pass"), v2)
+
+    on_v2 = transition(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v2", request=_approval_request()
+    )
+
+    assert [a.arguments for a in on_v2.next_actions] == [{"version": "v1", "check": "full"}]
+    assert on_v2.bindings == ("v1",)
+
+
 def test_the_human_step_is_refused_before_the_full_check_passes(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
@@ -2754,6 +2770,22 @@ def test_a_user_void_on_an_old_version_is_refused_and_the_new_versions_approval_
     # The next action, the VOID of the active version, withdraws parts' provisional decision on v2.
     assert (active.status, active.decision_id, active.stage) == (EnvelopeStatus.ok, "DR-020", Stage.parts)
     assert _decision(lamp_arm, "DR-020").supersedes == ["DR-018"]
+
+
+def test_the_replacement_of_a_void_on_an_old_version_binds_to_the_active_version(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _reapproved_on_v2(lamp_arm)
+
+    stale = transition(
+        _state(lamp_arm, intent_flow),
+        to=Stage.detail,
+        version="v1",
+        request=_approval_request(decision="void"),
+    )
+
+    assert [a.arguments for a in stale.next_actions] == [{"to": "detail", "version": "v2", "decision": "void"}]
+    assert stale.bindings == ("v2",)
 
 
 def test_a_step_is_judged_on_the_record_its_pending_void_leaves_and_both_are_written_in_one_transaction(
