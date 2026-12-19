@@ -115,8 +115,11 @@ jobs:
 
   ci:
     needs: validate
+    # pull-requests: read is the grant ci.yml's runner selector calls ask for (they read the merge queue); a called
+    # workflow cannot ask for more than its caller grants, so without it this run would not start.
     permissions:
       contents: read
+      pull-requests: read
     uses: ./.github/workflows/ci.yml
 
   release-gate:

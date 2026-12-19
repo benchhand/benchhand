@@ -292,7 +292,7 @@ test-shard-no-cov group splits:
 
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
-# shard count `select-runner-tests` sets.
+# shard count `tests-plan` sets.
 test-shards-complete splits:
     #!/usr/bin/env bash
     set -euo pipefail

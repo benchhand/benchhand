@@ -46,30 +46,29 @@ permissions:
 # passed; `check` was the single job before the split, so a branch rule that requires it still gates everything it
 # gated (the `main` ruleset requires only `check`).
 #
-# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests` and `lint` run on the org's
-# self-hosted pool when a selector job (`select-runner-*`, one per job class) finds enough idle runners at selection
-# time, and on ubuntu-latest otherwise. Another run can take the runners between selection and dispatch, and a
-# routed job then waits for a free slot. `lint` routes on every event. `tests` never routes on a pull request, so
-# the heavy runners stay free for the merge queue, and routes on the other events only while the repository variable
-# POOL_TESTS is 'true' (see `select-runner-tests`). Fork pull requests and
-# Dependabot always get ubuntu-latest, with no API call. A missing key (a `workflow_call` caller that passes no
-# secrets), a selector error or an unreachable API also gives ubuntu-latest. A selector's `min-idle` is the number of
-# jobs in its class, so a class goes to the pool only when the pool can take all of it. The tests class has six jobs
-# because an org owns exactly six heavy runners: more shards could never all get a pool slot. `check` needs the jobs
-# themselves, never a selector, and a selector's failure never fails the run. `fuzz` stays on ubuntu-latest: on the pool
-# its oracle check fails in every merge-queue run (#667).
-
+# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort, through the shared selector
+# srobroek/ci-workflows select-runner.yml (docs/select-runner.md there): routing changes land in that repository, and
+# this file takes them with a pin bump. Each test shard and `lint` has a selector call of its own (`select-runner-*`)
+# with min-idle 1: the job runs on the org's self-hosted pool when its selector sees one idle runner, and on the
+# fallback otherwise (ubuntu-latest, or Blacksmith on odd run numbers when the org sets BLACKSMITH_ENABLED). Calls
+# that look at the same time can see the same idle runner; the later job then waits for a pool slot. `lint` routes on
+# every event. The shards never route on a pull request, so the heavy runners stay free for the merge queue, and
+# route on the other events only while the repository variable POOL_TESTS is 'true' (see `select-runner-tests-1`).
+# The selector sends Dependabot, pull_request_target and fork pull requests to the fallback with no API call. A merge
+# group uses the pool only when its PR and every PR queued ahead of it come from this repository: the selector reads
+# the queue with its call's grant (contents and pull-requests read), and any error counts as a fork. The variable
+# POOL_FORCE='true' sends a trusted run to the pool with no idle check. A missing key (a `workflow_call` caller that
+# passes no secrets), a selector error or an unreachable API gives the fallback. `check` needs the jobs themselves,
+# never a selector, and a selector's failure never fails the run. `fuzz` stays on ubuntu-latest: on the pool its
+# oracle check fails in every merge-queue run (#667).
 jobs:
-  # Heavy class: the six test shards (the matrix of `tests`). Best-effort routing, see the top of this file.
-  select-runner-tests:
+  # The shard plan: the one place that sets the shard count. `tests` takes its matrix from here, and the `shards` and
+  # `check` jobs read the count too.
+  tests-plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     outputs:
-      runs-on: ${{ steps.select.outputs.runs-on }}
-      # The one place that sets the shard count: `tests` takes its matrix from here, this job's `min-idle` is the same
-      # count, and the `shards` and `check` jobs read it too. An org has six heavy runners, so six is the most the pool
-      # can take at once; a seventh shard would keep every run from routing.
       splits: ${{ steps.plan.outputs.splits }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
@@ -80,28 +79,90 @@ jobs:
           groups=$(seq -s, 1 "$SPLITS")
           echo "splits=$SPLITS" >> "$GITHUB_OUTPUT"
           echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}" >> "$GITHUB_OUTPUT"
-      - id: select
-        # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
-        # Pull requests skip the selection and run the shards on ubuntu-latest, so the six heavy runners stay free for
-        # the merge queue: a PR run would take all six and send every queued group to hosted runners (owner, 2026-12-19).
-        # The repository variable POOL_TESTS turns the pool on for the other events. While it is unset, every shard runs
-        # hosted: the pool caps heavy jobs host-wide, which the selector cannot see, so a routed group could wait for a
-        # slot until its timeout. Set POOL_TESTS to 'true' once the pool registers runners only with a free slot.
-        if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-        continue-on-error: true
-        uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
-        with:
-          app-client-id: Iv23liL0O77mmlrJuQgw # gh-runner-pool-select (Self-hosted runners: read)
-          app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
-          labels: self-hosted, linux, x64, pool-x86-large
-          fallback: ubuntu-latest
-          min-idle: ${{ steps.plan.outputs.splits }}
+
+  # One selector call per test shard (heavy, pool-x86-large). `tests` reads the call of its matrix group, so a
+  # seventh shard needs a seventh call; without one it runs on ubuntu-latest. Pull requests skip every call and run
+  # the shards on ubuntu-latest, so the heavy runners stay free for the merge queue: a PR run would take them and
+  # send the queued groups to hosted runners (owner, 2026-12-19). The repository variable POOL_TESTS turns the pool on
+  # for the other events. While it is unset, every shard runs hosted: the pool caps heavy jobs host-wide, which the
+  # selector cannot see, so a routed shard could wait for a slot until its timeout. Set POOL_TESTS to 'true' once
+  # the pool registers runners only with a free slot.
+  select-runner-tests-1:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@86de480061792f4036ec2e8bb0b72d78a97cff38 # v1.3.0
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      class: heavy
+      blacksmith: ${{ vars.BLACKSMITH_ENABLED || 'false' }}
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-runner-tests-2:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@86de480061792f4036ec2e8bb0b72d78a97cff38 # v1.3.0
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      class: heavy
+      blacksmith: ${{ vars.BLACKSMITH_ENABLED || 'false' }}
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-runner-tests-3:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@86de480061792f4036ec2e8bb0b72d78a97cff38 # v1.3.0
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      class: heavy
+      blacksmith: ${{ vars.BLACKSMITH_ENABLED || 'false' }}
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-runner-tests-4:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@86de480061792f4036ec2e8bb0b72d78a97cff38 # v1.3.0
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      class: heavy
+      blacksmith: ${{ vars.BLACKSMITH_ENABLED || 'false' }}
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-runner-tests-5:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@86de480061792f4036ec2e8bb0b72d78a97cff38 # v1.3.0
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      class: heavy
+      blacksmith: ${{ vars.BLACKSMITH_ENABLED || 'false' }}
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  select-runner-tests-6:
+    if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@86de480061792f4036ec2e8bb0b72d78a97cff38 # v1.3.0
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      class: heavy
+      blacksmith: ${{ vars.BLACKSMITH_ENABLED || 'false' }}
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
 
   # The tests, side by side: six shards, without coverage on a pull request and with it on every other run.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
   # shorten the run until that fixed part dominates; six is also the number of heavy runners an org has. The count
-  # is set once, in `select-runner-tests`: the matrix below, that job's `min-idle`, the `shards` job and `check`'s
-  # coverage step all read it. pytest-split deals the tests out by the
+  # is set once, in `tests-plan`: the matrix below, the `shards` job and `check`'s coverage step all read it. pytest-split deals the tests out by the
   # durations committed in tests/.test_durations (`just test-durations` refreshes them; a test missing from the file
   # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in
   # parallel. Outside pull requests it collects coverage and uploads the data for the `check` job to merge. The tests
@@ -109,17 +170,26 @@ jobs:
   # set and CI=true the map's coverage and the inventory against the prototype are required, not skipped.
   tests:
     name: tests (${{ matrix.group }}/${{ matrix.splits }})
-    needs: select-runner-tests
+    needs: [tests-plan, select-runner-tests-1, select-runner-tests-2, select-runner-tests-3, select-runner-tests-4, select-runner-tests-5, select-runner-tests-6]
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.select-runner-tests.outputs.runs-on || '"ubuntu-latest"') }}
+    # Each shard reads the selector call of its group; a group without a call runs on ubuntu-latest.
+    runs-on: >-
+      ${{ fromJSON(
+      matrix.group == 1 && (needs.select-runner-tests-1.outputs.runs-on || '"ubuntu-latest"')
+      || matrix.group == 2 && (needs.select-runner-tests-2.outputs.runs-on || '"ubuntu-latest"')
+      || matrix.group == 3 && (needs.select-runner-tests-3.outputs.runs-on || '"ubuntu-latest"')
+      || matrix.group == 4 && (needs.select-runner-tests-4.outputs.runs-on || '"ubuntu-latest"')
+      || matrix.group == 5 && (needs.select-runner-tests-5.outputs.runs-on || '"ubuntu-latest"')
+      || matrix.group == 6 && (needs.select-runner-tests-6.outputs.runs-on || '"ubuntu-latest"')
+      || '"ubuntu-latest"') }}
     # 20 minutes: with coverage, six shards took 480-808 s on the pool (workflow_dispatch runs 50373904189 and
     # 50396950057), too close to the former 15-minute cap.
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # The defaults repeat the plan (a test checks they match), so a selector job that fails before its plan step
-      # publishes still leaves the shards running, on ubuntu-latest.
-      matrix: ${{ fromJSON(needs.select-runner-tests.outputs.matrix || '{"splits":[6],"group":[1,2,3,4,5,6]}') }}
+      # The defaults repeat the plan (a test checks they match), so a plan job that fails before its step publishes
+      # still leaves the shards running, on ubuntu-latest.
+      matrix: ${{ fromJSON(needs.tests-plan.outputs.matrix || '{"splits":[6],"group":[1,2,3,4,5,6]}') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -194,15 +264,14 @@ jobs:
   # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
   # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
   # the job runs beside the shards, so it adds nothing to the run time. Like the other jobs below it, it runs outside
-  # pull requests only. It needs `select-runner-tests` for the shard count, not for a runner: it stays hosted, and runs
-  # whatever the selector did.
+  # pull requests only. It needs `tests-plan` for the shard count, and it stays hosted.
   shards:
-    needs: select-runner-tests
+    needs: tests-plan
     if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     outputs:
       # `check` reads the count from here, so it needs no selector.
-      splits: ${{ needs.select-runner-tests.outputs.splits || '6' }}
+      splits: ${{ needs.tests-plan.outputs.splits || '6' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -212,7 +281,7 @@ jobs:
       - run: uv sync --all-packages --locked
       - name: The shards collect the same tests as the full run
         env:
-          SPLITS: ${{ needs.select-runner-tests.outputs.splits || '6' }}
+          SPLITS: ${{ needs.tests-plan.outputs.splits || '6' }}
         run: just test-shards-complete "$SPLITS"
 
   wheels:
@@ -285,22 +354,15 @@ jobs:
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-runner-lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on }}
-    steps:
-      - id: select
-        # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
-        continue-on-error: true
-        uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
-        with:
-          app-client-id: Iv23liL0O77mmlrJuQgw # gh-runner-pool-select (Self-hosted runners: read)
-          app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
-          labels: self-hosted, linux, x64, pool-x86
-          fallback: ubuntu-latest
-          min-idle: 1
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@86de480061792f4036ec2e8bb0b72d78a97cff38 # v1.3.0
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      class: light
+      blacksmith: ${{ vars.BLACKSMITH_ENABLED || 'false' }}
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
 
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
   # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the

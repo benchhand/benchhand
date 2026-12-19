@@ -2,12 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The runner routing of ci.yml (bead bhn-h378s): one selector per job class, a fallback that never fails the run."""
+"""The runner routing of ci.yml (bead bhn-h378s): one shared-selector call per routed job, a fallback that never fails the run."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -17,31 +18,26 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+CI_TEXT = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+CI = yaml.safe_load(CI_TEXT)
 JOBS: dict[str, Any] = CI["jobs"]
 
-HEAVY = "self-hosted, linux, x64, pool-x86-large"
-LIGHT = "self-hosted, linux, x64, pool-x86"
-SELECT_RUNNER = "meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29"
-# consumer job -> (selector job, labels, min-idle: one idle runner per job of the class)
-ROUTED = {
-    "tests": ("select-runner-tests", HEAVY, "${{ steps.plan.outputs.splits }}"),
-    "lint": ("select-runner-lint", LIGHT, 1),
-}
+# The shared selector (srobroek/ci-workflows), pinned by full SHA with its version as a comment.
+SELECT_RUNNER = re.compile(r"srobroek/ci-workflows/\.github/workflows/select-runner\.yml@[0-9a-f]{40}")
+SELECT_RUNNER_LINE = re.compile(SELECT_RUNNER.pattern + r" # v\d+\.\d+\.\d+$", re.MULTILINE)
+SHARD_SELECTORS = [f"select-runner-tests-{group}" for group in range(1, 7)]
+# selector job -> class
+SELECTORS = {**dict.fromkeys(SHARD_SELECTORS, "heavy"), "select-runner-lint": "light"}
+# Pull requests never route the shards, and the other events route them only while POOL_TESTS is 'true'.
+TESTS_GATE = "${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}"
 
 
-# An org owns this many heavy runners (gh-runner-pool): a `tests` matrix larger than it could never route to the pool.
+# An org owns this many heavy runners (gh-runner-pool).
 HEAVY_RUNNERS_PER_ORG = 6
-LIGHT_RUNNERS_PER_ORG = 4
-
-
-def select_step(selector: str) -> dict[str, Any]:
-    (step,) = (s for s in JOBS[selector]["steps"] if s["id"] == "select")
-    return step
 
 
 def plan_step() -> dict[str, Any]:
-    (step,) = (s for s in JOBS["select-runner-tests"]["steps"] if s["id"] == "plan")
+    (step,) = (s for s in JOBS["tests-plan"]["steps"] if s["id"] == "plan")
     return step
 
 
@@ -59,75 +55,81 @@ def run_plan(tmp_path: Path) -> dict[str, str]:
 
 
 def test_every_select_runner_job_is_a_routed_jobs_selector() -> None:
-    selectors = {name for name in JOBS if name.startswith("select-runner")}
-
-    assert selectors == {selector for selector, _, _ in ROUTED.values()}
+    assert {name for name in JOBS if name.startswith("select-runner")} == set(SELECTORS)
 
 
-@pytest.mark.parametrize("consumer", ROUTED)
-def test_a_selector_is_a_short_unprivileged_job_on_a_hosted_runner(consumer: str) -> None:
-    job = JOBS[ROUTED[consumer][0]]
+@pytest.mark.parametrize("selector", SELECTORS)
+def test_a_selector_calls_the_pinned_shared_selector_with_its_class(selector: str) -> None:
+    job = JOBS[selector]
 
-    assert job["runs-on"] == "ubuntu-latest"
-    assert job["timeout-minutes"] == 5
-    assert job["permissions"] == {}
+    assert SELECT_RUNNER.fullmatch(job["uses"])
+    # The queue-trust check reads the merge queue with this grant; nothing more.
+    assert job["permissions"] == {"contents": "read", "pull-requests": "read"}
+    # min-idle stays at its default of 1 and the fallback is computed; the shared selector never forces a route.
+    assert job["with"] == {"class": SELECTORS[selector], "blacksmith": "${{ vars.BLACKSMITH_ENABLED || 'false' }}"}
+    assert job["secrets"] == {"app-private-key": "${{ secrets.RUNNER_SELECT_APP_KEY }}"}
     assert "needs" not in job
 
 
-@pytest.mark.parametrize("consumer", ROUTED)
-def test_a_selector_step_is_best_effort_and_never_forces_a_route(consumer: str) -> None:
-    selector, labels, min_idle = ROUTED[consumer]
-    step = select_step(selector)
+def test_every_selector_call_is_pinned_with_its_version() -> None:
+    uses_lines = [line for line in CI_TEXT.splitlines() if "ci-workflows/.github/workflows/select-runner.yml" in line]
 
-    assert step["uses"] == SELECT_RUNNER
-    assert step["continue-on-error"] is True
-    assert step["with"]["app-client-id"] == "Iv23liL0O77mmlrJuQgw"
-    assert step["with"]["app-private-key"] == "${{ secrets.RUNNER_SELECT_APP_KEY }}"
-    assert step["with"]["labels"] == labels
-    # A nonempty selector output would bypass the consumer's default, so the selector's own fallback is hosted too.
-    assert step["with"]["fallback"] == "ubuntu-latest"
-    assert step["with"]["min-idle"] == min_idle
-    # The merge queue routes too, and the default `untrusted: fallback` keeps forks and Dependabot hosted.
-    assert "force" not in step["with"]
-    assert "untrusted" not in step["with"]
-    assert JOBS[selector]["outputs"]["runs-on"] == f"${{{{ steps.{step['id']}.outputs.runs-on }}}}"
+    assert len(uses_lines) == len(SELECTORS)
+    assert len(SELECT_RUNNER_LINE.findall(CI_TEXT)) == len(SELECTORS)
+    assert len({line.strip() for line in uses_lines}) == 1
 
 
-@pytest.mark.parametrize("consumer", ROUTED)
-def test_a_routed_job_runs_whatever_the_selector_did_and_falls_back_to_hosted(consumer: str) -> None:
-    selector = ROUTED[consumer][0]
-    job = JOBS[consumer]
+def test_the_shard_selectors_skip_pull_requests_and_wait_for_pool_tests() -> None:
+    for selector in SHARD_SELECTORS:
+        assert JOBS[selector]["if"] == TESTS_GATE
+    # lint routes on every event.
+    assert "if" not in JOBS["select-runner-lint"]
 
-    assert job["needs"] == selector
+
+def test_lint_runs_whatever_its_selector_did_and_falls_back_to_hosted() -> None:
+    job = JOBS["lint"]
+
+    assert job["needs"] == "select-runner-lint"
     assert job["if"] == "${{ !cancelled() }}"
-    assert job["runs-on"] == f"${{{{ fromJSON(needs.{selector}.outputs.runs-on || '\"ubuntu-latest\"') }}}}"
+    assert job["runs-on"] == "${{ fromJSON(needs.select-runner-lint.outputs.runs-on || '\"ubuntu-latest\"') }}"
+
+
+def test_each_shard_reads_its_own_selector_and_falls_back_to_hosted(tmp_path: Path) -> None:
+    job = JOBS["tests"]
+    groups = json.loads(run_plan(tmp_path)["matrix"])["group"]
+
+    assert job["needs"] == ["tests-plan", *SHARD_SELECTORS]
+    assert job["if"] == "${{ !cancelled() }}"
+    branches = [
+        f"matrix.group == {group} && (needs.select-runner-tests-{group}.outputs.runs-on || '\"ubuntu-latest\"')"
+        for group in groups
+    ]
+    runs_on = " ".join(job["runs-on"].split())
+    assert runs_on == "${{ fromJSON( " + " || ".join(branches) + " || '\"ubuntu-latest\"') }}"
 
 
 def test_the_gate_needs_each_routed_job_and_no_selector() -> None:
     needs = JOBS["check"]["needs"]
 
-    assert set(ROUTED) <= set(needs)
+    assert {"tests", "lint"} <= set(needs)
     assert not any(name.startswith("select-runner") for name in needs)
 
 
-def test_the_shard_count_has_one_source_and_fits_the_heavy_runners_of_an_org(tmp_path: Path) -> None:
+def test_the_shard_count_has_one_source_and_one_selector_per_shard(tmp_path: Path) -> None:
     outputs = run_plan(tmp_path)
     matrix = json.loads(outputs["matrix"])
     splits = int(outputs["splits"])
-    selector = JOBS["select-runner-tests"]
+    plan = JOBS["tests-plan"]
 
-    # `tests` takes its whole matrix from the plan, on every event, and the selector asks for as many idle runners.
+    # `tests` takes its whole matrix from the plan, on every event.
     assert matrix == {"splits": [splits], "group": list(range(1, splits + 1))}
-    assert selector["outputs"]["matrix"] == "${{ steps.plan.outputs.matrix }}"
-    assert selector["outputs"]["splits"] == "${{ steps.plan.outputs.splits }}"
-    # A selector that fails before its plan step publishes leaves the outputs empty; the defaults keep the shards running.
+    assert plan["outputs"] == {"splits": "${{ steps.plan.outputs.splits }}", "matrix": "${{ steps.plan.outputs.matrix }}"}
+    assert plan["permissions"] == {}
+    # A plan job that fails before its step publishes leaves the outputs empty; the defaults keep the shards running.
     default_matrix = json.dumps(matrix, separators=(",", ":"))
-    assert JOBS["tests"]["strategy"]["matrix"] == (
-        f"${{{{ fromJSON(needs.select-runner-tests.outputs.matrix || '{default_matrix}') }}}}"
-    )
-    assert select_step("select-runner-tests")["with"]["min-idle"] == "${{ steps.plan.outputs.splits }}"
-    # All the shards fit the pool at once, so a heavy class that finds six idle runners can take every one of them.
-    assert splits == HEAVY_RUNNERS_PER_ORG
+    assert JOBS["tests"]["strategy"]["matrix"] == f"${{{{ fromJSON(needs.tests-plan.outputs.matrix || '{default_matrix}') }}}}"
+    # Every shard has a selector call, and an org's heavy runners can take every shard at once.
+    assert len(SHARD_SELECTORS) == splits == HEAVY_RUNNERS_PER_ORG
 
 
 def test_every_other_shard_count_reads_the_plan(tmp_path: Path) -> None:
@@ -135,9 +137,9 @@ def test_every_other_shard_count_reads_the_plan(tmp_path: Path) -> None:
     shards_step = next(s for s in shards_job["steps"] if "test-shards-complete" in s.get("run", ""))
     coverage_step = next(s for s in JOBS["check"]["steps"] if "coverage combine" in s.get("run", ""))
 
-    assert shards_job["needs"] == "select-runner-tests"
+    assert shards_job["needs"] == "tests-plan"
     default_splits = int(run_plan(tmp_path)["splits"])
-    from_plan = f"${{{{ needs.select-runner-tests.outputs.splits || '{default_splits}' }}}}"
+    from_plan = f"${{{{ needs.tests-plan.outputs.splits || '{default_splits}' }}}}"
     assert shards_job["outputs"] == {"splits": from_plan}
     assert shards_step["env"] == {"SPLITS": from_plan}
     assert shards_step["run"] == 'just test-shards-complete "$SPLITS"'
@@ -148,11 +150,6 @@ def test_every_other_shard_count_reads_the_plan(tmp_path: Path) -> None:
             assert "1 2 3 4 5 6" not in step.get("run", "")
             assert "test-shards-complete 6" not in step.get("run", "")
             assert "test-shards-complete 8" not in step.get("run", "")
-
-
-def test_the_other_classes_fit_the_runners_of_an_org() -> None:
-    # lint is one light job; fuzz runs hosted, so the six shards are the only heavy class.
-    assert select_step("select-runner-lint")["with"]["min-idle"] == 1 <= LIGHT_RUNNERS_PER_ORG
 
 
 GATE_JOBS = ("lint", "tests", "shards", "wheels", "provider-conformance", "fuzz")
