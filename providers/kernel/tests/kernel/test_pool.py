@@ -1,0 +1,449 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The per-part worker pool (spec 016, FR-011, FR-018, FR-019, FR-066 to FR-068; research R8; bead bhn-kiv76).
+
+The six cases of the prototype's ``test_runner_parallel.py`` are ported by name, and the analyze cases of FR-066 to
+FR-068 follow. Each runs real workers through ``benchhand_kernel.pool`` with the suite's own kernel
+(``just kernel-test cadquery|build123d``), and a worker writes its part's STEP file through the kernel's adapter.
+
+Two names keep their prototype wording and mean what the spec now says. ``test_default_is_half_the_cpus...`` holds
+the lead's ruling: the default is 4, capped by the CPU count and the parts, no longer half the CPUs. And
+``test_a_worker_that_dies_fails_only_the_parts_it_did_not_finish`` holds FR-068: after a crash the part that was
+running fails with ``kernel.worker_died``, and its queued siblings run on a replacement worker."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+from benchhand_kernel import adapters
+from benchhand_kernel.pool import PartJob, PartOutcome, Pool, PoolCancelled, worker_count
+
+SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
+if SUITE not in adapters.KERNELS:
+    pytest.fail("run this suite through `just kernel-test cadquery|build123d`", pytrace=False)
+HERE = Path(__file__).resolve().parent
+IMPORTS = {"cadquery": "import cadquery as cq\n", "build123d": "from build123d import Box\n"}
+SHAPES = {
+    "cadquery": "cq.Workplane('XY').box({size}, {size} + 1, {size} + 2)",
+    "build123d": "Box({size}, {size} + 1, {size} + 2)",
+}
+SYNC = (
+    "import os, time\n"
+    "open(MARKS + '/tmp-' + PN, 'w').write(str(os.getpid()))\n"
+    "os.replace(MARKS + '/tmp-' + PN, MARKS + '/' + PN)\n"
+    "deadline = time.monotonic() + 30\n"
+    "while len([n for n in os.listdir(MARKS) if not n.startswith('tmp-')]) < 2:\n"
+    "    assert time.monotonic() < deadline, 'the other part never started'\n"
+    "    time.sleep(0.05)"
+)
+HOLD = (
+    "import os, subprocess, sys, time\n"
+    "helper = subprocess.Popen([sys.executable, '-c',\n"
+    "    'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(300)'])\n"
+    "open(MARKS + '/tmp-' + PN, 'w').write(f'{os.getpid()} {helper.pid}')\n"
+    "os.replace(MARKS + '/tmp-' + PN, MARKS + '/' + PN)\n"
+    "time.sleep(300)"
+)
+CRASH = "import os\nos._exit(3)"
+BROKEN = "raise ValueError('no good')"
+
+
+def _model(
+    folder: Path, statements: str = "", size: int = 10, marks: Path | None = None, pn: str = ""
+) -> Path:
+    """A ``model.py`` whose ``build`` runs ``statements`` first. ``MARKS`` and ``PN`` name the folder a test reads
+    its pids from and the part."""
+    lines = [f"MARKS = {str(marks)!r}", f"PN = {pn!r}"] if marks is not None else []
+    body = "".join(f"    {line}\n" for line in [*lines, *statements.splitlines()])
+    source = (
+        f"{IMPORTS[SUITE]}\nPARAMS = {{}}\n\n\ndef build(params):\n{body}"
+        f"    return {SHAPES[SUITE].format(size=size)}\n"
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "model.py"
+    path.write_text(source, encoding="utf-8")
+    return path
+
+
+def _jobs(
+    root: Path, models: dict[str, str], *, marks: Path | None = None, sizes: dict[str, int] | None = None
+) -> list[PartJob]:
+    jobs = []
+    for pn, statements in models.items():
+        path = _model(root / "models" / pn, statements, (sizes or {}).get(pn, 10), marks, pn)
+        step = root / "out" / "parts" / pn / f"{pn}.step"
+        jobs.append(PartJob(pn, {"kernel": SUITE, "model": str(path), "step": str(step)}))
+    return jobs
+
+
+def _run(root: Path, jobs: Sequence[PartJob], workers: int | None) -> list[PartOutcome]:
+    out = root / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    return Pool(out, "pool_work:build_part", workers=workers, sys_path=[HERE]).run(jobs)
+
+
+def _step(root: Path, pn: str) -> bytes:
+    """The STEP bytes with the FILE_NAME header's wall-clock timestamp masked (K4a fixes it)."""
+    data = (root / "out" / "parts" / pn / f"{pn}.step").read_bytes()
+    data = re.sub(rb"(FILE_NAME\('[^']*',')[^']*'", rb"\1<time>'", data)
+    # OCCT's writer names an unnamed product "Open CASCADE STEP translator 7.9 <n>" from a process-wide counter.
+    # K4a writes every product name itself (FR-022), so this test, which exports without one, masks the counter.
+    return re.sub(rb"(Open CASCADE STEP translator [0-9.]+ )[0-9]+", rb"\1<n>", data)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return False  # it went between the signal and the read
+    except OSError:
+        return True
+
+
+def _wait_gone(pids: Sequence[int], seconds: float = 20.0) -> list[int]:
+    deadline = time.monotonic() + seconds
+    while True:
+        left = [pid for pid in pids if _alive(pid)]
+        if not left or time.monotonic() > deadline:
+            return left
+        time.sleep(0.1)
+
+
+def _marks(marks: Path, count: int, seconds: float = 120.0) -> list[list[int]]:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        found = [path for path in marks.iterdir() if not path.name.startswith("tmp-")]
+        if len(found) >= count:
+            return [[int(each) for each in path.read_text().split()] for path in sorted(found)]
+        time.sleep(0.1)
+    pytest.fail("the workers never started")
+
+
+def _kill_leftovers(pids: Sequence[int]) -> None:
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize(
+    ("cpus", "parts", "want"),
+    [(16, 20, 4), (16, 3, 3), (8, 20, 4), (4, 20, 4), (2, 20, 2), (1, 20, 1), (16, 1, 1), (64, 5000, 4)],
+)
+def test_default_is_half_the_cpus_capped_by_parts_and_four(cpus: int, parts: int, want: int) -> None:
+    assert worker_count(parts, None, cpus) == want == min(4, cpus, parts)
+
+
+@pytest.mark.parametrize(
+    ("granted", "parts", "cpus", "want"),
+    [(1, 5, 16, 1), (3, 5, 16, 3), (12, 5, 16, 5), (12, 20, 8, 8), (64, 20, 64, 20)],
+)
+def test_the_granted_workers_are_capped_by_the_parts_and_the_cpu_count(
+    granted: int, parts: int, cpus: int, want: int
+) -> None:
+    assert worker_count(parts, granted, cpus) == want
+
+
+def test_results_follow_request_order_not_completion_order(tmp_path: Path) -> None:
+    models = {"TST-0001": "import time\ntime.sleep(3)", "TST-0002": "", "TST-0003": ""}
+
+    outcomes = _run(tmp_path, _jobs(tmp_path, models), 3)
+
+    assert [each.pn for each in outcomes] == ["TST-0001", "TST-0002", "TST-0003"]
+    assert all(each.ok for each in outcomes)
+    finished = [
+        (tmp_path / "out" / "parts" / each.pn / f"{each.pn}.step").stat().st_mtime_ns for each in outcomes
+    ]
+    assert finished[0] > max(finished[1:])  # the first part is requested first and finished last
+    reversed_jobs = list(reversed(_jobs(tmp_path, models)))
+    assert [each.pn for each in _run(tmp_path, reversed_jobs, 3)] == ["TST-0003", "TST-0002", "TST-0001"]
+
+
+def test_a_failing_part_fails_alone_with_the_serial_error(tmp_path: Path) -> None:
+    models = {"TST-0001": "", "TST-0002": BROKEN, "TST-0003": "", "TST-0004": ""}
+    jobs = _jobs(tmp_path, models)
+
+    serial, pooled = _run(tmp_path, jobs, 1), _run(tmp_path, jobs, 3)
+
+    for outcomes in (serial, pooled):
+        assert [(each.pn, each.ok) for each in outcomes] == [
+            ("TST-0001", True),
+            ("TST-0002", False),
+            ("TST-0003", True),
+            ("TST-0004", True),
+        ]
+    assert pooled[1].error == serial[1].error
+    failure = pooled[1].error
+    assert failure is not None
+    assert (failure.code, failure.type, failure.message, failure.where) == (
+        None,
+        "ValueError",
+        "no good",
+        "model.py:7 in build",
+    )
+
+
+def test_one_job_and_several_give_the_same_results_and_step_bytes(tmp_path: Path) -> None:
+    models = {"TST-0001": "", "TST-0002": BROKEN, "TST-0003": "", "TST-0004": "", "TST-0005": ""}
+    sizes = {"TST-0001": 10, "TST-0003": 20, "TST-0004": 30, "TST-0005": 40}
+    jobs = _jobs(tmp_path, models, sizes=sizes)
+
+    serial = _run(tmp_path, jobs, 1)
+    serial_steps = {each.pn: _step(tmp_path, each.pn) for each in serial if each.ok}
+    for pn in serial_steps:
+        (tmp_path / "out" / "parts" / pn / f"{pn}.step").unlink()
+    pooled = _run(tmp_path, jobs, 4)
+
+    def stable(outcomes: list[PartOutcome]) -> list[tuple[object, ...]]:
+        return [(each.pn, each.ok, each.value, each.error) for each in outcomes]
+
+    assert stable(pooled) == stable(serial)
+    assert sorted(serial_steps) == ["TST-0001", "TST-0003", "TST-0004", "TST-0005"]
+    for pn, data in serial_steps.items():
+        assert _step(tmp_path, pn) == data
+
+
+def test_parts_build_at_the_same_time_in_different_workers(tmp_path: Path) -> None:
+    marks = tmp_path / "marks"
+    marks.mkdir()
+
+    outcomes = _run(tmp_path, _jobs(tmp_path, {"TST-0001": SYNC, "TST-0002": SYNC}, marks=marks), 2)
+
+    assert [each.ok for each in outcomes] == [True, True]
+    pids = {each.pid for each in outcomes}
+    assert len(pids) == 2
+    assert os.getpid() not in pids
+
+
+def test_a_worker_that_dies_fails_only_the_parts_it_did_not_finish(tmp_path: Path) -> None:
+    models = {"TST-0001": "", "TST-0002": CRASH, "TST-0003": ""}
+
+    outcomes = _run(tmp_path, _jobs(tmp_path, models), 1)
+
+    assert [(each.pn, each.ok) for each in outcomes] == [
+        ("TST-0001", True),
+        ("TST-0002", False),
+        ("TST-0003", True),
+    ]
+    assert outcomes[1].pid == outcomes[0].pid  # the first worker took the second part and died with it
+    assert outcomes[2].pid not in (outcomes[0].pid, outcomes[1].pid)  # the third part ran on a replacement
+
+
+def test_a_worker_that_dies_with_queued_siblings_fails_only_its_part_with_kernel_worker_died(
+    tmp_path: Path,
+) -> None:
+    models = {f"TST-000{n}": CRASH if n == 2 else "" for n in range(1, 6)}
+
+    outcomes = _run(tmp_path, _jobs(tmp_path, models), 2)
+
+    assert [(each.pn, each.ok) for each in outcomes] == [(f"TST-000{n}", n != 2) for n in range(1, 6)]
+    failure = outcomes[1].error
+    assert failure is not None
+    assert (failure.code, failure.type) == ("kernel.worker_died", "WorkerDied")
+    assert failure.message.startswith("the worker running TST-0002 died: ")
+    assert all(each.error is None for each in outcomes if each.pn != "TST-0002")
+    assert not (tmp_path / "out" / "scratch").exists()
+
+
+def test_two_parts_writing_the_same_scratch_name_do_not_collide_and_no_scratch_reaches_the_reply(
+    tmp_path: Path,
+) -> None:
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    write = SYNC + "\nopen('notes.txt', 'w').write(PN)\nassert open('notes.txt').read() == PN"
+    models = {"TST-0001": write, "TST-0002": write}
+
+    outcomes = _run(tmp_path, _jobs(tmp_path, models, marks=marks), 2)
+
+    assert [(each.pn, each.ok) for each in outcomes] == [("TST-0001", True), ("TST-0002", True)]
+    assert [each.value["cwd"] for each in outcomes] == [
+        str(tmp_path / "out" / "scratch" / "TST-0001"),
+        str(tmp_path / "out" / "scratch" / "TST-0002"),
+    ]
+    assert sorted(
+        path.relative_to(tmp_path / "out").as_posix() for path in (tmp_path / "out").rglob("*")
+    ) == [
+        "parts",
+        "parts/TST-0001",
+        "parts/TST-0001/TST-0001.step",
+        "parts/TST-0002",
+        "parts/TST-0002/TST-0002.step",
+    ]
+
+
+def test_a_model_that_writes_a_relative_path_writes_it_under_its_own_scratch_folder(tmp_path: Path) -> None:
+    seen = "import os\nopen('relative.txt', 'w').write('x')\nassert os.listdir('.') == ['relative.txt'], os.listdir('.')"
+
+    [outcome] = _run(tmp_path, _jobs(tmp_path, {"TST-0001": seen}), 1)
+
+    assert outcome.ok, outcome.error
+    assert outcome.value["cwd"] == str(tmp_path / "out" / "scratch" / "TST-0001")
+    assert not list((tmp_path / "out").rglob("relative.txt"))
+
+
+def test_a_part_after_one_that_changed_cwd_and_report_state_runs_clean(tmp_path: Path) -> None:
+    dirty = (
+        "import io, os, sys, types\n"
+        "report = types.ModuleType('benchhand_sdk.report')\n"
+        "report.VALUES = {}\n"
+        "report.reset = lambda: report.VALUES.clear()\n"
+        "sys.modules['benchhand_sdk.report'] = report\n"
+        "report.VALUES['volume'] = 1000.0\n"
+        "os.chdir('/')\n"
+        "os.dup2(os.open(os.devnull, os.O_WRONLY), 1)\n"
+        "sys.stdout = io.StringIO()"
+    )
+    clean = (
+        "import os, sys\n"
+        "report = sys.modules['benchhand_sdk.report']\n"
+        "assert report.VALUES == {}, report.VALUES\n"
+        "assert os.getcwd() == os.path.join(os.path.dirname(os.getcwd()), PN), os.getcwd()\n"
+        "assert sys.stdout is sys.__stdout__\n"
+        "print('hello from', PN)"
+    )
+    marks = tmp_path / "marks"
+    marks.mkdir()
+
+    first, second = _run(tmp_path, _jobs(tmp_path, {"TST-0001": dirty, "TST-0002": clean}, marks=marks), 1)
+
+    assert (first.ok, second.ok) == (True, True), (first.error, second.error)
+    assert first.pid == second.pid
+    assert second.output == "hello from TST-0002\n"
+    assert second.value["cwd"] == str(tmp_path / "out" / "scratch" / "TST-0002")
+
+
+def test_a_worker_whose_reset_fails_is_discarded(tmp_path: Path) -> None:
+    broken = (
+        "import sys, types\n"
+        "report = types.ModuleType('benchhand_sdk.report')\n"
+        "def reset():\n"
+        "    raise RuntimeError('state is stuck')\n"
+        "report.reset = reset\n"
+        "sys.modules['benchhand_sdk.report'] = report"
+    )
+    fresh = "import sys\nassert 'benchhand_sdk.report' not in sys.modules"
+    marks = tmp_path / "marks"
+    marks.mkdir()
+
+    first, second = _run(tmp_path, _jobs(tmp_path, {"TST-0001": broken, "TST-0002": fresh}, marks=marks), 1)
+
+    assert (first.ok, second.ok) == (True, True), (first.error, second.error)
+    assert first.pid is not None and second.pid is not None
+    assert first.pid != second.pid
+    assert _wait_gone([first.pid], 5.0) == []
+
+
+def test_a_parts_output_is_kept_bounded_with_each_line_cut(tmp_path: Path) -> None:
+    noisy = "import sys\nprint('x' * 10000)\nfor n in range(100000):\n    print('line', n)\nprint('to stderr', file=sys.stderr)"
+
+    [outcome] = _run(tmp_path, _jobs(tmp_path, {"TST-0001": noisy}), 1)
+
+    lines = outcome.output.splitlines()
+    assert outcome.ok, outcome.error
+    assert lines[0] == "x" * 4096
+    assert lines[1] == "line 0"
+    assert len(outcome.output.encode()) <= 64 * 1024
+    assert "to stderr" not in outcome.output
+
+
+def _provider(tmp_path: Path, workers: int) -> tuple[subprocess.Popen[bytes], Path, list[list[int]]]:
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    jobs = _jobs(tmp_path, {f"TST-000{n}": HOLD for n in range(1, workers + 1)}, marks=marks)
+    spec = tmp_path / "spec.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "out": str(tmp_path / "out"),
+                "workers": workers,
+                "here": str(HERE),
+                "jobs": [{"pn": job.pn, "request": dict(job.request)} for job in jobs],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "out").mkdir()
+    process = subprocess.Popen(  # noqa: S603 - this suite's own interpreter and stand-in provider
+        [sys.executable, str(HERE / "pool_provider.py"), str(spec)],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return process, marks, _marks(marks, workers)
+
+
+def test_killing_the_runners_group_takes_the_server_and_every_worker(tmp_path: Path) -> None:
+    process, _marks_folder, pids = _provider(tmp_path, 2)
+    seen = [pid for each in pids for pid in each]
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        assert _wait_gone(seen) == []
+    finally:
+        _kill_leftovers(seen)
+        process.kill()
+        process.wait()
+
+
+def test_provider_death_ends_every_worker_through_the_pipe(tmp_path: Path) -> None:
+    process, _marks_folder, pids = _provider(tmp_path, 2)
+    seen = [pid for each in pids for pid in each]
+    try:
+        assert all(_alive(pid) for pid in seen)
+        os.kill(process.pid, signal.SIGKILL)  # the provider alone: its workers lead groups of their own
+        process.wait()
+        assert _wait_gone(seen) == []
+    finally:
+        _kill_leftovers(seen)
+        process.kill()
+        process.wait()
+
+
+def test_cancel_ends_every_worker_group_and_a_lingering_helper(tmp_path: Path) -> None:
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    jobs = _jobs(tmp_path, {"TST-0001": HOLD, "TST-0002": HOLD, "TST-0003": HOLD}, marks=marks)
+    pool = Pool(out, "pool_work:build_part", workers=2, sys_path=[HERE])
+    raised: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            pool.run(jobs)
+        except BaseException as error:  # noqa: BLE001 - the test reads what the run raised
+            raised.append(error)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    seen = [pid for each in _marks(marks, 2) for pid in each]
+    try:
+        assert all(_alive(pid) for pid in seen)
+        started = time.monotonic()
+        pool.cancel()
+        thread.join(30)
+        assert not thread.is_alive()
+        assert time.monotonic() - started < 15
+        assert [type(each) for each in raised] == [PoolCancelled]
+        assert _wait_gone(seen, 5.0) == []
+        assert not (out / "scratch").exists()
+    finally:
+        _kill_leftovers(seen)
+        pool.cancel()
+        thread.join(30)
