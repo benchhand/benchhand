@@ -26,6 +26,12 @@ no finding (FR-042).
 - A callout on a feature names a kind the record gives that feature (annotation_index): `annotations.callout_kind`
   (FR-036).
 
+Work bounds (FR-083): `design/annotations.yaml` is read within the record reader's byte, depth and alias bounds, and
+`check` resolves at most `ANNOTATION_REFERENCES` ids that the edits name. Past any of them the document's one finding is
+`record.work_limit` (error), naming the document and the bound, and no rule runs, so there is no partial pass. Within
+them the count of findings follows: each rule gives at most one finding of a code at an edit or at one reference an
+edit names, so there are at most `ANNOTATION_REFERENCES` of each code, and no finding repeats at its location.
+
 `check_set(derived, edits)` is the Phase 4 entry: a replace or remove whose key matches no derived entry of the
 derived set is `annotations.orphan_edit`, a warning. `identities(edits, read)` gives each part and occurrence the
 edits name its stable identity (spec 006, FR-052), for the consumers that tie an entry to its scene object.
@@ -35,6 +41,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any, NamedTuple
 
 from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
@@ -42,6 +49,7 @@ from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
 from pydantic import ValidationError
 
 from benchhand_core.record import documents
+from benchhand_core.record.errors import RecordWorkLimitError
 from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import AnnotationEdits, AnnotationSet, as_json
 from benchhand_core.record.rules import annotation_index
@@ -49,7 +57,7 @@ from benchhand_core.record.rules.annotation_index import JsonMap, RecordIndex
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory
 from benchhand_core.record.rules.completeness import resolution
 from benchhand_core.record.rules.roles import ResolvedOccurrence
-from benchhand_core.record.store import RecordRead
+from benchhand_core.record.store import ANNOTATION_REFERENCES, RecordRead
 from benchhand_core.record.units import Ordering, compare
 
 ANNOTATIONS = documents.ANNOTATIONS.path
@@ -447,6 +455,13 @@ def _edits(document: JsonMap) -> Iterator[_Edit]:
                 yield _Edit(subject, kind, position, body)
 
 
+def _past_reference_bound(record: RecordIndex, document: JsonMap) -> bool:
+    """Whether the edits of `document` name more than `ANNOTATION_REFERENCES` ids (FR-083), counted without going
+    past one more than the bound. A set's subject isn't counted: it gives at most one finding, at its set."""
+    named = (ref for edit in _edits(document) for ref in _edit_refs(record, edit))
+    return sum(1 for _ in islice(named, ANNOTATION_REFERENCES.value + 1)) > ANNOTATION_REFERENCES.value
+
+
 def check(
     edits: AnnotationEdits,
     read: RecordRead,
@@ -456,9 +471,11 @@ def check(
     """The annotation findings on a contract-valid design/annotations.yaml, against the record `read`;
     `resolved` is its occurrences' role resolution, None where that can't run, and `placed` its assembly's
     inventory, built from `read` when not given."""
-    findings = [finding for subject in edits.sets for finding in _duplicate_ids(subject, edits)]
     record = annotation_index.index(read, resolved, placed)
     document = as_json(edits)
+    if _past_reference_bound(record, document):
+        return RecordWorkLimitError(ANNOTATIONS, ANNOTATION_REFERENCES).findings()
+    findings = [finding for subject in edits.sets for finding in _duplicate_ids(subject, edits)]
     for subject in document["sets"]:
         findings.extend(_subject(record, subject))
     for edit in _edits(document):
@@ -479,10 +496,13 @@ def identities(edits: AnnotationEdits, read: RecordRead) -> dict[Reference, str]
     """Each part and occurrence reference a contract-valid `edits` names, with its stable identity in spec 006's
     resolution of the record `read` (rules/roles.py; FR-052): the resolver's `PN@occurrence` for an occurrence,
     even one a bare PN names, and the part number for a part. A reference that resolves to no identity is left
-    out: its dangling reference reports it, or its document's own finding."""
+    out: its dangling reference reports it, or its document's own finding. Past `ANNOTATION_REFERENCES` it gives
+    none, and `check` gives the refusal."""
     placed = None if read.assembly is None else inventory(read.assembly, read.parts, read.refused_parts)[0]
     resolved = resolution(read, placed)
     record = annotation_index.index(read, resolved, placed)
+    if _past_reference_bound(record, as_json(edits)):
+        return {}
     found: dict[Reference, str] = {}
     for edit in _edits(as_json(edits)):
         for ref in _edit_refs(record, edit):

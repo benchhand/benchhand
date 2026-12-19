@@ -9,6 +9,8 @@
 - the read errors of every file it reads: product.yaml, requirements.yaml, interfaces.yaml, design/policy.yaml,
   the parts folder and each part file, the cited decision and, while the profile turns FEA off, the listing of
   design/analysis/cases/, so a malformed input is a named finding, never a crash or a pass (FR-047);
+- `record.work_limit`, in place of the reader's `record.too_large`, for a file past a byte, depth or alias bound or
+  a case listing past its bound, and for a record with more part files than `PROFILE_PART_FILES` (FR-083);
 - `profile.missing`, a product with no `flow.profile`;
 - `profile.decision_missing`, a profile that cites no decision; a cited decision with no readable record is
   `decision.reference`, and one that doesn't approve `decision.not_approving` with the approvals reason, both by
@@ -34,15 +36,17 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordMissingError
+from benchhand_core.record.errors import RecordMissingError, RecordWorkLimitError
 from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import as_json
 from benchhand_core.record.profile.cases import authored_cases
 from benchhand_core.record.profile.conflicts import PROFILE, Record, at, conflicts
 from benchhand_core.record.profile.questions import Field, applicable
 from benchhand_core.record.rules.decisions import profile_citation
-from benchhand_core.record.store import RecordRead, read_record
+from benchhand_core.record.store import PROFILE_PART_FILES, RecordRead, part_file_count, read_record
 
+TOO_LARGE = "record.too_large"
+WORK_LIMIT = "record.work_limit"
 MISSING = "profile.missing"
 DECISION_MISSING = "profile.decision_missing"
 NOT_ASKED = "profile.not_asked"
@@ -55,7 +59,20 @@ INPUTS = frozenset({documents.PRODUCT.path, documents.REQUIREMENTS.path, documen
 
 
 def check_profile(root: Path) -> list[Finding]:
-    """The profile findings of the project at `root`."""
+    """The profile findings of the project at `root`. A work bound of FR-083 that a document or the part count is past
+    gives one `record.work_limit` for it, never a partial pass: past `PROFILE_PART_FILES`, that one finding alone,
+    before any part is read."""
+    if part_file_count(root) > PROFILE_PART_FILES.value:
+        return RecordWorkLimitError(documents.PARTS_DIR, PROFILE_PART_FILES).findings()
+    return [_work_limit(finding) for finding in _check(root)]
+
+
+def _work_limit(finding: Finding) -> Finding:
+    """`finding` as `record.work_limit` when it is a refusal at a work bound (`record.too_large`)."""
+    return finding.model_copy(update={"code": WORK_LIMIT}) if finding.code == TOO_LARGE else finding
+
+
+def _check(root: Path) -> list[Finding]:
     read = read_record(root)
     product = None if read.product is None else as_json(read.product)
     cited = at(product, *PROFILE, "decision")

@@ -97,6 +97,7 @@ from benchhand_core.record.errors import (
     RecordTooLargeError,
     RecordTransactionError,
     RecordVersionError,
+    RecordWorkLimitError,
     WorkLimit,
 )
 from benchhand_core.record.finding import Finding, info
@@ -161,6 +162,12 @@ MAX_DOCUMENT_BYTES = WorkLimit("record.text_bytes", MAX_TEXT_BYTES, "bytes")
 MAX_DOCUMENT_DEPTH = WorkLimit("record.yaml_depth", MAX_YAML_DEPTH, "levels of nesting")
 YAML_ALIASES = WorkLimit("record.yaml_aliases", MAX_YAML_ALIASES, "aliases")
 CSV_ROWS = WorkLimit("record.csv_rows", MAX_CSV_ROWS, "rows")
+# Spec 005's bounds (FR-083), fixed (ADR-0026): the bytes, depth and aliases of a file are the ones above; past one
+# of them, or past these two counts, the profile check and the annotation rules give one `record.work_limit`.
+ANNOTATION_REFERENCES = WorkLimit("record.max_annotation_references", 10_000, "references")
+"""The most references (ids an edit names) the annotation rules resolve in one annotations document."""
+PROFILE_PART_FILES = WorkLimit("record.max_profile_part_files", 2_000, "part files")
+"""The most part files (`parts/<PN>/part.yaml`) `check_profile` reads."""
 YAML_FILE_BYTES = ENTRIES["record.yaml_max_bytes"]
 """The registry entry of the size bound of one record YAML file: 1 MiB unless the run resolved another value."""
 
@@ -683,6 +690,17 @@ def _part_folders(root: Path, directory: Path, at: str) -> tuple[list[str], list
     return sorted(names), refused
 
 
+def part_file_count(root: Path) -> int:
+    """How many part folders of `root/design/parts` hold a part.yaml, by one listing and no read of a part; 0 when
+    the folder can't be listed, which the record read reports."""
+    try:
+        directory = project_file(root, documents.PARTS_DIR)
+    except (RecordError, OSError):
+        return 0
+    names, _refused = _part_folders(root, directory, documents.PARTS_DIR)
+    return sum(1 for name in names if os.path.lexists(directory / name / "part.yaml"))
+
+
 class _Reader:
     """One read pass. With `from_legacy`, each document path under design/ is read at its place under hw/, the
     prototype record root, and every error still names the design/ path."""
@@ -724,6 +742,8 @@ class _Reader:
 
     def keep(self, error: RecordError) -> None:
         """Keep `error`; one past a work bound also names its path in `refused_paths`."""
+        if isinstance(error, RecordTooLargeError) and error.path == documents.ANNOTATIONS.path:
+            error = RecordWorkLimitError.of(error)  # spec 005's own document: FR-083's refusal code
         self.read.errors.append(error)
         if isinstance(error, RecordTooLargeError):
             self.read.refused_paths.add(error.path)

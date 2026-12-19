@@ -246,7 +246,7 @@ def test_a_case_folder_past_its_entry_bound_gives_one_refusal_and_no_conflict(pr
     answer(printing, fea={"enabled": False})
     findings = check_profile(printing)
     assert [(finding.code, finding.path, finding.subject) for finding in findings] == [
-        ("record.too_large", CASES, PROFILE_CASE_LIMIT.name)
+        ("record.work_limit", CASES, PROFILE_CASE_LIMIT.name)
     ]
 
 
@@ -256,7 +256,7 @@ def test_junk_entries_count_against_the_entry_bound(printing: Path) -> None:
         (printing / CASES / f"._case_{index}").write_bytes(b"")
     answer(printing, fea={"enabled": False})
     assert [(finding.code, finding.path) for finding in check_profile(printing)] == [
-        ("record.too_large", CASES)
+        ("record.work_limit", CASES)
     ]
 
 
