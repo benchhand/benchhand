@@ -39,9 +39,9 @@ def _place_interface_end(finding: Finding) -> Finding:
         "placed part is its base, the occurrence that the unit's bench step names",
         pointer=finding.pointer,
         subject=finding.subject,
-        action="Cite the interface between the unit's base and the part it is placed on, or correct the ends of "
-        "the interface that the step cites in interfaces.yaml, or delete the step's interface key and cite the "
-        "interface on the step of the unit that works at it. Then migrate again.",
+        action="Cite an interface with the placed occurrence at one end (for a unit, its base), or correct the "
+        "ends of the interface that the step cites in interfaces.yaml, or delete the step's interface key; for a "
+        "unit, cite the interface on the step of the unit that works at it. Then migrate again.",
     )
 
 
