@@ -52,6 +52,7 @@ def test_the_wheel_of_benchhand_sdk_says_mpl_2_0_and_lists_no_dependency(tmp_pat
         "benchhand_sdk/fonts.py",
         "benchhand_sdk/holes.py",
         "benchhand_sdk/safe.py",
+        "benchhand_sdk/threads.py",
         "benchhand_sdk/warnings.py",
     } <= set(names)
 

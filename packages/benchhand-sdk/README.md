@@ -33,6 +33,22 @@ A functional fillet has its one radius: when the kernel refuses it the kernel's 
 - `bind(shape, declared, features)` binds each disconnected solid of a manufacturing state to one declared component, by witness point, feature locator or multiplicity, and raises `BindingError` when it would have to guess.
 - `font_path(path, sha256=None)` gives the path of the font a part's text uses, to pass to the kernel's text call. A standalone model passes its own font path. A missing path or a file the kernel can't load raises `FontError`, with a message that names the path. No system font is ever used (FR-027).
 
+## Printed threads (build123d only)
+
+```python
+from benchhand_sdk.threads import ThreadCalibration, ThreadProfile, printed_thread
+
+rod = printed_thread(
+    10.0, 1.5, 12.0,
+    profile=ThreadProfile(92.0),  # the process profile's included angle, 92 degrees or more
+    calibration=ThreadCalibration(0.2),  # the printer's radial allowance in mm, 0 or more
+    expected_volume_change_mm3=77.1289,  # what the ridge adds to the core
+    tolerance_mm3=0.01,
+)
+```
+
+`benchhand_sdk.threads` exists in the build123d environment only: importing it under CadQuery raises an `ImportError` that says so (FR-048). Every input is a finite number in millimetres or degrees, checked before any kernel call: a missing calibration is `sdk.thread_calibration_missing`, and any other bad value, such as an angle under 92 degrees, is `sdk.thread_input_invalid`. The guard has no switch: the result must be one valid solid whose volume change is within the tolerance of the expected one, or `sdk.thread_guard_failed` is raised and nothing is returned.
+
 ## Tests
 
 Most tests need a kernel, so they run in each kernel provider's environment:

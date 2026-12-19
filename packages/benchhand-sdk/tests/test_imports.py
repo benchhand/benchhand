@@ -18,7 +18,8 @@ import importlib, pkgutil, sys
 import benchhand_sdk
 names = sorted(info.name for info in pkgutil.walk_packages(benchhand_sdk.__path__, "benchhand_sdk."))
 for name in names:
-    importlib.import_module(name)
+    if name != "benchhand_sdk.threads":  # build123d's only: it imports build123d (FR-048)
+        importlib.import_module(name)
 print(",".join(names))
 print(",".join(sorted(root for root in ("OCP", "cadquery", "build123d") if root in sys.modules)))
 """
@@ -37,6 +38,7 @@ def test_the_modules_import_without_kernel() -> None:
         "benchhand_sdk.fonts",
         "benchhand_sdk.holes",
         "benchhand_sdk.safe",
+        "benchhand_sdk.threads",
         "benchhand_sdk.warnings",
     } <= set(modules.split(","))
     assert loaded == ""
