@@ -496,6 +496,9 @@ _OWN: Mapping[str, str] = {
     "jobs.journal_reset": "the jobs in a reset state database were lost to the job journal, or couldn't be checked",
     "jobs.unknown_job": "no job of that id is known",
     # kernel: the kernel tools and their reuse keys (spec 016)
+    "kernel.header_incompatible": "a part's inline header asks for a Python or a pin that the chosen provider's lock doesn't satisfy",
+    "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
+    "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
     # recheck: the recheck of a record against its stamp
     "recheck.baseline_unreadable": "the product record of the baseline commit can't be read as a valid record",
