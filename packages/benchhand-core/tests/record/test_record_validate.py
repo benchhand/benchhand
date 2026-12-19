@@ -2513,6 +2513,51 @@ def test_a_placed_part_whose_part_yaml_is_refused_gives_the_readers_error_and_no
     assert "assembly.category_ambiguous" not in {finding.code for finding in findings}
 
 
+LOOSE_PN = "LMP-0018"
+
+
+def _place_loose(root: Path, role: str) -> None:
+    """One explicit occurrence `loose` of LOOSE_PN with `role`, in the arm subassembly."""
+
+    def place(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"].append({"id": "loose", "PN": LOOSE_PN, "role": role})
+        assembly["subassemblies"][1]["occurrences"].append("@loose")
+
+    edit(root, "assembly.yaml", place)
+
+
+def _summary(findings: list[Finding]) -> list[tuple[str, str | None, str | None, str | None]]:
+    return [(f.code, f.path, f.pointer, f.subject) for f in findings]
+
+
+@pytest.mark.parametrize("role", ["kit", "tooling", "context"])
+def test_a_non_product_occurrence_with_no_part_record_gives_unknown_part_and_no_category_finding(
+    lamp_arm: Path, role: str
+) -> None:
+    """FR-051: the occurrence gets no category, so validate adds no `assembly.category_ambiguous`; the inventory's
+    finding names the fault."""
+    _place_loose(lamp_arm, role)
+    assert _summary(validate(lamp_arm)) == [
+        ("assembly.unknown_part", "design/assembly.yaml", "/occurrences/3/PN", LOOSE_PN)
+    ]
+
+
+@pytest.mark.parametrize("role", ["kit", "tooling", "context"])
+def test_a_non_product_occurrence_of_an_unread_part_gives_the_readers_error_and_no_category_finding(
+    lamp_arm: Path, role: str
+) -> None:
+    """FR-051: the part.yaml exists but doesn't read, so the occurrence gets no category; the reader's error
+    blocks, beside the inventory's finding."""
+    folder = lamp_arm / "design/parts" / LOOSE_PN
+    folder.mkdir()
+    (folder / "part.yaml").write_text("PN: [\n", encoding="utf-8")
+    _place_loose(lamp_arm, role)
+    assert _summary(validate(lamp_arm)) == [
+        ("record.unreadable", f"design/parts/{LOOSE_PN}/part.yaml", None, None),
+        ("assembly.unknown_part", "design/assembly.yaml", "/occurrences/3/PN", LOOSE_PN),
+    ]
+
+
 def test_the_role_findings_quote_no_identity(lamp_arm: Path) -> None:
     place_existing(lamp_arm, "LMP-0017", "extra", role="product", context_group="mounting")
     edit(lamp_arm, "assembly.yaml", lambda a: a["occurrences"][0].update(context_group="neighbours"))

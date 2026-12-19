@@ -202,7 +202,7 @@ UNSWEPT = frozenset({"if", "then", "else", "not", "dependentSchemas", "examples"
 
 QUANTITY_PROPERTIES = {
     "record/common.schema.json": 5,
-    "record/part.schema.json": 10,
+    "record/part.schema.json": 14,
     "record/product.schema.json": 7,
     "record/manufacturing-capabilities.schema.json": 20,
     "record/annotations.schema.json": 2,
@@ -435,6 +435,12 @@ def test_x_dimension_allows_a_quantity_that_validates_today(file: str, pointer: 
     the record service's validator (bead bhn-gi0j) won't refuse them; a length still fits."""
     assert violations(f"{RECORD_COMMON_ID}#/$defs/quantity", quantity) == []
     assert {X_UNITS["units"][quantity["units"]]["dimension"], "length"} <= _declared(file, pointer)
+
+
+def test_x_dimension_of_the_infill_percentage_is_ratio() -> None:
+    """FR-069: an FDM operation's infill percentage, and a modifier's, is a single-value quantity of dimension ratio."""
+    found = dict(_quantity_properties("record/part.schema.json"))
+    assert found["/$defs/infill/properties/percentage"] == "ratio"
 
 
 def test_x_dimension_sweep_fails_on_a_list_of_loads_without_items_x_dimension() -> None:

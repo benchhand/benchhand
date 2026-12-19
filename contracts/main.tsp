@@ -105,6 +105,8 @@ import "./record/verification-row.tsp";
 import "./record/write-decision.tsp";
 import "./rules/compile.tsp";
 import "./selection/assess.tsp";
+import "./server/contracts-describe.tsp";
+import "./server/project-open.tsp";
 import "./tool/audit.tsp";
 import "./tool/descriptor.tsp";
 import "./tool/provenance.tsp";

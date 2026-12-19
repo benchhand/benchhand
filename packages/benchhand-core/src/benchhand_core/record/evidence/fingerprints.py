@@ -580,6 +580,15 @@ class _Values:
         )
         return [retainer for retainer in found if retainer is not None]
 
+    def _with_joint(self, retainer: JsonMap) -> JsonMap:
+        """A retaining step with the joint record its `verify_joint` names, so a change to that joint stales the
+        held placement's evidence (FR-020). A step that names no joint is as it was; a name no joint carries is
+        named as missing."""
+        named = retainer.get("verify_joint")
+        if not isinstance(named, str):
+            return retainer
+        return {**retainer, "joint": self._joint_inputs(f"{JOINT}{named}")}
+
     def _step_members(self, ident: str) -> set[str]:
         """The parts of step `ident`: its `part` and `into`, and those of each step its `retained_by` names (FR-020).
         The parts its tool access cites are not among them: `envelope_parts` holds those for access evidence."""
@@ -655,7 +664,7 @@ class _Values:
             operation = self._step_named(key[3:])
             retaining = self._retaining(operation) if operation is not None else []
             if operation is not None and retaining:
-                operation = {**operation, "retaining": retaining}
+                operation = {**operation, "retaining": [self._with_joint(r) for r in retaining]}
             return {"interface": {"operation": operation, "parts": combined["interface"]}}
         if key.startswith(JOINT):
             return {"interface": {"joint": self._joint_inputs(key), "parts": combined["interface"]}}

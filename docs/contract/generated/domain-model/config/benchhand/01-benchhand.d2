@@ -16,6 +16,7 @@ direction: right
     "chain": "ChainSettings"
     "audit": "AuditSettings"
     "envelope": "EnvelopeSettings"
+    "server": "ServerSettings"
     "freecad": "FreecadSettings"
   }
   "config_benchhand__FlowSettings": {
@@ -46,6 +47,16 @@ direction: right
     shape: sql_table
     "max_arguments_bytes": "integer"
     "max_arguments_depth": "integer"
+  }
+  "config_benchhand__ServerSettings": {
+    class: owned
+    label: "ServerSettings  «type»"
+    shape: sql_table
+    "max_request_bytes": "integer"
+    "max_in_flight_calls": "integer"
+    "max_waiting_calls": "integer"
+    "shutdown_grace_s": "integer"
+    "roots_discovery_timeout_s": "integer"
   }
   "config_benchhand__FreecadSettings": {
     class: owned
@@ -85,4 +96,5 @@ direction: right
 "aggregate__config_benchhand"."config_benchhand"."chain" -> "aggregate__config_benchhand"."config_benchhand__ChainSettings": "chain [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."audit" -> "stub__tool_audit__AuditSettings": "audit [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."envelope" -> "stub__envelope_envelope__EnvelopeSettings": "envelope [0..1]" { class: association }
+"aggregate__config_benchhand"."config_benchhand"."server" -> "aggregate__config_benchhand"."config_benchhand__ServerSettings": "server [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."freecad" -> "aggregate__config_benchhand"."config_benchhand__FreecadSettings": "freecad [0..1]" { class: composition }
