@@ -64,6 +64,7 @@ from benchhand_core.providers.environments.builder import (
     EnvironmentBuildFailure,
     ResolvedBuild,
 )
+from benchhand_core.providers.environments.freecad import FreeCADNotFound
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
 from benchhand_core.providers.inputs import MAX_INPUT_BYTES, OpenedInputs
@@ -874,6 +875,16 @@ def settings_text(locations: tuple[str, ...], select: tuple[str, ...] | None = N
     return text if select is None else text + f"select = {json.dumps(list(select))}\n"
 
 
+class AbsentFreeCAD:
+    """A test locator that finds no FreeCAD: the real lookup searches PATH, which ``nothing_runs`` forbids."""
+
+    def find(self) -> FreeCADNotFound:
+        return FreeCADNotFound(
+            reason="FreeCAD can't be located: a test machine without FreeCAD",
+            fix="install a supported FreeCAD",
+        )
+
+
 def host_of(
     tmp_path: Path, site: Path, user: str | None = None, project: str | None = None, **options: Any
 ) -> ProviderHost:
@@ -1198,7 +1209,7 @@ def test_host_lease_on_a_freecad_provider_with_no_freecad_starts_nothing_and_its
     tmp_path: Path, site: Path
 ) -> None:
     user = install_synthetic_providers(tmp_path, site)
-    host = host_of(tmp_path, site, user)
+    host = host_of(tmp_path, site, user, freecad=AbsentFreeCAD())
     try:
         outcome = call_lease(host, "gamma").call("solver/solve", {}).result(WAIT_SECONDS)
         assert outcome.coverage == "unknown"
@@ -2429,7 +2440,7 @@ def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
 def test_input_files_a_call_refused_before_negotiation_still_reports_the_files_read(
     tmp_path: Path, site: Path
 ) -> None:
-    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site), freecad=AbsentFreeCAD())
     report = report_of(tmp_path, site)
     opened = host.open_inputs(report, ["gamma"])
     try:

@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``python -m kernel_env lock|env|test``: the justfile's ``kernel-lock``, ``kernel-env`` and ``kernel-test``."""
+"""``python -m kernel_env lock|env|test|conformance``: the justfile's ``kernel-lock``, ``kernel-env``, ``kernel-test``
+and ``kernel-conformance``."""
 
 from __future__ import annotations
 
@@ -23,6 +24,12 @@ SUITE_VARIABLE = "BENCHHAND_KERNEL_SUITE"
 _SCRUBBED = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
 """Variables of the workspace run that would leak its packages or its venv into the suite's interpreter."""
 TEST_TIMEOUT_S = 3600
+CONFORMANCE_TIMEOUT_S = 1200
+CONFORMANCE_TOOL = REPO_ROOT / "tools" / "provider_conformance"
+SMOKE_CASES = ("initialize", "coverage")
+"""The conformance kit's registration smoke cases (spec 016, FR-007; task review T7): ``initialize`` checks the
+declared hooks against the manifest, and ``coverage`` that an operation the provider doesn't serve answers unknown.
+The typed build, export and inspect cases follow the hooks that serve them."""
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -41,6 +48,11 @@ def _parser() -> argparse.ArgumentParser:
     test = commands.add_parser("test", help="run a suite in its environment")
     test.add_argument("suite", choices=sorted(SUITES))
     test.add_argument("paths", nargs="*", help="the test paths, after --; the suite's tests by default")
+    conformance = commands.add_parser(
+        "conformance",
+        help="run the conformance kit's smoke cases against a kernel provider, in its environment",
+    )
+    conformance.add_argument("suite", choices=[name for name, suite in SUITES.items() if suite.manifest])
     return parser
 
 
@@ -57,12 +69,41 @@ def _lock(check: bool, frozen: bool, root: Path) -> int:
 def _test(suite_name: str, paths: Sequence[str]) -> int:
     suite = SUITES[suite_name]
     folder = build_environment(suite, test=True)
-    environ = {name: value for name, value in os.environ.items() if name not in _SCRUBBED}
+    environ = _scrubbed_environment()
     environ[SUITE_VARIABLE] = suite.name
     config = str(KERNEL_ROOT / "pyproject.toml")
     command = [str(folder / "bin" / "python"), "-m", "pytest", "-c", config, "-p", "no:cacheprovider"]
     done = subprocess.run(  # noqa: S603 - the environment's own python
         [*command, *(paths or [suite.tests])], cwd=REPO_ROOT, env=environ, timeout=TEST_TIMEOUT_S, check=False
+    )
+    return done.returncode
+
+
+def _scrubbed_environment() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items() if name not in _SCRUBBED}
+
+
+def _conformance(suite_name: str) -> int:
+    """The kit's per-manifest runner inside the provider's environment, built from its manifest's lock: that
+    interpreter runs the kit and starts the provider, from the manifest and the ``conformance-inputs.json`` beside
+    it. The kit comes from the environment's benchhand-provider, the runner from the checkout."""
+    suite = SUITES[suite_name]
+    manifest = suite.manifest_path(KERNEL_ROOT)
+    if manifest is None:
+        raise LockError(f"the {suite.name} suite has no provider")
+    folder = build_environment(suite, test=False)
+    environ = {**_scrubbed_environment(), "PYTHONPATH": str(CONFORMANCE_TOOL)}
+    cases = [argument for case in SMOKE_CASES for argument in ("--case", case)]
+    command = [
+        str(folder / "bin" / "python"),
+        "-m",
+        "provider_conformance",
+        "--manifest",
+        str(manifest),
+        *cases,
+    ]
+    done = subprocess.run(  # noqa: S603 - the environment's own python
+        command, cwd=REPO_ROOT, env=environ, timeout=CONFORMANCE_TIMEOUT_S, check=False
     )
     return done.returncode
 
@@ -75,6 +116,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command == "env":
             print(build_environment(SUITES[arguments.suite], test=False))
             return 0
+        if arguments.command == "conformance":
+            return _conformance(arguments.suite)
         return _test(arguments.suite, arguments.paths)
     except (LockError, EnvironmentBuildFailure) as failure:
         print(f"kernel-env: {failure}", file=sys.stderr)

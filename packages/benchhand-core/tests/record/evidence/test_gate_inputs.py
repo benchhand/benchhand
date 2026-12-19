@@ -21,6 +21,7 @@ from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.evidence.view import view
+from benchhand_core.record.rules import interfaces as interface_rules
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 
@@ -683,4 +684,72 @@ def test_a_repeated_interface_id_inserted_before_the_cited_one_stales_the_places
     ident = f"{ORDER}@{PLACE}"
     assert _assessed(root)[ident] == ("pass", ["EV-001 process_planned pass"])
     edit(root, "interfaces.yaml", _repeat_interface_first)
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on interface that changed"])
+
+
+# bhn-3rq2n: the order row hashes the cited interface's `from`, `to` and `pair`, nothing else of the entry.
+
+
+def _edit_first_interface(**changes: Any) -> Any:
+    def change(data: Any) -> None:
+        first = next(item for item in data["interfaces"] if item["id"] == "IF-003")
+        first.update(changes)
+
+    return change
+
+
+def _as_clearance_interface(pair: list[str]) -> Any:
+    """IF-003 as a valid clearance requirement on `pair`: the type and `min_clearance_mm` the contract asks of a pair."""
+
+    def change(data: Any) -> None:
+        first = next(item for item in data["interfaces"] if item["id"] == "IF-003")
+        first.update(type="clearance", min_clearance_mm=1, pair=pair)
+
+    return change
+
+
+def test_a_description_only_edit_of_the_cited_interface_keeps_the_places_order_evidence(
+    built: tuple[Path, str],
+) -> None:
+    root, sha = built
+    edit(root, "assembly.yaml", _cite_interface)
+    _entries(root, sha, (ORDER, PLACE))
+    ident = f"{ORDER}@{PLACE}"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 process_planned pass"])
+    edit(root, "interfaces.yaml", _edit_first_interface(description="reworded, the ends are the same"))
+    assert _assessed(root)[ident] == ("pass", ["EV-001 process_planned pass"])
+
+
+@pytest.mark.parametrize(
+    ("end", "value"),
+    [("from", "LMP-0001"), ("to", "LMP-0001")],
+    ids=["from", "to"],
+)
+def test_an_end_edit_of_the_cited_interface_stales_the_places_order_evidence(
+    built: tuple[Path, str], end: str, value: Any
+) -> None:
+    root, sha = built
+    edit(root, "assembly.yaml", _cite_interface)
+    _entries(root, sha, (ORDER, PLACE))
+    ident = f"{ORDER}@{PLACE}"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 process_planned pass"])
+    edit(root, "interfaces.yaml", _edit_first_interface(**{end: value}))
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on interface that changed"])
+
+
+def test_a_pair_only_edit_of_the_cited_interface_stales_the_places_order_evidence(
+    built: tuple[Path, str],
+) -> None:
+    """IF-003 is a valid clearance interface before and after: only `pair` changes. Neither pair names an occurrence
+    a step operates, so the interface reaches the order row through the projection alone, not through a member's
+    inputs."""
+    root, sha = built
+    edit(root, "assembly.yaml", _cite_interface)
+    edit(root, "interfaces.yaml", _as_clearance_interface(["@ring-base", "@ring-elbow"]))
+    _entries(root, sha, (ORDER, PLACE))
+    ident = f"{ORDER}@{PLACE}"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 process_planned pass"])
+    edit(root, "interfaces.yaml", _edit_first_interface(pair=["@ring-base", "@ring-head"]))
+    record = load_record(root)
+    assert interface_rules.check(record.interfaces, inventory(record.assembly, record.parts)[0]) == []
     assert _assessed(root)[ident] == ("stale", ["EV-001 relied on interface that changed"])

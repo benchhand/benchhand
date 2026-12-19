@@ -54,6 +54,7 @@ path = [
   "packages/benchhand-contracts/src/benchhand_contracts/schemas/**",
   "packages/benchhand-contracts/src/benchhand_contracts/examples/**",
   "packages/benchhand-contracts/src/benchhand_contracts/tools/**",
+  "packages/benchhand-contracts/src/benchhand_contracts/internal_tools/**",
   "packages/benchhand-contracts/src/benchhand_contracts/cel/**",
   "ui/shared/contracts/**",
   "docs/contract/generated/**",
