@@ -74,6 +74,7 @@ _OWN: Mapping[str, str] = {
     "decision.void_auto": "a void carries an approval through channel auto",
     "decision.void_unmatched": "a void names no decision to void",
     # migrate: the migration of a prototype record (hw/) to the current record
+    "migrate.bench_sub_build": "a bench step names no sub-build, which record version 3 requires",
     "migrate.cleanup_failed": "the migration is done, but a file it replaced couldn't be removed",
     "migrate.csv_number_spacing": "the migration removed white space around numbers of a CSV file",
     "migrate.csv_number_unreadable": "a CSV cell that was a number to the prototype isn't one the record reads",
@@ -81,12 +82,14 @@ _OWN: Mapping[str, str] = {
     "migrate.decision_title": "a decision body has no '# ' heading to take as its title",
     "migrate.deprecated": "record migrate is deprecated: only its dry run is available",
     "migrate.deprecated_status": "a decision has the deprecated status, which the current record doesn't have",
+    "migrate.fit_limits_mm": "a fit holds limits_mm, which record version 3 has no field for",
     "migrate.frozen_anchor": "the record is frozen, and a migrated record can't keep its freeze anchor",
     "migrate.gate_decision": "a prototype gate decision stays a design decision, with a trace that grants no consent",
     "migrate.gate_unreadable": "a decision's gate key isn't a from and to pair of flow stages",
     "migrate.gates_now_ask": "the prototype's human_approval setting is gone, and every gate now asks the user",
     "migrate.key_conflict": "a file holds both a prototype key and the key that replaces it",
     "migrate.migrated_gate_reserved": "a prototype decision holds a migrated_gate key, which only the migration writes",
+    "migrate.retained_by_scalar": "a step gives retained_by as one step id, and record version 3 reads a list",
     "migrate.scan_failed": "a directory under hw/ can't be listed",
     "migrate.scan_incomplete": "the files the migration read differ from its validation copy",
     "migrate.symlink_hw": "hw/ is a symbolic link, and the migration reads the record of this project only",
@@ -413,6 +416,8 @@ _OWN: Mapping[str, str] = {
     "waiver.forbidden": "an obligation forbids waivers",
     "waiver.scope": "a waiver names another subject than the one it waives",
     "waiver.unapproved": "a waiver's decision is missing or isn't the user's approval",
+    # freecad: the FreeCAD runtime (spec 015)
+    "freecad.lock_abi_mismatch": "a FreeCAD provider's lock pins a distribution with no wheel that FreeCAD's Python accepts",
     # guide: the guide tool
     "guide.fragment_invalid": "a guide fragment or tool-notes path is outside the guide folder, or its heading is missing",
     "guide.role_unknown": "the flow names no such role",

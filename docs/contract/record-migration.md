@@ -48,6 +48,19 @@ Prototype decisions are MADR 4.0.0 files. The front matter holds `status` (`prop
 
 Mapping: a MADR record with `superseded-by` becomes `kind: design, status: superseded`. Any other record becomes `kind: design` with the same status. A record with `gate: {from, to}` keeps it as `migrated_gate`, and a record with `status: deprecated` follows the [decided defaults](#decided-defaults). Name lists left empty (`consulted: []`) are removed, because record v3 states each list with at least one name.
 
+## Hand edits the dry run asks for
+
+The test project's record is ahead of the prototype at the pin (`docs/phases/phase-2-assembly-kinds.md`): it holds forms that no prototype commit has. Migrate is deprecated (owner answer 003-Q4), so no rule converts them. Each of these rules finds the form and refuses its file with one finding per item, at the item's pointer, with the hand edit in the finding's action. The file is not changed. Make the edit in `hw/`, then run the dry run again. Without these rules the same items surface as `record.schema` errors on the migrated copy, which name no fix.
+
+| Finding | The form | The hand edit |
+|---|---|---|
+| `migrate.deprecated_status` | a decision with `status: deprecated` and no `superseded-by` | Set `status` to `accepted`, `rejected` or `superseded` with `superseded-by: [DR-###]`. |
+| `migrate.fit_limits_mm` | `limits_mm: {hole, shaft, decision}` in a fit of `interfaces[].limits` | Copy the hole and shaft limits and the decision id into the fit's `note`, then delete `limits_mm`. Record version 3 has a fit as an ISO 286 designation or plain `fit` text, and has no field for explicit limits. |
+| `migrate.bench_sub_build` | a `bench` step with no `sub_build` | Add `sub_build: <id>`, the id of the `subassemblies` entry the unit builds. Give the same `sub_build` to each later step that works on the unit, and set the `part` of the step that installs the finished unit to that id. The record validator then checks the unit (`assembly.sub_build_*`, `assembly.bench_misplaced`). |
+| `migrate.retained_by_scalar` | `retained_by: <step id>` on a `place` step | Write it as a list: `retained_by: [<step id>]`. A `place` step that has no `retained_by` is not refused here: the validator reports it as `assembly.place_unretained`, and its action says to list the retaining steps or record an open fact. |
+
+`instructions` on a step needs no edit: `record/assembly` 1.2.0 holds it on every kind. The `install` kind of prototype #334 and the other forms of the kinds design are not covered here: they surface as `record.schema` errors on the migrated copy, until a conversion row for them is built (bead `bhn-7w98`).
+
 ## Schema files
 
 - The prototype's `manufacturing.schema.json` (the shared definitions) is now `common.schema.json`. The definitions that the product, drawing and assembly schemas each declared for themselves (`stage`, `decision`, `sha256`, `version`, `process` (now `primary_process`), `pn`, `semantic_id`, `occurrence_ref` and `vector`) live there once. `common.schema.json` adds `revision`, `project_path` and `gate_id`. These schema changes don't change any record document.
@@ -70,6 +83,9 @@ The prototype at `reference_commit` 412b5d9 reads `record_version: 2` only and h
 | `verification-column` | `hw/verification.csv` | `requirement_id` header cell | 164ab11c |
 | `evidence-configuration-rev` | `hw/manufacturing/evidence.yaml` | `entries[].configuration.part_rev` | b0bce410 |
 | `waiver-valid-until` | `evidence.yaml`, `findings.yaml` | a waiver's `expires` | b0bce410 |
+| `fit-limits-mm` | `hw/interfaces.yaml` | refuses a fit's `limits_mm` key, one finding per fit | the test project's patched plugin |
+| `assembly-bench-sub-build` | `hw/assembly.yaml` | refuses a `bench` step with no `sub_build`, one finding per step | the test project |
+| `assembly-place-retained-by` | `hw/assembly.yaml` | refuses a step whose `retained_by` is one step id, one finding per step | the test project |
 | `decision-gate` | `hw/decisions/DR-*.md` | renames `gate: {from, to}` to `migrated_gate` and reports it; refuses a `gate` value the trace can't hold | 6575b883 (#318) |
 | `decision-deprecated` | `hw/decisions/DR-*.md` | refuses `status: deprecated` without `superseded-by` | 1a7efb7e (#110) |
 | `decision-front-matter` | `hw/decisions/DR-*.md` | adds `id`, `kind: design`, `title`; renames `decision-makers`, `superseded-by`; status `superseded` | 1a7efb7e (#110) |
@@ -136,5 +152,5 @@ The supervisor settled the first three open items as conservative, reversible de
    - A `gate` value the trace can't hold, such as a scalar, a missing `to`, an extra key or a name that isn't a stage, refuses the file with `migrate.gate_unreadable`. The prototype's own reader refuses the same values. The key is never dropped as if it were absent. Neither finding quotes the value.
    - A prototype decision that already holds a `migrated_gate` key, with or without `gate`, refuses the file with `migrate.migrated_gate_reserved` (provisional). Only the migration writes the trace, so one in the input would pass for the migrator's provenance. A decision the migration already converted has `kind`, and the rule leaves it alone.
    - The note's action promises an unconfirmed commitment only for an accepted decision, and only when the hybrid profile puts a commitment gate on its edge.
-3. **`status: deprecated`.** With `superseded-by`, it becomes `superseded` with `superseded_by`. Without it, the migration always refuses that file with `migrate.deprecated_status`. The finding asks the user to pick `accepted`, `rejected` or `superseded`, and the dry run lists it. The body is not searched for words such as "never adopted", because such a phrase can describe another option. No real record has a deprecated decision: 0 in `benchhand-test-project`, `benchhand-test-src`, the reference examples and the prototype at 412b5d9.
+3. **`status: deprecated`.** With `superseded-by`, it becomes `superseded` with `superseded_by`. Without it, the migration always refuses that file with `migrate.deprecated_status`. The finding asks the user to pick `accepted`, `rejected` or `superseded`, and the dry run lists it. The body is not searched for words such as "never adopted", because such a phrase can describe another option. The test project's record has one such decision, so its dry run refuses until the user picks a status ([Hand edits the dry run asks for](#hand-edits-the-dry-run-asks-for)). The reference examples and the prototype at 412b5d9 have none.
 4. **A migrated decision has no approval scope** (ADR-0019). The migrate rules can't attach one, because a prototype approval doesn't list the items it covers. The owner decided on 2026-11-27 that such a decision needs confirmation at the next human gate. It doesn't count as covering the whole stage. This is a Phase 2 requirement. How the confirmation is recorded and whether the stage can freeze or release before it, which this amendment left open, the owner answered on 2026-11-28 ([flow contract](flow.md#approval-scope)). Migrate itself doesn't change.
