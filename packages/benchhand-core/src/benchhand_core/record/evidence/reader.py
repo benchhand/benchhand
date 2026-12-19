@@ -719,12 +719,14 @@ def _staleness(
     placed_before = inventory(built.assembly, built.parts)[0]
     if catalog_missing:
         affected |= fp.guideline_subjects(built_view, placed_before, sides.built_geometry)
-    before = fp.subject_fingerprints(built_view, placed_before, sides.built_geometry)
-    after = fp.subject_fingerprints(current_view, placed_now, sides.geometry)
+    built_values = fp.FingerprintView(built_view, placed_before, sides.built_geometry)
+    current_values = fp.FingerprintView(current_view, placed_now, sides.geometry)
+    before = fp.subject_fingerprints(built_view, placed_before, sides.built_geometry, built_values)
+    after = fp.subject_fingerprints(current_view, placed_now, sides.geometry, current_values)
     changed = fp.changed_domains(before, after)
     access = fp.changed_domains(
-        fp.access_fingerprints(built_view, placed_before, sides.built_geometry),
-        fp.access_fingerprints(current_view, placed_now, sides.geometry),
+        fp.access_fingerprints(built_view, placed_before, sides.built_geometry, built_values),
+        fp.access_fingerprints(current_view, placed_now, sides.geometry, current_values),
     )
     for key in affected:
         shown = {*changed.get(key, ()), "source"}

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from benchhand_contracts.models.record.common_schema import Obligation
@@ -103,6 +103,15 @@ class EntryContext:
     # what each accepted packet credits, by its bundle and obligation: the results its outcomes added to the
     # assessment (`packets.read_outcomes`), after the level, record-family and staleness rules
     checks: Mapping[str, Mapping[str, str]]
+    # the fingerprint view of the record, formed with the first entry that needs it and shared by every other
+    _views: list[fp.FingerprintView] = field(default_factory=list, init=False, repr=False, compare=False)
+
+    def fingerprint_view(self) -> fp.FingerprintView:
+        """The one fingerprint view of the assessed record: each entry reads its subject's fingerprints from it, so
+        the record's indexes and each part's values are formed once, however many entries the ledger holds."""
+        if not self._views:
+            self._views.append(fp.FingerprintView(self.record, self.inventory, self.built.current_geometry))
+        return self._views[0]
 
 
 @dataclass(frozen=True)
@@ -195,7 +204,7 @@ def _fingerprinted(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgem
     recorded = mapping(entry.get("fingerprints"))
     obligation = entry.get("obligation")
     family = obligation.split("@", 1)[0] if isinstance(obligation, str) else None
-    current = fp.fingerprints(ctx.record, ctx.inventory, subject, ctx.built.current_geometry, family)
+    current = fp.viewed_fingerprints(ctx.fingerprint_view(), subject, family)
     required = REQUIRED_DOMAINS[subject_kind(ctx.record, subject)].get(str(level), frozenset())
     missing = sorted((required | set(fp.unrecorded_domains(entry, current))) - set(recorded))
     if missing:
