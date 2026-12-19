@@ -82,12 +82,13 @@ def test_every_packaged_scope_is_a_cell_of_its_own() -> None:
         "flow.reapproval_scope",
         "flow.stage_check",
         "flow.void_scope",
+        "part.design_parameters",
         "rule_list.checks_by_iteration",
         "rule_list.dispatch",
         "rule_list.fidelity",
         "rule_list.rigor",
     ]
-    assert len(set(EXPRESSION_CELLS)) == 9
+    assert len(set(EXPRESSION_CELLS)) == 10
 
 
 # Seeds: each scope's valid seed and invalid variant, and the rule lists' (FR-029)
@@ -130,7 +131,7 @@ def seed_evaluation(scope: Scope, path: str, value: str) -> tuple[str, Any]:
 
 
 def test_the_scopes_f4_evaluates_are_those_whose_contract_gives_example_activations() -> None:
-    assert sorted(EVALUATED) == ["rule_list.dispatch", "rule_list.fidelity"]
+    assert sorted(EVALUATED) == ["part.design_parameters", "rule_list.dispatch", "rule_list.fidelity"]
 
 
 @pytest.mark.parametrize("scope", EVALUATED.values(), ids=list(EVALUATED))
