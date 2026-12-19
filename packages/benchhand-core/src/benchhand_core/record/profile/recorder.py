@@ -43,6 +43,7 @@ import benchhand_contracts
 import yaml
 from benchhand_contracts.models.record.decision_schema import DesignDecision, Status1
 
+from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
@@ -64,7 +65,6 @@ from benchhand_core.record.store import (
     document_from_text,
     read_bytes,
     read_record,
-    render_new_decision,
 )
 
 OPTION_SKIPPED = "profile.option_skipped"
@@ -152,12 +152,12 @@ def _stage(root: Path, recording: Recording, transaction: RecordTransaction) -> 
     decision = _decision_id(transaction, recording)
     asked = _asked(questions, recording)
     profile = _profile(questions, recording, decision, asked)
+    # The decision is AP-1's writer's rendering, staged in this transaction ahead of the product, so the
+    # transaction journals both and restores the product and removes the decision when either write fails (FR-081).
+    path, rendered = FlowDecisionWriter().render(_decision(decision, recording, questions, asked))
+    transaction.create(path, rendered)
     text = _product_text(decoded_text(documents.PRODUCT.path, source), profile, _value(recording, STORAGE))
     transaction.write(documents.PRODUCT.path, text, expect=source)
-    path, rendered = render_new_decision(_decision(decision, recording, questions, asked))
-    # STUB(bhn-z9pz): swap this for the approvals spec's decision writer (AP-1, bhn-pu2) once it writes inside a
-    # RecordTransaction. store.save_decision opens a transaction of its own, so it can't join this one.
-    transaction.create(path, rendered)
     return decision, asked
 
 
