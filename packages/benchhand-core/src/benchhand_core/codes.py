@@ -166,6 +166,7 @@ _OWN: Mapping[str, str] = {
     "jobs.too_many_running": "the service already runs the most jobs it runs at once",
     "jobs.unknown_kind": "no job kind of that name is registered",
     "jobs.unverifiable": "a job's state can't be verified, so its row stays as written",
+    "kernel.tree_refused": "a model's product and scene trees can't be built from its record, so nothing is dispatched",
     "obligation.id_collision": "two evidence policy obligations have the same id",
     "trial.identity_unverified": "a trial binds to a seal that can't be read, so the trial doesn't count",
     "trial.seal_integrity": "a trial binds to a seal that fails verification, so the trial doesn't count",
