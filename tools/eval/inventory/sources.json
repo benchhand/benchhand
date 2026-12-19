@@ -9404,8 +9404,8 @@
         "file": "specs/005-record-model-extensions/spec.md",
         "line": 792,
         "ref": "FR-079",
-        "text_sha256": "f11484080aec11a2d3ac1b8ef4420fb6a7b9edadc098dc8fded1aafcc97040d0",
-        "text": "**FR-079**: The sealed-manifest reader MUST give one of three states for a version: verified, with the sha256 of the bytes it verified; absent; or verification failed. A failed verification MUST give `decision.manifest_integrity`, of severity error. The record service MUST report each approval's evidence as verified only when its hash matches verified bytes. A freeze, a release or a gate packet MUST NOT count an unverified or failed hash as verified approval evidence. A decision without a hash stays valid and has no manifest evidence. Specs 16 and 36 hold the acceptance cases of that use (plan M18). (Source: security review S1; constitution V.)",
+        "text_sha256": "5ba87437bd1e71bc303b447a8a1e3d0d28928f45a86123c052d6e206c1716639",
+        "text": "**FR-079** (deferred): The owner cut this on 2026-12-06 (security cut). Beads `bhn-sqtk` (the rule and its stub reader) and `bhn-xwfx` (the real reader) are closed as will not do, so no code builds it. A later spec can take it up. The sealed-manifest reader MUST give one of three states for a version: verified, with the sha256 of the bytes it verified; absent; or verification failed. A failed verification MUST give `decision.manifest_integrity`, of severity error. The record service MUST report each approval's evidence as verified only when its hash matches verified bytes. A freeze, a release or a gate packet MUST NOT count an unverified or failed hash as verified approval evidence. A decision without a hash stays valid and has no manifest evidence. Specs 16 and 36 hold the acceptance cases of that use (plan M18). (Source: security review S1; constitution V.)",
         "spec": "005"
       },
       "report_only": false
@@ -9415,7 +9415,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 798,
+        "line": 800,
         "ref": "FR-080",
         "text_sha256": "26559af27354f032ac426b51718a72d14045d618e20481e710d9773ebc61b109",
         "text": "**FR-080**: The record store and the artifact reader MUST refuse a target that resolves outside the record root, with a located finding. They MUST read only regular files, up to the fixed text cap (4 MiB): a folder, a FIFO or a device is refused without blocking. No file outside the root MUST be read or changed. A record transaction MUST resolve each record path once, when it stages it, and back up, write, journal and restore that resolved file. A record path that resolves into `.benchhand/`, the project lock included, or to the same file as another staged record path, MUST be refused with `record.path_refused` before anything is journalled. (Source: security review S3; ADR-0026; PR #242 review r1.)",
@@ -9428,7 +9428,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 805,
+        "line": 807,
         "ref": "FR-081",
         "text_sha256": "58422472f5f5783cb46ac4b33851f41ea03b716351790b363b7d2adae86cc7d3",
         "text": "**FR-081**: The store MUST write a record transaction under the project lock (003 FR-069). A second writer MUST wait up to the bound of 003 FR-069, then be refused with `record.busy`, the record store's name for that wait timeout (003's `storage.busy`), and MUST NOT interleave. A new decision id MUST be allocated under that lock. - The journal MUST be written atomically before the first target, in format `benchhand.record-txn.journal/2`. It is recovery state under `.benchhand/`, never a cache. For each target it holds the earlier bytes and their length, and the sha256 of the after-state. Either side of a target MAY be absent: a created file has no earlier bytes, and a deleted file has no after-state. Each file is replaced whole, or unlinked. - The transaction commits by renaming the journal away and syncing its folder, and reports success only after that. A failure before the rename MUST roll back and refuse with the cause. An fsync failure after it MUST give `record.commit_unconfirmed`, which is not a rollback. - The transaction generation is a counter in `.benchhand/record-txn/generation`. A writer MUST bump it on every journal retirement, after the last write or restore and before the rename that retires the journal. A commit, a rollback and a recovery that retires a journal each count. - Recovery, at the next transaction or store open, MUST check every target first. If one holds neither its earlier bytes nor its after-state, recovery MUST leave the journal and every file untouched, and MUST refuse writes with `record.recovery_conflict`, naming the paths. An absent file counts as a state. Otherwise it MUST give each target in its after-state its earlier bytes back (unlinking a created file), retire the journal and report it. A journal that doesn't parse, or an earlier copy whose length differs, gives `record.transaction_unrecoverable`. A journal of the previous release, in format `benchhand.record-txn.journal/1`, has no after-state: it is restored as before, without the conflict check, for that one upgrade only (ADR-0026 cut 15). - A read of several files through the store MUST see one committed state from its first file to its last. It takes no lock. Before the first file and after the last, it checks for an open journal and then samples the generation, in that order. A reader that finds an open transaction when it starts MUST report it as `record.transaction_open` and MUST NOT report the record valid. At the close, an open journal, or a generation that differs from the one sampled at the start, MUST count as a change. This covers a writer that paused with one target replaced, which leaves its journal open, and a transaction that committed or rolled back entirely during the read, which has bumped the generation before its journal went. The journal check MUST come first at the close: a retirement bumps before it removes the journal, so a reader that finds no journal samples a generation that already shows it. On a change the reader MUST read once more. When the closing check of that second read finds a change again, the reader MUST report `record.read_inconsistent` and MUST NOT report the record valid. It MUST never return a mix of two states. (Source: security review S2; ADR-0026.)",
@@ -9441,7 +9441,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 841,
+        "line": 843,
         "ref": "FR-082",
         "text_sha256": "8498a204347bf28c7f9361f886947f2e480fbac469b08d5e24262e7927b236d1",
         "text": "**FR-082**: A finding MUST name a field by its location. It MAY quote a rejected scalar value, cut to the quote bound. It MUST NOT quote a whole object or array, or a value in a URL field, whose refusal names the field by its pointer and the rule by its location. There is no credential-name exception and no `record.url_credentials` warning (owner, item 62: gitleaks covers secrets in git). A refused recording MUST persist nothing of its input (FR-006). Every answer of the profile input is typed by its field, as an enum, a boolean or a number, and the decision id has its pattern, so the input holds no free text. A string where a field takes none MUST refuse the recording at that answer's location and persist nothing. (Source: security review S5; spec 007's safe diagnostic text; spec 011, FR-066; ADR-0026 cut 10.)",
@@ -9454,7 +9454,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 849,
+        "line": 851,
         "ref": "FR-083",
         "text_sha256": "fde370d7c81a48d99482edec3e1dd7a81e4b3d39b947e1e052cdb48439622b2b",
         "text": "**FR-083**: The profile check and the annotation rules MUST bound their work with fixed constants, not settings. Each file is read as a regular file up to the fixed text cap of 4 MiB and parsed by the bounded YAML loader, at depth 64 and 1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8). The annotation work (`ANNOTATION_REFERENCE_LIMIT`, 10,000), counted from a document's shape before any lookup as one per set's subject and, per edit, the references it names or one for an edit that names none, and the part files read (`PROFILE_PART_FILE_LIMIT`, 2,000), counted once per read pass from the one set of part files that pass reads, are constants in the code. Exhausting a bound MUST give one named refusal finding, of severity error. It names the document and the bound, and the check gives no partial pass. Within the bounds, the number of findings MUST follow from them. No check gives two findings of one code at one location, and each location is a set, an edit or a reference an edit names, a question, or a part file read. None of these bounds is an entry in a limit registry, a field of `benchhand.toml` or a `--limit` value. (Source: security review S6; specs 003 and 007, work bounds; ADR-0026.)",
@@ -9467,7 +9467,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 863,
+        "line": 865,
         "ref": "FR-084",
         "text_sha256": "cd2d4e2ea92e1f0831f146df5446a6ac9656ab8b00b770702e2f557049328270",
         "text": "**FR-084**: Each annotation edit MUST carry an id unique in its set and an operation: `add`, `replace` or `remove`. A replace or remove MUST name the derived entry it acts on by that entry kind's key: a group's id, a callout's target, a material's body, a finish's target, a weld's joint or a step's id. Notes are added only. An edit whose key or target no longer resolves MUST stay in the file and MUST give one located finding. (Source: critique C7; FR-041.)",
@@ -9480,7 +9480,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 868,
+        "line": 870,
         "ref": "FR-085",
         "text_sha256": "81c0128144e23231c11a1123f0171358ed5697c316fbd71da99251adf0cc6c80",
         "text": "**FR-085**: A bought part's envelope MUST be its authored geometry, the `model.py` in its part folder, which the core sees as a file and never runs. A STEP MUST count only when it names no artifact, or when its artifact is in the record and matches its sha256. A named artifact that is missing, or whose bytes differ, MUST give a finding of severity error, and the basis MUST be read as if no STEP were recorded. A consumer MUST read the findings with the basis: a part counts as a pass only when its basis is cleared and it has no error finding (the decision table after FR-017). (Source: critique C2; FR-015; constitution III.)",
@@ -9493,7 +9493,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 874,
+        "line": 876,
         "ref": "FR-086",
         "text_sha256": "a5370536511c246a0219a3bc98643e51e937364c583b45249319fca0f3e4753c",
         "text": "**FR-086**: The record service's validator MUST be the authority for the dimension rule. The generated TypeScript validators MUST treat `x-dimension` as an annotation and accept the value. One prior-valid fixture with a wrong-dimension unit MUST record both verdicts. A TypeScript keyword for the rule belongs to spec 38, the preview host of Phase 5, which first puts `ui/` in front of record documents. It runs the same fixture. (Source: critique C1; ADR-0017; design plan, Phase 5.)",
@@ -9506,7 +9506,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 879,
+        "line": 881,
         "ref": "FR-087",
         "text_sha256": "4b30dea346b20834bd6735d01077599580bd459909b962b20dbf5f36fbd786f9",
         "text": "**FR-087**: The storage question MUST ask spec 003's three-value storage choice, `storage.sealed_binaries` (`ignored`, `lfs` or `git`), and recording MUST write it. The boolean `flow.profile.storage_results_in_git` MUST leave `required`, and recording MUST write neither boolean. The check MUST report a product that holds a boolean and no `sealed_binaries` with a warning that names both fields. A future migrate maps `true` to `git` and `false` to `ignored`. This spec builds no migrate apply and removes no field. (Source: spec 003, FR-028; owner 003-Q4; ledger 003-M4.)",
@@ -9519,7 +9519,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 921,
+        "line": 923,
         "ref": "SC-001",
         "text_sha256": "e9ee4c3d03d5bd69278dc5ceeddaeef4884047363e048bbfa53bdc5afd52fb58",
         "text": "**SC-001**: Every case of the two profile oracle files (`reference/skills/cad-flow/tests/test_flow_profile.py` and `reference/skills/cad-record/tests/test_flow_profile_gate.py`) has a ported test or a recorded reason it does not apply, and all ported tests pass.",
@@ -9532,7 +9532,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 924,
+        "line": 926,
         "ref": "SC-002",
         "text_sha256": "d5e2c6b118df4cd6662bf15acb403dc6f6ee63531f4d8d6699de7a2aed36993a",
         "text": "**SC-002**: A machining-only product records its profile with 0 printing questions asked or required, and a printing product with 1 unanswered printing question is refused with that question named.",
@@ -9545,7 +9545,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 926,
+        "line": 928,
         "ref": "SC-003",
         "text_sha256": "80a8607c9fea9df783221b87780e356cf6f5fb986390b491d302ee416e475976",
         "text": "**SC-003**: Of four bought parts (envelope with a source, supplier STEP, envelope with no source, source with no envelope), the first reads as `F3-envelope` with exactly 1 warning, the second as `F3-as-bought` with 0 warnings, and the third and fourth as not cleared with 1 finding each.",
@@ -9558,7 +9558,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 929,
+        "line": 931,
         "ref": "SC-004",
         "text_sha256": "8fbde91150b5f7cdd4033f502ba41608d32cc5efb04235d9ff0f8c66078c2499",
         "text": "**SC-004**: A check that reports UNKNOWN with no calibration reports pass or fail with a supplier calibration, and its result names supplier data in 100% of such cases.",
@@ -9571,7 +9571,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 931,
+        "line": 933,
         "ref": "SC-005",
         "text_sha256": "0c12ea810fe0fa1817a99d78a1e175f1708021771f5d7bea2c372abc3e18b5de",
         "text": "**SC-005**: A product with identity fields and one without both validate, and a reader returns 4 values for the first and 4 unknowns for the second.",
@@ -9584,10 +9584,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 933,
+        "line": 935,
         "ref": "SC-006",
-        "text_sha256": "837f140d163ca06832d02cb1c437c6228a014ff602539e096c7a5ed0f7779cca",
-        "text": "**SC-006**: A decision whose manifest hash differs from the sealed one in a single hex digit gives 1 blocking finding. A matching hash gives 0.",
+        "text_sha256": "419aff1d453f03678fd1709c0120bb3f0243f30a35ae3999eef9f3fefbb62005",
+        "text": "**SC-006** (deferred with FR-079): The owner cut it on 2026-12-06 (security cut). Beads `bhn-sqtk` and `bhn-xwfx` are closed as will not do, so no comparison code exists. A decision whose manifest hash differs from the sealed one in a single hex digit gives 1 blocking finding. A matching hash gives 0.",
         "spec": "005"
       },
       "report_only": false
@@ -9597,7 +9597,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 935,
+        "line": 938,
         "ref": "SC-007",
         "text_sha256": "202bddc7a8d4352ae0bdc4302c2fb3f884735b09c111534913656e64ab1dcc9c",
         "text": "**SC-007**: A FreeCAD manifest with 2 addons and a lock validates. The same manifest with 1 commit replaced by a branch name is refused with that addon located.",
@@ -9610,7 +9610,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 937,
+        "line": 940,
         "ref": "SC-008",
         "text_sha256": "29efa0ba4bde7a3b8c8ed56ac21a336d798dc13b74d5f0b2d8377d333acb7dff",
         "text": "**SC-008**: In a fixture assembly, removing 1 part makes the check report one dangling-reference finding for every annotation entry that named it, and for none other.",
@@ -9623,7 +9623,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 939,
+        "line": 942,
         "ref": "SC-009",
         "text_sha256": "840be81a42f56c07fd4bb3008a65da0c9e083238d8a2234e1e092ec4b3af3be8",
         "text": "**SC-009**: 100% of the records, examples and fixtures that validate before the change validate after it, with 0 migrations. The one exception is a quantity with a listed unit of the wrong dimension, which gives exactly 1 `record.unit_dimension_mismatch` (FR-060).",
@@ -9636,7 +9636,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 942,
+        "line": 945,
         "ref": "SC-010",
         "text_sha256": "59a6320bd28500aab2cc48fcc74cba5d356e613e142d248649b059f854a81f49",
         "text": "**SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, apart from the rules that the 2.0.0 majors of `record/manufacturing-capabilities`, `record/decision` and `record/part` announce (FR-044). Every other changed contract shows one minor version bump.",
@@ -9649,7 +9649,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 945,
+        "line": 948,
         "ref": "SC-011",
         "text_sha256": "da0cc3ffbd85b4bb6621372dad9107dfd5fdf67970e1cfd866b09374ebfbb44d",
         "text": "**SC-011**: All 40 listed units have a dimension and a conversion in the table, and the contract's unit list and the table differ in 0 units. For a fixed vector of finite values per unit, including 0 and a near-zero `deg_C` value, converting to the canonical unit and back gives the value within `1e-12 + 1e-12 × |value|`, in the unit stated.",
@@ -9662,7 +9662,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 948,
+        "line": 951,
         "ref": "SC-012",
         "text_sha256": "beb0b9af47ea49b8ea73cfa80c6ee5644f18609c966db2ef290806586402b7a2",
         "text": "**SC-012**: A field given a unit of the wrong dimension, and a field given an unlisted unit, each give 1 finding with its own code and its location, and 0 crashes. A comparison across dimensions gives UNKNOWN in 100% of cases.",
@@ -9675,7 +9675,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 950,
+        "line": 953,
         "ref": "SC-013",
         "text_sha256": "e82db8e8a6afea9d9d0985ffddaca6d3cb36d0a9450f65a10c9d06a34ae75871",
         "text": "**SC-013**: 0 fields of the contracts this spec changes carry a new unit suffix, and 0 existing unit-suffixed fields change shape.",
@@ -9688,7 +9688,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 952,
+        "line": 955,
         "ref": "SC-014",
         "text_sha256": "acb3ca4d347591fe5e68b030f5ac262ef3a0982e0fc2f55df43fcebab71b8461",
         "text": "**SC-014**: `common/quantity` defines the quantity and the unit list, `record/common` holds only aliases to them, and 0 definitions of either exist elsewhere. The records, examples and fixtures that validate before the move validate after it.",
@@ -9701,7 +9701,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 955,
+        "line": 958,
         "ref": "SC-015",
         "text_sha256": "20ec671c036c6f0966f603e0a76530c9377e97b9c511dc78d38022d7b37f5bbd",
         "text": "**SC-015**: A part with 3 parameter specs validates. A default 1 unit outside its range, a reversed range and a non-integer default of an integer parameter each give 1 error finding that names the parameter. A default in `m` against a range in `mm` is compared in mm.",
@@ -9714,7 +9714,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 958,
+        "line": 961,
         "ref": "SC-016",
         "text_sha256": "40b502d5902ee9507cd4a7ecf952ff4de28d88ba6db861798093278e1316f87f",
         "text": "**SC-016**: An FDM part with print settings, 1 modifier region and 1 cosmetic face validates. An approved pose whose support contact touches the cosmetic face gives exactly 1 error finding, and 0 once a trade-off names that region. With 2 contact regions on that face and a trade-off for 1, exactly 1 error names the other region. An infill of 120 percent gives exactly 1 error finding.",
@@ -9727,7 +9727,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 962,
+        "line": 965,
         "ref": "SC-017",
         "text_sha256": "6d2adadce531b854fb6e1cdde221559580b9ba79bb276b93429b707ad846c97b",
         "text": "**SC-017**: Of 2 overlapping recordings, 1 is refused. A recording interrupted after its first write leaves every file byte-identical to before once the store next opens. A multi-file read during which a recording commits returns one committed state, or a named finding and no validity, never a mix. This includes a read during which a writer has replaced one target and paused: the open journal at the closing check makes the read retry or report a named finding. It also includes a read during which a recording replaces one target and rolls back entirely, with no journal at either check: the generation bump of the rollback makes the read retry or report a named finding. Neither returns the one new target beside an old one.",

@@ -1357,7 +1357,7 @@
       failed hash as verified approval evidence. A decision without
       a hash stays valid and has no manifest evidence. Specs 16
       and 36 hold the acceptance cases of that use (plan M18).'
-  bound_sha256: f11484080aec11a2d3ac1b8ef4420fb6a7b9edadc098dc8fded1aafcc97040d0
+  bound_sha256: 5ba87437bd1e71bc303b447a8a1e3d0d28928f45a86123c052d6e206c1716639
 
 - id: S005-FR-080
   kind: cited
@@ -1481,7 +1481,7 @@
     requirement: A decision whose manifest hash differs from the
       sealed one in a single hex digit gives 1 blocking finding.
       A matching hash gives 0.
-  bound_sha256: 837f140d163ca06832d02cb1c437c6228a014ff602539e096c7a5ed0f7779cca
+  bound_sha256: 419aff1d453f03678fd1709c0120bb3f0243f30a35ae3999eef9f3fefbb62005
 
 - id: S005-SC-007
   kind: simple
