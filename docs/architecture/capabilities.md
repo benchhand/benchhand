@@ -14,14 +14,14 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
 | P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
-| P2 | 30 | 1 | 3 | 25 | 1 | 0 | 27 | 3 |
+| P2 | 29 | 1 | 2 | 25 | 1 | 0 | 26 | 3 |
 | P3 | 11 | 0 | 1 | 9 | 1 | 0 | 9 | 2 |
 | P4 | 32 | 0 | 0 | 24 | 8 | 0 | 23 | 9 |
-| P5 | 9 | 0 | 0 | 7 | 1 | 1 | 7 | 2 |
+| P5 | 10 | 0 | 0 | 7 | 2 | 1 | 7 | 3 |
 | P6 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
-| **all** | **99** | 7 | 7 | 73 | 11 | 1 | 78 | 21 |
+| **all** | **99** | 7 | 6 | 73 | 12 | 1 | 77 | 22 |
 
 MCP tools: 113 (52 planned, 55 proposed, 6 dropped). CLI commands: 35 (5 built, 17 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
 
@@ -79,7 +79,6 @@ MCP tools: 113 (52 planned, 55 proposed, 6 dropped). CLI commands: 35 (5 built, 
 | [decision-manifest-hash](#decision-manifest-hash) | The manifest hash of an approval | contracts | `containers.md:record` | planned | baseline | `contracts` | 0 | 0 |
 | [product-scene-structure](#product-scene-structure) | Product and scene exports by occurrence role | core | `containers.md:record` | proposed | deferred | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [units-model](#units-model) | Units model, quantities and dimensions | core | `containers.md:record` | partial | baseline | `packages/benchhand-contracts`, `packages/benchhand-core` | 0 | 0 |
-| [design-parameters](#design-parameters) | Design-parameter specs | core | `containers.md:record` | partial | baseline | `packages/benchhand-contracts`, `packages/benchhand-core` | 0 | 0 |
 
 ### P3
 
@@ -147,6 +146,7 @@ MCP tools: 113 (52 planned, 55 proposed, 6 dropped). CLI commands: 35 (5 built, 
 | [rich-interactions](#rich-interactions) | Apps, image results and tasks | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand`, `ui/gate-card` | 0 | 0 |
 | [viewer-ocp](#viewer-ocp) | The viewer-ocp provider | providers | `containers.md:providers` | dropped | deferred | `providers/viewer-ocp` | 0 | 0 |
 | [live-project-viewer](#live-project-viewer) | Live project viewer | ui | `containers.md:ui` | proposed | deferred | `ui/viewer`, `packages/benchhand` | 2 | 0 |
+| [concept-overlay](#concept-overlay) | Concept overlay | core | `containers.md:record` | proposed | deferred | `packages/benchhand-core`, `providers/render-chromium`, `ui/viewer` | 0 | 0 |
 
 ### P6
 
@@ -220,7 +220,6 @@ flowchart LR
     decision_manifest_hash["The manifest hash of an approval<br/>P2, planned"]:::planned
     product_scene_structure["Product and scene exports by occurrence role<br/>P2, proposed"]:::proposed
     units_model["Units model, quantities and dimensions<br/>P2, partial"]:::partial
-    design_parameters["Design-parameter specs<br/>P2, partial"]:::partial
   end
   subgraph phase_P3["P3"]
     mcp_server["MCP server<br/>P3, planned"]:::planned
@@ -279,6 +278,7 @@ flowchart LR
     rich_interactions["Apps, image results and tasks<br/>P5, planned"]:::planned
     viewer_ocp["The viewer-ocp provider<br/>P5, dropped"]:::dropped
     live_project_viewer["Live project viewer<br/>P5, proposed"]:::proposed
+    concept_overlay["Concept overlay<br/>P5, proposed"]:::proposed
   end
   subgraph phase_P6["P6"]
     harness_install["Harness install<br/>P6, planned"]:::planned
@@ -486,13 +486,14 @@ flowchart LR
   sketch_mode -.->|proposed| model_build
   sketch_mode -.->|proposed| render_output
   sketch_mode -.->|proposed| job_service
+  concept_overlay -.->|proposed| model_build
+  concept_overlay -.->|proposed| render_output
+  concept_overlay -.->|proposed| viewer
   shared_parts -.->|proposed| record_store
   shared_parts -.->|proposed| object_store
   shared_parts -.->|proposed| part_source_provider
   units_model --> contracts_pipeline
   units_model --> record_store
-  design_parameters --> units_model
-  design_parameters --> record_store
   classDef built fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px,color:#1b1b1b
   classDef partial fill:#f1faf3,stroke:#2e7d32,stroke-width:2px,stroke-dasharray:6 3,color:#1b1b1b
   classDef planned fill:#ffffff,stroke:#616161,stroke-width:1px,stroke-dasharray:6 4,color:#1b1b1b
@@ -514,7 +515,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `concept.check` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `concept.py` | `concept.py check` |
 | `concept.set_primitive` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
 | `concept.snapshot` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
-| `contracts.describe` | [mcp-server](#mcp-server) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/014-mcp-server/spec.md:311` | – |
+| `contracts.describe` | [mcp-server](#mcp-server) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/014-mcp-server/spec.md:319` | – |
 | `docs.get` | [docs-index](#docs-index) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 6, item 5` | – |
 | `docset.build` | [product-docs](#product-docs) | write | not yet defined | not yet defined | job | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | `build_guide.py` |
 | `docset.list` | [product-docs](#product-docs) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | – |
@@ -762,9 +763,9 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (113)
+### Missing interfaces (114)
 
-#### Capabilities with no MCP tool (17)
+#### Capabilities with no MCP tool (18)
 
 - [scoped-reapproval](#scoped-reapproval) (P2, planned)
 - [annotation-set](#annotation-set) (P2, planned)
@@ -782,6 +783,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [viewer-ocp](#viewer-ocp) (P5, dropped)
 - [product-scene-structure](#product-scene-structure) (P2, proposed)
 - [sketch-mode](#sketch-mode) (P4, proposed)
+- [concept-overlay](#concept-overlay) (P5, proposed)
 - [shared-parts](#shared-parts) (P4, proposed)
 
 #### MCP surfaces with a missing baseline (1)
@@ -893,9 +895,9 @@ None.
 - `emit.py --sarif` ([result-envelope](#result-envelope))
 - `layout.py` ([version-snapshots](#version-snapshots))
 
-### Intentional CLI or internal replacements (44)
+### Intentional CLI or internal replacements (43)
 
-#### Capabilities with no MCP tool by design (34)
+#### Capabilities with no MCP tool by design (33)
 
 - [contracts-pipeline](#contracts-pipeline): Build-time tooling; nothing runs it through MCP.
 - [contract-validation](#contract-validation): A library that every boundary calls.
@@ -930,7 +932,6 @@ None.
 - [fact-cache](#fact-cache): Internal to the server; the check, diff, pose and render tools use it.
 - [resident-kernels](#resident-kernels): Providers are reached through the host, not through tools.
 - [units-model](#units-model): A library the record service and the validator call; it has no tool of its own.
-- [design-parameters](#design-parameters): Record data the record service reads and validates; it has no tool of its own.
 
 #### Prototype commands a CLI command replaces (3)
 
@@ -948,9 +949,9 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (85)
+### Proposals awaiting approval (86)
 
-#### Proposed capabilities (11)
+#### Proposed capabilities (12)
 
 - [docs-index](#docs-index) (P3): study: `lane8-agentcad.md section 6, item 5`
 - [standards-parts-data](#standards-parts-data) (P4): study: `lane8-agentcad.md section 6, item 7`
@@ -962,6 +963,7 @@ None.
 - [edit-loop](#edit-loop) (P4): design: `docs/design/edit-loop-performance.md:135`
 - [product-scene-structure](#product-scene-structure) (P2): design: `docs/design/assembly-structure.md:11`
 - [sketch-mode](#sketch-mode) (P4): design: `docs/design/edit-loop-performance.md:288`
+- [concept-overlay](#concept-overlay) (P5): design: `docs/adr/0030-concept-overlay.md:1`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md:12`
 
 #### Proposed tools (55)
@@ -2667,6 +2669,21 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Source: design: `docs/design/edit-loop-performance.md:288`
 - Open questions: [sketch-mode-checks](#sketch-mode-checks)
 
+### concept-overlay
+
+**Concept overlay.** Show a design alternative on a built version. Core applies named edits (move or hide an occurrence, add a primitive or a STEP solid) to the version's scene and writes a derived, stamped overlay scene that the render tool and the viewer show. It never stretches a real part, rebuilds nothing, writes no version and never counts as record geometry or evidence.
+
+- Layer and container: core, `containers.md:record`
+- Phase and status: P5, proposed, deferred
+- Owner: `packages/benchhand-core`, `providers/render-chromium`, `ui/viewer`
+- Contracts: –
+- MCP tools: –
+- CLI: –
+- Depends on: [model-build](#model-build), [render-output](#render-output), [viewer](#viewer)
+- ADRs: ADR-0030
+- Note: ADR-0030 (proposed) decides that the overlay is a scene transform in core, with render and viewer as consumers. Register entry IR-213 and RULE-47 carry the acceptance; Spec 48 owns it.
+- Source: design: `docs/adr/0030-concept-overlay.md:1`
+
 ### shared-parts
 
 **Shared parts across projects.** A library project releases parts at revisions. Another project uses one by reference and keeps a copy of the release's sealed files by digest, so it builds and releases from its own copy. A check reports an unreachable or newer source, and fails an edited copy. A fork turns a borrowed part into the project's own part and records its origin.
@@ -2696,19 +2713,3 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Evidence: `packages/benchhand-contracts/src/benchhand_contracts/quantity.py:36`, `packages/benchhand-core/src/benchhand_core/record/units.py:35`, `packages/benchhand-core/src/benchhand_core/record/units.py:36`, `packages/benchhand-core/src/benchhand_core/record/units.py:80`, `packages/benchhand-core/src/benchhand_core/record/units.py:104`
 - Note: Finding codes. record.unit_incomparable and record.unit_overflow are in code (packages/benchhand-core/src/benchhand_core/record/units.py:35, :36; specs/005-record-model-extensions/data-model.md:64, :70). record.unit_unknown (specs/005-record-model-extensions/spec.md:623; specs/005-record-model-extensions/data-model.md:26) and record.unit_dimension_mismatch (specs/005-record-model-extensions/spec.md:621; specs/005-record-model-extensions/data-model.md:50) are planned: the validator keyword that gives them is bead bhn-gi0j, not built. The design-parameter capability of spec 005 is a separate entry. The entry is named at specs/005-record-model-extensions/plan.md:288 and its phase at plan.md:32-35.
 - Source: plan: `specs/005-record-model-extensions/plan.md:288`
-
-### design-parameters
-
-**Design-parameter specs.** A part record states the design parameters of its script: for each named parameter its description, its default, min and max as single-value quantities, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). The record holds the default (lead decision 005-Q4). On main, record/part carries the parameters map. Planned: the range, dimension and integer checks in validate() (record/rules/parameters.py) and record/parameters.py, which gives each spec in the canonical unit to spec 002's rules.
-
-- Layer and container: core, `containers.md:record`
-- Phase and status: P2, partial, baseline
-- Owner: `packages/benchhand-contracts`, `packages/benchhand-core`
-- Contracts: `record/part.schema.json`
-- MCP tools: –
-- CLI: –
-- Depends on: [units-model](#units-model), [record-store](#record-store)
-- ADRs: ADR-0017
-- Evidence: `contracts/record/part.tsp:181`, `contracts/record/part.tsp:185`
-- Note: Decision bead bhn-hdy4. Spec 002 adds the CEL rules across parameters beside the map (ledger 005-M12), spec 29 compares a script's PARAMS with the record's defaults, and spec 36 writes the parameters file (ledger 005-M13).
-- Source: plan: `specs/005-record-model-extensions/plan.md:273`
