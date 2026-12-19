@@ -1,6 +1,6 @@
 # Phase 2: assembly structure review gate
 
-Status: gate run done on 2026-12-17 against `main` at `63a103e13`. It waits for the owner's review. The run changes no product code.
+Status: gate run done on 2026-12-17 against `main` at `63a103e13`. It waits for the owner's review. The run changes no product code. A rerun of 2026-12-19 exercised all three FR-031 conversions: see [Rerun](#rerun-all-three-fr-031-conversions-required-bead-bhn-mol-5927).
 
 The one review gate of spec 006 (`specs/006-assembly-structure`) is bead `bhn-956u`. It follows the [kinds design](phase-2-assembly-kinds.md) and exercises its "Test project outcome". The owner ruled that cuts don't wait for owner sign-off, so the gate has no sign-off step before the next cut.
 
@@ -71,6 +71,74 @@ The edits follow the kinds design's "Test project outcome" and the three convers
 7. **The unit join.** A `join` that installs a unit needs `verify_joint` naming a record joint whose child is the unit's base. The record had no such joint, so one was added ([F2](#findings)).
 
 The edits are the author's or the user's call in a real project. They exist here to show that the record validates once someone has made them.
+
+## Rerun: all three FR-031 conversions required (bead `bhn-mol-592.7`)
+
+The first run's copy had no scalar `retained_by` and no `install` kind, so only the sub-build conversion ran. [F2](#findings) says the other two found nothing to convert. This rerun builds a copy in which each of the three conversions is needed. It ran on 2026-12-19 against `main` at `2a46e6abc`, and it changes no product code. Like the first run, it holds no part number, step id, value or file content of the record: it names folder kinds and counts of the edits only.
+
+### How the copy was made
+
+- `$W` is a `mktemp -d` folder, deleted at the end. The copy holds `hw/` of the test project only. It was made with `rsync -a --exclude versions --exclude checks --exclude releases --exclude .cad`, which took about 5 s (F6's advice).
+- Before any edit, `shasum -a 256` was taken of every file of the original `hw/` tree and of every file of three sealed fixture trees: the replay fixture (`tests/fixtures/replay/hw`), the lamp-arm example (`reference/examples/lamp-arm/hw`) and the recheck verify-project fixture (`reference/skills/cad-recheck/tests/fixtures/verify-project/hw`). The gate doc names no single fixture file, so these three trees stand for the sealed snapshots of the fixtures that `test_evidence_upgrade.py` reads.
+- The copy differed from the original in `assembly.yaml` alone: a `diff` of the two hash lists gave one removed and one added line.
+- The edits were made with throwaway scripts that touched the copy's `assembly.yaml` only. The scripts followed the membership rule of the kinds design for the sub-build conversion.
+
+### The edits that put each old shape in place
+
+| Conversion (FR-031) | Old shape added to the copy | Edit |
+| --- | --- | --- |
+| `assembly-place-retained-by` | one `retained_by` written as a scalar | one existing list of one id on a `place` step became the bare id |
+| `assembly-install-place` | one step of `kind: install` | one unit-installing `place` step had its kind set to `install` |
+| `assembly-bench-sub-build` | already in the record: 4 `bench` steps with no `sub_build`, and 4 unit installs whose `part` is the base | none |
+
+### The conversions and what each one needed
+
+1. **Old shapes in, gate run.** Strict gate: exit 1, 0 assembly errors, 3 findings on the assembly document (one `record.schema`, two skipped checks). The schema finding names one field at a time, so it showed the first refused shape and then the next.
+2. **`assembly-bench-sub-build`.** Each `bench` step and every step of its unit gets `sub_build`: 24 steps in all. Each of the 4 unit installs takes its sub-build id as `part`. Strict gate after: exit 1, still 3 findings, the schema finding now on the scalar `retained_by`.
+3. **`assembly-place-retained-by`.** The scalar became a one-id list. Strict gate after: exit 1, the schema finding now on the `install` step.
+4. **`assembly-install-place`.** `kind: install` became `kind: place`. The assembly document now reads, so the assembly rules run for the first time: 8 assembly errors (4 `assembly.bench_subassembly_unknown`, 3 `assembly.place_unretained`, 1 `assembly.sub_build_joint_end`). Strict gate: exit 1.
+5. **The other hand edits, as in the first run's list.** Four subassemblies, one per sub-build and each nested in the main one, with the unit's parts moved into them. One fixed record joint whose child is the base of the unit that a `join` installs, named by that step's `verify_joint`. A `not_applicable` `retained_by` with a reason on 3 `place` steps: the stowed tool and two customer-side parts. Strict gate: exit 0, 0 assembly errors, 0 findings on the assembly document.
+
+The customer-furnished parts weren't changed to `make_buy: existing`, and no customer step was removed (edits 4 and 5 of the first run's list). The gate passes without them. A real project would still make that call.
+
+Each conversion is required: from the converted copy, putting back one old shape alone gives exit 1 with a `record.schema` finding. Removing the sub-build keys alone gives `'sub_build' is a required property`. The converted copy was restored after each check, and a last gate run gave exit 0.
+
+### Commands and exit codes
+
+Every command ran from the repository root.
+
+| # | Command | Exit | Result |
+| --- | --- | --- | --- |
+| 16 | `shasum -a 256` of every file of the original `hw/` and of the three fixture trees, before the edits | 0 | hash lists saved in `$W` |
+| 17 | `rsync -a --exclude versions --exclude checks --exclude releases --exclude .cad "$SRC/" "$W/copy/hw/"` | 0 | about 5 s |
+| 18 | the smoke run and `contained "$W/copy"` of `quickstart.md` section 6 | 0 | both synthetic cases exited 1; the real copy printed `0` |
+| 19 | strict gate on the unedited copy | 1 | 0 assembly errors, 3 findings on the assembly document (`sub_build` required) |
+| 20 | strict gate with the two new old shapes in place | 1 | 0 assembly errors, 3 findings (`record.schema` on the scalar) |
+| 21 | strict gate after `assembly-bench-sub-build` | 1 | 0 assembly errors, 3 findings |
+| 22 | strict gate after `assembly-place-retained-by` | 1 | 0 assembly errors, 3 findings (`record.schema` on the `install` step) |
+| 23 | strict gate after `assembly-install-place` | 1 | 8 assembly errors, 8 findings on the assembly document |
+| 24 | strict gate after the other hand edits | 0 | 0 assembly errors, 0 findings on the assembly document |
+| 25 | the same gate with one old shape put back, three runs (`sub_build` removed; scalar `retained_by`; `kind: install`) | 1 | 0 assembly errors and 3 findings each, the first a `record.schema` finding |
+| 26 | `uv run pytest packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py` (the sealed compatibility suite) | 0 | all tests pass |
+| 27 | `shasum -a 256` of the same files, after | 0 | see below |
+
+Command 24 used the strict gate above, unchanged, with `$W/copy` as the root:
+
+```sh
+uv run python gate.py "$W/copy"   # the snippet of "The strict gate", with its imports
+```
+
+### Hash check
+
+- The original `hw/` hash list is identical before and after (`cmp`, exit 0), and so is each of the three fixture lists.
+- The copy held no symlink that resolves outside it (command 18).
+- `git status` of the repository was clean after the run, so no sealed fixture changed on disk.
+
+### Findings of this rerun
+
+- **No honest-input failure.** Each of the three conversions ran on the real record's form, and the strict gate passed with exit 0 after them and the other hand edits.
+- **R1: the three old shapes hide the assembly rules.** While any old shape remains, the assembly document doesn't read, so the schema finding is the only one and it names one field. The 8 assembly errors show after the last conversion, so a user who applies the conversions sees them in a second round. A future migrate apply should run the three rows together and then validate once.
+- **R2: the conversions alone aren't enough.** After all three, the record still needs the subassembly, joint and retention edits of step 5. This confirms F2, and it adds that the sub-build rows leave no subassembly of the unit behind.
 
 ## Timings and the lamp-arm result
 
