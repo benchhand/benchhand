@@ -16,12 +16,15 @@ the ``model.build`` call under a fresh key, spec 004's rule for a ``JobStart`` t
 
 ``child_start`` is the ``JobStart`` a running parent's coordinator runs for one child of its work's kind, with the
 child's generated argument contract, ``PartsJobInput`` or ``AssembleJobInput``, journaled as the coordinator built it. Before
-anything is journaled it checks that the arguments are the kind's stage, that the parent is a ``model/build`` job
-that this service started and that is running, and that the work's provider is the provider the arguments name;
-a failed check raises ``BuildJobMismatch``, ``kernel.build_job_mismatch``. Work for a provider that isn't one of
-the two kernel providers raises spec 004's ``ProviderNotApproved``, ``jobs.provider_not_approved`` (004 FR-054).
-A child's recovery action is its parent's ``model.build`` call with its original arguments, so the agent never
-re-runs a child by itself. Nothing here holds an admission field: the journal holds only the call's arguments.
+anything is journaled it checks that the arguments are the kind's stage, that they name the coordinator's own
+parent, that the parent is a ``model/build`` job that this service started and that is running, and that the
+work's provider is the provider the arguments name; a failed check raises ``BuildJobMismatch``,
+``kernel.build_job_mismatch``. Work for a provider that isn't one of the two kernel providers raises spec 004's
+``ProviderNotApproved``, ``jobs.provider_not_approved`` (004 FR-054). A child's recovery action is its parent's
+``model.build`` call with its original arguments, read from the parent's own row by the checked parent id, so it
+can't name another build's call. Once interrupted, a child answers that action, not its private tool
+(``jobs.recovery.rerun_call``), so the agent never re-runs a child by itself. Nothing here holds an admission field:
+the journal holds only the call's arguments.
 
 The private descriptors ``kernel.build_parts`` and ``kernel.build_assemble`` are generated into the internal tool
 registry, ``benchhand_contracts/internal_tools/``, apart from the public one that every surface's view comes from
@@ -42,7 +45,15 @@ from benchhand_contracts.models.kernel.build_jobs_schema import (
 from benchhand_contracts.models.model.build_schema import BuildInput
 from pydantic import JsonValue
 
-from benchhand_core.jobs import JobError, JobService, JobStart, ProviderNotApproved, WorkLauncher, WorkSpec
+from benchhand_core.jobs import (
+    JobError,
+    JobService,
+    JobStart,
+    ProviderNotApproved,
+    UnknownJob,
+    WorkLauncher,
+    WorkSpec,
+)
 from benchhand_core.jobs.finalise import ResultFinaliser
 
 __all__ = [
@@ -74,8 +85,9 @@ _STAGE_INPUTS: Mapping[str | None, type[PartsJobInput | AssembleJobInput]] = {
 
 
 class BuildJobMismatch(JobError):
-    """A refusal before a child is journaled: its arguments aren't its kind's stage, its parent isn't a running
-    build of this service, or its work's provider isn't the one its arguments name (FR-061)."""
+    """A refusal before a child is journaled: its arguments aren't its kind's stage or name another parent than its
+    coordinator's, its parent isn't a running build of this service, or its work's provider isn't the one its
+    arguments name (FR-061)."""
 
     code = BUILD_JOB_MISMATCH
 
@@ -103,13 +115,14 @@ def child_start(
     arguments: Mapping[str, JsonValue],
     work: WorkSpec,
     *,
-    parent_arguments: Mapping[str, JsonValue],
+    parent_job_id: str,
     finaliser: ResultFinaliser,
 ) -> JobStart:
-    """The start of a child of ``work``'s kind with ``arguments``, run as ``work``, under the parent build whose
-    ``model.build`` call was ``parent_arguments``, checked before anything is journaled. Raises BuildJobMismatch
-    for a failed check, ProviderNotApproved for work that names no kernel provider, and pydantic's
-    ValidationError for arguments the kind's contract refuses."""
+    """The start of a child of ``work``'s kind with ``arguments``, run as ``work``, by the coordinator of the parent
+    build ``parent_job_id``, checked before anything is journaled. Its recovery action is the parent's
+    ``model.build`` call as the parent's row holds it. Raises BuildJobMismatch for a failed check,
+    ProviderNotApproved for work that names no kernel provider, and pydantic's ValidationError for arguments the
+    kind's contract refuses."""
     kind = work.kind
     expected = _CHILD_INPUTS.get(kind)
     if expected is None:
@@ -118,7 +131,11 @@ def child_start(
     if _STAGE_INPUTS.get(stage) is not expected:
         raise BuildJobMismatch(kind, f"its arguments are for the {stage} stage")
     child = expected.model_validate(arguments)
-    _check_parent(service, kind, child.parent_job_id)
+    if child.parent_job_id != parent_job_id:
+        raise BuildJobMismatch(
+            kind, f"its arguments name the parent {child.parent_job_id}, its coordinator's is {parent_job_id}"
+        )
+    build_call = _parent_call(service, kind, parent_job_id)
     if work.provider_id not in KERNEL_PROVIDERS:
         raise ProviderNotApproved(kind, work.provider_id)
     if work.provider_id != child.provider.value:
@@ -129,7 +146,7 @@ def child_start(
         tool=kind.replace("/", "."),
         arguments=copy.deepcopy(dict(arguments)),
         spec=work,
-        recovery_action=ReRunCall(tool=BUILD_TOOL, arguments=copy.deepcopy(dict(parent_arguments))),
+        recovery_action=build_call,
         finaliser=finaliser,
     )
 
@@ -141,13 +158,16 @@ def _stage(arguments: Mapping[str, JsonValue]) -> str | None:
     return stage if isinstance(stage, str) else None
 
 
-def _check_parent(service: JobService, kind: str, parent_job_id: str) -> None:
-    """Raise BuildJobMismatch unless ``parent_job_id`` is a running ``model/build`` job this service started."""
-    parent = next((handle for handle in service.list_jobs() if handle.job_id == parent_job_id), None)
-    if parent is None:
-        raise BuildJobMismatch(kind, f"its parent {parent_job_id} isn't a job this server started")
-    if parent.kind != PARENT_KIND or parent.status is not JobStatus.running:
+def _parent_call(service: JobService, kind: str, parent_job_id: str) -> ReRunCall:
+    """The ``model.build`` call that started ``parent_job_id``, read from its row. Raises BuildJobMismatch unless
+    it is a running ``model/build`` job this service started."""
+    try:
+        parent = service.own_row(parent_job_id)
+    except UnknownJob:
+        raise BuildJobMismatch(kind, f"its parent {parent_job_id} isn't a job this server started") from None
+    if parent.kind != PARENT_KIND or parent.tool != BUILD_TOOL or parent.status is not JobStatus.running:
         raise BuildJobMismatch(
             kind,
             f"its parent {parent_job_id} is a {parent.status.value} {parent.kind} job, not a running build",
         )
+    return ReRunCall(tool=BUILD_TOOL, arguments=copy.deepcopy(parent.arguments))
