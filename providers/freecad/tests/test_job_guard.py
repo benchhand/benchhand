@@ -126,7 +126,7 @@ class Job:
             self.write_fd = None
 
     def survivors(self) -> list[int]:
-        return [pid for pid in self.pids | {self.guard_pid} if is_alive(pid)]
+        return [pid for pid in self.pids | {self.guard_pid} if pid > 0 and is_alive(pid)]
 
     def stop(self) -> None:
         """Ask the watchdog to stop, as the provider will, and wait for it to be reaped."""
@@ -177,6 +177,8 @@ def jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[
 
 
 def _kill(send: Callable[[int, int], None], pid: int) -> None:
+    if pid <= 0:  # 0 or less names the caller's own process group: pytest itself
+        return
     try:
         send(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
