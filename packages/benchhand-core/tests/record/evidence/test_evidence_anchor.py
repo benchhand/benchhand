@@ -34,7 +34,7 @@ from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENC
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
-from ..test_assembly_budget import edit_assembly
+from ..test_assembly_budget import edit_assembly, nest_a_deep_chain
 from .conftest import seal_check, sha256, write_yaml
 from .digest_case import SEALED, write_case
 
@@ -499,6 +499,13 @@ def test_a_frozen_version_whose_snapshot_was_edited_is_reported_as_a_changed_sea
     assert found[0].message.startswith("flow/frozen/evidence_sha256 cannot be checked: ")
 
 
+def _manifest_as_folder(root: Path) -> None:
+    """v1's manifest.json becomes a folder: the sealed folder doesn't read."""
+    manifest = root / SEALED / "versions" / "v1" / "manifest.json"
+    manifest.unlink()
+    manifest.mkdir()
+
+
 def test_an_oversized_assembly_is_unassessed_though_the_frozen_folder_does_not_read(lamp_arm: Path) -> None:
     """FR-055: the size bound is checked before the frozen folder is read, so an oversized assembly whose folder
     read also fails (v2 is not built) is unassessed, not the not-built refusal."""
@@ -516,6 +523,23 @@ def test_an_oversized_assembly_is_unassessed_though_the_frozen_folder_does_not_r
             for index in range(MAX_STEPS)
         ),
     )
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value, finding.pointer) == (
+        EVIDENCE_ANCHOR_UNASSESSED,
+        "info",
+        "/flow/frozen/evidence_sha256",
+    )
+
+
+def test_an_over_nested_assembly_is_unassessed_even_when_the_sealed_folder_is_unreadable(
+    lamp_arm: Path,
+) -> None:
+    """bhn-tfwoa: the nesting-depth bound (not the step count) is also checked before the sealed folder is read,
+    and a folder that exists but cannot be read (an OSError, not a missing build) does not turn it into an anchor
+    error about the folder."""
+    root = _frozen(lamp_arm)
+    nest_a_deep_chain(root)
+    _manifest_as_folder(root)
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value, finding.pointer) == (
         EVIDENCE_ANCHOR_UNASSESSED,
