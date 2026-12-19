@@ -17,22 +17,25 @@ no finding (FR-042).
   states no material of its own, so a component's material is its part's.
 - A fastener's restated torque is its assembly step's: `annotations.torque_mismatch`. A step that states no known
   torque can't confirm one.
-- A sourcing group holds only parts of its make_buy, so fasteners and purchased hardware go in buy, and no
-  reference geometry. A reference or construction group holds no product or kit occurrence:
+- A sourcing group holds only parts of its make_buy, as spec 006 resolves it (`make`, `buy` or `existing`), so
+  fasteners and purchased hardware go in buy, and no reference geometry. A buy group that names a purchased-part
+  class holds only bought parts of that class, `other` for a part that states none. A reference or construction
+  group holds no product or kit occurrence:
   `annotations.group_member` (FR-035). The record has no mark for construction geometry, so a construction
   group is checked only for that.
 - A callout on a feature names a kind the record gives that feature (annotation_index): `annotations.callout_kind`
   (FR-036).
 
 `check_set(derived, edits)` is the Phase 4 entry: a replace or remove whose key matches no derived entry of the
-derived set is `annotations.orphan_edit`, a warning.
+derived set is `annotations.orphan_edit`, a warning. `identities(edits, read)` gives each part and occurrence the
+edits name its stable identity (spec 006, FR-052), for the consumers that tie an entry to its scene object.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
 from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
@@ -43,7 +46,8 @@ from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import AnnotationEdits, AnnotationSet, as_json
 from benchhand_core.record.rules import annotation_index
 from benchhand_core.record.rules.annotation_index import JsonMap, RecordIndex
-from benchhand_core.record.rules.assembly import Inventory, Occurrence
+from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory
+from benchhand_core.record.rules.completeness import resolution
 from benchhand_core.record.rules.roles import ResolvedOccurrence
 from benchhand_core.record.store import RecordRead
 from benchhand_core.record.units import Ordering, compare
@@ -104,13 +108,16 @@ class _Edit:
 @dataclass(frozen=True)
 class _Ref:
     """One id an edit names. `resolves` is None when the record document that holds it didn't read; `reason`
-    says why one that doesn't resolve names nothing, when the resolver gives one."""
+    says why one that doesn't resolve names nothing, when the resolver gives one. `occurrence` is the id of the
+    occurrence an occurrence reference names: the one the inventory resolves it to, which a bare PN doesn't
+    spell."""
 
     what: str
     ident: str
     where: Where
     resolves: bool | None
     reason: str | None = None
+    occurrence: str | None = None
 
 
 def _duplicate_ids(subject: str, edits: AnnotationEdits) -> Iterator[Finding]:
@@ -144,12 +151,14 @@ def _part_ref(record: RecordIndex, ref: str, where: Where) -> Iterator[_Ref]:
         yield from _part(record, ref, where)
     else:
         occurrences = record.occurrences
-        yield _Ref("occurrence", ref, where, None if occurrences is None else ref[1:] in occurrences)
+        resolves = None if occurrences is None else ref[1:] in occurrences
+        yield _Ref("occurrence", ref, where, resolves, occurrence=ref[1:])
 
 
 def _step_part(record: RecordIndex, ref: str, where: Where) -> Iterator[_Ref]:
     """An assembly step's part reference: a PN's part, and the one occurrence the inventory resolves it to
-    (rules/assembly.py). It is unchecked while assembly.yaml doesn't read."""
+    (rules/assembly.py), with that occurrence's id, so a bare PN of one explicit placement names that placement.
+    It is unchecked while assembly.yaml doesn't read."""
     if not ref.startswith("@"):
         yield from _part(record, ref, where)
     placed: Inventory | None = record.inventory
@@ -158,7 +167,7 @@ def _step_part(record: RecordIndex, ref: str, where: Where) -> Iterator[_Ref]:
         return
     found = placed.resolve(ref)
     if isinstance(found, Occurrence):
-        yield _Ref("occurrence", ref, where, True)
+        yield _Ref("occurrence", ref, where, True, occurrence=found.id)
     else:
         yield _Ref("occurrence", ref, where, False, found)
 
@@ -359,6 +368,26 @@ def _torques(record: RecordIndex, edit: _Edit) -> Iterator[Finding]:
         yield error(TORQUE, ANNOTATIONS, message, pointer=where, subject=entry["step"])
 
 
+def _unsourced(record: RecordIndex, sourcing: JsonMap, member: str) -> str | None:
+    """Why `member` doesn't belong in a sourcing group of `sourcing`, by spec 006's sourcing of its part, or None.
+    A group that names a purchased-part class holds only bought parts of that class, so the drawing groups them as
+    the scene's `[Purchased]` subgroup does (plan M8)."""
+    found = record.sourcing(member)
+    if found is None:
+        return None
+    make_buy, purchased = found
+    wanted = sourcing["make_buy"]
+    if make_buy.value != wanted:
+        return f"its part is {make_buy.value}, so it belongs in the {make_buy.value} group, not the {wanted} group"
+    wanted_class = sourcing.get("purchased_class")
+    if wanted_class is not None and purchased is not None and purchased.value != wanted_class:
+        return (
+            f"its part is a bought part of class {purchased.value}, so it belongs in a group of that class, "
+            f"not in one of class {wanted_class}"
+        )
+    return None
+
+
 def _misplaced(record: RecordIndex, group: JsonMap, member: str) -> str | None:
     """Why `member` doesn't belong in `group` (FR-035), or None. Reference geometry is a context occurrence of
     the reference group (spec 006, FR-036, FR-037)."""
@@ -369,11 +398,8 @@ def _misplaced(record: RecordIndex, group: JsonMap, member: str) -> str | None:
     if group["kind"] == "sourcing":
         if role is Role.context and context_group is ContextGroup.reference:
             return "it is reference geometry, which goes in its own reference group"
-        sourcing = record.sourcing(member)
-        wanted = group["sourcing"]["make_buy"]
-        if sourcing is not None and sourcing != wanted:
-            return f"its part is {sourcing}, so it belongs in the {sourcing} group, not the {wanted} group"
-    elif group["kind"] in ("reference", "construction") and role in (Role.product, Role.kit):
+        return _unsourced(record, group["sourcing"], member)
+    if group["kind"] in ("reference", "construction") and role in (Role.product, Role.kit):
         return f"it is a {role.value} occurrence, not reference or construction geometry"
     return None
 
@@ -439,6 +465,39 @@ def check(
         for rule in RULES:
             findings.extend(rule(record, edit))
     return findings
+
+
+class Reference(NamedTuple):
+    """A part or occurrence reference an edit names: `what` is `part` or `occurrence`, `ref` as the edit writes
+    it. One authored PN can name both: a step's bare PN names its part and the occurrence it resolves to."""
+
+    what: str
+    ref: str
+
+
+def identities(edits: AnnotationEdits, read: RecordRead) -> dict[Reference, str]:
+    """Each part and occurrence reference a contract-valid `edits` names, with its stable identity in spec 006's
+    resolution of the record `read` (rules/roles.py; FR-052): the resolver's `PN@occurrence` for an occurrence,
+    even one a bare PN names, and the part number for a part. A reference that resolves to no identity is left
+    out: its dangling reference reports it, or its document's own finding."""
+    placed = None if read.assembly is None else inventory(read.assembly, read.parts, read.refused_parts)[0]
+    resolved = resolution(read, placed)
+    record = annotation_index.index(read, resolved, placed)
+    found: dict[Reference, str] = {}
+    for edit in _edits(as_json(edits)):
+        for ref in _edit_refs(record, edit):
+            identity = _identity(record, ref)
+            if identity is not None:
+                found[Reference(ref.what, ref.ident)] = identity
+    return found
+
+
+def _identity(record: RecordIndex, ref: _Ref) -> str | None:
+    if ref.what == "part":
+        return record.part_identity(ref.ident)
+    if ref.what == "occurrence" and ref.occurrence is not None:
+        return record.occurrence_identity(ref.occurrence)
+    return None
 
 
 def check_set(derived: AnnotationSet, edits: AnnotationEdits) -> list[Finding]:
