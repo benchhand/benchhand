@@ -72,6 +72,7 @@ direction: right
     "carry_forward": "carry_forward"
     "policy": "policy_scope"
     "accepts_unproved_intervals": "interval_acceptance"
+    "recheck": "recheck_scope"
   }
   "record_decision__acceptance_scope": {
     class: owned
@@ -109,6 +110,14 @@ direction: right
     label: "interval_acceptance  «type»"
     shape: sql_table
     "version": "version" { constraint: "req" }
+  }
+  "record_decision__recheck_scope": {
+    class: owned
+    label: "recheck_scope  «type»"
+    shape: sql_table
+    "from": "stage" { constraint: "req" }
+    "to": "stage" { constraint: "req" }
+    "impact": "sha256" { constraint: "req" }
   }
   "record_decision": {
     class: union
@@ -148,3 +157,4 @@ direction: right
 "aggregate__record_decision"."record_decision__design_decision"."carry_forward" -> "aggregate__record_decision"."record_decision__carry_forward": "carry_forward [0..1]" { class: composition }
 "aggregate__record_decision"."record_decision__design_decision"."policy" -> "aggregate__record_decision"."record_decision__policy_scope": "policy [0..1]" { class: composition }
 "aggregate__record_decision"."record_decision__design_decision"."accepts_unproved_intervals" -> "aggregate__record_decision"."record_decision__interval_acceptance": "accepts_unproved_intervals [0..1]" { class: composition }
+"aggregate__record_decision"."record_decision__design_decision"."recheck" -> "aggregate__record_decision"."record_decision__recheck_scope": "recheck [0..1]" { class: composition }

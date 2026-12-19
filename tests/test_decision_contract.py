@@ -273,7 +273,7 @@ DESIGN_FIELDS = [
     ),
     ("carry_forward", {"version": "v4", "evidence": ["EV-002"]}, {"version": "v4", "evidence": []}),
     ("policy", {"before": BASIS, "after": BASIS[::-1]}, {"before": BASIS}),
-    # record/decision 2.2.0 (spec 012, FR-011; bead bhn-px53.2)
+    # record/decision 2.3.0 (spec 012, FR-011; bead bhn-px53.2)
     ("accepts_unproved_intervals", {"version": "v4"}, {"version": "4"}),
     ("accepts_unproved_intervals", {"version": "v4"}, {"version": "v4", "intervals": []}),
 ]
@@ -329,3 +329,70 @@ def test_the_generated_models_read_the_new_fields() -> None:
     ).root
     assert isinstance(design, DesignDecision) and design.carry_forward is not None
     assert design.carry_forward.evidence == ["EV-002"]
+
+
+# The 2.2.0 recheck scope of a design decision: a lowered flow.recheck_from (spec 013, FR-043; lead ruling 12-18).
+RECHECK = {"from": "layout", "to": "specify", "impact": BASIS}
+
+
+def _recheck(**fields: Any) -> dict[str, Any]:
+    return (
+        _design(
+            title="Recheck from specify (was layout)",
+            decision_makers=["benchhand flow engine"],
+            recheck=RECHECK,
+        )
+        | fields
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"from": "layout", "to": "specify"},
+        {"from": "layout", "to": "specify", "impact": "not a digest"},
+        {"from": "layout", "to": "nowhere", "impact": BASIS},
+        {**RECHECK, "reason": "extra"},
+    ],
+    ids=["no-impact", "impact-not-sha256", "to-not-a-stage", "unknown-field"],
+)
+def test_a_design_decision_records_a_lowered_recheck_from_as_from_to_and_the_impact_digest(
+    invalid: dict[str, Any],
+) -> None:
+    assert violations(DECISION_ID, _recheck()) == []
+    assert violations(DECISION_ID, _recheck(recheck=invalid)) != []
+
+
+def test_the_recheck_scope_stays_off_a_gate_decision() -> None:
+    assert violations(DECISION_ID, _gate(recheck=RECHECK)) != []
+
+
+def test_the_schema_leaves_the_lowering_of_a_recheck_scope_to_the_writer() -> None:
+    # `to` earlier than `from` is the engine writer's check, not the schema's (lead ruling 12-18).
+    assert violations(DECISION_ID, _recheck(recheck={**RECHECK, "to": "parts"})) == []
+
+
+def test_the_generated_model_reads_the_recheck_scope() -> None:
+    design = DecisionFront.model_validate(_recheck()).root
+    assert isinstance(design, DesignDecision) and design.recheck is not None
+    assert (design.recheck.from_.value, design.recheck.to.value, design.recheck.impact) == (
+        "layout",
+        "specify",
+        BASIS,
+    )
+
+
+# A recheck decision is audit only, and exclusive: it carries none of accepts, confirms or migrated_gate. That is the
+# record's rule, decision.recheck_exclusive, which the store's writes and record validation apply
+# (packages/benchhand-core/tests/record/test_recheck_exclusive.py). The schema adds no constraint for it, so
+# record/decision stays an additive 2.2.0 (bead bhn-mol-g7o.18, fix r2).
+AUDIT_ONLY_PAIRINGS = {
+    "accepts": _accepts(),
+    "confirms": ["DR-002"],
+    "migrated_gate": {"from": "concept", "to": "layout"},
+}
+
+
+@pytest.mark.parametrize("field", sorted(AUDIT_ONLY_PAIRINGS))
+def test_the_schema_leaves_a_recheck_decisions_exclusivity_to_the_record_rules(field: str) -> None:
+    assert violations(DECISION_ID, _recheck(**{field: AUDIT_ONLY_PAIRINGS[field]})) == []

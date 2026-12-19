@@ -6,7 +6,7 @@ The YAML front matter between the two --- lines at the top of a decision record;
 
 ## Diagrams
 
-11 types in 1 diagrams.
+12 types in 1 diagrams.
 
 ### 1. `decision`
 
@@ -27,6 +27,7 @@ Relationships in diagram 1:
 | design_decision | composition via `carry_forward` | carry_forward | 0..1 |
 | design_decision | composition via `policy` | policy_scope | 0..1 |
 | design_decision | composition via `accepts_unproved_intervals` | interval_acceptance | 0..1 |
+| design_decision | composition via `recheck` | recheck_scope | 0..1 |
 | OwnerDecision (flow/view) | inheritance (the source is the parent) | design_decision | — |
 | decision | inheritance (the source is the parent) | gate_decision | — |
 | decision | inheritance (the source is the parent) | design_decision | — |
@@ -93,7 +94,7 @@ A removed approved item, by its kind and its id in the record
 
 ### `design_decision`
 
-A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
+A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate. That exclusion is a validation rule (decision.recheck_exclusive), not a schema rule
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -113,6 +114,7 @@ A design decision. superseded names the decisions that replace it in superseded_
 | `carry_forward` | `carry_forward` | no | The carry-forward disposition: the evidence the decision carries onto a version. Evidence it doesn't list isn't carried (spec 012, FR-018) |
 | `policy` | `policy_scope` | no | The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052) |
 | `accepts_unproved_intervals` | `interval_acceptance` | no | The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051) |
+| `recheck` | `recheck_scope` | no | The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive) |
 
 ### `acceptance_scope`
 
@@ -160,6 +162,16 @@ The version whose unproved between-sample intervals a decision accepts
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `version` | `version` | yes |  |
+
+### `recheck_scope`
+
+A lowered recheck threshold: from, the recorded flow.recheck_from before the change; to, the lowered value; impact, the sha256 of the RFC 8785 canonical JSON of the change-impact payload whose proposed_recheck_from was applied. to is earlier than from: the flow engine's decision writer checks that, and the schema doesn't
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `from` | `stage` | yes |  |
+| `to` | `stage` | yes |  |
+| `impact` | `sha256` | yes |  |
 
 ### `decision` «abstract»
 

@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Decision references: every cited DR-### has a readable record, a freeze, change or flow profile cites an
-approving decision, a gate decision's `relaxation` and `accepts_intervals` cite an approving decision, the latter
-on the gate decision's own version, both versions known (FR-051), and an approved gate records its approval unless its resolved approval requirement says none
+"""Decision references: every cited DR-### has a readable record, a freeze, change, flow profile or stored commitment
+cites an approving decision (`cites_approval`, which no recheck record satisfies), a design decision with `recheck`
+carries none of `accepts`, `confirms` or `migrated_gate` (`decision.recheck_exclusive`), a gate decision's
+`relaxation` and `accepts_intervals` cite an approving decision, the latter on the gate decision's own version, both versions known (FR-051), and an approved gate records its approval unless its resolved approval requirement says none
 (an agent-owned step, or design/policy.yaml setting its gate to auto).
 
 `unknown_decision` is the one rule for a verification.csv row's decision id, which validate and the evidence
@@ -27,7 +28,15 @@ from benchhand_core.flow.decision_writer import DeclaredEdges, edge_of, on_no_ed
 from benchhand_core.flow.policy import GateMode, effective_gate_mode, undeclared_gates
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer, warning
-from benchhand_core.record.model import Decision, Policy, Product, as_json
+from benchhand_core.record.model import (
+    Decision,
+    Policy,
+    Product,
+    as_json,
+    cites_approval,
+    is_recheck_record,
+    recheck_exclusive_fields,
+)
 from benchhand_core.record.store import RecordRead
 
 LIST_KEYS = ("decisions", "supersedes", "superseded_by")
@@ -37,6 +46,8 @@ APPROVALS = {
     "change": "only an approving decision opens an engineering change",
     "profile": "only an approving decision sets the flow profile",
 }
+COMMITMENT_RULE = "only an approving decision records a commitment"
+RECHECK_EXCLUSIVE = "a recheck decision is audit only and carries none of accepts, confirms or migrated_gate"
 
 # The gates whose approval is never automatic, whatever design/policy.yaml says (FR-027, FR-034). Gate names are
 # the flow's stage names for these two.
@@ -53,6 +64,15 @@ def status_of(front: Any) -> object:
     """A decision's status as its value string; a status a record couldn't hold (a value built around the schema)
     comes back as it is. A status that is not set raises `AttributeError`."""
     return getattr(front.status, "value", front.status)
+
+
+def described(front: Any) -> str:
+    """A decision as a citation finding names it: its kind and status, and for a recheck decision that it records a
+    lowered threshold and approves nothing (spec 013, FR-043). Raises what `status_of` raises."""
+    named = f"{front.kind} decision with status {status_of(front)}"
+    if is_recheck_record(front):
+        return f"{named} that records a lowered recheck threshold and approves nothing"
+    return named
 
 
 def references(node: Any, *where: str | int) -> Iterator[tuple[Where, str]]:
@@ -126,32 +146,85 @@ def unknown_decision(
     )
 
 
-def _anchor_finding(key: str, rule: str, ref: str, decision: Decision) -> Finding | None:
-    """The finding for the decision a flow anchor cites when it doesn't approve, or when its status can't be read."""
-    at = pointer("flow", key, "decision")
+def unapproved_basis(
+    result: object, reason: object, decision: object, decisions: Mapping[str, Decision], row: int
+) -> Finding | None:
+    """The finding for the verification.csv data row `row` (from 0) when it is a not_applicable row whose only
+    basis is its decision (no reason) and that decision, one of the readable `decisions`, doesn't approve
+    (`cites_approval`): a recheck record or a decision not accepted makes no row not_applicable (spec 013, FR-043).
+    A decision id that names none of `decisions` is `unknown_decision`'s; a row with a reason stands on it."""
+    has_reason = isinstance(reason, str) and reason.strip() != ""
+    if result != "not_applicable" or has_reason or not isinstance(decision, str) or decision not in decisions:
+        return None
     try:
-        if decision.approves:
+        if cites_approval(decision, decisions):
             return None
-        front = decision.front
+        named = described(decisions[decision].front)
+    except UNREADABLE:
+        named = "decision whose status cannot be read"
+    message = (
+        f"the row is not_applicable on {decision} alone, a {named}; a row without a reason needs a decision "
+        "that approves: a gate approved or a design decision accepted"
+    )
+    at = pointer(row, "decision")
+    return error("decision.not_approving", documents.VERIFICATION.path, message, pointer=at, subject=decision)
+
+
+def _anchor_finding(where: Where, rule: str, ref: str, decisions: Mapping[str, Decision]) -> Finding | None:
+    """The finding for the decision a product.yaml entry at `where` cites as its approval (a flow anchor or a stored
+    commitment) when it doesn't approve (`cites_approval`), or when its status can't be read."""
+    at = pointer(*where, "decision")
+    named = "/".join(map(str, where))
+    try:
+        if cites_approval(ref, decisions):
+            return None
         message = (
-            f"flow/{key} cites {ref}, a {front.kind} decision with status {status_of(front)}; {rule}: "
+            f"{named} cites {ref}, a {described(decisions[ref].front)}; {rule}: "
             "a gate approved or a design decision accepted"
         )
     except UNREADABLE:
-        message = f"flow/{key} cites {ref}, whose status cannot be read"
+        message = f"{named} cites {ref}, whose status cannot be read"
         return error("decision.reference", documents.PRODUCT.path, message, pointer=at, subject=ref)
     return error("decision.not_approving", documents.PRODUCT.path, message, pointer=at, subject=ref)
 
 
-def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Finding]:
+def _cited_approvals(product: Product) -> Iterator[tuple[Where, str, object]]:
+    """Each product.yaml entry that cites its approval: (where it sits, the rule, the decision id it cites). The
+    flow anchors, then each stored commitment of flow.commitments."""
     flow = product.flow
     for key, rule in APPROVALS.items():
         anchor = getattr(flow, key)
-        ref = anchor.decision if anchor is not None else None
-        decision = decisions.get(ref) if ref is not None else None
-        if ref is not None and decision is not None:
-            if (finding := _anchor_finding(key, rule, ref, decision)) is not None:
+        if anchor is not None:
+            yield ("flow", key), rule, anchor.decision
+    for index, commitment in enumerate(flow.commitments or ()):
+        yield ("flow", "commitments", index), COMMITMENT_RULE, commitment.decision
+
+
+def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Finding]:
+    """A citation of a decision that exists must approve; one of no decision is `decision.reference`, found with
+    every other reference."""
+    for where, rule, ref in _cited_approvals(product):
+        if isinstance(ref, str) and ref in decisions:
+            if (finding := _anchor_finding(where, rule, ref, decisions)) is not None:
                 yield finding
+
+
+def recheck_exclusive(decision: Decision) -> list[Finding]:
+    """One `decision.recheck_exclusive` per field a design decision carries beside `recheck`
+    (`recheck_exclusive_fields`): a recheck record is audit only, so it scopes no acceptance, confirms no migrated
+    decision and traces no prototype gate (spec 013, FR-043; lead ruling 12-18). The record store refuses such a
+    decision on every write with the same code."""
+    path = documents.decision_path(decision.file_name)
+    return [
+        error(
+            "decision.recheck_exclusive",
+            path,
+            f"{decision.id} records a lowered recheck threshold and carries {field}; {RECHECK_EXCLUSIVE}",
+            pointer=pointer(field),
+            subject=decision.id,
+        )
+        for field in recheck_exclusive_fields(decision)
+    ]
 
 
 CITATIONS = ("relaxation", "accepts_intervals")  # the decision ids a gate decision cites by field (FR-051)
@@ -212,8 +285,8 @@ def _citation_findings(
         return
     if not cited.approves:
         message = (
-            f"{decision.id} cites {cited.id} in {field}, a {cited.front.kind} decision with status "
-            f"{status_of(cited.front)}; the cited decision must approve: a gate approved or a design decision accepted"
+            f"{decision.id} cites {cited.id} in {field}, a {described(cited.front)}; "
+            "the cited decision must approve: a gate approved or a design decision accepted"
         )
         yield error("decision.not_approving", path, message, pointer=at, subject=cited.id)
     if field == "accepts_intervals" and not _same_version(front.version, _version_of(cited)):
@@ -339,11 +412,12 @@ def _unreadable_decision(decision: Decision) -> Finding:
 def _judged(
     decision: Decision, decisions: dict[str, Decision], modes: GateModes | None, edges: DeclaredEdges
 ) -> list[Finding]:
-    """The findings of one gate decision. Reading it may raise when it was built around the schema: that is one
-    `decision.reference` finding for this decision, and the next is judged."""
+    """The findings of one decision: a design decision's `decision.recheck_exclusive`, and a gate decision's
+    transition, citations and approval. Reading a gate decision may raise when it was built around the schema: that
+    is one `decision.reference` finding for this decision, and the next is judged."""
     front = decision.front
     if not isinstance(front, GateDecision):
-        return []
+        return recheck_exclusive(decision)
     try:
         return list(_gate_findings(decision, front, decisions, modes, edges))
     except UNREADABLE:
@@ -359,9 +433,14 @@ def _eligible(policy: Policy | None, asks_user: Mapping[str, bool]) -> Policy | 
     return None if policy is not None and undeclared_gates(policy, asks_user) else policy
 
 
-def _gate_modes(policy: Policy | None, asks_user: Mapping[str, bool]) -> GateModes:
+def _gate_modes(
+    policy: Policy | None, asks_user: Mapping[str, bool], decisions: Mapping[str, Decision]
+) -> GateModes:
+    """Each gate's mode as the decision writer resolves it: a relaxation whose decision doesn't approve takes no
+    effect (`cites_approval`), so a step under it needs the approval here too."""
+
     def mode(gate: str) -> GateMode:
-        return effective_gate_mode(gate, asks_user.get(gate, True), policy)
+        return effective_gate_mode(gate, asks_user.get(gate, True), policy, decisions)
 
     return mode
 
@@ -388,7 +467,7 @@ def check(
     modes = (
         None
         if documents.POLICY.path in read.refused_paths
-        else _gate_modes(_eligible(read.policy, asks), asks)
+        else _gate_modes(_eligible(read.policy, asks), asks, read.decisions)
     )
     if modes is None:
         message = f"{GATE_APPROVAL_CHECK} skipped: {documents.POLICY.path} is past a work bound, so no gate's mode is known"

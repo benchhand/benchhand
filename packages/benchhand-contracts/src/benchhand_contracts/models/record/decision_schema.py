@@ -166,6 +166,20 @@ class MigratedGate(ContractModel):
     to: common_schema.Stage
 
 
+class RecheckScope(ContractModel):
+    """
+    A lowered recheck threshold: from, the recorded flow.recheck_from before the change; to, the lowered value; impact, the sha256 of the RFC 8785 canonical JSON of the change-impact payload whose proposed_recheck_from was applied. to is earlier than from: the flow engine's decision writer checks that, and the schema doesn't
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_: Annotated[common_schema.Stage, Field(alias="from")]
+    to: common_schema.Stage
+    impact: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
 class RemovedItem(ContractModel):
     """
     A removed approved item, by its kind and its id in the record
@@ -181,7 +195,7 @@ class RemovedItem(ContractModel):
 
 class DesignDecision(ContractModel):
     """
-    A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
+    A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate. That exclusion is a validation rule (decision.recheck_exclusive), not a schema rule
     """
 
     model_config = ConfigDict(
@@ -284,6 +298,10 @@ class DesignDecision(ContractModel):
     accepts_unproved_intervals: IntervalAcceptance | None = None
     """
     The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051)
+    """
+    recheck: RecheckScope | None = None
+    """
+    The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive)
     """
 
 
@@ -568,6 +586,19 @@ class DecisionFrontMatter(RootModel[DecisionFrontMatter1 | DecisionFrontMatter2]
                     "policy": {
                         "before": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
                         "after": "7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730",
+                    },
+                },
+                {
+                    "id": "DR-027",
+                    "kind": "design",
+                    "title": "Recheck from specify (was layout)",
+                    "date": "2026-12-01",
+                    "status": "accepted",
+                    "decision_makers": ["benchhand flow engine"],
+                    "recheck": {
+                        "from": "layout",
+                        "to": "specify",
+                        "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea",
                     },
                 },
                 {

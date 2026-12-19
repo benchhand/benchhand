@@ -65,7 +65,9 @@ returns None to go on, or the result that ends the call:
     staged gate's human step leaves the stage where its provisional step moved it. A VOID the user names writes
     its decision and moves the stage back to the voided stage when it is later; it withdraws the decision the
     gate's active state rests on, and one that names another version is refused with
-    `flow.transition.void_not_active`.
+    `flow.transition.void_not_active`. When spec 013's latest comparison proposes a `recheck_from` earlier than the
+    recorded one, the same transaction lowers `flow.recheck_from` and writes the design decision that records it,
+    before the step's own decision; an equal or later proposal writes nothing (spec 013, FR-043; lead ruling 12-18).
 
 A pending VOID takes effect for the call as soon as the record is read (FR-017): the gate reads `void` and the
 stage reads as the voided stage, when that is earlier than `flow.stage`. Every step judges the call against that
@@ -171,6 +173,7 @@ from benchhand_core.flow.next_actions import (
     withdrawn_decision,
 )
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
+from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.snapshot import Sealed, sealed_record, sealed_snapshot, unsealed_items
 from benchhand_core.record import documents
@@ -314,6 +317,9 @@ class TransitionState:
     read_stage: Stage | None = None
     # Every gate that read `void` on a pending VOID as the call read the record, recordable or not, earliest first.
     reopening: tuple[DerivedGate, ...] = ()
+    # The policy load's warnings (`flow.policy.relaxation_not_approving`, a relaxation it ignored), which the
+    # call's result carries whatever its outcome.
+    notes: tuple[Finding, ...] = ()
     # Whether a refusal's next actions are judged by the preflight before they are given (`_refused`). The preflight
     # that judges them runs without, so it never judges the actions of its own refusals.
     vet: bool = True
@@ -527,7 +533,7 @@ def _load(call: TransitionState) -> FlowResult | None:
     }
     call.states = _item_states(call, root, read.record)
     inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states)
-    call.policy, call.sealed = loaded.policy, routed_versions(inputs, sealed)
+    call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
     call.read_stage = read.record.product.flow.stage
     _derive(call)
     call.reopening = call.pending
@@ -1365,12 +1371,15 @@ def _freeze_action(call: TransitionState, edge: FlowEdge) -> EnvelopeNextAction 
     return EnvelopeNextAction(tool=GUIDE_TOOL, reason=reason, needs_user=True)
 
 
-def _moved_product(call: TransitionState, stage: Stage) -> str:
-    """The new text of product.yaml: the stage moved to `stage`, every other value and its order as it was."""
+def _moved_product(call: TransitionState, stage: Stage, lowered: Lowered | None = None) -> str:
+    """The new text of product.yaml: the stage moved to `stage` and, with `lowered`, `recheck_from` lowered to its
+    threshold, every other value and its order as it was."""
     assert call.record is not None
     before = as_json(call.record.product)
     after = as_json(call.record.product)
     after["flow"]["stage"] = stage.value
+    if lowered is not None:
+        after["flow"]["recheck_from"] = lowered.recheck_from.value
     return render_yaml(ordered_like(after, before))
 
 
@@ -1519,16 +1528,20 @@ def _write(call: TransitionState) -> FlowResult | None:
     judged on it is. A plain edge, and a replayed provisional step on an edge out of the stage, write the stage
     alone. A recorded step moves no stage: its human step writes its decision alone, and its replay writes nothing
     and gives the recorded decision's id (spec 012, FR-023); the VOIDs, and the stage they move back, are written
-    either way."""
+    either way. A lowered recheck threshold is written with its decision, after the VOIDs and before the call's own
+    decision, whatever else the call writes (`_lowered`)."""
     assert call.session is not None and call.edge is not None
-    if call.recorded and call.decision is None and not call.voids:
+    lowered = _lowered(call)
+    if call.recorded and call.decision is None and not call.voids and lowered is None:
         return FlowResult(EnvelopeStatus.ok, _stage(call), decision_id=call.found)
     stage = _written_stage(call)
-    effects = {} if stage == call.read_stage else {PRODUCT: _moved_product(call, stage)}
+    moves = stage != call.read_stage or lowered is not None
+    effects = {PRODUCT: _moved_product(call, stage, lowered)} if moves else {}
     own = () if call.decision is None else (call.decision,)
-    if call.voids or own:
-        expected = (*(void.id for void in call.voids), *((None,) if own else ()))
-        written = call.session.commit_ordered((*call.voids, *own), effects, expected)
+    unnumbered = (*(() if lowered is None else (lowered.decision,)), *own)
+    if call.voids or unnumbered:
+        expected = (*(void.id for void in call.voids), *(None for _ in unnumbered))
+        written = call.session.commit_ordered((*call.voids, *unnumbered), effects, expected)
     else:
         written = call.session.commit_effects(effects)
     if written.findings:
@@ -1539,6 +1552,13 @@ def _write(call: TransitionState) -> FlowResult | None:
     return FlowResult(
         EnvelopeStatus.ok, _own_stage(call), decision_id=decision_id, advanced=moved, voided=voided
     )
+
+
+def _lowered(call: TransitionState) -> Lowered | None:
+    """The recheck threshold the call lowers, with its decision: the `proposed_recheck_from` of spec 013's latest
+    comparison when it is earlier than the recorded `flow.recheck_from`, else None (FR-043)."""
+    assert call.record is not None
+    return lowered_threshold(call.facts.change_impact(), call.record.product.flow.recheck_from, call.today)
 
 
 def _own_stage(call: TransitionState) -> Stage:
@@ -1622,6 +1642,7 @@ def _fresh(
         voids=(),
         read_stage=None,
         reopening=(),
+        notes=(),
         vet=vet,
     )
 
@@ -1640,7 +1661,9 @@ def _once(
     try:
         with call.boundary.write([PRODUCT]) as session:
             call.session = session
-            return dataclasses.replace(_run(call), records=session.state.records)
+            result = _run(call)
+            findings = (*call.notes, *result.findings)
+            return dataclasses.replace(result, findings=findings, records=session.state.records)
     except JournalRefusedError as refusal:
         return FlowResult(EnvelopeStatus.error, None, findings=tuple(refusal.findings()))
     except (FlowFileError, RecordTooLargeError) as failure:

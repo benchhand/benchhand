@@ -178,20 +178,20 @@ def test_a_gate_whose_own_entry_relaxes_its_mode_cites_the_decision_that_set_it(
 
 
 def test_a_default_that_relaxes_the_mode_cites_the_decision_that_set_it(lamp_arm: Path, hybrid: Flow) -> None:
-    policy = {"default": "chat", "decision": "DR-012", "gates": {"analysis": {"mode": "ask"}}}
+    policy = {"default": "chat", "decision": "DR-004", "gates": {"analysis": {"mode": "ask"}}}
     _write_policy(lamp_arm, {"policy_version": 1} | policy)
     loaded = _policy(lamp_arm, hybrid)
-    assert loaded.mode("brief").mode is Mode.chat and loaded.mode("brief").decision == "DR-012"
+    assert loaded.mode("brief").mode is Mode.chat and loaded.mode("brief").decision == "DR-004"
     context = RequestContext(hybrid, loaded, Stage.specify, [], DIGEST, DAY, scope=NO_ITEMS)
 
     front = _front(decide(context, _request(to="concept", version="v3", approval=APPROVAL)))
 
-    assert front.relaxation == "DR-012"
+    assert front.relaxation == "DR-004"
     assert front.approval is not None and front.approval.channel is Channel.chat
 
 
 def test_a_gate_set_to_ask_cites_no_relaxation(lamp_arm: Path, hybrid: Flow) -> None:
-    policy = {"default": "chat", "decision": "DR-012", "gates": {"analysis": {"mode": "ask"}}}
+    policy = {"default": "chat", "decision": "DR-004", "gates": {"analysis": {"mode": "ask"}}}
     context = _gated(lamp_arm, hybrid, policy, Stage.analysis)
 
     front = _front(decide(context, _request(to="critique", version="v3", approval=APPROVAL)))
@@ -214,13 +214,13 @@ def test_an_agent_owned_step_under_a_relaxed_default_cites_the_decision_that_set
     lamp_arm: Path, hybrid: Flow
 ) -> None:
     """The citation follows the resolved mode on every path; the step still needs no approval (FR-051, FR-074)."""
-    context = _gated(lamp_arm, hybrid, {"default": "auto", "decision": "DR-012"}, Stage.detail)
+    context = _gated(lamp_arm, hybrid, {"default": "auto", "decision": "DR-004"}, Stage.detail)
     assert context.policy is not None and context.policy.mode("detail").mode is Mode.auto
 
     front = _front(decide(context, _request(to="bom", version="v3")))
 
     assert front.approval is not None and front.approval.by == "the flow profile marks the step agent-owned"
-    assert front.relaxation == "DR-012"
+    assert front.relaxation == "DR-004"
 
 
 def test_an_agent_owned_step_under_an_ask_default_cites_no_relaxation(lamp_arm: Path, hybrid: Flow) -> None:
@@ -232,7 +232,7 @@ def test_an_agent_owned_step_under_an_ask_default_cites_no_relaxation(lamp_arm: 
 def test_a_release_approved_under_a_chat_mode_cites_the_decision_that_set_it(
     lamp_arm: Path, hybrid: Flow
 ) -> None:
-    policy = {"gates": {"release": {"mode": "chat", "decision": "DR-013"}}}
+    policy = {"gates": {"release": {"mode": "chat", "decision": "DR-005"}}}
     _write_policy(lamp_arm, {"policy_version": 1} | policy)
     loaded = _policy(lamp_arm, hybrid)
     assert loaded.mode("release").mode is Mode.chat
@@ -246,12 +246,12 @@ def test_a_release_approved_under_a_chat_mode_cites_the_decision_that_set_it(
         )
     )
 
-    assert written.gate == "release" and written.relaxation == "DR-013"
+    assert written.gate == "release" and written.relaxation == "DR-005"
     assert written.approval is not None and written.approval.channel is Channel.chat
 
 
 def test_a_release_still_needs_the_approval_under_a_chat_mode(lamp_arm: Path, hybrid: Flow) -> None:
-    policy = {"gates": {"release": {"mode": "chat", "decision": "DR-013"}}}
+    policy = {"gates": {"release": {"mode": "chat", "decision": "DR-005"}}}
     _write_policy(lamp_arm, {"policy_version": 1} | policy)
     context = RequestContext(
         hybrid, _policy(lamp_arm, hybrid), Stage.release, [], DIGEST, DAY, scope=NO_ITEMS
@@ -286,14 +286,14 @@ def test_a_key_gates_decision_carries_the_relaxation_and_keeps_the_packet_in_evi
     policy = {
         "default": "auto",
         "decision": "DR-010",
-        "gates": {"analysis": {"mode": "auto", "decision": "DR-011"}},
+        "gates": {"analysis": {"mode": "auto", "decision": "DR-002"}},
     }
     context = _gated(lamp_arm, hybrid, policy, Stage.analysis, evidence=(PACKET, SECOND_FILE))
 
     written = _front(_write(lamp_arm, decide(context, _request(to="critique", version="v3")), context.flow))
 
     assert written.approval is not None and written.approval.channel is Channel.auto
-    assert written.relaxation == "DR-011"
+    assert written.relaxation == "DR-002"
     assert written.evidence == [PACKET, SECOND_FILE]
     text = next((lamp_arm / "design/decisions").glob(f"{written.id}-*.md")).read_text(encoding="utf-8")
     assert f"evidence:\n- {PACKET}\n- {SECOND_FILE}\n" in text

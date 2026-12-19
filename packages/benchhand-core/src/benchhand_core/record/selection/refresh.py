@@ -27,8 +27,8 @@ holds the lock from its read of the record through the write, so a second writer
 date comes from an injected clock. The refresh runs after the advance is committed, so a refusal never undoes the
 advance.
 
-`SelectionRefresh.confirm` validates a confirmation made in chat as a design decision (FR-046, FR-049 to FR-051,
-FR-054, FR-068). It runs while the project lock is held, `lock` when the caller (spec 001's write boundary) holds
+`SelectionRefresh.confirm` validates a confirmation made in chat as a design decision that approves (FR-046, FR-049
+to FR-051, FR-054, FR-068; spec 013, FR-043): one that isn't accepted, or a recheck record, is `decision.not_approving`. It runs while the project lock is held, `lock` when the caller (spec 001's write boundary) holds
 it, and re-runs the assessment on the record as it is. It writes nothing. It gives the findings
 `selection.confirm_stale` when the new `report_sha256` isn't the reviewed one, or `selection.confirm_ineligible`
 unless the named candidate is `final` under the named part and that part's recommendation isn't conditional;
@@ -222,9 +222,14 @@ class SelectionRefresh:
         user made after reviewing the report whose `report_sha256` is `reviewed_sha256`, and give the write to
         publish with it, or the findings that refuse it. Nothing is written here. A caller that publishes the
         write holds the project lock from this call until its commit, and passes it as `lock`; else the lock is
-        held for this call only. A decision that isn't a design decision is a caller error (ValueError)."""
+        held for this call only. A decision that isn't a design decision is a caller error (ValueError); one that
+        doesn't approve (`Decision.approves`: not accepted, or a recheck record) is refused with
+        `decision.not_approving` before the record is read, since the confirmed selection cites it as gate credit."""
         if not isinstance(decision.front, DesignDecision):
             raise ValueError("a selection is confirmed by a design decision")
+        refused = _not_approving(decision)
+        if refused is not None:
+            return Confirmation((refused,))
         try:
             with self._held(lock):
                 return self._confirm(decision, reviewed_sha256, part, candidate)
@@ -318,6 +323,22 @@ class SelectionRefresh:
             # The bytes are installed; only their durability is unknown.
             return dataclasses.replace(plan, findings=(*plan.findings, *refusal.findings()))
         return plan
+
+
+def _not_approving(decision: Decision) -> Finding | None:
+    """`decision.not_approving` unless `decision` approves (`Decision.approves`): a confirmed selection cites its
+    decision as gate credit (`record.selection.decision`), so a decision that isn't accepted, or a recheck record,
+    never confirms one (spec 013, FR-043)."""
+    if decision.approves:
+        return None
+    return error(
+        "decision.not_approving",
+        SELECTION.path,
+        "a selection is confirmed only by a design decision that approves: one with status accepted that records "
+        "no lowered recheck threshold",
+        pointer=pointer("assessment", "decision"),
+        action="write the confirmation as an accepted design decision without recheck",
+    )
 
 
 def _stale(report: SelectionAssessment, reviewed_sha256: str) -> Finding | None:
