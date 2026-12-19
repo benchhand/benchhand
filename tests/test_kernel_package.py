@@ -338,3 +338,44 @@ def test_kernel_conformance_runs_the_kits_smoke_cases_from_the_manifest_in_its_e
     assert (MANIFESTS / "conformance-inputs.json").is_file()
     with pytest.raises(SystemExit):
         cli.main(["conformance", "standalone"])
+
+
+def test_the_standalone_suites_bare_lock_holds_build123d_and_no_test_tool() -> None:
+    """FR-050: the environment SC-009 runs in has no pytest, so it is the export without the test group."""
+    bare = lock_bytes(SUITES["standalone"], KERNEL_ROOT, test=False).decode("utf-8")
+    tested = lock_bytes(SUITES["standalone"], KERNEL_ROOT, test=True).decode("utf-8")
+    pinned = parse_resolved_set(bare, default_index="https://pypi.org/simple")
+    names = {dist.name for dist in pinned}
+    assert "build123d" in names
+    assert not names & {"pytest", "pluggy", "iniconfig", "benchhand-sdk", "benchhand-kernel"}
+    assert "pytest==9.2.0" in tested
+    assert "pytest==" not in bare
+
+
+def test_kernel_test_standalone_builds_the_bare_environment_beside_the_test_one_and_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[tuple[str, bool]] = []
+    ran: list[dict[str, str]] = []
+
+    def build(suite: object, *, test: bool) -> Path:
+        built.append((getattr(suite, "name", ""), test))
+        return tmp_path / ("test-env" if test else "bare-env")
+
+    def run(command: list[str], **options: object) -> subprocess.CompletedProcess[bytes]:
+        environ = options["env"]
+        assert isinstance(environ, dict)
+        ran.append(environ)
+        assert command[0] == str(tmp_path / "test-env" / "bin" / "python")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(cli, "build_environment", build)
+    monkeypatch.setattr(cli.subprocess, "run", run)
+
+    assert cli.main(["test", "standalone"]) == 0
+    assert cli.main(["test", "cadquery"]) == 0
+
+    assert built == [("standalone", True), ("standalone", False), ("cadquery", True)]
+    assert ran[0]["BENCHHAND_STANDALONE_ENV"] == str(tmp_path / "bare-env")
+    assert ran[0]["BENCHHAND_KERNEL_SUITE"] == "standalone"
+    assert "BENCHHAND_STANDALONE_ENV" not in ran[1]
