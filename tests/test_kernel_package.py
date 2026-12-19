@@ -14,6 +14,7 @@ import hashlib
 import importlib.util
 import shutil
 import subprocess
+import tarfile
 import tomllib
 import zipfile
 from pathlib import Path
@@ -23,10 +24,11 @@ from benchhand_core.providers.environments.key import DirectSource
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from benchhand_core.providers.manifests import load_manifest
 from kernel_env import __main__ as cli
-from kernel_env.environments import Wheel, lock_bytes, store_wheel
+from kernel_env.environments import Wheel, lock_bytes, store_wheel, suite_requires_python
 from kernel_env.locks import KERNEL_ROOT, REPO_ROOT, SUITES, LockError
 
 MANIFESTS = KERNEL_ROOT / "manifests"
+LOCKS = MANIFESTS / "locks"
 
 
 def _copy(tmp_path: Path) -> Path:
@@ -88,19 +90,34 @@ def test_each_manifest_loads_as_a_kernel_provider_with_three_hooks_its_pins_and_
     lock = getattr(environment, "lock", None)
     assert lock is not None
     assert lock.path == f"locks/{manifest.name}.txt"
-    assert lock.sha256 == hashlib.sha256((KERNEL_ROOT / lock.path).read_bytes()).hexdigest()
+    # spec 010's loader reads a manifest's lock relative to the manifest's folder (providers/inputs.py, lock_file)
+    assert lock.sha256 == hashlib.sha256((MANIFESTS / lock.path).read_bytes()).hexdigest()
 
 
-def test_the_wheel_of_benchhand_kernel_says_mpl_2_0_and_names_no_kernel(tmp_path: Path) -> None:
+def _build(kind: str, out: Path) -> Path:
     uv = shutil.which("uv")
     assert uv is not None
     subprocess.run(
-        [uv, "build", "--wheel", "--quiet", "--out-dir", str(tmp_path), str(KERNEL_ROOT)],
+        [uv, "build", f"--{kind}", "--quiet", "--out-dir", str(out), str(KERNEL_ROOT)],
         check=True,
         capture_output=True,
         timeout=300,
     )
-    (wheel,) = tmp_path.glob("*.whl")
+    (built,) = out.glob("*.whl" if kind == "wheel" else "*.tar.gz")
+    return built
+
+
+SHIPPED = (
+    "manifests/kernel-cadquery.toml",
+    "manifests/locks/kernel-cadquery.txt",
+    "manifests/kernel-build123d.toml",
+    "manifests/locks/kernel-build123d.txt",
+)
+"""Both manifests and the lock each names, relative to the package root, as the wheel and the sdist ship them."""
+
+
+def test_the_wheel_of_benchhand_kernel_says_mpl_2_0_and_names_no_kernel(tmp_path: Path) -> None:
+    wheel = _build("wheel", tmp_path)
     assert wheel.name == "benchhand_kernel-0.0.0-py3-none-any.whl"
     with zipfile.ZipFile(wheel) as archive:
         metadata = archive.read("benchhand_kernel-0.0.0.dist-info/METADATA").decode("utf-8")
@@ -116,6 +133,29 @@ def test_the_wheel_of_benchhand_kernel_says_mpl_2_0_and_names_no_kernel(tmp_path
     assert "benchhand_kernel/__init__.py" in names
 
 
+def test_the_wheel_ships_both_manifests_with_the_lock_each_names_beside_it(tmp_path: Path) -> None:
+    wheel = _build("wheel", tmp_path)
+    with zipfile.ZipFile(wheel) as archive:
+        names = set(archive.namelist())
+        assert {f"benchhand_kernel/{name}" for name in SHIPPED} <= names
+        for name in SHIPPED:
+            assert archive.read(f"benchhand_kernel/{name}") == (KERNEL_ROOT / name).read_bytes(), name
+        for provider in ("kernel-cadquery", "kernel-build123d"):
+            manifest = tomllib.loads(
+                archive.read(f"benchhand_kernel/manifests/{provider}.toml").decode("utf-8")
+            )
+            lock = manifest["environment"]["lock"]
+            shipped = archive.read(f"benchhand_kernel/manifests/{lock['path']}")
+            assert hashlib.sha256(shipped).hexdigest() == lock["sha256"], provider
+
+
+def test_the_sdist_ships_both_manifests_and_their_locks(tmp_path: Path) -> None:
+    sdist = _build("sdist", tmp_path)
+    with tarfile.open(sdist) as archive:
+        names = set(archive.getnames())
+    assert {f"benchhand_kernel-0.0.0/{name}" for name in SHIPPED} <= names
+
+
 def test_the_lock_check_exits_0_on_the_committed_locks(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["lock", "--check", "--frozen"]) == 0
     assert capsys.readouterr().err == ""
@@ -126,7 +166,7 @@ def test_the_lock_check_exits_1_after_one_pin_is_edited(
 ) -> None:
     copy = _copy(tmp_path)
     assert cli.main(["lock", "--check", "--frozen", "--root", str(copy)]) == 0
-    lock = copy / "locks" / "kernel-build123d.txt"
+    lock = copy / "manifests" / "locks" / "kernel-build123d.txt"
     text = lock.read_text(encoding="utf-8")
     assert "bd-warehouse==0.4.0 \\\n" in text
     lock.write_text(text.replace("bd-warehouse==0.4.0 \\\n", "bd-warehouse==0.3.0 \\\n"), encoding="utf-8")
@@ -135,6 +175,7 @@ def test_the_lock_check_exits_1_after_one_pin_is_edited(
     assert capsys.readouterr().err.splitlines() == [
         "kernel-lock: kernel-build123d.txt isn't the export of its uv.lock",
         "kernel-lock: kernel-build123d.toml: its lock sha256 isn't the sha256 of kernel-build123d.txt",
+        "kernel-lock: kernel-build123d.toml: kernel-build123d.txt doesn't pin bd_warehouse==0.4.0",
     ]
 
 
@@ -154,6 +195,59 @@ def test_the_lock_check_exits_1_when_a_manifest_pin_differs_from_its_lock_projec
     ]
 
 
+@pytest.mark.parametrize("provider", ["kernel-cadquery", "kernel-build123d"])
+def test_the_lock_check_exits_1_when_a_manifest_requires_another_python(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], provider: str
+) -> None:
+    copy = _copy(tmp_path)
+    manifest = copy / "manifests" / f"{provider}.toml"
+    text = manifest.read_text(encoding="utf-8")
+    assert 'requires-python = "==3.12.*"\n' in text
+    manifest.write_text(
+        text.replace('requires-python = "==3.12.*"', 'requires-python = ">=3.12"'), encoding="utf-8"
+    )
+
+    assert cli.main(["lock", "--check", "--frozen", "--root", str(copy)]) == 1
+    suite = provider.removeprefix("kernel-")
+    assert capsys.readouterr().err.splitlines() == [
+        f"kernel-lock: {provider}.toml: its requires-python isn't its lock project's",
+        f"kernel-lock: {provider}.toml: its requires-python isn't the one locks/{suite}/uv.lock has",
+    ]
+
+
+def test_the_lock_check_exits_1_when_a_manifest_pin_is_not_the_version_its_lock_pins(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    copy = _copy(tmp_path)
+    for path in (copy / "manifests" / "kernel-cadquery.toml", copy / "locks" / "cadquery" / "pyproject.toml"):
+        path.write_text(
+            path.read_text(encoding="utf-8").replace('"vtk==9.6.2"', '"vtk==9.6.3"'), encoding="utf-8"
+        )
+
+    assert cli.main(["lock", "--check", "--frozen", "--root", str(copy)]) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "kernel-lock: kernel-cadquery.toml: kernel-cadquery.txt doesn't pin vtk==9.6.3"
+    ]
+
+
+def test_kernel_env_refuses_a_manifest_whose_python_is_not_its_lock_projects(tmp_path: Path) -> None:
+    copy = _copy(tmp_path)
+    assert suite_requires_python(SUITES["build123d"], copy) == "==3.12.*"
+    manifest = copy / "manifests" / "kernel-build123d.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            'requires-python = "==3.12.*"', 'requires-python = ">=3.12"'
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        LockError,
+        match=r"^kernel-build123d.toml requires Python >=3.12, but locks/build123d is locked for ==3.12",
+    ):
+        suite_requires_python(SUITES["build123d"], copy)
+
+
 def test_a_test_lock_that_drifts_fails_the_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     copy = _copy(tmp_path)
     test_lock = copy / "locks" / "standalone.test.txt"
@@ -171,9 +265,9 @@ def test_kernel_env_refuses_a_lock_that_does_not_hash_to_its_manifests_sha256(tm
     copy = _copy(tmp_path)
     assert (
         lock_bytes(SUITES["cadquery"], copy, test=False)
-        == (copy / "locks" / "kernel-cadquery.txt").read_bytes()
+        == (copy / "manifests" / "locks" / "kernel-cadquery.txt").read_bytes()
     )
-    lock = copy / "locks" / "kernel-cadquery.txt"
+    lock = copy / "manifests" / "locks" / "kernel-cadquery.txt"
     lock.write_bytes(lock.read_bytes().replace(b"cadquery==2.8.0", b"cadquery==2.7.0", 1))
 
     with pytest.raises(
@@ -194,7 +288,7 @@ def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_w
 
     assert wheel == Wheel("benchhand-kernel", tmp_path / "store" / digest / built.name, digest)
     assert wheel.path.read_bytes() == b"a wheel's bytes"
-    text = wheel.pin() + (KERNEL_ROOT / "locks" / "kernel-build123d.txt").read_text(encoding="utf-8")
+    text = wheel.pin() + (LOCKS / "kernel-build123d.txt").read_text(encoding="utf-8")
     resolved = {dist.name: dist for dist in parse_resolved_set(text, default_index="https://pypi.org/simple")}
     assert resolved["benchhand-kernel"].sha256 == (digest,)
     assert resolved["benchhand-kernel"].source == DirectSource(wheel.path.as_uri())

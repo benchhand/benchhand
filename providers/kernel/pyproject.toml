@@ -42,6 +42,11 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/benchhand_kernel"]
 
+# FR-063: both manifests ship in the package, each with the lock it names, at the same path relative to it as in
+# the checkout (manifests/locks/), which is where spec 010's loader reads a manifest's lock.
+[tool.hatch.build.targets.wheel.force-include]
+"manifests" = "benchhand_kernel/manifests"
+
 [tool.hatch.build.targets.sdist]
 include = ["src/benchhand_kernel", "manifests", "README.md", "LICENSE"]
 

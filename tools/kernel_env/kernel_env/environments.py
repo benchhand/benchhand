@@ -18,7 +18,6 @@ import os
 import shutil
 import subprocess
 import tempfile
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,7 +25,7 @@ from benchhand_core.providers.environments.builder import BuildRequest, Environm
 from benchhand_core.providers.environments.store import cache_root
 from benchhand_core.providers.manifests import load_manifest
 
-from kernel_env.locks import KERNEL_ROOT, LockError, Suite, folder_packages
+from kernel_env.locks import KERNEL_ROOT, LockError, Suite, folder_packages, project_requires_python
 
 WHEELS_FOLDER = "workspace-wheels"
 """The folder under the cache root that holds each built workspace wheel, under its sha256."""
@@ -98,13 +97,23 @@ def lock_bytes(suite: Suite, root: Path, *, test: bool) -> bytes:
     return data
 
 
-def _requires_python(suite: Suite, root: Path) -> str:
-    project = tomllib.loads((suite.project(root) / "pyproject.toml").read_text(encoding="utf-8"))
-    return project["project"]["requires-python"]
+def suite_requires_python(suite: Suite, root: Path) -> str:
+    """The suite's Python constraint: its lock project's, which must be its manifest's too."""
+    constraint = project_requires_python(suite, root)
+    manifest_path = suite.manifest_path(root)
+    if manifest_path is not None:
+        declared = getattr(load_manifest(manifest_path).environment, "requires_python", None)
+        if declared != constraint:
+            raise LockError(
+                f"{manifest_path.name} requires Python {declared}, but locks/{suite.name} is locked for "
+                f"{constraint}: run just kernel-lock --check"
+            )
+    return constraint
 
 
 def build_environment(suite: Suite, *, test: bool, root: Path = KERNEL_ROOT) -> Path:
     """The folder of the suite's environment, built from its lock (or its test lock) and the workspace wheels."""
+    python = suite_requires_python(suite, root)
     lock = lock_bytes(suite, root, test=test).decode("utf-8")
     cache = cache_root(os.environ)
     wheels = build_wheels(folder_packages(suite.project(root)), cache / WHEELS_FOLDER)
@@ -113,5 +122,5 @@ def build_environment(suite: Suite, *, test: bool, root: Path = KERNEL_ROOT) -> 
     if uv is None:
         raise LockError("uv isn't on PATH")
     provider = f"{suite.manifest or 'kernel-' + suite.name}{'-test' if test else ''}"
-    request = BuildRequest(provider, _requires_python(suite, root), (), text)
+    request = BuildRequest(provider, python, (), text)
     return EnvironmentBuilder(uv=uv, cache=cache).build(request).path

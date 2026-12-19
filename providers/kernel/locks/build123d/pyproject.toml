@@ -4,7 +4,7 @@
 
 # The resolution of kernel-build123d's environment: CPython 3.12, build123d on OCP 8.0 with bd_warehouse and
 # bd_materials (CAD D-10, FR-009), and benchhand-kernel with the workspace packages it needs. `just kernel-lock`
-# exports it to ../kernel-build123d.txt, the manifest's lock, without the workspace packages, which
+# exports it to ../../manifests/locks/kernel-build123d.txt, the manifest's lock, without the workspace packages, which
 # `just kernel-env` adds as wheels built from this checkout (README.md, Locks).
 [project]
 name = "kernel-build123d-lock"

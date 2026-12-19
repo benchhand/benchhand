@@ -7,13 +7,16 @@
 Each suite has a small uv project under ``locks/<suite>/`` whose ``uv.lock`` pins every distribution of its
 environment for CPython 3.12, with the sha256 of each file. ``write_locks`` locks each project and exports it with
 ``uv export --frozen``: the suite's lock, which a manifest names, and its test lock, the same set plus the ``test``
-group. An export leaves out every package that ``uv.lock`` takes from a folder (the project itself and the
+group. A manifest's lock lives in ``manifests/locks/``, so its path, ``locks/<manifest>.txt``, is relative to the
+manifest's folder, where spec 010's loader reads it, in the checkout and in the wheel alike; the test locks stay in
+``locks/``. An export leaves out every package that ``uv.lock`` takes from a folder (the project itself and the
 workspace packages), which aren't published: ``environments.py`` adds them as wheels built from the checkout.
 
 ``drift`` gives every way the committed files differ from what ``write_locks`` would write: a lock or test lock
-that isn't the export, a manifest whose lock sha256 isn't the lock's, a manifest whose dependencies aren't its
-project's with ``benchhand-kernel`` pinned at the package's version, and, when ``locked`` is set, a ``uv.lock`` that
-no longer matches its project (``uv lock --check``, which may read the index).
+that isn't the export, a manifest whose lock sha256 isn't the lock's, a manifest whose ``requires-python`` isn't its
+project's and its ``uv.lock``'s, a manifest whose dependencies aren't its project's with ``benchhand-kernel``
+pinned at the package's version, a manifest ``==`` pin its lock doesn't pin at that version, and, when ``locked``
+is set, a ``uv.lock`` that no longer matches its project (``uv lock --check``, which may read the index).
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ PACKAGE = "benchhand-kernel"
 EXPORT_TIMEOUT_S = 120
 LOCK_TIMEOUT_S = 600
 _SHA_LINE = re.compile(r'^sha256 = "[0-9a-f]{64}"$', re.MULTILINE)
+_EXPORTED_PIN = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^\s;\\]+)", re.MULTILINE)
 _FOLDER_SOURCES = ("directory", "editable", "path", "virtual")
 
 
@@ -48,7 +52,7 @@ class Suite:
         return root / "locks" / self.name
 
     def lock(self, root: Path) -> Path | None:
-        return None if self.manifest is None else root / "locks" / f"{self.manifest}.txt"
+        return None if self.manifest is None else root / "manifests" / "locks" / f"{self.manifest}.txt"
 
     def test_lock(self, root: Path) -> Path:
         return root / "locks" / f"{self.manifest or self.name}.test.txt"
@@ -132,11 +136,6 @@ def manifest_dependencies(suite: Suite, root: Path) -> list[str]:
     return [pin if name == PACKAGE else name for name in declared["project"]["dependencies"]]
 
 
-def _manifest(suite: Suite, root: Path) -> dict[str, object] | None:
-    path = suite.manifest_path(root)
-    return None if path is None else tomllib.loads(path.read_text(encoding="utf-8"))
-
-
 def write_locks(root: Path = KERNEL_ROOT) -> None:
     """Lock each suite's project, write its lock and test lock, and set its manifest's lock sha256."""
     for suite in SUITES.values():
@@ -160,20 +159,79 @@ def _file_drift(path: Path, expected: str) -> list[str]:
     return []
 
 
+def _environment(path: Path) -> dict[str, object]:
+    """A manifest's ``[environment]`` table, or an empty one when it has none."""
+    environment = tomllib.loads(path.read_text(encoding="utf-8")).get("environment")
+    return environment if isinstance(environment, dict) else {}
+
+
+def project_requires_python(suite: Suite, root: Path) -> str:
+    """The Python constraint of the suite's lock project, which its ``uv.lock`` was resolved for."""
+    declared = tomllib.loads((suite.project(root) / "pyproject.toml").read_text(encoding="utf-8"))
+    return declared["project"]["requires-python"]
+
+
+def _locked_requires_python(suite: Suite, root: Path) -> object:
+    return tomllib.loads((suite.project(root) / "uv.lock").read_text(encoding="utf-8")).get("requires-python")
+
+
+def _canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _exported_versions(lock: Path) -> dict[str, str]:
+    """Each distribution of an exported lock, by its canonical name, with its pinned version."""
+    if not lock.is_file():
+        return {}
+    return {
+        _canonical(found["name"]): found["version"]
+        for found in _EXPORTED_PIN.finditer(lock.read_text(encoding="utf-8"))
+    }
+
+
+def _python_drift(suite: Suite, root: Path, environment: dict[str, object]) -> list[str]:
+    """A manifest's ``requires-python`` against its lock project's and its ``uv.lock``'s."""
+    declared = environment.get("requires-python")
+    problems: list[str] = []
+    if declared != project_requires_python(suite, root):
+        problems.append(f"{suite.manifest}.toml: its requires-python isn't its lock project's")
+    if declared != _locked_requires_python(suite, root):
+        problems.append(
+            f"{suite.manifest}.toml: its requires-python isn't the one locks/{suite.name}/uv.lock has"
+        )
+    return problems
+
+
+def _pin_drift(suite: Suite, root: Path, environment: dict[str, object], lock: Path) -> list[str]:
+    """A manifest's dependencies against its lock project's, and each of its ``==`` pins against its lock, but
+    ``benchhand-kernel``, which the lock leaves out (a wheel built from the checkout)."""
+    declared = environment.get("dependencies")
+    if declared != manifest_dependencies(suite, root):
+        return [f"{suite.manifest}.toml: its dependencies aren't its lock project's"]
+    locked = _exported_versions(lock)
+    problems: list[str] = []
+    for requirement in declared if isinstance(declared, list) else []:
+        name, _, version = str(requirement).partition("==")
+        if version and _canonical(name) != PACKAGE and locked.get(_canonical(name)) != version:
+            problems.append(f"{suite.manifest}.toml: {lock.name} doesn't pin {requirement}")
+    return problems
+
+
 def _manifest_drift(suite: Suite, root: Path, lock: Path) -> list[str]:
-    manifest = _manifest(suite, root)
+    manifest = suite.manifest_path(root)
     if manifest is None:
         return []
+    environment = _environment(manifest)
     problems: list[str] = []
-    environment = manifest.get("environment")
-    pinned = environment.get("lock", {}) if isinstance(environment, dict) else {}
+    pinned = environment.get("lock")
+    pinned = pinned if isinstance(pinned, dict) else {}
     if lock.is_file() and pinned.get("sha256") != hashlib.sha256(lock.read_bytes()).hexdigest():
         problems.append(f"{suite.manifest}.toml: its lock sha256 isn't the sha256 of {lock.name}")
-    if pinned.get("path") != f"locks/{lock.name}":
-        problems.append(f"{suite.manifest}.toml: its lock path isn't locks/{lock.name}")
-    declared = environment.get("dependencies") if isinstance(environment, dict) else None
-    if declared != manifest_dependencies(suite, root):
-        problems.append(f"{suite.manifest}.toml: its dependencies aren't its lock project's")
+    relative = lock.relative_to(manifest.parent).as_posix()
+    if pinned.get("path") != relative:
+        problems.append(f"{suite.manifest}.toml: its lock path isn't {relative}")
+    problems += _python_drift(suite, root, environment)
+    problems += _pin_drift(suite, root, environment, lock)
     return problems
 
 
