@@ -1038,6 +1038,12 @@ export interface Part1 {
   parameters?: {
     [k: string]: ParameterSpec;
   };
+  /**
+   * The rules across the part's design parameters, by name (spec 002, FR-044; lead decision 002-Q2), such as a hole that must stay clear of a boss. The flow's load checks each condition in spec 002's design_parameters scope and evaluates it: a false condition is an error finding with the rule's message, and the load goes on. Each name is a semantic_id
+   */
+  parameter_rules?: {
+    [k: string]: ParameterRule;
+  };
 }
 export interface Procurement {
   mode: "catalog" | "made_to_drawing";
@@ -1779,6 +1785,19 @@ export interface ParameterSpec {
    */
   integer?: boolean;
   role: ParameterRole;
+}
+/**
+ * One rule across a part's design parameters: a condition that must hold, and the message a false condition reports. The condition sees the part's parameters with each default, min and max in its dimension's canonical unit, and may not compare, add or subtract two parameters of different dimensions (spec 002, FR-044). The message is design text: the host bounds it and escapes its control characters, and the finding names the parameters, never their values (FR-049)
+ */
+export interface ParameterRule {
+  /**
+   * a bool expression over part.parameters, such as part.parameters.boss_diameter.default.value - part.parameters.hole_diameter.default.value >= 4.0 behind its has() guards
+   */
+  condition: string;
+  /**
+   * what a false condition reports
+   */
+  message: string;
 }
 /**
  * Pre-existing equipment (make_buy existing): where its interface dimensions come from. dimensions is a known range (lower and upper, never a single value) that is measured, from a standard, declared by the user, or assumed under a named assumption
