@@ -754,7 +754,8 @@ def test_an_appimage_tree_the_monitor_cannot_read_is_refused(tmp_path: Path, sta
     running and still writing, with the child it started."""
     image = _appimage(
         tmp_path,
-        "mkdir squashfs-root/locked\nchmod 000 squashfs-root/locked\n" + WRITES_ENTRIES,
+        # An entry exists before the folder is locked, so the tree the monitor can't read always has one in it.
+        ": > squashfs-root/e0\nmkdir squashfs-root/locked\nchmod 000 squashfs-root/locked\n" + WRITES_ENTRIES,
     )
     try:
         message = str(_refused(extract_appimage, image, staging))
