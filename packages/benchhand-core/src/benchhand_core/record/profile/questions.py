@@ -55,6 +55,12 @@ class Field:
     applies: Applies = Applies.ALWAYS
 
     @property
+    def asked_key(self) -> str:
+        """The key of the field in `flow.profile.asked`: its pointer below `flow.profile`, and for a field outside
+        it (the storage answer), its pointer from the root without the leading slash."""
+        return self.pointer.removeprefix("/flow/profile/").removeprefix("/")
+
+    @property
     def default(self) -> Any:
         """The default the product schema gives the field."""
         return schema_default(self.pointer)
