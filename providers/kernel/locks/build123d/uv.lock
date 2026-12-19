@@ -94,10 +94,14 @@ version = "0.0.0"
 source = { directory = "../../" }
 dependencies = [
     { name = "benchhand-provider" },
+    { name = "benchhand-sdk" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "benchhand-provider", editable = "../../../../packages/benchhand-provider" }]
+requires-dist = [
+    { name = "benchhand-provider", editable = "../../../../packages/benchhand-provider" },
+    { name = "benchhand-sdk", editable = "../../../../packages/benchhand-sdk" },
+]
 
 [[package]]
 name = "benchhand-provider"
@@ -113,6 +117,11 @@ requires-dist = [
     { name = "benchhand-contracts", editable = "../../../../packages/benchhand-contracts" },
     { name = "msgspec", specifier = ">=0.23" },
 ]
+
+[[package]]
+name = "benchhand-sdk"
+version = "0.0.0"
+source = { editable = "../../../../packages/benchhand-sdk" }
 
 [[package]]
 name = "build123d"

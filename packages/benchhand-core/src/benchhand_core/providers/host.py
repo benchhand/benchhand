@@ -94,7 +94,6 @@ from benchhand_core.providers.environments.freecad import (
     FreeCADInterpreter,
     FreeCADNotFound,
     FreeCADPython,
-    NoFreeCAD,
 )
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution, pinned_files
 from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE, provider_files_variables
@@ -181,8 +180,10 @@ class ProviderHost:
         builder: EnvironmentBuilder | None = None,
         input_roots: InputRoots | None = None,
     ) -> None:
+        from benchhand_core.freecad.locator import FreeCADLocator  # noqa: PLC0415 - it imports this package
+
         self._input_roots = input_roots or InputRoots(project=project_root)
-        self._freecad: FreeCADPython = freecad or NoFreeCAD()
+        self._freecad: FreeCADPython = freecad or FreeCADLocator()
         self._builder = builder
         self._loaded = loaded
         self._project_root = project_root

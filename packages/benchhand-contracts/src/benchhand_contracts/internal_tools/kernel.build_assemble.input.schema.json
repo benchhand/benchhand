@@ -1,0 +1,692 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/kernel.build_assemble.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json#/$defs/AssembleJobInput",
+    "version": "0.1.0"
+  },
+  "description": "The assemble child's arguments: its parent build job, the provider that assembles and the assemble stage's params, the trees and the verified geometry of every leaf (FR-058, FR-061)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "parent_job_id",
+    "provider",
+    "params"
+  ],
+  "properties": {
+    "parent_job_id": {
+      "$ref": "#/$defs/jobs.job.JobId"
+    },
+    "provider": {
+      "$ref": "#/$defs/kernel.build-jobs.KernelProvider"
+    },
+    "params": {
+      "$ref": "#/$defs/provider.protocol.KernelBuildAssembleInput"
+    }
+  },
+  "examples": [
+    {
+      "parent_job_id": "build-01JDQ4",
+      "provider": "kernel-build123d",
+      "params": {
+        "stage": "assemble",
+        "trees": [
+          {
+            "model": "LMP-0003",
+            "product": {
+              "key": "product",
+              "label": "LMP-0003",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "arm",
+                  "pn": "LMP-0003",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            "scene": {
+              "key": "scene",
+              "label": "LMP-0003",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "arm",
+                  "pn": "LMP-0003",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "geometry": [
+          {
+            "pn": "LMP-0003",
+            "step": {
+              "path": "/work/lamp/out/verified/LMP-0003.step",
+              "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            },
+            "glb": {
+              "path": "/work/lamp/out/verified/LMP-0003.glb",
+              "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+            },
+            "source": "built"
+          }
+        ],
+        "outputs": [
+          {
+            "model": "LMP-0003",
+            "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+            "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+            "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+            "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
+          }
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "jobs.job.JobId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "kernel.build-jobs.KernelProvider": {
+      "description": "One of the two kernel providers, by its manifest's name",
+      "enum": [
+        "kernel-cadquery",
+        "kernel-build123d"
+      ]
+    },
+    "provider.protocol.ExportTree": {
+      "description": "One exported model's product and scene trees, from spec 006's resolver (research R14)",
+      "type": "object",
+      "properties": {
+        "model": {
+          "description": "An exported model: an assembly or subassembly id, or a part number",
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+        },
+        "product": {
+          "$ref": "#/$defs/provider.protocol.ExportTreeNode"
+        },
+        "scene": {
+          "$ref": "#/$defs/provider.protocol.ExportTreeNode"
+        }
+      },
+      "required": [
+        "model",
+        "product",
+        "scene"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "model": "LMP-0003",
+          "product": {
+            "key": "product",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": [
+              {
+                "occurrence": "arm",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          },
+          "scene": {
+            "key": "scene",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": [
+              {
+                "occurrence": "arm",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "provider.protocol.ExportTreeChild": {
+      "description": "A child of a tree node: another node, or a leaf",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/provider.protocol.ExportTreeNode"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.ExportTreeLeaf"
+        }
+      ]
+    },
+    "provider.protocol.ExportTreeLeaf": {
+      "description": "One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path",
+      "type": "object",
+      "properties": {
+        "occurrence": {
+          "$ref": "#/$defs/provider.protocol.KernelSlug"
+        },
+        "pn": {
+          "$ref": "#/$defs/provider.protocol.KernelPartNumber"
+        },
+        "placement": {
+          "description": "A 4×4 row-major matrix, in mm",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 16
+        }
+      },
+      "required": [
+        "occurrence",
+        "pn",
+        "placement"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "occurrence": "arm-upper",
+          "pn": "LMP-0003",
+          "placement": [
+            0,
+            -1,
+            0,
+            10,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            120,
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    "provider.protocol.ExportTreeNode": {
+      "description": "A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000 and the receiver enforces both bounds, before it validates the tree against this schema, with benchhand_contracts.kernel_tree_bounds: the host refuses a tree past either bound before dispatch, and the provider refuses a request that holds one with invalid-params",
+      "x-max-nodes": 20000,
+      "x-max-depth": 288,
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "A subassembly id or a reserved group name",
+          "$ref": "#/$defs/provider.protocol.KernelSlug"
+        },
+        "label": {
+          "$ref": "#/$defs/provider.protocol.KernelLabel"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "children": {
+          "description": "The node's children in order, at most 20,000",
+          "type": "array",
+          "maxItems": 20000,
+          "items": {
+            "$ref": "#/$defs/provider.protocol.ExportTreeChild"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "hidden",
+        "children"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "key": "scene",
+          "label": "Desk lamp",
+          "hidden": false,
+          "children": [
+            {
+              "key": "tooling",
+              "label": "Tooling",
+              "hidden": true,
+              "children": [
+                {
+                  "occurrence": "jig",
+                  "pn": "LMP-0011",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "key": "fasteners",
+                  "label": "[Fasteners]",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "screw-1",
+                      "pn": "LMP-0012",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "provider.protocol.KernelAbsPath": {
+      "description": "An absolute POSIX path of at most 4,096 characters: AbsPath, bounded",
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 4096,
+      "minLength": 2
+    },
+    "provider.protocol.KernelBuildAssembleInput": {
+      "description": "The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other. A leafless request is prohibited: the trees together reference at least one part, so `geometry` holds at least one entry",
+      "type": "object",
+      "properties": {
+        "stage": {
+          "const": "assemble"
+        },
+        "trees": {
+          "description": "One per exported model, an assembly or a single part",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/provider.protocol.ExportTree"
+          },
+          "maxItems": 8000,
+          "minItems": 1
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/provider.protocol.PartGeometry"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "outputs": {
+          "description": "One per tree, each path made by the host under `outDir/models/<model>/` before dispatch (FR-069)",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "description": "An exported model: an assembly or subassembly id, or a part number",
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+              },
+              "productStep": {
+                "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+              },
+              "sceneStep": {
+                "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+              },
+              "productGlb": {
+                "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+              },
+              "sceneGlb": {
+                "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+              }
+            },
+            "required": [
+              "model",
+              "productStep",
+              "sceneStep",
+              "productGlb",
+              "sceneGlb"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 8000,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "stage",
+        "trees",
+        "geometry",
+        "outputs"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "stage": "assemble",
+          "trees": [
+            {
+              "model": "lamp",
+              "product": {
+                "key": "product",
+                "label": "Desk lamp",
+                "hidden": false,
+                "children": [
+                  {
+                    "key": "arm",
+                    "label": "Arm",
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "arm-lower",
+                        "pn": "LMP-0003",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          40,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "scene": {
+                "key": "scene",
+                "label": "Desk lamp",
+                "hidden": false,
+                "children": [
+                  {
+                    "occurrence": "arm-lower",
+                    "pn": "LMP-0003",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      40,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "key": "context",
+                    "label": "Context",
+                    "hidden": true,
+                    "children": [
+                      {
+                        "occurrence": "desk",
+                        "pn": "LMP-0009",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/out/verified/LMP-0003.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/out/verified/LMP-0003.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            },
+            {
+              "pn": "LMP-0009",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+              },
+              "source": "reused"
+            }
+          ],
+          "outputs": [
+            {
+              "model": "lamp",
+              "productStep": "/work/lamp/out/models/lamp/product.step",
+              "sceneStep": "/work/lamp/out/models/lamp/scene.step",
+              "productGlb": "/work/lamp/out/models/lamp/product.glb",
+              "sceneGlb": "/work/lamp/out/models/lamp/scene.glb"
+            }
+          ]
+        }
+      ]
+    },
+    "provider.protocol.KernelFileRef": {
+      "description": "A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)",
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/provider.protocol.Sha256"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "path": "/work/lamp/out/parts/LMP-0003/part.step",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ]
+    },
+    "provider.protocol.KernelLabel": {
+      "description": "A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "provider.protocol.KernelPartNumber": {
+      "description": "A part number, as `KernelBuildPart` has it",
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9-]{1,31}$"
+    },
+    "provider.protocol.KernelSlug": {
+      "description": "A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "provider.protocol.PartGeometry": {
+      "description": "A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only",
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/provider.protocol.KernelPartNumber"
+        },
+        "step": {
+          "$ref": "#/$defs/provider.protocol.KernelFileRef"
+        },
+        "glb": {
+          "$ref": "#/$defs/provider.protocol.KernelFileRef"
+        },
+        "source": {
+          "enum": [
+            "built",
+            "reused"
+          ]
+        }
+      },
+      "required": [
+        "pn",
+        "step",
+        "glb",
+        "source"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0009",
+          "step": {
+            "path": "/work/lamp/.benchhand/objects/44/4444.step",
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "glb": {
+            "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+            "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+          },
+          "source": "reused"
+        }
+      ]
+    },
+    "provider.protocol.Sha256": {
+      "description": "A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    }
+  }
+}

@@ -218,6 +218,63 @@ def test_freecads_python_tags_are_read_by_running_its_interpreter(tmp_path: Path
     assert freecad_tags(tmp_path, MACOS).macos == (15, 1)
 
 
+def test_the_tag_read_gets_no_python_or_freecad_variable_of_the_server_and_its_own_user_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-067: the ABI read runs FreeCAD with a whole environment of its own. A ``PYTHONPATH``, a ``PYTHON*``
+    setting, the user's FreeCAD folders and a variable outside spec 010's allowlist, all set in the server, don't
+    reach it; FreeCAD's user, data and temp folders point at folders of the read, which exist while it runs."""
+    users = tmp_path / "users-freecad"
+    users.mkdir()
+    for variable in ("FREECAD_USER_HOME", "FREECAD_USER_DATA", "FREECAD_USER_TEMP"):
+        monkeypatch.setenv(variable, str(users))
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path / "elsewhere"))
+    monkeypatch.setenv("PYTHONSTARTUP", str(tmp_path / "startup.py"))
+    monkeypatch.setenv("UNLISTED_SETTING", "of the server")
+    record = tmp_path / "seen.json"
+    dump = (
+        "import ast, json, os, re, sys\n"
+        "json.dump({'environ': dict(os.environ), 'folders': {name: os.path.isdir(value) for name, value in "
+        f"os.environ.items() if name.startswith('FREECAD_USER_')}}}}, open({str(record)!r}, 'w'))\n"
+    )
+    script = stand_in(tmp_path, LINUX)
+    script.write_text(script.read_text().replace("import ast, json, re, sys\n", dump, 1))
+
+    tags = read_python_tags(script, bounds=bounds(), cwd=tmp_path)
+
+    assert tags == PythonTags("cp", (3, 11), "linux-x86_64", (2, 35))
+    seen = json.loads(record.read_text())
+    environ = seen["environ"]
+    assert [name for name in environ if name.startswith("PYTHON")] == []
+    assert "UNLISTED_SETTING" not in environ
+    assert environ["PATH"] == os.environ["PATH"]
+    assert seen["folders"] == dict.fromkeys(
+        ("FREECAD_USER_HOME", "FREECAD_USER_DATA", "FREECAD_USER_TEMP"), True
+    )
+    for variable in seen["folders"]:
+        assert not Path(environ[variable]).is_relative_to(users)
+        assert Path(environ[variable]).parent.parent.name.startswith("benchhand-freecad-tags-")
+        assert not Path(environ[variable]).exists(), "the read's folders go with it"
+
+
+@pytest.mark.parametrize(
+    ("tags", "wheel_platform"),
+    [
+        (PythonTags("cp", (3, 11), "linux-x86_64", (2, 35)), "manylinux_2_35_x86_64"),
+        (PythonTags("cp", (3, 11), "linux-x86_64", (2, 17)), "manylinux_2_17_x86_64"),
+        (PythonTags("cp", (3, 11), "linux-aarch64", (2, 28)), "manylinux_2_28_aarch64"),
+        (PythonTags("cp", (3, 11), "macosx-11.0-arm64", macos=(15, 1)), "macosx_15_0_arm64"),
+        (PythonTags("cp", (3, 11), "macosx-11.0-arm64", macos=(14, 6)), "macosx_14_0_arm64"),
+    ],
+)
+def test_the_wheel_platform_names_the_glibc_or_the_macos_version_the_installer_targets(
+    tags: PythonTags, wheel_platform: str
+) -> None:
+    """The key's platform: one ``sysconfig`` platform with another glibc or another running macOS version takes
+    other wheels, so it is another platform."""
+    assert tags.wheel_platform == wheel_platform
+
+
 def test_an_interpreter_that_fails_gives_no_tags(tmp_path: Path) -> None:
     failing = tmp_path / "freecadcmd"
     failing.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")

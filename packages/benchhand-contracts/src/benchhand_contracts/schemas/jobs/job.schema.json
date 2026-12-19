@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json",
   "title": "benchhand job",
   "description": "A long-running job of the job service. JobJournalEntry is the entry of one row of the jobs table in the state database; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent.",
-  "x-version": "4.0.0",
+  "x-version": "4.1.0",
   "oneOf": [
     {
       "$ref": "#/$defs/JobJournalEntry"
@@ -116,10 +116,13 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
     },
     "OwnToolJobKind": {
-      "description": "A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package.",
+      "description": "A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal, release.package and model.build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061).",
       "enum": [
         "version/seal",
-        "release/package"
+        "release/package",
+        "model/build",
+        "kernel/build_parts",
+        "kernel/build_assemble"
       ]
     },
     "JobSettings": {

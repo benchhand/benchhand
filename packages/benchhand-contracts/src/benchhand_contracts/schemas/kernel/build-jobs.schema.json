@@ -1,0 +1,364 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json",
+  "title": "A build's internal child jobs, provisional",
+  "description": "Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's KernelBuildResult output by reference, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "provider",
+    "output",
+    "artifacts"
+  ],
+  "properties": {
+    "provider": {
+      "$ref": "#/$defs/KernelProvider"
+    },
+    "output": {
+      "description": "The provider's KernelBuildResult output, as it replied",
+      "$ref": "../provider/protocol.schema.json#/$defs/KernelBuildOutput"
+    },
+    "artifacts": {
+      "description": "Each verified artifact, at most 32,000: four per model of the largest assemble request",
+      "type": "array",
+      "maxItems": 32000,
+      "items": {
+        "$ref": "#/$defs/BuildJobArtifact"
+      }
+    }
+  },
+  "examples": [
+    {
+      "provider": "kernel-build123d",
+      "output": {
+        "stage": "parts",
+        "kernel": {
+          "name": "build123d",
+          "version": "0.13.0"
+        },
+        "parts": [
+          {
+            "pn": "LMP-0003",
+            "status": "pass",
+            "seconds": 1.8,
+            "warnings": [],
+            "record": "parts/LMP-0003/build.json"
+          }
+        ]
+      },
+      "artifacts": [
+        {
+          "pn": "LMP-0003",
+          "role": "step",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "bytes": 48211
+        },
+        {
+          "pn": "LMP-0003",
+          "role": "glb",
+          "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+          "bytes": 20733
+        }
+      ]
+    },
+    {
+      "provider": "kernel-build123d",
+      "output": {
+        "stage": "assemble",
+        "kernel": {
+          "name": "build123d",
+          "version": "0.13.0"
+        },
+        "models": [
+          {
+            "model": "LMP-0003",
+            "files": [
+              {
+                "path": "/work/lamp/out/models/LMP-0003/product.step",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              }
+            ]
+          }
+        ]
+      },
+      "artifacts": [
+        {
+          "model": "LMP-0003",
+          "role": "product-step",
+          "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "bytes": 91022
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "KernelProvider": {
+      "description": "One of the two kernel providers, by its manifest's name",
+      "enum": [
+        "kernel-cadquery",
+        "kernel-build123d"
+      ]
+    },
+    "PartsJobInput": {
+      "description": "A parts child's arguments: its parent build job, its provider and the parts stage's params, which name the parts that provider builds (FR-057, FR-061). The coordinator checks before the start that the parent is running and this server's, and that the provider is a kernel provider, and refuses a mismatch with kernel.build_job_mismatch",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parent_job_id",
+        "provider",
+        "params"
+      ],
+      "properties": {
+        "parent_job_id": {
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "provider": {
+          "$ref": "#/$defs/KernelProvider"
+        },
+        "params": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelBuildPartsInput"
+        }
+      },
+      "examples": [
+        {
+          "parent_job_id": "build-01JDQ4",
+          "provider": "kernel-build123d",
+          "params": {
+            "stage": "parts",
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                  "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                },
+                "expectedSolids": 1
+              }
+            ],
+            "workers": 1
+          }
+        }
+      ]
+    },
+    "AssembleJobInput": {
+      "description": "The assemble child's arguments: its parent build job, the provider that assembles and the assemble stage's params, the trees and the verified geometry of every leaf (FR-058, FR-061)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parent_job_id",
+        "provider",
+        "params"
+      ],
+      "properties": {
+        "parent_job_id": {
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "provider": {
+          "$ref": "#/$defs/KernelProvider"
+        },
+        "params": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelBuildAssembleInput"
+        }
+      },
+      "examples": [
+        {
+          "parent_job_id": "build-01JDQ4",
+          "provider": "kernel-build123d",
+          "params": {
+            "stage": "assemble",
+            "trees": [
+              {
+                "model": "LMP-0003",
+                "product": {
+                  "key": "product",
+                  "label": "LMP-0003",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                },
+                "scene": {
+                  "key": "scene",
+                  "label": "LMP-0003",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "outputs": [
+              {
+                "model": "LMP-0003",
+                "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+                "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+                "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+                "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "BuildJobArtifact": {
+      "description": "A verified artifact of a child: a part's or a model's, by its role, sha256 and size",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/BuildJobPartArtifact"
+        },
+        {
+          "$ref": "#/$defs/BuildJobModelArtifact"
+        }
+      ],
+      "examples": [
+        {
+          "pn": "LMP-0003",
+          "role": "record",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "bytes": 812
+        }
+      ]
+    },
+    "BuildJobPartArtifact": {
+      "description": "A part's verified file: step, glb, manufacture-step or record",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "role",
+        "sha256",
+        "bytes"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelPartNumber"
+        },
+        "role": {
+          "$ref": "#/$defs/BuildJobArtifactRole"
+        },
+        "sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0003",
+          "role": "record",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "bytes": 812
+        }
+      ]
+    },
+    "BuildJobModelArtifact": {
+      "description": "An exported model's verified file: product-step, scene-step, product-glb or scene-glb",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "role",
+        "sha256",
+        "bytes"
+      ],
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/BuildJobModelName"
+        },
+        "role": {
+          "$ref": "#/$defs/BuildJobArtifactRole"
+        },
+        "sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "model": "LMP-0003",
+          "role": "scene-glb",
+          "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "bytes": 30117
+        }
+      ]
+    },
+    "BuildJobModelName": {
+      "description": "An exported model's name, an assembly or subassembly id or a part number: provider/protocol's KernelModelName written out, because that scalar is x-inline and so has no $defs entry to $ref. tests/test_kernel_contracts.py holds the two equal",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+    },
+    "BuildJobArtifactRole": {
+      "description": "An artifact's role, as the provider protocol's Artifact states it",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9-]*$"
+    }
+  }
+}

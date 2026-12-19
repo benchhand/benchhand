@@ -374,6 +374,12 @@ kernel-env provider:
 kernel-test suite *args:
     PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env test "$@"
 
+# The conformance kit's registration smoke cases against kernel-cadquery or kernel-build123d (spec 016, FR-007):
+# the kit's per-manifest runner, inside the provider's environment built from its manifest's lock, starts the
+# provider from its manifest with the conformance-inputs.json beside it. `just kernel-conformance build123d`.
+kernel-conformance provider:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env conformance {{provider}}
+
 # The release gate's command items, as CI runs them (docs/release/readiness-gate.md): every pinned command is
 # configured as trusted, the tag names a configured candidate, and each candidate's acceptance passes. `tag` is
 # optional: without it every configured candidate is checked. Exit 1 when an item fails, 2 when one can't run.
@@ -393,7 +399,7 @@ release-gate tag:
 # The published contract schemas, generated from contracts/*.tsp.
 schemas := "packages/benchhand-contracts/src/benchhand_contracts/schemas"
 # Every directory `just contracts` writes.
-generated := schemas + " packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
+generated := schemas + " packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
 # contracts/package.json pins the TypeSpec compiler and emitter and the Sourcemeta JSON Schema CLI.
 bin := "contracts/node_modules/.bin"
 

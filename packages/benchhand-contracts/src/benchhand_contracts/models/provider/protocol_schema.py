@@ -1727,33 +1727,6 @@ class InitializeResult(ContractModel):
     """
 
 
-class KernelBuildOutput(RootModel[KernelBuildPartsOutput | KernelBuildAssembleOutput]):
-    root: Annotated[
-        KernelBuildPartsOutput | KernelBuildAssembleOutput,
-        Field(
-            discriminator="stage",
-            examples=[
-                {
-                    "stage": "parts",
-                    "kernel": {"name": "cadquery", "version": "2.5.2"},
-                    "parts": [
-                        {
-                            "pn": "LMP-0004",
-                            "status": "pass",
-                            "seconds": 1.8,
-                            "warnings": [],
-                            "record": "parts/LMP-0004/build.json",
-                        }
-                    ],
-                }
-            ],
-        ),
-    ]
-    """
-    What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
-    """
-
-
 class KernelStepDistance(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
