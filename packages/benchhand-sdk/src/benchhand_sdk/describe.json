@@ -56,9 +56,9 @@
         "build123d"
       ],
       "module": "benchhand_sdk.warnings",
-      "name": "mark",
-      "signature": "() -> int",
-      "summary": "A position in the record, to read what is added after it with :func:`since`."
+      "name": "collecting",
+      "signature": "() -> Iterator[list[str]]",
+      "summary": "A buffer of the warnings recorded while the block runs, apart from the run's history: :func:`clear` and the"
     },
     {
       "kernels": [
@@ -68,7 +68,7 @@
       "module": "benchhand_sdk.warnings",
       "name": "record",
       "signature": "(texts: Iterable[str]) -> None",
-      "summary": "Keep ``texts``, in order, up to :data:`LIMIT` in all."
+      "summary": "Keep ``texts``, in order, up to :data:`LIMIT` in all for the run, and up to :data:`EDIT_LIMIT` in each open"
     },
     {
       "kernels": [
@@ -79,16 +79,6 @@
       "name": "recorded",
       "signature": "() -> tuple[str, ...]",
       "summary": "Every warning kept since the last :func:`clear`."
-    },
-    {
-      "kernels": [
-        "cadquery",
-        "build123d"
-      ],
-      "module": "benchhand_sdk.warnings",
-      "name": "since",
-      "signature": "(position: int) -> tuple[str, ...]",
-      "summary": "The warnings kept after ``position``, which :func:`mark` gave."
     }
   ]
 }

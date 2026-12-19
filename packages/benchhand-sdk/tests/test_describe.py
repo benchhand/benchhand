@@ -45,12 +45,11 @@ def test_the_committed_listing_lists_the_safe_edits_and_no_class() -> None:
         ("benchhand_sdk.safe", "safe_fuse"),
         ("benchhand_sdk.safe", "safe_intersect"),
         ("benchhand_sdk.warnings", "clear"),
-        ("benchhand_sdk.warnings", "mark"),
+        ("benchhand_sdk.warnings", "collecting"),
         ("benchhand_sdk.warnings", "record"),
         ("benchhand_sdk.warnings", "recorded"),
-        ("benchhand_sdk.warnings", "since"),
     ]
-    assert listed[-2] == {
+    assert listed[-1] == {
         "kernels": ["cadquery", "build123d"],
         "module": "benchhand_sdk.warnings",
         "name": "recorded",
@@ -82,7 +81,7 @@ def test_a_public_function_added_without_regenerating_fails_the_drift_check(extr
         "signature": "(diameter_mm: float, pitch_mm: float, *, profile: str) -> object",
         "summary": "A printed thread.",
     }
-    assert len(describe.listing()["functions"]) == 10
+    assert len(describe.listing()["functions"]) == 9
 
 
 def test_a_public_module_without_all_stops_the_listing(extra_module: Path) -> None:

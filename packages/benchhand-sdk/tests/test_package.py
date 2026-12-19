@@ -113,8 +113,13 @@ def test_an_installed_wheel_lists_the_functions_it_ships_though_the_committed_li
     listed = json.loads(_run(tmp_path, python, "-c", INSTALLED_LISTING, str(PACKAGE.parents[1])))
 
     assert listed == [
+        ["benchhand_sdk.guards", "mm3"],
         ["benchhand_sdk.safe", "safe_cut"],
         ["benchhand_sdk.safe", "safe_fuse"],
         ["benchhand_sdk.safe", "safe_intersect"],
         ["benchhand_sdk.threads_draft", "printed_thread"],
+        ["benchhand_sdk.warnings", "clear"],
+        ["benchhand_sdk.warnings", "collecting"],
+        ["benchhand_sdk.warnings", "record"],
+        ["benchhand_sdk.warnings", "recorded"],
     ]
