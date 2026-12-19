@@ -32,6 +32,7 @@ if SUITE not in ("cadquery", "build123d"):
     pytest.skip("needs a kernel: run it with just kernel-test cadquery|build123d", allow_module_level=True)
 
 from benchhand_sdk import _occ  # noqa: E402
+from benchhand_sdk import warnings as kernel_warnings  # noqa: E402
 from benchhand_sdk.safe import (  # noqa: E402
     SafeEditError,
     safe_cut,
@@ -691,3 +692,107 @@ def test_a_solid_or_a_compound_gets_a_shape_that_is_not_a_part_back() -> None:
     ):
         assert type(result).__name__ in ("Compound", "Solid")
         assert volume(result) == pytest.approx(want, abs=1e-6)
+
+
+# The kernel's warnings (FR-046; bead bhn-a7y) ----------------------------------------------------------
+#
+# OCCT warns when an argument of a Boolean overlaps itself, and a real kernel does so here: the Boolean's argument is
+# the compound of A and B, which overlap, and the tool is MID, the 500 mm³ of the body between x = 5 and x = 10, whose
+# faces are coplanar with the body's. The fuse returns the 1500 mm³ body as it is, one valid solid, and the kernel
+# reports its acquired self-intersection.
+
+OVERLAPPING = _occ.compound([A, B])
+SELF_INTERSECTION = "fuse: BOPAlgo_AlertAcquiredSelfIntersection"
+MID = box(5, 0, 0, 10, 10, 10)
+JOINED = REAL("fuse", A, [B])
+"""A and B as one solid: a valid input of 1500 mm³."""
+
+
+@pytest.fixture
+def overlapping_argument(inject: Callable[[Answer], list[str]]) -> Iterator[None]:
+    """The real Boolean, run on the overlapping compound in place of the argument it was given."""
+    inject(lambda operation, _argument, tools: REAL(operation, OVERLAPPING, tools))
+    kernel_warnings.clear()
+    yield
+    kernel_warnings.clear()
+
+
+@pytest.mark.usefixtures("overlapping_argument")
+def test_a_fuse_that_returns_the_body_unchanged_reports_the_kernels_self_intersection_warning() -> None:
+    result = safe_fuse(JOINED, MID)
+    assert volume(result) == pytest.approx(1500.0, abs=1e-6)
+    assert len(kernel_warnings.recorded()) == 1
+    assert kernel_warnings.recorded()[0].startswith(SELF_INTERSECTION)
+
+
+@pytest.mark.usefixtures("overlapping_argument")
+def test_a_refused_fuse_carries_the_kernels_warning_in_its_error_text() -> None:
+    message = refusal(lambda: safe_fuse(JOINED, MID, require_change=True))
+    head = (
+        "safe_fuse guard require_change failed: the result's volume 1500 mm^3 is the source's 1500 mm^3, "
+        "so the edit changed nothing; no result was accepted"
+    )
+    assert message.startswith(head + "; kernel warnings: " + SELF_INTERSECTION)
+
+
+@pytest.mark.usefixtures("overlapping_argument")
+def test_the_outcome_is_the_same_with_the_warnings_suppressed(monkeypatch: pytest.MonkeyPatch) -> None:
+    accepted = volume(safe_fuse(JOINED, MID))
+    refused = refusal(lambda: safe_fuse(JOINED, MID, require_change=True))
+    monkeypatch.setattr(_occ, "filler_warnings", lambda _filler: [])
+    kernel_warnings.clear()
+    assert volume(safe_fuse(JOINED, MID)) == accepted
+    assert (
+        refusal(lambda: safe_fuse(JOINED, MID, require_change=True))
+        == refused.partition("; kernel warnings")[0]
+    )
+    assert kernel_warnings.recorded() == ()
+
+
+def test_a_refusal_without_a_kernel_warning_has_no_warning_text(
+    inject: Callable[[Answer], list[str]],
+) -> None:
+    inject(using("common"))
+    kernel_warnings.clear()
+    assert "kernel warnings" not in refusal(lambda: safe_fuse(A, B))
+    assert kernel_warnings.recorded() == ()
+
+
+@pytest.mark.usefixtures("overlapping_argument")
+def test_the_warnings_of_one_edit_stay_out_of_the_text_of_the_next(
+    inject: Callable[[Answer], list[str]],
+) -> None:
+    safe_fuse(JOINED, MID)
+    assert len(kernel_warnings.recorded()) == 1
+    inject(using("common"))
+    assert "kernel warnings" not in refusal(lambda: safe_fuse(A, B))
+
+
+def test_the_fuzzy_tolerance_passed_to_the_kernel_is_unchanged_by_the_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Boolean algorithms are never given a fuzzy value, so each runs on OCCT's own default of 1e-07 mm."""
+    import OCP.BOPAlgo
+    import OCP.BRepAlgoAPI
+
+    seen: list[tuple[str, float]] = []
+
+    def spy(base: type, label: str) -> type:
+        class Spy(base):  # type: ignore[misc, valid-type]
+            def SetFuzzyValue(self, value: float) -> None:  # noqa: N802 - OCCT's name
+                seen.append((f"{label} set", value))
+                super().SetFuzzyValue(value)
+
+            def Build(self, *arguments: Any) -> None:  # noqa: N802 - OCCT's name
+                super().Build(*arguments)
+                seen.append((label, self.FuzzyValue()))
+
+        return Spy
+
+    monkeypatch.setattr(OCP.BRepAlgoAPI, "BRepAlgoAPI_Fuse", spy(OCP.BRepAlgoAPI.BRepAlgoAPI_Fuse, "fuse"))
+    monkeypatch.setattr(OCP.BRepAlgoAPI, "BRepAlgoAPI_Cut", spy(OCP.BRepAlgoAPI.BRepAlgoAPI_Cut, "cut"))
+    safe_fuse(A, B)
+    safe_cut(A, B)
+    assert seen == [("fuse", 1e-07), ("cut", 1e-07)]
+    filler = OCP.BOPAlgo.BOPAlgo_PaveFiller()
+    assert filler.FuzzyValue() == 1e-07
