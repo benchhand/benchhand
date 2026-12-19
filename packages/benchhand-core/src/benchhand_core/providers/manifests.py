@@ -44,6 +44,8 @@ class ManifestInvalid(Exception):
     def __init__(self, problems: list[ManifestProblem]) -> None:
         super().__init__("; ".join(problem.rule for problem in problems))
         self.problems = problems
+        self.sha256 = ""
+        """The sha256 of the bytes that were read and refused, or '' when none were read whole (FR-066)."""
 
 
 def _invalid(rule: str, schema_path: str = "") -> ManifestInvalid:
@@ -98,15 +100,21 @@ def _repeated_file_names(manifest: ProviderManifest) -> list[str]:
 
 def read_manifest(path: Path) -> tuple[ProviderManifest, str]:
     """The validated manifest at ``path`` and the sha256 of the exact bytes that were validated, read once, or a
-    ``ManifestInvalid`` that says why not (FR-001, FR-066). A pinned file name that appears twice in one manifest
+    ``ManifestInvalid`` that says why not, with the sha256 of the bytes it refused when it read them whole (FR-001,
+    FR-066). A pinned file name that appears twice in one manifest
     refuses the manifest (FR-071, data-model.md)."""
     raw = _read_bytes(path)
-    manifest = _validate(_parse(raw))
-    repeated = _repeated_file_names(manifest)
-    if repeated:
-        names = ", ".join(repeated)
-        raise _invalid(f"/environment/files: the pinned file name {names} appears more than once")
-    return manifest, hashlib.sha256(raw).hexdigest()
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        manifest = _validate(_parse(raw))
+        repeated = _repeated_file_names(manifest)
+        if repeated:
+            names = ", ".join(repeated)
+            raise _invalid(f"/environment/files: the pinned file name {names} appears more than once")
+    except ManifestInvalid as invalid:
+        invalid.sha256 = digest  # the bytes were read, so the call's report names them (FR-066)
+        raise
+    return manifest, digest
 
 
 def load_manifest(path: Path) -> ProviderManifest:

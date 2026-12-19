@@ -17,7 +17,7 @@ provider and starts none of them:
 
 Each manifest is validated before anything starts. One that fails stays out with ``infra.provider.manifest_invalid``
 naming the manifest and the schema path of the broken rule (FR-001). No hash of provider code is computed here
-(FR-046); the sha256 of the manifest bytes it validated is kept for the call's file report (FR-066).
+(FR-046); the sha256 of each manifest's bytes it read, valid or not, is kept for the call's file report (FR-066).
 
 Precedence (FR-043, A-7): a manifest listed twice by its resolved path is one provider; then the built-in provider
 wins over the settings one, and that over an entry point, and every other provider of the name is refused with
@@ -93,6 +93,17 @@ _PRECEDENCE: tuple[Source, ...] = (Source.BUILTIN, Source.SETTINGS, Source.ENTRY
 
 
 @dataclass(frozen=True)
+class ManifestRead:
+    """One manifest file discovery read whole, valid or not (FR-066): its real path, the sha256 of the bytes read,
+    the label findings name it by, and the provider name its manifest gives, or None for one that was refused."""
+
+    path: Path
+    sha256: str
+    label: str
+    name: str | None = None
+
+
+@dataclass(frozen=True)
 class DiscoveredProvider:
     """A validated manifest and where it came from. ``cli`` holds the entries FR-053 keeps."""
 
@@ -147,6 +158,9 @@ class Discovery:
     findings: tuple[Finding, ...]
     settings: ProviderSettings = field(default_factory=ProviderSettings)
     refused: tuple[DiscoveredProvider, ...] = ()
+    reads: tuple[ManifestRead, ...] = ()
+    """Every manifest file read, apart from the candidates: an invalid, unselected or refused one too, so a call's
+    report names each file the discovery read (FR-066)."""
 
     def serving(self, kind: str, hook_id: str) -> tuple[DiscoveredProvider, ...]:
         """The runnable providers that declare the hook."""
@@ -234,6 +248,7 @@ class _Scan:
     def __init__(self) -> None:
         self.candidates: list[DiscoveredProvider] = []
         self.findings: list[Finding] = []
+        self.reads: list[ManifestRead] = []
 
     def add(  # noqa: PLR0913 - one candidate's source, name and place
         self, source: Source, label: str, path: Path, location: str | None = None, holder: Path | None = None
@@ -258,10 +273,13 @@ class _Scan:
         try:
             manifest, digest = read_manifest(real)
         except ManifestInvalid as invalid:
+            if invalid.sha256:
+                self.reads.append(ManifestRead(real, invalid.sha256, label))
             self._invalid(label, invalid)
         except (OSError, ValueError):
             self._invalid(label, ManifestInvalid([ManifestProblem("can't be read")]))
         else:
+            self.reads.append(ManifestRead(real, digest, label, manifest.name))
             cli = tuple(manifest.cli or ())
             self.candidates.append(
                 DiscoveredProvider(manifest, source, label, real, cli, location, holder, sha256=digest)
@@ -484,4 +502,5 @@ def discover(
         tuple([*findings, *not_selectable]),
         loaded.config.providers or ProviderSettings(),
         tuple(refused),
+        tuple(scan.reads),
     )

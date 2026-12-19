@@ -51,6 +51,7 @@ from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.providers import (
     Connection,
     HookOutcome,
+    InputRoots,
     ManagedProvider,
     ProviderFailure,
     ProviderHost,
@@ -93,6 +94,7 @@ from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
 from benchhand_core.providers.process import Cancellation
 from job_support import wait_until
 
+from .host_support import call_lease
 from .wheel_support import FIXTURES, FakeUv, lock_for, make_wheel, sha
 
 WHEEL_A = "a" * 64
@@ -3362,13 +3364,14 @@ def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two opt
         roots=[],
         freecad=freecad,
         builder=builder,
+        input_roots=InputRoots(project=project, user_config=user, package=tmp_path / "builtin"),
     )
 
 
 def solved_by(host: ProviderHost, tmp_path: Path) -> HookOutcome:
     """What the host's one provider ``kindly`` answers to a solve, with the host closed afterwards."""
     try:
-        return solve(host.lease("kindly"), tmp_path / "project")
+        return solve(call_lease(host, "kindly"), tmp_path / "project")
     finally:
         host.close()
 
@@ -3564,7 +3567,7 @@ def test_closing_the_host_during_a_pinned_file_download_starts_no_provider_and_e
     host.discover()
     before = set(threading.enumerate())
     leased: list[ProviderLease] = []
-    leasing = threading.Thread(target=lambda: leased.append(host.lease("kindly")), daemon=True)
+    leasing = threading.Thread(target=lambda: leased.append(call_lease(host, "kindly")), daemon=True)
     leasing.start()
     assert files_server.reached.wait(30)
     started = time.monotonic()
@@ -3606,7 +3609,7 @@ def test_a_close_that_comes_as_the_pinned_files_are_ready_spawns_no_provider(
         return finished
 
     monkeypatch.setattr(EnvironmentBuilder, "build_resolved", built_then_closed)
-    lease = host.lease("kindly")  # the guard of no_build fails the test if a process starts
+    lease = call_lease(host, "kindly")  # the guard of no_build fails the test if a process starts
     closer[0].join(10)
     assert not closer[0].is_alive()
     assert lease.identity is None
@@ -3686,7 +3689,7 @@ def test_closing_the_host_during_a_uv_build_starts_no_provider_and_stops_the_bui
     host = uv_host(tmp_path, builder)
     host.discover()
     leased: list[ProviderLease] = []
-    leasing = threading.Thread(target=lambda: leased.append(host.lease("kindly")), daemon=True)
+    leasing = threading.Thread(target=lambda: leased.append(call_lease(host, "kindly")), daemon=True)
     leasing.start()
     assert wait_until(lambda: "venv" in fake_uv.commands(), WAIT_SECONDS)  # the build is under way
     started = time.monotonic()

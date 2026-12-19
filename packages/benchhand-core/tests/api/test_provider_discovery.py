@@ -36,11 +36,14 @@ import benchhand_core.providers.environments.builder as builder_module
 import benchhand_core.providers.process as process_module
 import benchhand_core.providers.residency as residency_module
 import pytest
-from benchhand_contracts import Finding, violations
+from benchhand_contracts import Finding, ProvenanceStamp, violations
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.jobs.process import SupervisedProcess
-from benchhand_core.middleware.step import INPUT_DEF, CallContext, Surface, ToolReport
+from benchhand_core.middleware import BoundTool, CallState, Chain, ChainSlots, Envelope
+from benchhand_core.middleware.chain import _steps_for
+from benchhand_core.middleware.step import INPUT_DEF, NO_PROVIDER_RAN, CallContext, Surface, ToolReport
 from benchhand_core.providers import InputRoots, PinnedDistribution, ProviderHost
 from benchhand_core.providers.calls import start_provider
 from benchhand_core.providers.diagnostics import ProviderFailure
@@ -53,9 +56,12 @@ from benchhand_core.providers.environments.builder import (
 )
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
+from benchhand_core.providers.inputs import MAX_INPUT_BYTES, OpenedInputs
 from benchhand_core.providers.manifests import load_manifest
 from job_support import running, wait_until
+from middleware.conftest import encoded, no_argument_schemas, tool_descriptor
 
+from .host_support import call_lease, call_report
 from .wheel_support import FakeUv, lock_for, sha
 
 OPENED: list[str] = []
@@ -698,23 +704,41 @@ def test_discovery_hashes_only_the_manifest_bytes_and_no_hash_is_computed_before
     def forbidden(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("discovery hashed something")
 
-    write_manifest(tmp_path / "builtin" / "alpha", "alpha")
-    write_manifest(tmp_path / "user" / "beta", "beta")
+    paths = [
+        write_manifest(tmp_path / "builtin" / "alpha", "alpha"),
+        write_manifest(tmp_path / "user" / "beta", "beta"),
+        write_manifest(tmp_path / "user" / "broken", "broken"),
+    ]
+    paths[2].write_text("name = [")  # read whole, refused as TOML: its bytes are hashed too (FR-066)
     register(site, "gamma-dist", "gamma = gamma_pkg:main", "gamma_pkg", manifest_text("gamma"))
+    paths.append(site / "gamma_pkg" / "benchhand-provider.toml")
+    manifests = {path.read_bytes() for path in paths}
     pinned = (
-        f'[providers]\nmanifests = [{{ path = "beta/benchhand-provider.toml", sha256 = "{"1" * 64}" }}]\n'
+        f'[providers]\nmanifests = [{{ path = "beta/benchhand-provider.toml", sha256 = "{"1" * 64}" }}, '
+        '"broken/benchhand-provider.toml"]\n'
     )
     loaded = load(tmp_path, pinned)  # the loader hashes the file it reads
-    found = discover_loaded(
-        tmp_path, site, loaded
-    )  # discovery hashes the manifest bytes it validated (FR-066)
-    expected = {
-        provider.name: hashlib.sha256(provider.path.read_bytes()).hexdigest() for provider in found.providers
-    }
-    for algorithm in ("sha256", "sha1", "md5", "sha512", "blake2b", "new", "file_digest"):
+    real_sha256 = hashlib.sha256
+    hashed: list[bytes] = []
+
+    def manifest_bytes_only(*args: Any, **kwargs: Any) -> Any:
+        if len(args) != 1 or kwargs or bytes(args[0]) not in manifests:
+            raise AssertionError("discovery hashed something other than the bytes of a manifest")
+        hashed.append(bytes(args[0]))
+        return real_sha256(args[0])
+
+    for algorithm in ("sha1", "md5", "sha512", "blake2b", "new", "file_digest"):
         monkeypatch.setattr(hashlib, algorithm, forbidden)
-    assert {provider.name: provider.sha256 for provider in found.providers} == expected
+    monkeypatch.setattr(hashlib, "sha256", manifest_bytes_only)
+    found = discover_loaded(tmp_path, site, loaded)
+    assert sorted(hashed) == sorted(manifests)  # each manifest's bytes once, and nothing else
+    monkeypatch.setattr(hashlib, "sha256", forbidden)
     assert names(found) == ["alpha", "beta", "gamma"]
+    assert {provider.name: provider.sha256 for provider in found.providers} == {
+        path.parent.name.removesuffix("_pkg"): real_sha256(path.read_bytes()).hexdigest()
+        for path in paths
+        if path.parent.name != "broken"
+    }
     for provider in found.providers:
         result = launch(provider)
         assert isinstance(result, ProviderFailure)
@@ -752,6 +776,7 @@ def host_of(
     builtin = tmp_path / "builtin"
     builtin.mkdir(exist_ok=True)
     loaded = load(tmp_path, user, project)
+    options.setdefault("input_roots", roots_of(tmp_path, site))
     return ProviderHost(
         loaded, project_root=tmp_path / "project", builtin_root=builtin, roots=[site], **options
     )
@@ -1020,7 +1045,7 @@ def test_inspect_then_host_close_leaves_no_provider_process_running(
     host = host_of(tmp_path, site, listed("echo/benchhand-provider.toml"))
     try:
         assert [entry.name for entry in host.inspect().providers] == ["echo"]
-        lease = host.lease("echo")
+        lease = call_lease(host, "echo")
         out = tmp_path / "project" / "out"
         params = {
             "projectRoot": str(tmp_path / "project"),
@@ -1052,7 +1077,7 @@ def test_host_lease_on_a_uv_provider_with_no_builder_starts_nothing_and_its_call
     user = install_synthetic_providers(tmp_path, site)
     host = host_of(tmp_path, site, user)
     try:
-        outcome = host.lease("beta").call("solver/solve", {}).result(WAIT_SECONDS)
+        outcome = call_lease(host, "beta").call("solver/solve", {}).result(WAIT_SECONDS)
         assert outcome.coverage == "unknown"
         assert outcome.failure is not None
         assert outcome.failure.code == "infra.provider.environment_failed"
@@ -1070,7 +1095,7 @@ def test_host_lease_on_a_freecad_provider_with_no_freecad_starts_nothing_and_its
     user = install_synthetic_providers(tmp_path, site)
     host = host_of(tmp_path, site, user)
     try:
-        outcome = host.lease("gamma").call("solver/solve", {}).result(WAIT_SECONDS)
+        outcome = call_lease(host, "gamma").call("solver/solve", {}).result(WAIT_SECONDS)
         assert outcome.coverage == "unknown"
         assert outcome.failure is not None
         assert outcome.failure.code == "provider.external_missing"
@@ -1131,7 +1156,7 @@ def test_host_lease_whose_start_raises_after_the_spawn_is_a_named_failure_and_le
     monkeypatch.setattr(threading.Thread, "start", refusing)
     host = echo_host(tmp_path, site)
     try:
-        lease = host.lease("echo")
+        lease = call_lease(host, "echo")
     finally:
         monkeypatch.undo()
         host.close()
@@ -1162,7 +1187,7 @@ def test_host_close_that_two_providers_callbacks_run_ends_within_the_close_deadl
     host = host_of(tmp_path, site, listed(*(f"{name}/benchhand-provider.toml" for name in names)))
     held_calls, queued_calls, supervisors = [], [], []
     for name in names:
-        lease = host.lease(name)
+        lease = call_lease(host, name)
         assert lease.identity is not None, lease.failure
         supervisors.append(lease.identity.pid)
         pids.known.append(lease.identity.pid)
@@ -1250,16 +1275,25 @@ def test_host_lease_after_close_runs_no_discovery(tmp_path: Path, site: Path) ->
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")
-def test_host_lease_on_a_uv_provider_with_no_builder_leaves_no_thread_after_the_close(
-    tmp_path: Path, site: Path
+def test_host_lease_on_a_uv_provider_with_no_builder_starts_no_thread(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = host_of(tmp_path, site, install_synthetic_providers(tmp_path, site))
-    host.discover()
+    opened = host.open_inputs(call_report(host), ["beta"])
+    managed: list[str] = []
+    real_init = residency_module.ManagedProvider.__init__
+
+    def recording(self: Any, manifest: Any, *args: Any, **kwargs: Any) -> None:
+        managed.append(str(manifest.name))
+        real_init(self, manifest, *args, **kwargs)
+
+    monkeypatch.setattr(residency_module.ManagedProvider, "__init__", recording)
     before = set(threading.enumerate())
-    lease = host.lease("beta")
+    lease = host.lease("beta", inputs=opened)
     started = set(threading.enumerate()) - before
     host.close()
-    assert wait_until(lambda: not any(thread.is_alive() for thread in started), WAIT_SECONDS)
+    assert started == set()
+    assert managed == []  # refused before the host manages the provider
     assert (lease.identity, lease.failure.code) == (None, "infra.provider.environment_failed")  # type: ignore[union-attr]
 
 
@@ -1326,7 +1360,9 @@ def test_host_close_claims_each_providers_start_cancellation_once_and_leaves_no_
 
     monkeypatch.setattr(process_module.ProviderProcess, "__init__", recording)
     leases: list[Any] = []
-    takers = [threading.Thread(target=lambda name=name: leases.append(host.lease(name))) for name in names]
+    takers = [
+        threading.Thread(target=lambda name=name: leases.append(call_lease(host, name))) for name in names
+    ]
     for taker in takers:
         taker.start()
     assert wait_until(lambda: len(spawned) == 2, WAIT_SECONDS)  # both starts wait in their handshakes
@@ -1361,7 +1397,7 @@ def test_host_close_that_the_callback_of_a_successful_reply_runs_doesnt_wait_and
         tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command, resident=True
     )
     host = host_of(tmp_path, site, listed("synth/benchhand-provider.toml"))
-    lease = host.lease("synth")
+    lease = call_lease(host, "synth")
     assert lease.identity is not None, lease.failure
     supervisor = lease.identity.pid
     pids.known.append(supervisor)
@@ -1480,7 +1516,7 @@ def test_host_close_that_only_a_reply_callback_runs_reaps_the_provider_and_close
 
     monkeypatch.setattr(warmer, "close", recording_close)
     host = host_of(tmp_path, site, listed("synth/benchhand-provider.toml"), warmer=warmer)
-    lease = host.lease("synth")
+    lease = call_lease(host, "synth")
     assert lease.identity is not None, lease.failure
     supervisor = lease.identity.pid
     pids.known.append(supervisor)
@@ -1552,7 +1588,7 @@ def test_host_close_that_two_callbacks_run_hands_off_once_and_refuses_the_next_l
         tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command, resident=True
     )
     host = host_of(tmp_path, site, listed("synth/benchhand-provider.toml"))
-    lease = host.lease("synth")
+    lease = call_lease(host, "synth")
     assert lease.identity is not None, lease.failure
     supervisor = lease.identity.pid
     pids.known.append(supervisor)
@@ -1820,7 +1856,7 @@ def test_the_send_budget_is_the_time_left_on_a_lowered_deadline_after_the_slot_w
 ) -> None:
     host = seam_host(tmp_path, site, project=LOWERED)
     try:
-        with host.lease("synth") as lease:
+        with call_lease(host, "synth") as lease:
             queued = queue_behind_a_held_request(tmp_path, lease, reply_headroom=1.0, budget_cap=30.0)
             outcome = queued.result(WAIT_SECONDS)
     finally:
@@ -1837,7 +1873,7 @@ def test_the_send_budget_is_the_time_left_on_a_lowered_deadline_after_the_slot_w
 def test_the_send_budget_is_at_most_its_cap(tmp_path: Path, site: Path) -> None:
     host = seam_host(tmp_path, site, manifest_timeout=600)
     try:
-        with host.lease("synth") as lease:
+        with call_lease(host, "synth") as lease:
             call = lease.call("kernel/build", params_of("one"), reply_headroom=5.0, budget_cap=30.0)
             outcome = call.result(WAIT_SECONDS)
     finally:
@@ -1882,7 +1918,7 @@ def test_a_request_held_at_the_write_lock_past_its_headroom_cutoff_is_not_sent_a
     host = seam_host(tmp_path, site, project=SHORT, slots=2)
     calls = ThreadPoolExecutor(2)
     try:
-        with host.lease("synth") as lease:
+        with call_lease(host, "synth") as lease:
             blocker = calls.submit(lease.call, "kernel/build", params_of("blocker", hold="blocker"))
             assert held.writing.wait(WAIT_SECONDS)
             started = time.monotonic()
@@ -1917,7 +1953,7 @@ def test_a_request_whose_first_byte_would_go_out_after_its_headroom_cutoff_is_no
     held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=2.5)
     host = seam_host(tmp_path, site, project=SHORT)
     try:
-        with host.lease("synth") as lease:
+        with call_lease(host, "synth") as lease:
             started = time.monotonic()
             call = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM)
             outcome = call.result(WAIT_SECONDS)
@@ -1951,7 +1987,7 @@ def test_the_budget_arguments_are_plain_floats_before_admission_and_a_number_too
     monkeypatch.setattr(connection_module, "_budgeted", spying)
     host = seam_host(tmp_path, site)
     try:
-        with host.lease("synth") as lease:
+        with call_lease(host, "synth") as lease:
             sent = lease.call(
                 "kernel/build", params_of("one"), reply_headroom=Seconds(5.0), budget_cap=Seconds(30.0)
             ).result(WAIT_SECONDS)
@@ -1985,7 +2021,7 @@ def test_an_unexpected_failure_in_the_send_gives_the_slot_and_the_out_dir_back(
     monkeypatch.setattr(connection_module, "_write_all", failing_once)
     host = seam_host(tmp_path, site, project=SHORT)
     try:
-        with host.lease("synth") as lease:
+        with call_lease(host, "synth") as lease:
             first = lease.call("kernel/build", params_of("one")).result(WAIT_SECONDS)
             started = time.monotonic()
             second = lease.call("kernel/build", params_of("one")).result(WAIT_SECONDS)
@@ -2007,7 +2043,7 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
     held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=0.8)
     host = seam_host(tmp_path, site, project=SHORT)
     try:
-        with host.lease("synth") as lease:
+        with call_lease(host, "synth") as lease:
             outcome = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM).result(
                 WAIT_SECONDS
             )
@@ -2036,7 +2072,7 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
     monkeypatch.setattr(connection_module, "_write_nonblocking", full_for_a_while)
     host = seam_host(tmp_path, site, project=SHORT)
     try:
-        with host.lease("synth") as lease:
+        with call_lease(host, "synth") as lease:
             outcome = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM).result(
                 WAIT_SECONDS
             )
@@ -2075,9 +2111,9 @@ def roots_of(tmp_path: Path, site: Path) -> InputRoots:
     )
 
 
-def report_of(tmp_path: Path, site: Path) -> ToolReport:
-    """The report of one call whose context names the same roots as the host's ``InputRoots``."""
-    context = CallContext(
+def context_of(tmp_path: Path, site: Path) -> CallContext:
+    """The context of one call whose named roots are the same folders as the host's ``InputRoots``."""
+    return CallContext(
         project_root=tmp_path / "project",
         session_id="session",
         call_id="call",
@@ -2087,7 +2123,11 @@ def report_of(tmp_path: Path, site: Path) -> ToolReport:
         package_root=tmp_path / "builtin",
         provider_root=site,
     )
-    return ToolReport(context)
+
+
+def report_of(tmp_path: Path, site: Path) -> ToolReport:
+    """The report of one call whose context names the same roots as the host's ``InputRoots``."""
+    return ToolReport(context_of(tmp_path, site))
 
 
 def input_host(tmp_path: Path, site: Path, **options: Any) -> ProviderHost:
@@ -2140,6 +2180,35 @@ def test_input_files_lists_every_settings_and_manifest_file_read_with_its_root_a
     )  # the path the loader read
 
 
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_input_files_lists_a_manifest_that_was_read_and_refused_as_invalid_toml(
+    tmp_path: Path, site: Path
+) -> None:
+    install_synthetic_providers(tmp_path, site)
+    broken = write_manifest(tmp_path / "user" / "broken", "broken")
+    broken.write_text("name = [")
+    user = settings_text(
+        ("beta/benchhand-provider.toml", "delta/benchhand-provider.toml", "broken/benchhand-provider.toml"),
+        select=("alpha", "beta", "gamma"),
+    )
+    (tmp_path / "project" / "benchhand.toml").write_text(selecting("alpha", "beta", "gamma"))
+    host = host_of(tmp_path, site, user)
+    assert "infra.provider.manifest_invalid" in codes(host.discover())
+    entry = ("user-config", "broken/benchhand-provider.toml", sha_of(broken))
+    assert entry in named(host.input_files())
+    assert entry in named(host.input_files(["alpha"]))  # a named call reports it too
+    report = report_of(tmp_path, site)
+    host.open_inputs(report, ["alpha"])
+    report.freeze()
+    assert entry in named(report.inputs)
+    broken.write_text("name = [1")  # an edit of the refused file after discovery is refused as any other
+    with pytest.raises(ProviderFailure) as refused:
+        host.open_inputs(report_of(tmp_path, site), ["alpha"])
+    assert refused.value.message.startswith(
+        "the provider manifest providers.manifests broken/benchhand-provider.toml changed since discovery read it"
+    )
+
+
 def test_input_files_entries_validate_against_the_provenance_input_shape(tmp_path: Path, site: Path) -> None:
     host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
     entries = [file.entry() for file in host.input_files()]
@@ -2152,11 +2221,28 @@ def test_input_files_a_tool_body_that_reports_them_gets_stamp_digests_equal_to_t
     tmp_path: Path, site: Path
 ) -> None:
     host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
-    report = report_of(tmp_path, site)
-    host.open_inputs(report)
-    report.freeze()
-    assert sorted(named(report.inputs), key=str) == all_files(tmp_path, site)
-    assert report.refusals == []
+    tool = "example.inputs"
+    schemas = {tool: no_argument_schemas(tool)}
+
+    def body(call: CallState) -> Envelope:  # a tool body: the host's files opened through the step interface
+        host.open_inputs(call.report)
+        return Envelope(
+            status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+        )
+
+    chain = Chain._with_steps(  # noqa: SLF001 (the chain's test-only constructor)
+        {tool: BoundTool(tool_descriptor(tool), body)}, _steps_for(ChainSlots(), schemas)
+    )
+    result = chain.call(tool, encoded({}), context_of(tmp_path, site))  # the real provenance step stamps it
+    assert result.provenance is not None
+    stamp = ProvenanceStamp.model_validate(result.provenance).to_wire()
+    stamped = [(entry.get("root"), entry["path"], entry["sha256"]) for entry in stamp["inputs"]]
+    assert sorted(stamped, key=str) == all_files(
+        tmp_path, site
+    )  # each root, path and digest, as discovery read
+    entries = [file.entry() for file in host.input_files()]
+    assert stamp["inputs"] == sorted(entries, key=lambda e: (e.get("root", ""), e["path"], e["sha256"]))
+    assert not [finding.code for finding in result.findings if finding.code.startswith("chain.provenance")]
 
 
 @pytest.mark.usefixtures("nothing_runs")
@@ -2202,12 +2288,43 @@ def test_input_files_a_call_refused_before_negotiation_still_reports_the_files_r
     assert outcome.failure is not None
     assert outcome.failure.code == "provider.external_missing"  # no FreeCAD: refused before any negotiation
     report.freeze()
-    gamma = [
-        row
-        for row in all_files(tmp_path, site)
-        if row[1] in {"benchhand.toml", "gamma_pkg/benchhand-provider.toml"}
-    ]
-    assert sorted(named(report.inputs), key=str) == sorted(gamma, key=str)
+    assert sorted(named(report.inputs), key=str) == all_files(tmp_path, site)  # every file discovery read
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_input_files_a_named_refusal_before_negotiation_reports_every_file_discovery_read(
+    tmp_path: Path, site: Path
+) -> None:
+    host = input_host(tmp_path, site)
+    for name in ("delta", "omega"):  # unselected, and a name no provider has
+        report = report_of(tmp_path, site)
+        opened = host.open_inputs(report, [name])
+        assert host.lease(name, inputs=opened).failure is not None
+        report.freeze()
+        assert sorted(named(report.inputs), key=str) == all_files(tmp_path, site)
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_input_files_a_named_call_on_a_collision_reports_both_refused_manifests(
+    tmp_path: Path, site: Path
+) -> None:
+    one = write_manifest(tmp_path / "user" / "one", "twin")
+    two = write_manifest(tmp_path / "user" / "two", "twin", hooks=(("renderer", "image"),))
+    host = host_of(tmp_path, site, listed("one/benchhand-provider.toml", "two/benchhand-provider.toml"))
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["twin"])
+    lease = host.lease("twin", inputs=opened)
+    assert lease.failure is not None
+    assert lease.failure.code == "provider.hook_missing"
+    report.freeze()
+    assert sorted(named(report.inputs), key=str) == sorted(
+        [
+            ("user-config", "benchhand.toml", sha_of(tmp_path / "user" / "benchhand.toml")),
+            ("user-config", "one/benchhand-provider.toml", sha_of(one)),
+            ("user-config", "two/benchhand-provider.toml", sha_of(two)),
+        ],
+        key=str,
+    )
 
 
 LOCK_PATH = "locks/requirements.txt"
@@ -2255,15 +2372,23 @@ def built_in_world(tmp_path: Path, site: Path, wheels: Path) -> tuple[str, Path]
     return lock, folder / LOCK_PATH
 
 
-def solve_alpha(host: ProviderHost, tmp_path: Path, inputs: Any) -> Any:
+def call_alpha(host: ProviderHost, tmp_path: Path, inputs: Any, pids: Any = None) -> Any:
+    """What ``alpha`` answers to a solve under a lease over ``inputs``, which is released after."""
     (tmp_path / "project" / "out").mkdir(exist_ok=True)
     params = {
         "projectRoot": str(tmp_path / "project"),
         "outDir": str(tmp_path / "project" / "out"),
         "input": {},
     }
+    with host.lease("alpha", inputs=inputs) as lease:
+        if pids is not None and lease.identity is not None:
+            pids.known.append(lease.identity.pid)
+        return lease.call("solver/solve", params).result(WAIT_SECONDS)
+
+
+def solve_alpha(host: ProviderHost, tmp_path: Path, inputs: Any) -> Any:
     try:
-        return host.lease("alpha", inputs=inputs).call("solver/solve", params).result(WAIT_SECONDS)
+        return call_alpha(host, tmp_path, inputs)
     finally:
         host.close()
 
@@ -2357,10 +2482,193 @@ def test_input_files_a_uv_provider_with_a_lock_that_no_tool_opened_is_not_built(
         input_roots=roots_of(tmp_path, site),
     )
     spawned = spawns(monkeypatch)
-    outcome = solve_alpha(host, tmp_path, None)
+    without_the_lock = host.open_inputs(report_of(tmp_path, site))  # the settings and manifests, no lock
+    outcome = solve_alpha(host, tmp_path, without_the_lock)
     assert outcome.failure is not None
     assert outcome.failure.message == (
         "the lock of alpha wasn't opened through the step interface for this call, so it isn't started"
     )
     assert fake_uv.commands() == []
     assert spawned == []
+
+
+# ------------------------------------------------------------------------- the lease's input check and the lock
+
+
+def as_on_disk(host: ProviderHost, name: str) -> OpenedInputs:
+    """Inputs that hold the bytes each of the files of a call on ``name`` holds on disk now, as if opened."""
+    files = host.input_files([name])
+    return OpenedInputs({file.real: file.real.read_bytes() for file in files}, files)
+
+
+UV_PROGRAM = ("python", str(BUILT_PROVIDER), "synthpkg")
+
+
+@pytest.mark.parametrize("edit", ["manifest", "select"])
+def test_an_unlocked_uv_provider_whose_manifest_or_selection_changed_after_discovery_is_not_built_or_started(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch, edit: str
+) -> None:
+    manifest = write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, None, selecting("alpha"), builder=builder)
+    host.discover()
+    if edit == "manifest":
+        manifest.write_text(manifest.read_text().replace('version = "1.0.0"', 'version = "1.0.1"'))
+    else:
+        (tmp_path / "project" / "benchhand.toml").write_text(selecting("alpha", "beta"))
+    spawned = spawns(monkeypatch)
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.open_inputs(report_of(tmp_path, site), ["alpha"])
+        bare = host.lease("alpha")  # no input opened: refused, fail closed
+        stale = host.lease("alpha", inputs=as_on_disk(host, "alpha"))  # the edited bytes
+        outcome = stale.call("solver/solve", {}).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.manifest_changed"
+    assert bare.failure is not None
+    assert (bare.failure.code, bare.failure.message) == (
+        "infra.provider.inputs_unopened",
+        "the call opened no settings or manifest file of alpha through the step interface, so it isn't started",
+    )
+    assert stale.failure is not None
+    assert stale.failure.code == "infra.provider.manifest_changed"
+    subject = "the manifest of alpha" if edit == "manifest" else "a benchhand.toml"
+    assert stale.failure.message.startswith(f"{subject} changed since discovery read it")
+    assert outcome.coverage == "unknown"
+    assert fake_uv.commands() == []  # nothing built
+    assert spawned == []  # nothing started
+
+
+def test_a_lease_over_inputs_that_miss_the_providers_manifest_is_refused(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, selecting("alpha"), builder=builder)
+    settings_only = tuple(file for file in host.input_files() if file.kind == "settings")
+    assert len(settings_only) == 1
+    spawned = spawns(monkeypatch)
+    inputs = OpenedInputs({file.real: file.real.read_bytes() for file in settings_only}, settings_only)
+    lease = host.lease("alpha", inputs=inputs)
+    host.close()
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.inputs_unopened",
+        "the manifest of alpha wasn't opened through the step interface for this call, so alpha isn't started",
+    )
+    assert fake_uv.commands() == []
+    assert spawned == []
+
+
+def test_a_lock_over_the_cap_whose_prefix_matches_its_sha256_is_refused_before_uv_and_spawns_nothing(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = lock_for(wheels, "1.0")
+    prefix = (
+        lock + "#" * (MAX_INPUT_BYTES + 1 - len(lock) - 1) + "\n"
+    )  # a lock and a comment: the cap and one
+    assert len(prefix.encode()) == MAX_INPUT_BYTES + 1
+    folder = tmp_path / "builtin" / "alpha"
+    write_manifest(folder, "alpha", environment=locked(prefix), command=UV_PROGRAM)  # pins the prefix
+    (folder / "locks").mkdir()
+    (folder / LOCK_PATH).write_text(prefix + "# more of the file, past the cap\n")
+    host = host_of(tmp_path, site, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache"))
+    spawned = spawns(monkeypatch)
+    with pytest.raises(ProviderFailure) as refused:
+        host.open_inputs(report_of(tmp_path, site), ["alpha"])
+    over = (
+        "infra.provider.environment_failed",
+        f"the lock of alpha is over {MAX_INPUT_BYTES} bytes, so nothing is built",
+    )
+    assert (refused.value.code, refused.value.message) == over
+    outcome = solve_alpha(host, tmp_path, as_on_disk(host, "alpha"))  # a start given the whole file anyway
+    assert outcome.failure is not None
+    assert (outcome.failure.code, outcome.failure.message) == over
+    assert fake_uv.commands() == []  # no uv command
+    assert spawned == []
+
+
+def test_a_lock_linked_into_the_project_root_is_refused_unread_and_nothing_is_built(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = lock_for(wheels, "1.0")
+    folder = tmp_path / "builtin" / "alpha"
+    write_manifest(folder, "alpha", environment=locked(lock), command=UV_PROGRAM)
+    (folder / "locks").mkdir()
+    (tmp_path / "project" / "requirements.txt").write_text(lock)  # an allowed root, but not alpha's package
+    (folder / LOCK_PATH).symlink_to(tmp_path / "project" / "requirements.txt")
+    host = host_of(tmp_path, site, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache"))
+    spawned = spawns(monkeypatch)
+    report = report_of(tmp_path, site)
+    with pytest.raises(ProviderFailure) as refused:
+        host.open_inputs(report, ["alpha"])
+    assert (refused.value.code, refused.value.message) == (
+        "infra.provider.environment_failed",
+        "the lock of alpha resolves outside its provider's package, so it isn't read and nothing is built",
+    )
+    report.freeze()
+    assert [row for row in named(report.inputs) if row[1] == "requirements.txt"] == []  # never opened
+    assert [row for row in named(host.input_files(["alpha"])) if row[1] == "requirements.txt"] == []
+    outcome = solve_alpha(host, tmp_path, host.open_inputs(report_of(tmp_path, site)))
+    assert outcome.failure is not None
+    assert outcome.failure.message == (
+        "the lock of alpha wasn't opened through the step interface for this call, so it isn't started"
+    )
+    assert fake_uv.commands() == []
+    assert spawned == []
+
+
+def test_a_retry_after_the_lock_was_corrected_starts_from_the_bytes_its_own_call_opened(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv, pids: Any
+) -> None:
+    lock, lock_path = built_in_world(tmp_path, site, wheels)
+    lock_path.write_text(lock + "# a wrong edit\n")
+    host = host_of(tmp_path, site, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache"))
+    try:
+        first = call_alpha(host, tmp_path, host.open_inputs(report_of(tmp_path, site), ["alpha"]), pids)
+        lock_path.write_text(lock)  # corrected
+        report = report_of(tmp_path, site)
+        again = call_alpha(host, tmp_path, host.open_inputs(report, ["alpha"]), pids)
+    finally:
+        host.close()
+    assert first.failure is not None
+    assert (
+        first.failure.message
+        == "the lock of the manifest alpha doesn't hash to its sha256, so nothing is built"
+    )
+    assert again.coverage == "pass", again.reason
+    assert again.result["output"]["version"] == "1.0"
+    report.freeze()
+    assert ("package", f"alpha/{LOCK_PATH}", sha(lock.encode())) in named(report.inputs)
+
+
+def test_a_cold_rebuild_after_an_idle_shutdown_reads_the_lock_its_own_call_opened_and_reports_it(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv, pids: Any
+) -> None:
+    lock, _ = built_in_world(tmp_path, site, wheels)  # alpha isn't resident: it stops once idle
+    host = host_of(tmp_path, site, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache"))
+    lock_entry = ("package", f"alpha/{LOCK_PATH}", sha(lock.encode()))
+    try:
+        first = call_alpha(host, tmp_path, host.open_inputs(report_of(tmp_path, site), ["alpha"]), pids)
+        assert first.coverage == "pass", first.reason
+        assert wait_until(
+            lambda: all(not running(pid) for pid in pids.known), WAIT_SECONDS
+        )  # the idle shutdown
+        shutil.rmtree(tmp_path / "cache")  # its environment is gone: the next start builds it again
+        syncs = fake_uv.commands().count("pip sync")
+        without_the_lock = host.open_inputs(report_of(tmp_path, site))
+        stale = call_alpha(host, tmp_path, without_the_lock, pids)  # never the first call's lock bytes
+        report = report_of(tmp_path, site)
+        opened = host.open_inputs(report, ["alpha"])
+        again = call_alpha(host, tmp_path, opened, pids)
+    finally:
+        host.close()
+    assert stale.failure is not None
+    assert stale.failure.message == (
+        "the lock of alpha wasn't opened through the step interface for this call, so it isn't started"
+    )
+    assert again.coverage == "pass", again.reason
+    assert fake_uv.commands().count("pip sync") == syncs + 1  # built again, from this call's bytes
+    report.freeze()
+    assert lock_entry in named(report.inputs)  # the call that rebuilt reports the lock it read
