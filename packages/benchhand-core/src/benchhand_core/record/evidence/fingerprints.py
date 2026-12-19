@@ -281,6 +281,15 @@ def digest(value: Any) -> str:
     return str(hashed.hexdigest())
 
 
+def _index_joints(assembly: Any) -> dict[str, list[JsonMap]]:
+    """Each joint id -> every assembly.yaml joint entry with it, in record order."""
+    found: dict[str, list[JsonMap]] = defaultdict(list)
+    for joint in items(mapping(assembly).get("joints")):
+        if isinstance(joint, Mapping) and isinstance(joint.get("id"), str):
+            found[joint["id"]].append(joint)
+    return dict(found)
+
+
 def _without(data: Any, *keys: str) -> Any:
     return {k: v for k, v in data.items() if k not in keys} if isinstance(data, Mapping) else data
 
@@ -289,14 +298,6 @@ def _recorded(value: Any) -> bool:
     """Whether a geometry value records something: it is present and is no open fact (unknown or not
     applicable)."""
     return value is not None and not (is_fact(value) and value.get("status") != "known")
-
-
-def _standing(predecessor: int | None, step: int) -> str:
-    """Where a predecessor at position `predecessor` (None when no step has its id) stands against the step at
-    `step`, as the order rule judges it (`assembly_steps._predecessor_problems`)."""
-    if predecessor is None:
-        return "missing"
-    return "not_before" if predecessor >= step else "before"
 
 
 def without_instructions(operations: Any) -> Any:
@@ -770,7 +771,7 @@ class _Values:
         named = retainer.get("verify_joint")
         if not isinstance(named, str):
             return retainer
-        return {**retainer, "joint": self._joint_inputs(f"{JOINT}{named}")}
+        return {**retainer, "joint": self._joint_of(f"{JOINT}{named}")}
 
     def _step_members(self, ident: str) -> set[str]:
         """The parts of step `ident`: its `part` and `into`, and those of each step its `retained_by` names (FR-020).
@@ -805,7 +806,7 @@ class _Values:
         if access:
             combined["geometry"] = {pn: self._envelope_geometry(pn) for pn in members}
         combined["use_case"] = _without(self.use_case, "status", "decision")
-        own = self._subject_view(key, combined)
+        own = self._subject_view(key, combined, access)
         # the subject's own criterion and operation cite files directly, not only through its member parts
         cited = self.record.cited_files
         combined.update(own if cited is None else citations_as_read(own, cited))
@@ -1009,9 +1010,10 @@ class _Values:
     def _access_inputs(self, ident: str) -> Any:
         """What the access check of step `ident` reads of the build (`assembly_steps.access_plan`): the operated
         occurrence (a unit's members), the receiving one and every other occurrence present once the step is done,
-        the obstacles, each through `_occurrence`, and the joint the step verifies (`_access_joint`). A step the build state doesn't hold gives the whole assembly
-        without its steps, and every part's frame and geometry, so any change to them stales the step's access
-        evidence (fail closed)."""
+        the obstacles, each through `_occurrence`; how the planner resolved each reference the step names
+        (`_references`); and the joint the step verifies (`_access_joint`). A step the build state doesn't hold gives
+        the whole assembly without its steps, and every part's frame and geometry, so any change to them stales the
+        step's access evidence (fail closed)."""
         step = self._steps.get(ident)
         if step is None:
             return {
@@ -1027,7 +1029,22 @@ class _Values:
             # the obstacles: every occurrence present but the operated one
             "present": self._present(step.present),
             "operated_present": step.part in step.present,
+            "references": self._references(step),
             **self._access_joint(step),
+        }
+
+    def _references(self, step: assembly_steps.StepState) -> dict[str, Any]:
+        """Each reference the step names as the planner resolved it (`assembly_steps.sequence`): its part, its
+        receiver and each part it closes, as occurrence ids, one that doesn't resolve standing for itself, and the
+        planner's reason when one doesn't (it names no occurrence, or is ambiguous: its PN is placed more than once).
+        That reason makes the step's access unknown (`assembly_steps._access_unknowns`), and an implicit occurrence's
+        id is its PN, so the resolved ids alone don't show it."""
+        state = self._state
+        return {
+            "part": step.part,
+            "into": step.into,
+            "closes": list(step.closes),
+            "unresolved": "unresolved" if state is None else state.unresolved.get(step.operation.id),
         }
 
     def _access_joint(self, step: assembly_steps.StepState) -> dict[str, Any]:
@@ -1067,42 +1084,13 @@ class _Values:
             return {"accepted": list(found.retainers)}
         return {"record_order": [op.get("id") for op in self.operations]}
 
-    @cached_property
-    def _positions(self) -> tuple[dict[str, int], dict[str, assembly_steps.AssemblyOperation]] | None:
-        """Each step id -> its position, the last of a repeated id as the order rule reads it (`_context`), and each
-        id -> its first normalized step; None when the steps don't normalize."""
-        operations = self._normalized
-        if operations is None:
-            return None
-        firsts: dict[str, assembly_steps.AssemblyOperation] = {}
-        for op in operations.items:
-            firsts.setdefault(op.id, op)
-        return {op.id: op.index for op in operations.items}, firsts
-
-    def _predecessor_inputs(self, ident: str) -> Any:
-        """FR-014 on step `ident`: where each predecessor it names stands against it, as the order rule reads it
-        (`assembly_steps._predecessor_problems`): `before`, `not_before` or `missing`. Only the relation, so a step
-        added or moved elsewhere leaves it as it was. Steps that don't normalize give every step id in record order,
-        so any move stales it (fail closed)."""
-        positions = self._positions
-        mine = self._normalized_step(ident)
-        if positions is None or mine is None:
-            return {"record_order": [op.get("id") for op in self.operations]}
-        position = positions[0]
-        return {name: _standing(position.get(name), mine.index) for name in mine.predecessors}
-
-    def _normalized_step(self, ident: str) -> assembly_steps.AssemblyOperation | None:
-        positions = self._positions
-        return None if positions is None else positions[1].get(ident)
-
     def _verified_joint(self, ident: str, named: str) -> dict[str, Any]:
-        """The joint `verify_joint` names on step `ident`, as the order rule (FR-024) and the access check (FR-028:
-        a fasten's direction against the joint axis) read it: its record with its driver chain (`_joint_inputs`),
-        the occurrence its child resolves to and, for a step whose part is a unit, that unit's base. What can't be
-        resolved is named as unresolved."""
+        """The joint `verify_joint` names on step `ident`, as the access check reads it (FR-028: a fasten's direction
+        against the joint axis): its record with its driver chain (`_joint_inputs`), the occurrence its child resolves
+        to and, for a step whose part is a unit, that unit's base. What can't be resolved is named as unresolved."""
         facts, state = self._facts, self._state
         found: dict[str, Any] = {
-            **self._joint_inputs(f"{JOINT}{named}"),
+            **self._joint_of(f"{JOINT}{named}"),
             "child": "unresolved" if facts is None else facts.joint_children.get(named),
         }
         step = self._steps.get(ident)
@@ -1111,25 +1099,71 @@ class _Values:
             found["base"] = "unresolved" if build is None else build.base
         return found
 
-    def _order_reads_joint(self, ident: str) -> bool:
-        """Whether the order rule reads the joint step `ident` verifies: a joining step that installs a unit
-        (`assembly_steps._unit_joint_end`, FR-024). A step that doesn't normalize may be one (fail closed)."""
-        op = self._normalized_step(ident)
-        return op is None or (op.kind in assembly_steps.JOINING and op.installs_unit)
+    @cached_property
+    def _sequence(self) -> str:
+        """The digest of the whole sequence as the order rule reads it (`assembly_steps.check_order`), formed once
+        per view and held by every step's order values (`_step_view`): any reorder, membership or resolution change
+        anywhere stales every step's order evidence. Over-staling is accepted: the rule reads other steps through
+        positions, closures, units still pending and retainers, and only the whole sequence closes that input set."""
+        return digest(self._sequence_inputs())
 
-    def _order_view(self, ident: str, operation: JsonMap) -> JsonMap:
-        """Step `ident`'s entry with what the order rule resolves from the rest of the record: the standing of each
-        predecessor it names (FR-014, `_predecessor_inputs`) and the joint a unit install verifies (FR-024,
-        `_verified_joint`). Any other step is as it was, so its digests don't move."""
-        found = dict(operation)
-        if operation.get("predecessors"):
-            found["predecessor_order"] = self._predecessor_inputs(ident)
-        named = operation.get("verify_joint")
-        if isinstance(named, str) and self._order_reads_joint(ident):
-            found["verified_joint"] = self._verified_joint(ident, named)
-        return found
+    def _sequence_inputs(self) -> dict[str, Any]:
+        """Every step entry in record order, which holds each step's id, kind, position, part, receiver, `closes`,
+        `retained_by`, `predecessors` and sub-build; what the rule resolves references and builds from
+        (`_order_inventory`); every joint a step verifies, with its driver chain (FR-024); and every interface a place
+        step cites (FR-016)."""
+        joints = sorted({n for op in self.operations if isinstance(n := op.get("verify_joint"), str)})
+        cited = {op.get("interface") for op in self.operations if op.get("kind") == "place"}
+        interfaces = self.record.interfaces
+        return {
+            "operations": self.assembly.get("operations"),
+            "inventory": self._order_inventory(),
+            "joints": {name: self._joint_of(f"{JOINT}{name}") for name in joints},
+            "interfaces": {i: interfaces.get(i) for i in sorted(c for c in cited if isinstance(c, str))},
+        }
 
-    def _subject_view(self, key: str, combined: Mapping[str, Any]) -> dict[str, Any]:
+    def _order_inventory(self) -> Any:
+        """What the order rule resolves references, builds, members and bases from: every occurrence in inventory
+        order with its PN and whether it is listed, the subassembly each belongs to in that order, the PNs with a part
+        record, and the build facts (`_facts`): the subassembly ids, each occurrence's role and the existing ones.
+        Without an inventory, None; when the facts can't be formed, every part record (fail closed)."""
+        placed, facts = self.inventory, self._facts
+        if placed is None:
+            return None
+        return {
+            "refused": placed.refused,
+            "occurrences": [[ident, o.pn, o.explicit] for ident, o in placed.occurrences.items()],
+            "subassembly_of": list(map(list, placed.subassembly_of.items())),
+            "part_numbers": sorted(placed.part_numbers),
+            "facts": {"parts": self.record.parts} if facts is None else self._order_facts(facts),
+        }
+
+    @staticmethod
+    def _order_facts(facts: assembly_steps.BuildFacts) -> dict[str, Any]:
+        return {
+            "subassemblies": sorted(facts.subassemblies),
+            "roles": {ident: role.value for ident, role in facts.roles.items()},
+            "existing": sorted(facts.existing),
+        }
+
+    def _step_view(self, ident: str, combined: Mapping[str, Any], access: bool) -> dict[str, Any]:
+        """Step `ident`'s entry, with each step its `retained_by` names and which of them record order accepts
+        (FR-018), and, for its order values, the whole sequence (`_sequence`). The access projection reads no other
+        step: what it reads of the build state is in its geometry (`_access_inputs`)."""
+        operation = self._step_named(ident)
+        retaining = self._retaining(operation) if operation is not None else []
+        if operation is not None and retaining:
+            operation = {
+                **operation,
+                "retaining": [self._with_joint(r) for r in retaining],
+                "retention": self._retention(ident),
+            }
+        found: dict[str, Any] = {"operation": operation, "parts": combined["interface"]}
+        if not access:
+            found["sequence"] = self._sequence
+        return {"interface": found}
+
+    def _subject_view(self, key: str, combined: Mapping[str, Any], access: bool = False) -> dict[str, Any]:
         policy = _get(self.use_case, "evidence_policy")
         requirements = self.record.requirements
         if key in self.record.interfaces:
@@ -1150,19 +1184,9 @@ class _Values:
                 },
             }
         if key.startswith("op:"):
-            operation = self._step_named(key[3:])
-            retaining = self._retaining(operation) if operation is not None else []
-            if operation is not None:
-                operation = self._order_view(key[3:], operation)
-            if operation is not None and retaining:
-                operation = {
-                    **operation,
-                    "retaining": [self._with_joint(r) for r in retaining],
-                    "retention": self._retention(key[3:]),
-                }
-            return {"interface": {"operation": operation, "parts": combined["interface"]}}
+            return self._step_view(key[3:], combined, access)
         if key.startswith(JOINT):
-            return {"interface": {"joint": self._joint_inputs(key), "parts": combined["interface"]}}
+            return {"interface": {"joint": self._joint_of(key), "parts": combined["interface"]}}
         if key in requirements:
             return {"criterion": {"requirement": requirements[key], "policy": policy}}
         view = {"criterion": {"requirements": [r for _, r in sorted(requirements.items())], "policy": policy}}
@@ -1174,12 +1198,25 @@ class _Values:
             }
         return view
 
+    @cached_property
+    def _joints_by_id(self) -> dict[str, list[JsonMap]]:
+        """Each joint id -> every assembly.yaml joint entry with it, in record order, indexed once per view."""
+        return _index_joints(self.assembly)
+
     def joints(self, key: str) -> list[JsonMap]:
         """Every assembly.yaml joint entry with the id of the subject key `joint:<id>`."""
-        ident = key.removeprefix(JOINT)
-        return [
-            j for j in items(self.assembly.get("joints")) if isinstance(j, Mapping) and j.get("id") == ident
-        ]
+        return list(self._joints_by_id.get(key.removeprefix(JOINT), ()))
+
+    @cached_property
+    def _joint_values(self) -> dict[str, dict[str, Any]]:
+        return {}
+
+    def _joint_of(self, key: str) -> dict[str, Any]:
+        """`_joint_inputs` of joint subject `key`, formed once per view: every step that verifies or is retained
+        through the joint, and the joint's own subject, share it."""
+        if key not in self._joint_values:
+            self._joint_values[key] = self._joint_inputs(key)
+        return self._joint_values[key]
 
     def _joint_inputs(self, key: str) -> dict[str, Any]:
         """A joint's entry. A coupled joint follows a driver joint through a profile or a mechanism, so it
@@ -1190,13 +1227,14 @@ class _Values:
             return {"joints": mine}
         return {"joints": mine, "kinematics": self._driver_chain(mine)}
 
+    @cached_property
+    def _mechanisms(self) -> dict[str, JsonMap]:
+        return {str(m.get("id")): m for m in items(self.assembly.get("mechanisms")) if isinstance(m, Mapping)}
+
     def _driver_chain(self, mine: list[JsonMap]) -> dict[str, dict[str, Any]]:
         """The driver joints, profiles and mechanisms the couplings of `mine` follow, through each driver's own
         coupling, each visited once."""
-        profiles = mapping(self.assembly.get("profiles"))
-        mechanisms: dict[str, JsonMap] = {
-            str(m.get("id")): m for m in items(self.assembly.get("mechanisms")) if isinstance(m, Mapping)
-        }
+        profiles, mechanisms = mapping(self.assembly.get("profiles")), self._mechanisms
         chain: dict[str, dict[str, Any]] = {"joints": {}, "profiles": {}, "mechanisms": {}}
         todo = [mapping(joint.get("coupling")) for joint in mine]
         while todo:
@@ -1284,12 +1322,7 @@ class _Values:
         raise KeyError(key)
 
     def item_keys(self) -> list[str]:
-        joints = {j.get("id") for j in items(self.assembly.get("joints")) if isinstance(j, Mapping)}
-        return [
-            CONCEPT,
-            ENVELOPE,
-            *(f"{JOINT}{ident}" for ident in sorted(i for i in joints if isinstance(i, str))),
-        ]
+        return [CONCEPT, ENVELOPE, *(f"{JOINT}{ident}" for ident in sorted(self._joints_by_id))]
 
 
 FingerprintView = _Values
@@ -1472,8 +1505,9 @@ def stale_obligations(
     obligations are recomputed, never stale (impact.py:535). `access` holds the domains that changed in a step's
     access and the product's export projection (`access_fingerprints`), which an assembly.access obligation on a step
     and a cad.product_exports obligation on the product read instead of the subject's own (`reads_projection`): each
-    projection holds every input of the subject's own values, so an edit that changes none of what the projection
-    resolves leaves the obligation as it was. Without `access`, those obligations read the subject's own."""
+    projection holds every input of the subject's own values but a step's whole-sequence order digest (`_sequence`),
+    which only the order rule reads, so an edit that changes none of what the projection resolves leaves the
+    obligation as it was. Without `access`, those obligations read the subject's own."""
     stale = {}
     for item in obligations:
         family = item.obligation.family

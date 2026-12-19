@@ -101,17 +101,6 @@ def test_moving_a_retainer_before_its_place_stales_the_places_order_evidence(bui
     assert _assessed(root)[ident] == ("stale", ["EV-001 relied on interface that changed"])
 
 
-def test_moving_a_retainer_within_its_accepted_window_leaves_the_places_order_evidence_fresh(
-    built: tuple[Path, str],
-) -> None:
-    """The retainer stays a later step of the place's build: record order still accepts it."""
-    root, sha = built
-    edit(root, "assembly.yaml", _add_steps)
-    _entries(root, sha, (ORDER, PLACE))
-    edit(root, "assembly.yaml", lambda data: data["operations"].insert(-1, data["operations"].pop(0)))
-    assert _assessed(root)[f"{ORDER}@{PLACE}"] == ("pass", ["EV-001 process_planned pass"])
-
-
 EXPORTS = "cad.product_exports"
 
 
@@ -334,16 +323,6 @@ def test_an_unrelated_predecessor_moved_past_the_step_stales_its_order_evidence(
     assert _assessed(root)[RING_ORDER] == ("stale", ["EV-001 relied on interface that changed"])
 
 
-def test_a_predecessor_moved_but_still_before_the_step_leaves_its_order_evidence_fresh(
-    built: tuple[Path, str],
-) -> None:
-    root, sha = built
-    edit(root, "assembly.yaml", _after_socket_insert)
-    _entries(root, sha, (ORDER, RING_BASE))
-    edit(root, "assembly.yaml", _move_after("heat_set_socket_insert", "press_base_pin"))
-    assert _assessed(root)[RING_ORDER] == ("pass", ["EV-001 process_planned pass"])
-
-
 def _joint(data: Any, ident: str) -> dict[str, Any]:
     return next(joint for joint in data["joints"] if joint["id"] == ident)
 
@@ -465,3 +444,168 @@ def test_a_tooling_only_parts_step_stays_in_the_product_exports_when_occurrences
     after = {placed: _export_geometry(root, placed) for placed in (True, False)}
     assert after[True] == before[True]
     assert after[False] != before[False]
+
+
+# r1 review of #693 (bhn-mol-592.13): the order rule reads other steps beyond the ones a step names (what an earlier
+# close encloses, the unit's steps still to come), so each step's order row holds the whole sequence; the access
+# check reads how the planner resolved each reference the step names.
+
+ELBOW_ORDER = f"{ORDER}@op:press_elbow_pin"
+# A close of the upper link into the lower link that encloses the elbow pin, LMP-0006, which press_elbow_pin presses:
+# that step names it only in `closes`.
+CLOSE_ELBOW = {
+    "id": "close_elbow",
+    "kind": "close",
+    "part": "LMP-0003",
+    "into": "LMP-0002",
+    "closes": ["LMP-0006"],
+}
+
+
+def _close_after_elbow(data: Any) -> None:
+    """close_elbow comes after ring_elbow, before press_head_pin presses into the upper link it installs."""
+    steps = data["operations"]
+    steps.insert(steps.index(_step(data, "ring_elbow")) + 1, CLOSE_ELBOW)
+
+
+def _move_before(moved: str, anchor: str) -> Any:
+    def change(data: Any) -> None:
+        steps = data["operations"]
+        step = steps.pop(steps.index(_step(data, moved)))
+        steps.insert(steps.index(_step(data, anchor)), step)
+
+    return change
+
+
+def test_a_close_moved_ahead_of_the_step_whose_part_it_encloses_stales_that_steps_order_evidence(
+    built: tuple[Path, str],
+) -> None:
+    """Only close_elbow moves: press_elbow_pin's entry, its parts and its joint are as they were, but its pin is
+    now enclosed before it is pressed (`assembly.closed_before_install`)."""
+    root, sha = built
+    edit(root, "assembly.yaml", _close_after_elbow)
+    _entries(root, sha, (ORDER, "op:press_elbow_pin"))
+    assert _assessed(root)[ELBOW_ORDER] == ("pass", ["EV-001 process_planned pass"])
+    edit(root, "assembly.yaml", _move_before("close_elbow", "press_elbow_pin"))
+    assert _assessed(root)[ELBOW_ORDER] == ("stale", ["EV-001 relied on interface that changed"])
+
+
+# An inspection of the lower link in arm_sub's sub-build, between the bench and the unit's install.
+INSPECT_ARM = {
+    "id": "inspect_arm",
+    "kind": "inspect",
+    "part": "LMP-0002",
+    "sub_build": "arm_sub",
+    "acceptance": {"kind": "seated", "features": ["boss_face", "link_face"]},
+}
+
+
+def test_a_bench_step_moved_after_its_unit_install_stales_the_installs_order_evidence(
+    built: tuple[Path, str],
+) -> None:
+    """Only inspect_arm moves: fasten_arm's entry, its joint, the joint's child and the unit's base are as they were,
+    but the unit now goes in before one of its own steps (`assembly.sub_build_unfinished`)."""
+    root, sha = built
+    edit(root, "assembly.yaml", lambda data: data["operations"].extend([BENCH_ARM, INSPECT_ARM, FASTEN_ARM]))
+    _entries(root, sha, (ORDER, "op:fasten_arm"))
+    ident = f"{ORDER}@op:fasten_arm"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 process_planned pass"])
+    edit(root, "assembly.yaml", _move_after("inspect_arm", "fasten_arm"))
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on interface that changed"])
+
+
+def _material(value: str) -> Any:
+    return lambda part: part.update(material=value)
+
+
+def test_a_part_material_edit_leaves_every_order_row_fresh_and_a_reorder_anywhere_stales_every_one(
+    built: tuple[Path, str],
+) -> None:
+    """The material of the socket insert, LMP-0010, a part of neither step, is no input of the order rule. Moving
+    heat_set_head_bushing, which neither step names and which crosses neither, still stales both: each order row
+    holds the whole sequence. (A step's own parts' values are in its row: their material stales it.)"""
+    root, sha = built
+    _entries(root, sha, (ORDER, "op:press_elbow_pin"), (ORDER, "op:ring_elbow"))
+    ids = (ELBOW_ORDER, f"{ORDER}@op:ring_elbow")
+    edit(root, "parts/LMP-0010/part.yaml", _material("Brass CW614N, renamed"))
+    found = _assessed(root)
+    assert (found[ids[0]], found[ids[1]]) == (
+        ("pass", ["EV-001 process_planned pass"]),
+        ("pass", ["EV-002 process_planned pass"]),
+    )
+    edit(root, "assembly.yaml", _move_after("heat_set_head_bushing", "heat_set_socket_insert"))
+    found = _assessed(root)
+    assert (found[ids[0]], found[ids[1]]) == (
+        ("stale", ["EV-001 relied on interface that changed"]),
+        ("stale", ["EV-002 relied on interface that changed"]),
+    )
+
+
+# A bench sub-build of its own subassembly spare_sub, benched on a spare ring, that nothing installs: its members are
+# no obstacle of any main-build step.
+SPARE_SUB = {"id": "spare_sub", "title": "Spares", "occurrences": ["@spare-ring"]}
+BENCH_SPARE = {"id": "bench_spare", "kind": "bench", "part": "@spare-ring", "sub_build": "spare_sub"}
+
+
+def _with_spares(data: Any) -> None:
+    _close_after_elbow(data)
+    data["occurrences"].append({"id": "spare-ring", "PN": "LMP-0011"})
+    data["subassemblies"].append(SPARE_SUB)
+    data["operations"].append(BENCH_SPARE)
+
+
+def _spare_pin(data: Any) -> None:
+    """A second occurrence of LMP-0006 in spare_sub: close_elbow's bare `closes: [LMP-0006]` is now ambiguous."""
+    data["occurrences"].append({"id": "spare-pin", "PN": "LMP-0006"})
+    next(group for group in data["subassemblies"] if group["id"] == "spare_sub")["occurrences"].append(
+        "@spare-pin"
+    )
+
+
+def test_a_closes_target_made_ambiguous_by_an_occurrence_in_another_build_stales_the_steps_access_evidence(
+    built: tuple[Path, str],
+) -> None:
+    """close_elbow's part, receiver and obstacles are as they were: the new occurrence is a member of spare_sub's
+    sub-build. Its `closes` target now names two occurrences, so the planner marks its access unknown."""
+    root, sha = built
+    edit(root, "assembly.yaml", _with_spares)
+    _entries(root, sha, (ACCESS, "op:close_elbow"))
+    ident = f"{ACCESS}@op:close_elbow"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 geometrically_manufacturable pass"])
+    edit(root, "assembly.yaml", _spare_pin)
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on geometry that changed"])
+
+
+def test_each_joint_is_projected_once_per_view_and_the_joints_indexed_once(
+    built: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """J-001 is verified by ring_base and by fasten_arm, a joining unit install whose order and access rows both read
+    it, and is a subject of its own; every joint is formed once in one view, and the joint list is scanned once."""
+    root, _ = built
+    edit(root, "assembly.yaml", lambda data: data["operations"].extend([BENCH_ARM, FASTEN_ARM]))
+    record = load_record(root)
+    built_version = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    current = fp.with_cited_files(
+        with_guideline_digests(view(record), built_version.guidelines), built_version.files
+    )
+    placed, _ = inventory(record.assembly, record.parts)
+    formed: list[str] = []
+    indexed: list[object] = []
+    real_inputs, real_index = fp._Values._joint_inputs, fp._index_joints
+
+    def inputs(self: fp._Values, key: str) -> dict[str, Any]:
+        formed.append(key)
+        return real_inputs(self, key)
+
+    def index(assembly: Any) -> dict[str, list[Any]]:
+        indexed.append(assembly)
+        return real_index(assembly)
+
+    monkeypatch.setattr(fp._Values, "_joint_inputs", inputs)
+    monkeypatch.setattr(fp, "_index_joints", index, raising=False)
+    shared = fp.FingerprintView(current, placed, built_version.current_geometry)
+    fp.subject_fingerprints(current, placed, built_version.current_geometry, shared)
+    fp.access_fingerprints(current, placed, built_version.current_geometry, shared)
+    fp.item_subject_fingerprints(current, placed, built_version.current_geometry, shared)
+    assert sorted(formed) == [f"joint:J-{n:03d}" for n in range(1, 13)]
+    assert len(indexed) == 1
