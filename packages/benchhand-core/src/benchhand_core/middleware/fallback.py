@@ -15,7 +15,12 @@ budget stays in the saved result, and ``chain.provenance.stamp_saved`` takes its
 When the chain cuts a result again because the steps after the cut made it too large (``bounding.refit``), the
 fallback also gets the findings those steps added, which the saved result doesn't hold. It shows as many of them as
 fit, in their order, each still ``after_cut``, and its ``chain.result.over_bound`` finding counts the others, so
-none is dropped unsaid."""
+none is dropped unsaid.
+
+So that a large result can still say why it failed, the ``chain.result.over_bound`` finding also names the findings
+the fallback leaves out by code, in their order, each with its count and its first ``SUMMARY_PATHS`` paths
+(``left``). That summary is the first thing given up for the budget: it keeps one path per code, then none, and is
+left out when even that doesn't fit, so the fallback never grows past what it would be without it."""
 
 from __future__ import annotations
 
@@ -57,6 +62,8 @@ _STAMP_SAVED_ACTION = (
     "Call result.retrieve with the handle in the next actions; its first parts return the stamp."
 )
 _SUBJECT = "chain.result"
+SUMMARY_PATHS = 3
+"""The paths the ``chain.result.over_bound`` finding names for each code it summarises, when they fit."""
 
 
 def _count(number: int, noun: str) -> str:
@@ -148,12 +155,22 @@ def fallback(
     truncated: EnvelopeTruncation,
     budget: int,
     later: Sequence[GeneratedFinding] = (),
+    *,
+    left: Sequence[GeneratedFinding] = (),
 ) -> Envelope:
     """The fallback for ``whole``, which ``bound()`` saved whole under ``truncated.handle``, within ``budget``
     bytes. ``later`` are findings the steps after the cut added, which the saved whole doesn't hold: the fallback
-    shows the longest prefix of them that fits, and counts the rest. Raises ``ValueError`` when even the fallback
-    without a stamp and with none of ``later`` is over ``budget``; the caller then sends ``chain.result.cut_failed``
-    instead."""
+    shows the longest prefix of them that fits, and counts the rest. ``left`` are the saved whole's findings, which
+    the fallback leaves out: its ``chain.result.over_bound`` finding names them by code when that fits. Raises
+    ``ValueError`` when even the fallback without a stamp and with none of ``later`` is over ``budget``; the caller
+    then sends ``chain.result.cut_failed`` instead."""
+    return _summarised(_fitted(whole, truncated, budget, later), left, budget)
+
+
+def _fitted(
+    whole: Envelope, truncated: EnvelopeTruncation, budget: int, later: Sequence[GeneratedFinding]
+) -> Envelope:
+    """The fallback with the stamp and the most of ``later`` that fit, and no summary by code."""
     base = _built(whole, truncated, budget, later, 0)
     if base is None:
         raise ValueError("the fallback doesn't fit the budget")
@@ -164,6 +181,53 @@ def fallback(
             return sent
         kept -= 1
     return base
+
+
+def _by_code(left: Sequence[GeneratedFinding]) -> dict[str, tuple[int, list[str]]]:
+    """Each code of the findings ``left`` that the chain didn't generate, in their order, with its count and the
+    paths of its first findings that name one, at most ``SUMMARY_PATHS`` of them."""
+    found: dict[str, tuple[int, list[str]]] = {}
+    for item in left:
+        if item.synthetic:
+            continue
+        count, paths = found.get(item.code, (0, []))
+        path = item.model_dump(mode="json", exclude_none=True).get("path")
+        if path is not None and len(paths) < SUMMARY_PATHS:
+            paths.append(str(path))
+        found[item.code] = (count + 1, paths)
+    return found
+
+
+def _summary(found: dict[str, tuple[int, list[str]]], shown: int) -> str:
+    """The sentence that names each code with its count and its first ``shown`` paths."""
+    parts: list[str] = []
+    for code, (count, paths) in found.items():
+        named = paths[:shown]
+        more = f" and {count - len(named)} more" if named and count > len(named) else ""
+        parts.append(f"{code} {count}" + (f" ({', '.join(named)}{more})" if named else ""))
+    return f" By code: {'; '.join(parts)}."
+
+
+def _summarised(sent: Envelope, left: Sequence[GeneratedFinding], budget: int) -> Envelope:
+    """``sent`` with its ``chain.result.over_bound`` finding naming ``left`` by code, with as many paths per code
+    as fit ``budget``; ``sent`` as it is when no summary fits."""
+    found = _by_code(left)
+    if not found:
+        return sent
+    for shown in (SUMMARY_PATHS, 1, 0):
+        sentence = _summary(found, shown)
+        findings = [
+            item.model_copy(update={"message": item.message + sentence}) if _is_over_bound(item) else item
+            for item in sent.findings
+        ]
+        summarised = sent.model_copy(update={"findings": findings})
+        if _size(summarised) <= budget:
+            return summarised
+    return sent
+
+
+def _is_over_bound(item: GeneratedFinding) -> bool:
+    return item.code == codes.RESULT_OVER_BOUND and bool(item.synthetic)
 
 
 def _prefix(later: Sequence[GeneratedFinding], room: int) -> int:
