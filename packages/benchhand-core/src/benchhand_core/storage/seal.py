@@ -22,9 +22,9 @@ between (FR-060, FR-061). The steps follow research R6:
    one git ignores is `ignores.shadowed`, one git would convert at checkout is `ignores.converted` (FR-071), and
    the managed files that differ from their content are found, for step 12 (`ignores.stale_managed_files`).
 3. `take_results` renames the build's `results/` to `results.taken/`, the cutoff for late check writers.
-4. The record is read from `design/`, junk skipped by `storage.hashing.snapshot`, and the sha256 of the bytes
-   read is compared with the build's recorded inputs: a difference is `version.record_changed`, naming each path
-   and `design/`.
+4. The record is read from `design/`, junk skipped as `storage.hashing.snapshot` skips it (`record_paths`), and
+   the sha256 of the bytes read, the one hash of this step, is compared with the build's recorded inputs: a
+   difference is `version.record_changed`, naming each path and `design/`.
 5. The build's text outputs are read and hashed, and each staged binary is hashed as a stream; an output whose
    sha256 differs from `build.json`, or that can't be read as a regular file below `build/`, refuses the seal with
    `version.build_changed` before anything is linked. A binary then comes from the object store by the sha256
@@ -73,7 +73,7 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -101,10 +101,11 @@ from benchhand_core.storage.bundles import (
 from benchhand_core.storage.carry import Carried, CarryJudgement
 from benchhand_core.storage.cleanup import Cleanup, clean_staging, collect_garbage
 from benchhand_core.storage.git import check_main_line
-from benchhand_core.storage.hashing import TreeRefusedError, snapshot
+from benchhand_core.storage.hashing import TreeRefusedError, record_paths, snapshot
 from benchhand_core.storage.ignores import (
     IgnoresRefused,
     check_tracking,
+    record_rule_files,
     restore_managed_files,
     stale_managed_files,
 )
@@ -182,7 +183,8 @@ class SealOutcome:
 @dataclass(frozen=True)
 class SealRefused:
     """A seal that published no version, or whose version stands with steps left (`version.seal_incomplete`): the
-    error findings that say so."""
+    error findings that say so. A `version.no_staged_build` refusal also carries every warning of the recovery
+    before it; other refusals may not."""
 
     findings: tuple[Finding, ...]
 
@@ -270,14 +272,17 @@ def _policy(layout: ProjectLayout, environ: Mapping[str, str]) -> Any:
     return product
 
 
-def _no_staged_build() -> _Refused:
+def _no_staged_build(warnings: Sequence[Finding]) -> _Refused:
+    """The refusal with no build to seal, followed by the `warnings` the recovery before it gave, such as a
+    `storage.cleanup_failed` for debris it couldn't remove."""
     return _Refused(
         _finding(
             NO_STAGED_BUILD,
             "staging",
             "No completed staged build is left to seal.",
             "Run a build, then seal it.",
-        )
+        ),
+        *warnings,
     )
 
 
@@ -358,7 +363,7 @@ def _read_record(layout: ProjectLayout, build: CompletedBuild) -> tuple[dict[str
     once the sha256 match the build's inputs. A file gone since the walk counts as removed."""
     files: dict[str, bytes] = {}
     hashes: dict[str, str] = {}
-    for path in snapshot(layout.root):
+    for path in record_paths(layout.root):  # each file is hashed as read, once
         try:
             data = read_regular(layout.design / path, FILE_CAP)
         except FileNotFoundError:
@@ -426,14 +431,17 @@ def _version_fields(build: CompletedBuild, label: str, carried: tuple[Carried, .
 def _check_tracking(
     layout: ProjectLayout, build: CompletedBuild, label: str, choice: Any, environ: Mapping[str, str]
 ) -> None:
-    """Before any write: git tracks every file the version plans to hold as written (FR-071)."""
+    """Before any write: git tracks every file the version plans to hold as written, under the record's own rule
+    files where the snapshot will put them (FR-071)."""
     version = layout.sealed_version(label).relative_to(layout.root).as_posix()
     binaries = set(build.manifest.binaries)
+    record = record_paths(layout.root)  # the names alone: step 4 hashes the bytes it reads
     texts = [f"{version}/{MANIFEST}", f"{version}/{BUILD_JSON}"]
-    texts += [f"{version}/{_RECORD}{path}" for path in snapshot(layout.root)]
+    texts += [f"{version}/{_RECORD}{path}" for path in record]
     texts += [f"{version}/{_BUILD}{path}" for path in sorted(build.manifest.outputs) if path not in binaries]
     planned = [f"{version}/{_BUILD}{path}" for path in sorted(binaries)]
-    if findings := check_tracking(layout, texts, planned, choice, environ=environ):
+    placed = record_rule_files(layout, f"{version}/{_RECORD.rstrip('/')}", record)
+    if findings := check_tracking(layout, texts, planned, choice, placed=placed, environ=environ):
         raise _Refused(*findings)
 
 
@@ -681,7 +689,7 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
         if build is None:
             if recovered:
                 return _recovered_only(held, recovery)
-            raise _no_staged_build()
+            raise _no_staged_build(recovery.findings)
         label = next_label(layout)
         _check_tracking(layout, build, label, choice, environ)
         stale = _stale(layout, choice)

@@ -49,7 +49,9 @@ permissions:
 # Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests` and `lint` run on the org's
 # self-hosted pool when a selector job (`select-runner-*`, one per job class) finds enough idle runners at selection
 # time, and on ubuntu-latest otherwise. Another run can take the runners between selection and dispatch, and a
-# routed job then waits for a free slot. Every event routes, the merge queue included. Fork pull requests and
+# routed job then waits for a free slot. `lint` routes on every event. `tests` never routes on a pull request, so
+# the heavy runners stay free for the merge queue, and routes on the other events only while the repository variable
+# POOL_TESTS is 'true' (see `select-runner-tests`). Fork pull requests and
 # Dependabot always get ubuntu-latest, with no API call. A missing key (a `workflow_call` caller that passes no
 # secrets), a selector error or an unreachable API also gives ubuntu-latest. A selector's `min-idle` is the number of
 # jobs in its class, so a class goes to the pool only when the pool can take all of it. The tests class has six jobs
@@ -80,6 +82,12 @@ jobs:
           echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}" >> "$GITHUB_OUTPUT"
       - id: select
         # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
+        # Pull requests skip the selection and run the shards on ubuntu-latest, so the six heavy runners stay free for
+        # the merge queue: a PR run would take all six and send every queued group to hosted runners (owner, 2026-12-19).
+        # The repository variable POOL_TESTS turns the pool on for the other events. While it is unset, every shard runs
+        # hosted: the pool caps heavy jobs host-wide, which the selector cannot see, so a routed group could wait for a
+        # slot until its timeout. Set POOL_TESTS to 'true' once the pool registers runners only with a free slot.
+        if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
         continue-on-error: true
         uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
         with:

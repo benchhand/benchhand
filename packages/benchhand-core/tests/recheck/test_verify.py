@@ -16,7 +16,7 @@ import json
 import re
 import shutil
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -31,7 +31,17 @@ from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, build_chain
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
+    Surface,
+    build_chain,
+)
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.recheck import git as recheck_git
 from benchhand_core.recheck import limits
@@ -1254,6 +1264,8 @@ class _RunInputs:
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
 
     @property

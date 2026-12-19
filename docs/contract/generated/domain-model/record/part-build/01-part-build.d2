@@ -1,0 +1,74 @@
+...@../../classes
+direction: right
+
+"aggregate__record_part_build": {
+  class: aggregate
+  label: "part-build"
+  "record_part_build": {
+    class: document
+    label: "part-build  «document»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "kernel": "object" { constraint: "req" }
+    "part_key": "sha256"
+    "outputs": "PartBuildOutput[1..8]" { constraint: "req" }
+    "metrics": "PartBuildMetrics" { constraint: "req" }
+    "readback": "object" { constraint: "req" }
+    "glb": "PartBuildGlbLayout" { constraint: "req" }
+    "report": "number or boolean or string or number[0..64] by key"
+    "warnings": "string[0..64]" { constraint: "req" }
+  }
+  "record_part_build__kernel": {
+    class: owned
+    label: "part-build.kernel  «type»"
+    shape: sql_table
+    "name": "enum cadquery|build123d" { constraint: "req" }
+    "version": "string" { constraint: "req" }
+  }
+  "record_part_build__PartBuildOutput": {
+    class: owned
+    label: "PartBuildOutput  «type»"
+    shape: sql_table
+    "path": "PartBuildOutputPath" { constraint: "req" }
+    "sha256": "sha256" { constraint: "req" }
+    "step_data_sha256": "sha256"
+  }
+  "record_part_build__PartBuildMetrics": {
+    class: owned
+    label: "PartBuildMetrics  «type»"
+    shape: sql_table
+    "volume_mm3": "number" { constraint: "req" }
+    "solids": "integer" { constraint: "req" }
+    "faces": "integer" { constraint: "req" }
+    "bounds_mm": "object" { constraint: "req" }
+  }
+  "record_part_build__PartBuildMetrics__bounds_mm": {
+    class: owned
+    label: "PartBuildMetrics.bounds_mm  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+  "record_part_build__readback": {
+    class: owned
+    label: "part-build.readback  «type»"
+    shape: sql_table
+    "valid": "boolean" { constraint: "req" }
+    "solids_match": "boolean" { constraint: "req" }
+    "agreement": "enum agree|unknown" { constraint: "req" }
+  }
+  "record_part_build__PartBuildGlbLayout": {
+    class: owned
+    label: "PartBuildGlbLayout  «type»"
+    shape: sql_table
+    "faces": "integer" { constraint: "req" }
+    "edges_node": "integer" { constraint: "req" }
+  }
+}
+
+"aggregate__record_part_build"."record_part_build"."kernel" -> "aggregate__record_part_build"."record_part_build__kernel": "kernel [1]" { class: composition }
+"aggregate__record_part_build"."record_part_build"."outputs" -> "aggregate__record_part_build"."record_part_build__PartBuildOutput": "outputs [1..8]" { class: composition }
+"aggregate__record_part_build"."record_part_build__PartBuildMetrics"."bounds_mm" -> "aggregate__record_part_build"."record_part_build__PartBuildMetrics__bounds_mm": "bounds_mm [1]" { class: composition }
+"aggregate__record_part_build"."record_part_build"."metrics" -> "aggregate__record_part_build"."record_part_build__PartBuildMetrics": "metrics [1]" { class: composition }
+"aggregate__record_part_build"."record_part_build"."readback" -> "aggregate__record_part_build"."record_part_build__readback": "readback [1]" { class: composition }
+"aggregate__record_part_build"."record_part_build"."glb" -> "aggregate__record_part_build"."record_part_build__PartBuildGlbLayout": "glb [1]" { class: composition }

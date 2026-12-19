@@ -18,7 +18,7 @@ The rules, relative to `.benchhand/` (a `.gitignore` there governs only paths be
   text (`*.json`, `*.yaml`, `*.csv`, `*.md`) and every file of `sealed/versions/*/record/`, whatever its
   extension, are tracked; the record rule comes last, so a top-level `*.step` rule can't drop a supplier STEP
   from a record snapshot (FR-027, plan-review C2). Objects, staging, the database, `rules/`, `work/`, `logs/`,
-  `flow/`, `jobs/` and `migrate-backups/` stay ignored under every choice.
+  `exports/`, `flow/`, `jobs/` and `migrate-backups/` stay ignored under every choice.
 - The generated binaries (FR-032) under `sealed/` follow the storage choice: ignored under `ignored`, tracked
   under `lfs` and `git` (FR-028).
 - `sealed/**` is `linguist-generated -diff` and has every checkout conversion of gitattributes(5) switched off
@@ -38,8 +38,12 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
   managed `.gitattributes`. `check_tracking` asks git about the files a seal plans to write, under the managed
   files the seal will restore, and reports `ignores.shadowed` for one git ignores and `ignores.converted` for one
   git would convert at checkout (FR-071).
-  A `.gitignore` or `.gitattributes` inside a snapshot outranks the managed rules too; the seal's check sees
-  only the ones that stand before it writes.
+  A `.gitignore` or `.gitattributes` inside a snapshot outranks the managed rules too: the record's own, at any
+  depth in `design/`, lands in `sealed/versions/<V>/record/` with the snapshot, so the check places each where the
+  snapshot will put it (`record_rule_files`), under its canonical name: the project's file system looks each name
+  up, so on a case-insensitive volume a `.GitIgnore` counts, as it does for git there. The rule files above the
+  version are read by the same lookup; git reads `$GIT_DIR/info/exclude` itself. A rule file in a build output or
+  a carried result isn't placed.
 - The storage choice is the caller's: this module doesn't read `design/product.yaml`. `None` is the spec
   default for a record with no choice (data-model.md, FR-028); callers must propagate read and validation
   failures and never pass `None` for them.
@@ -51,9 +55,9 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -87,6 +91,7 @@ __all__ = [
     "contained_machine",
     "managed_contents",
     "read_managed",
+    "record_rule_files",
     "render_gitattributes",
     "render_gitignore",
     "restore_managed_files",
@@ -340,7 +345,23 @@ def _rule_file(path: Path) -> bytes | None:
     except (FileNotFoundError, NotADirectoryError, NotRegularFileError):
         return None
     except OSError:
-        raise GitUnavailable(f"{path.name} in a folder above the version can't be read") from None
+        raise GitUnavailable(f"the rule file {escaped(str(path))} can't be read") from None
+
+
+def record_rule_files(layout: ProjectLayout, record: str, paths: Iterable[str]) -> dict[str, Path]:
+    """The record's own `.gitignore` and `.gitattributes`: for each folder of `design/` that holds one of the record
+    files `paths`, POSIX paths below `design/`, each rule file that the project's file system finds there under its
+    canonical name, keyed by the project-relative path below the snapshot folder `record` that git will read it at,
+    with the file it is copied from. On a case-insensitive volume `.GitIgnore` is found as `.gitignore`, as git
+    finds it there, and is keyed by the canonical name; on a case-sensitive one it is no rule file."""
+    folders = sorted({PurePosixPath(path).parent for path in paths})
+    found: dict[str, Path] = {}
+    for folder in folders:
+        for name in (GITIGNORE, GITATTRIBUTES):
+            source = layout.design / folder / name
+            if source.is_file():
+                found[(PurePosixPath(record) / folder / name).as_posix()] = source
+    return found
 
 
 def _rule_folders(layout: ProjectLayout, root: Path, top: Path) -> tuple[Path, list[Path]]:
@@ -353,12 +374,34 @@ def _rule_folders(layout: ProjectLayout, root: Path, top: Path) -> tuple[Path, l
     return machine, [*folders, machine, versions.parent, versions]
 
 
+@dataclass(frozen=True)
+class _Mirror:
+    """Where the scratch tree stands: the project's folder, its repository's top and the scratch folder."""
+
+    root: Path
+    top: Path
+    scratch: Path
+
+
+def _place(mirror: _Mirror, placed: Mapping[str, Path]) -> None:
+    """Copy each rule file a seal will write, keyed by its project-relative path, to that path in the mirror."""
+    project = mirror.scratch / mirror.root.relative_to(mirror.top)
+    for destination, source in placed.items():
+        data = _rule_file(source)
+        if data is not None:
+            target = project / destination
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+
 def _would_be_tree(
-    layout: ProjectLayout, root: Path, top: Path, scratch: Path, choice: SealedBinaries | None
+    layout: ProjectLayout, mirror_at: _Mirror, choice: SealedBinaries | None, placed: Mapping[str, Path]
 ) -> Path:
-    """Mirror into `scratch` the rule files that will judge the planned files once the seal restores the managed
-    files: the managed ones as rendered for `choice`, the others copied as they stand. Returns the project's
-    folder in the mirror."""
+    """Mirror into the scratch folder the rule files that will judge the planned files once the seal restores the
+    managed files and writes the version: the managed ones as rendered for `choice`, the others above the version
+    copied as they stand, and each one of `placed` where the seal will write it. Returns the project's folder in the
+    mirror."""
+    root, top, scratch = mirror_at.root, mirror_at.top, mirror_at.scratch
     managed = {GITIGNORE: render_gitignore(choice), GITATTRIBUTES: render_gitattributes(choice)}
     machine, folders = _rule_folders(layout, root, top)
     for folder in folders:
@@ -368,6 +411,7 @@ def _would_be_tree(
             data = rendered if folder == machine else _rule_file(folder / name)
             if data is not None:
                 (mirror / name).write_bytes(data)
+    _place(mirror_at, placed)
     return scratch / root.relative_to(top)
 
 
@@ -429,12 +473,13 @@ def _git_unavailable_finding(reason: str) -> Finding:
     )
 
 
-def check_tracking(
+def check_tracking(  # noqa: PLR0913 - the planned files and their rules; `placed` and `environ` keyword-only
     layout: ProjectLayout,
     paths: Sequence[str],
     binaries: Sequence[str] = (),
     choice: SealedBinaries | None = None,
     *,
+    placed: Mapping[str, Path] | None = None,
     environ: Mapping[str, str] = os.environ,
 ) -> tuple[Finding, ...]:
     """Whether git would track the planned files as written (FR-071): `paths`, project-relative text and record
@@ -445,7 +490,9 @@ def check_tracking(
     there is nothing to check. Git judges the rules that will stand once the seal restores the managed files: it
     runs on the project's repository with a scratch work tree outside the project, which holds the managed files as
     rendered for `choice` and a copy of every other `.gitignore` and `.gitattributes` from the repository's top down
-    to `sealed/versions/`. The repository's `info/exclude`, `info/attributes` and the user's git settings apply as
+    to `sealed/versions/`. `placed` maps each rule file the version will hold, by its project-relative path, to the
+    file it is copied from, such as the record's own `.gitignore` (`record_rule_files`); each is placed there in the
+    scratch tree, so a record rule that ignores a snapshot file is `ignores.shadowed`. The repository's `info/exclude`, `info/attributes` and the user's git settings apply as
     they are, a relative `core.excludesFile` resolved against the real work tree. Nothing is written to the
     project."""
     try:
@@ -458,7 +505,7 @@ def check_tracking(
         allowed = dict.fromkeys(binaries, frozenset({"filter=lfs"})) if choice is SealedBinaries.lfs else {}
         with tempfile.TemporaryDirectory(prefix="benchhand-tracking-") as folder:
             scratch = Path(folder).resolve()
-            cwd = _would_be_tree(layout, root, top, scratch, choice)
+            cwd = _would_be_tree(layout, _Mirror(root, top, scratch), choice, placed or {})
             options = (*settings, "--git-dir", str(git_dir), "--work-tree", str(scratch))
             git = _ScratchGit(cwd, options)
             shadowed = _shadowed(git, tracked, environ)
@@ -472,8 +519,8 @@ def check_tracking(
                 IGNORES_SHADOWED,
                 "Git ignores files the version would track, despite the managed exceptions",
                 shadowed,
-                "Remove the rule that ignores them (a .gitignore above .benchhand/, .git/info/exclude or "
-                "core.excludesFile), run setup to restore the managed files, then try again.",
+                "Remove the rule that ignores them (a .gitignore in design/ or above .benchhand/, "
+                ".git/info/exclude or core.excludesFile), run setup to restore the managed files, then try again.",
             )
         )
     if converted:
@@ -482,8 +529,8 @@ def check_tracking(
                 IGNORES_CONVERTED,
                 "Git would convert files the version would track at checkout",
                 converted,
-                "Remove the attribute (from .git/info/attributes or a .gitattributes below .benchhand/), run setup "
-                "to restore the managed files, then try again.",
+                "Remove the attribute (from .git/info/attributes, a .gitattributes in design/ or one below .benchhand/), "
+                "run setup to restore the managed files, then try again.",
             )
         )
     return tuple(findings)

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.server.project_open_schema import BindingSource
 from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
@@ -58,7 +59,12 @@ from benchhand_core.middleware import (
     ChainSlots,
     Envelope,
     InputModelMissing,
+    JobServicePort,
     NamedRoot,
+    NoJobService,
+    OneShotSession,
+    ProjectBinding,
+    ProjectSession,
     RegistryRefused,
     Surface,
     ToolRegistry,
@@ -187,7 +193,11 @@ class EdgeInputs:
     """What a body factory may bind into a tool body: the decisions and the configuration of this run, never
     the host. The configuration files are each file the loader read, user file first, with the digest of the
     bytes it parsed, including a file it couldn't use (critique C7). ``yaml_max_bytes`` is the value of
-    ``record.yaml_max_bytes`` the run resolved, which the wiring puts in force around each built body."""
+    ``record.yaml_max_bytes`` the run resolved, which the wiring puts in force around each built body.
+
+    ``session`` is the run's one-shot session, bound at start to the project the run resolved, or never, and
+    ``bind`` changes nothing after start (spec 014, FR-019). ``jobs`` is the job port of a run with no job thread,
+    which refuses every operation (``STUB(bhn-3ca0.1)``: the job thread port lands with the job bodies)."""
 
     flags: FlagDecisions
     config_files: tuple[ConfigRead, ...]
@@ -198,6 +208,8 @@ class EdgeInputs:
     home: Path | None
     """The home folder the user's file is shown below as ``~`` (FR-065)."""
     _config: BenchhandConfig
+    session: ProjectSession
+    jobs: JobServicePort = field(default_factory=NoJobService)
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -446,6 +458,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         limits=limits,
         home=paths.home,
         _config=loaded.config,
+        session=_one_shot_session(project, given),
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits))
     return Edge(
@@ -464,6 +477,15 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         chain=chain,
         benchhand_version=version(APP_NAME),
     )
+
+
+def _one_shot_session(project: Path | None, given: Path | None) -> OneShotSession:
+    """The run's session: bound at start to ``project``, by the ``--project`` option when ``given`` names it and
+    else by the working directory, or never bound outside a project (spec 014, FR-019)."""
+    if project is None:
+        return OneShotSession(None)
+    source = BindingSource.option if given is not None else BindingSource.working_directory
+    return OneShotSession(ProjectBinding(project, source.value))
 
 
 def _state_dir(environ: Mapping[str, str]) -> Path | None:

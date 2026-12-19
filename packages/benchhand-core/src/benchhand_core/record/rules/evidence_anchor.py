@@ -39,9 +39,11 @@ from pathlib import Path
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
-from benchhand_core.record.evidence.built import DigestRefusal
+from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
 from benchhand_core.record.finding import Finding, error, info, pointer
+from benchhand_core.record.model import Record
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError
+from benchhand_core.record.rules.frozen_folder import FrozenFolder
 from benchhand_core.record.store import RecordRead
 
 EVIDENCE_ANCHOR = "record.evidence_anchor"
@@ -118,18 +120,39 @@ def _refused(refusal: DigestRefusal, missing: tuple[str, ...]) -> Finding:
     return _anchor_error(message, action)
 
 
+def _digest(
+    root: Path, record: Record, version: str | FrozenFolder, *, legacy_record: bool, from_legacy: bool
+) -> VersionDigest:
+    """The acceptance digest of `version`: a label, or the folder `validate()` hashed once for every rule. A
+    folder that doesn't read is refused as `version_digest` refuses a read that fails."""
+    from benchhand_core.record.evidence.reader import version_digest
+
+    try:
+        checked = version.get() if isinstance(version, FrozenFolder) else version
+    except OSError:
+        return VersionDigest(refusal=DigestRefusal.UNFORMED)
+    except (ValueError, RecursionError):
+        return VersionDigest(refusal=DigestRefusal.MALFORMED)
+    return version_digest(root, record, checked, legacy_record=legacy_record, from_legacy=from_legacy)
+
+
 def check(
-    root: Path, read: RecordRead, *, legacy_record: bool = False, from_legacy: bool = False
+    root: Path,
+    read: RecordRead,
+    *,
+    legacy_record: bool = False,
+    from_legacy: bool = False,
+    folder: FrozenFolder | None = None,
 ) -> list[Finding]:
     """The anchor finding of the project at `root`, whose record `read` holds: none without a frozen, anchored
     product.yaml. A product.yaml that did not read has its own finding and is not read again (FR-026). The frozen
     version's sealed history under hw/ is read only with `legacy_record`; with it off the version is not built.
     A frozen record read `from_legacy`, the prototype record under hw/ with no design/, has its digest formed over
-    its own files under hw/, which the prototype's anchor names."""
+    its own files under hw/, which the prototype's anchor names. `folder` is the frozen version's folder as
+    `validate()` hashes it once for every rule; without it the version is read here."""
     from benchhand_core.record.evidence.reader import (
         BuiltVersionChangedError,
         BuiltVersionError,
-        version_digest,
     )  # see the module notes
 
     frozen = read.product.flow.frozen if read.product is not None else None
@@ -140,8 +163,12 @@ def check(
     except RecordError:
         return [_unassessed()]
     try:
-        result = version_digest(
-            root, record, frozen.version, legacy_record=legacy_record, from_legacy=from_legacy
+        result = _digest(
+            root,
+            record,
+            frozen.version if folder is None else folder,
+            legacy_record=legacy_record,
+            from_legacy=from_legacy,
         )
     except AssemblyTooLargeError:
         return [_unassessed()]  # FR-055: the size budget refuses the record; it is never read as empty

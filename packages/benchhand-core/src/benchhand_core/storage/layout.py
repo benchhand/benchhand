@@ -212,6 +212,15 @@ class ProjectLayout:
         return self.machine / "work" / _component(unit, "a work unit")
 
     @property
+    def exports(self) -> Path:
+        """`exports/`, the generated STL and 3MF output of `model.export` (spec 016, FR-065); not sealed."""
+        return self.machine / "exports"
+
+    def export(self, label: str) -> Path:
+        """`exports/<V>/`, where `model.export` writes the meshes of version `<V>`."""
+        return self.exports / _label(label)
+
+    @property
     def logs(self) -> Path:
         return self.machine / "logs"
 
