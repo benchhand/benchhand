@@ -29,6 +29,12 @@ parameter the part doesn't state reads as nothing: its evaluation fails (``cel.e
 A rule reads a parameter statically as ``part.parameters.<name>``, ``part.parameters["<name>"]`` or their
 optional forms (``.?<name>``, ``[?"<name>"]``), and each quantity of it as ``.default``, ``.min`` or ``.max`` and
 ``.value``. Each name read is reported, so a finding can name the parameters without their values (FR-049).
+
+The check follows a parameter's dimension only from such a read. ``part`` and ``part.parameters`` themselves may
+stand only where they give no value to read from: as the receiver of a read (by a literal or a computed name), in
+``has()``, as the map of ``in`` or ``size``, or as the range of a comprehension, which binds the parameters' names.
+Anywhere else, such as an item of a list or a map, a branch of ``?:``, or a comprehension's accumulator, an alias
+of them would read parameters the check can't see, so it fails closed and the check reports the rule unresolved.
 """
 
 from __future__ import annotations
@@ -84,6 +90,8 @@ _SAME = frozenset(
 _LOGICAL = frozenset({"_&&_", "_||_", "!_", "@not_strictly_false", "hasValue"})
 _INDEX = frozenset({"_[_]", "_[?_]"})
 _OPTIONAL_SELECT = "_?._"
+_MAP_ARGUMENT = {"_[_]": 0, "_[?_]": 0, "@in": 1, "size": 0}
+"""The functions that may take ``part.parameters`` itself, and the place of that argument among the call's parts."""
 
 
 @dataclass(frozen=True)
@@ -106,10 +114,16 @@ quantity whose unit has no dimension the table knows."""
 @dataclass(frozen=True)
 class DimensionCheck:
     """What the check found: each parameter the rule names, in name order, and, for a refused rule, the parameter
-    names of the two sides that don't share a dimension."""
+    names of the two sides that don't share a dimension, or ``unresolved`` for a rule that uses ``part`` or
+    ``part.parameters`` where the check can't follow what it reads."""
 
     read: tuple[str, ...]
     mismatch: tuple[tuple[str, ...], tuple[str, ...]] | None
+    unresolved: bool = False
+
+
+class _Unresolved(Exception):
+    pass
 
 
 class _Mismatch(Exception):
@@ -127,6 +141,8 @@ def dimension_check(payload: bytes, dimensions: Dimensions) -> DimensionCheck:
         walk.expr(checked_tree(payload), {})
     except _Mismatch as found:
         return DimensionCheck(tuple(sorted(walk.read)), found.sides)
+    except _Unresolved:
+        return DimensionCheck(tuple(sorted(walk.read)), None, unresolved=True)
     return DimensionCheck(tuple(sorted(walk.read)), None)
 
 
@@ -208,6 +224,8 @@ class _Walk:
         static = self._parameter_read(expr, scope)
         if static is not None:
             return static[0]
+        if self._is_root(expr, scope):
+            raise _Unresolved
         kind = _kind(expr)
         if kind == "ident_expr":
             return scope.get(str(expr.ident_expr.name))
@@ -224,6 +242,16 @@ class _Walk:
         return None
 
     # --- the static reads of a parameter ---------------------------------------------------------------------
+
+    def _is_root(self, expr: Expr, scope: _Scope) -> bool:
+        """Whether ``expr`` is the scope's variable ``part``, or its ``part.parameters``."""
+        if _kind(expr) == "ident_expr":
+            return expr.ident_expr.name == SCOPE_VARIABLE and SCOPE_VARIABLE not in scope
+        return self._is_parameters(expr, scope)
+
+    def _map_use(self, expr: Expr, scope: _Scope) -> Dimension | None:
+        """The dimension of ``expr`` where ``part.parameters`` gives no value to read from, which it then carries."""
+        return None if self._is_parameters(expr, scope) else self.expr(expr, scope)
 
     def _is_parameters(self, expr: Expr, scope: _Scope) -> bool:
         """Whether ``expr`` is ``part.parameters`` of the scope's variable, not of a comprehension's own."""
@@ -272,14 +300,20 @@ class _Walk:
     # --- every other expression ------------------------------------------------------------------------------
 
     def _select(self, expr: Expr, scope: _Scope) -> Dimension | None:
-        operand = self.expr(expr.select_expr.operand, scope)
         if expr.select_expr.test_only:
+            if not self._is_root(expr.select_expr.operand, scope):
+                self.expr(expr.select_expr.operand, scope)
             return None
+        operand = self.expr(expr.select_expr.operand, scope)
         return operand if expr.select_expr.field in QUANTITY_FIELDS | NUMBER_FIELDS else None
 
     def _call(self, expr: Expr, scope: _Scope) -> Dimension | None:
         function = str(expr.call_expr.function)
-        parts = [self.expr(part, scope) for part in _call_parts(expr)]
+        place = _MAP_ARGUMENT.get(function)
+        parts = [
+            self._map_use(part, scope) if index == place else self.expr(part, scope)
+            for index, part in enumerate(_call_parts(expr))
+        ]
         if function in _COMPARISONS:
             _combined(parts)
             return None
@@ -308,7 +342,7 @@ class _Walk:
 
     def _comprehension(self, comprehension: Expr, scope: _Scope) -> Dimension | None:
         inner: _Scope = dict(scope)
-        inner[str(comprehension.iter_var)] = self.expr(comprehension.iter_range, scope)
+        inner[str(comprehension.iter_var)] = self._map_use(comprehension.iter_range, scope)
         if comprehension.iter_var2:
             inner[str(comprehension.iter_var2)] = Dimension(None, frozenset())
         initial = self.expr(comprehension.accu_init, scope)

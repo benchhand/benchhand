@@ -33,6 +33,7 @@ from benchhand_core.cel.findings import (
     NESTING_MESSAGE,
     PARAMETERS_DIMENSION_MISMATCH,
     PARAMETERS_RULE_FAILED,
+    PARAMETERS_UNRESOLVED_READ,
 )
 from benchhand_core.cel.host import (
     PACKAGED_PROFILES,
@@ -637,6 +638,8 @@ class Test_design_parameters:  # named so that `-k design_parameters` selects th
             "[BOSS, HOLE].exists(x, x > HOLE)",
             "part.parameters.hole_diameter.default.units == part.parameters.draft_angle.default.units || ANGLE > 0.0",
             'part.parameters.all(name, part.parameters[name].role == "editable")',
+            '"hole_diameter" in part.parameters && part.parameters.size() == 3 && has(part.parameters.boss_diameter)'
+            " && HOLE < BOSS",
         ],
     )
     def test_rules_of_one_dimension_load(self, expression: str) -> None:
@@ -651,6 +654,41 @@ class Test_design_parameters:  # named so that `-k design_parameters` selects th
             + f"({expression})".replace("HOLE", hole).replace("BOSS", boss).replace("ANGLE", angle)
         )
         assert check_parameter_rules(_part({"same": _rule(condition)})) == ParameterRulesCheck((), False)
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            # A 5 mm hole against a 3 deg draft: true, so an alias the check can't follow would pass it.
+            "[part.parameters].exists(p, has(p.hole_diameter.default.value) && has(p.draft_angle.default.value)"
+            " && p.hole_diameter.default.value > p.draft_angle.default.value)",
+            "[part.parameters].all(p, has(p.hole_diameter.default.value) && has(p.draft_angle.default.value)"
+            " && p.hole_diameter.default.value > p.draft_angle.default.value)",
+            "[part.parameters].map(p, p.hole_diameter.?default.?value.orValue(0.0)).all(x, x > ANGLE)",
+            "(ANGLE > 0.0 ? part.parameters : part.parameters).hole_diameter.?default.?value.orValue(0.0) > ANGLE",
+            '{"p": part.parameters}["p"].hole_diameter.?default.?value.orValue(0.0) > ANGLE',
+            "[part].exists(q, q.parameters.hole_diameter.?default.?value.orValue(0.0)"
+            " > q.parameters.draft_angle.?default.?value.orValue(0.0))",
+            'part.?parameters.value()["hole_diameter"].?default.?value.orValue(0.0) > ANGLE',
+        ],
+        ids=["exists", "all", "map", "ternary", "map-literal", "part-alias", "optional-select"],
+    )
+    def test_parameters_read_through_an_alias_stops_the_load(self, expression: str) -> None:
+        angle = "part.parameters.draft_angle.default.value"
+        condition = ANGLE_GUARDS + f"({expression})".replace("ANGLE", angle)
+        check = check_parameter_rules(_part({"aliased": _rule(condition), "boss_wall": _rule(BOSS_WALL)}))
+        assert check.refused is True, "an alias of part.parameters fails closed: the load stops"
+        (finding,) = check.findings
+        assert (finding.code, finding.path, finding.pointer, finding.subject) == (
+            PARAMETERS_UNRESOLVED_READ,
+            PART_FILE,
+            "/parameter_rules/aliased/condition",
+            PN,
+        )
+        assert finding.message == (
+            f"part {PN}, rule aliased: the condition uses part or part.parameters where the dimension check can't "
+            "follow the parameters it reads"
+        )
+        assert finding.action is not None and "part.parameters.<name>" in finding.action
 
     def test_rule_unknown(self) -> None:
         # The rule reads a parameter the part doesn't state, so its evaluation fails: UNKNOWN, never a pass.

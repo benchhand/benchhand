@@ -16,7 +16,9 @@ The outcomes, each finding at the part's file and the rule's pointer, and naming
 
 - a condition that doesn't check gives the checker's issue, and one that compares, adds or subtracts two
   parameters of different dimensions gives ``cel.parameters.dimension_mismatch``, naming the parameters of both
-  sides. Either refuses the load, like a refused standalone expression, and no rule is evaluated;
+  sides. Either refuses the load, like a refused standalone expression, and no rule is evaluated. So does one that
+  uses ``part`` or ``part.parameters`` where the dimension check can't follow what it reads, such as in a list it
+  then iterates, with ``cel.parameters.unresolved_read``;
 - a condition that holds gives no finding;
 - a false condition gives an error ``cel.parameters.rule_failed`` whose message is the rule's. The load goes on, so
   the author can correct the part (owner decision on analyze question 1);
@@ -43,6 +45,7 @@ from benchhand_core.cel.findings import (
     EVAL_UNKNOWN,
     PARAMETERS_DIMENSION_MISMATCH,
     PARAMETERS_RULE_FAILED,
+    PARAMETERS_UNRESOLVED_READ,
 )
 from benchhand_core.cel.host import CelHost, CheckedProgram, checked_payload
 from benchhand_core.cel.presence import UnreadableExpression
@@ -63,6 +66,11 @@ _QUANTITIES = ("default", "min", "max")
 _UNREADABLE_MESSAGE = "the dimension check can't read the checked condition"
 _ACTIVATION_MESSAGE = "the part's parameters don't form the scope's activation"
 _COMPUTED_NAME = "a parameter read by a computed name"
+_UNRESOLVED_MESSAGE = "the condition uses part or part.parameters where the dimension check can't follow the parameters it reads"
+_UNRESOLVED_ACTION = (
+    "Read each parameter directly as part.parameters.<name>, such as part.parameters.<name>.default.value, "
+    "not through a list, a map, a comprehension variable or a ?: branch that holds part.parameters."
+)
 
 
 @dataclass(frozen=True)
@@ -124,9 +132,10 @@ class _Where:
     def path(self) -> str:
         return self.given_path or f"design/parts/{self.pn}/part.yaml"
 
-    def finding(self, code: str, rule: str, message: str) -> Finding:
+    def finding(self, code: str, rule: str, message: str, action: str | None = None) -> Finding:
         at = pointer("parameter_rules", rule, "condition")
-        return error(code, self.path, f"part {self.pn}, rule {rule}: {message}", pointer=at, subject=self.pn)
+        text = f"part {self.pn}, rule {rule}: {message}"
+        return error(code, self.path, text, pointer=at, subject=self.pn, action=action)
 
 
 def _dimensions(parameters: Mapping[str, ParameterSpec]) -> Dimensions:
@@ -158,6 +167,8 @@ def _check(
         found = dimension_check(checked_payload(result.program), dimensions)
     except UnreadableExpression:
         return [where.finding(CHECK_FAILED, name, _UNREADABLE_MESSAGE)]
+    if found.unresolved:
+        return [where.finding(PARAMETERS_UNRESOLVED_READ, name, _UNRESOLVED_MESSAGE, _UNRESOLVED_ACTION)]
     if found.mismatch is not None:
         left, right = (_names(side) for side in found.mismatch)
         message = f"the condition compares, adds or subtracts values of different dimensions: {left} against {right}"
