@@ -5,10 +5,20 @@
         "cadquery",
         "build123d"
       ],
+      "module": "benchhand_sdk.guards",
+      "name": "mm3",
+      "signature": "(volume: float) -> str",
+      "summary": "A volume as a refusal states it: six significant digits, a half rounded away from zero, once the float noise"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
       "module": "benchhand_sdk.safe",
       "name": "safe_cut",
-      "signature": "(source: Any, *tools: Any) -> Any",
-      "summary": "``source`` less every one of ``tools``, in one Boolean."
+      "signature": "(source: Any, *tools: Any, require_change: bool = False, expected_net_mm3: float | None = None, tolerance_mm3: float | None = None) -> Any",
+      "summary": "``source`` less every one of ``tools``, in one Boolean. The opt-in guard requires a change and a net removal"
     },
     {
       "kernels": [
@@ -17,8 +27,8 @@
       ],
       "module": "benchhand_sdk.safe",
       "name": "safe_fuse",
-      "signature": "(source: Any, *others: Any) -> Any",
-      "summary": "The union of ``source`` and every one of ``others``, in one Boolean."
+      "signature": "(source: Any, *others: Any, single_solid: bool = False, require_change: bool = False, expected_net_mm3: float | None = None, tolerance_mm3: float | None = None) -> Any",
+      "summary": "The union of ``source`` and every one of ``others``, in one Boolean. The opt-in guard requires one solid, a"
     },
     {
       "kernels": [
@@ -29,6 +39,56 @@
       "name": "safe_intersect",
       "signature": "(source: Any, *others: Any) -> Any",
       "summary": "The space ``source`` and every one of ``others`` share: one Boolean per other input, each step checked."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "clear",
+      "signature": "() -> None",
+      "summary": ""
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "mark",
+      "signature": "() -> int",
+      "summary": "A position in the record, to read what is added after it with :func:`since`."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "record",
+      "signature": "(texts: Iterable[str]) -> None",
+      "summary": "Keep ``texts``, in order, up to :data:`LIMIT` in all."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "recorded",
+      "signature": "() -> tuple[str, ...]",
+      "summary": "Every warning kept since the last :func:`clear`."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "since",
+      "signature": "(position: int) -> tuple[str, ...]",
+      "summary": "The warnings kept after ``position``, which :func:`mark` gave."
     }
   ]
 }

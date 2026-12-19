@@ -40,16 +40,22 @@ def test_the_committed_listing_equals_a_regeneration() -> None:
 def test_the_committed_listing_lists_the_safe_edits_and_no_class() -> None:
     listed = json.loads(describe.LISTING.read_bytes())["functions"]
     assert [(entry["module"], entry["name"]) for entry in listed] == [
+        ("benchhand_sdk.guards", "mm3"),
         ("benchhand_sdk.safe", "safe_cut"),
         ("benchhand_sdk.safe", "safe_fuse"),
         ("benchhand_sdk.safe", "safe_intersect"),
+        ("benchhand_sdk.warnings", "clear"),
+        ("benchhand_sdk.warnings", "mark"),
+        ("benchhand_sdk.warnings", "record"),
+        ("benchhand_sdk.warnings", "recorded"),
+        ("benchhand_sdk.warnings", "since"),
     ]
-    assert listed[0] == {
+    assert listed[-2] == {
         "kernels": ["cadquery", "build123d"],
-        "module": "benchhand_sdk.safe",
-        "name": "safe_cut",
-        "signature": "(source: Any, *tools: Any) -> Any",
-        "summary": "``source`` less every one of ``tools``, in one Boolean.",
+        "module": "benchhand_sdk.warnings",
+        "name": "recorded",
+        "signature": "() -> tuple[str, ...]",
+        "summary": "Every warning kept since the last :func:`clear`.",
     }
 
 
@@ -67,14 +73,16 @@ def test_a_public_function_added_without_regenerating_fails_the_drift_check(extr
         encoding="utf-8",
     )
     assert describe.render() != describe.LISTING.read_bytes()
-    assert describe.listing()["functions"][-1] == {
+    assert next(
+        entry for entry in describe.listing()["functions"] if entry["module"] == "benchhand_sdk.threads_draft"
+    ) == {
         "kernels": ["build123d"],
         "module": "benchhand_sdk.threads_draft",
         "name": "printed_thread",
         "signature": "(diameter_mm: float, pitch_mm: float, *, profile: str) -> object",
         "summary": "A printed thread.",
     }
-    assert len(describe.listing()["functions"]) == 4
+    assert len(describe.listing()["functions"]) == 10
 
 
 def test_a_public_module_without_all_stops_the_listing(extra_module: Path) -> None:

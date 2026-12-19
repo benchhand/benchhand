@@ -14,6 +14,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
+import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.sdk.describe_schema import SdkDescription
 from benchhand_core.middleware import CallContext, Surface
@@ -23,12 +24,27 @@ from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 KERNEL_MODULES = ("OCP", "cadquery", "build123d", "benchhand_kernel")
 
 
+def kernel_modules_loaded() -> list[str]:
+    """Each of ``KERNEL_MODULES`` that is loaded, as a top-level name."""
+    return [name for name in KERNEL_MODULES if name in sys.modules]
+
+
+@pytest.fixture
+def no_kernel_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Forget any kernel module an earlier test of this process loaded (the kernel package's own tests run in the
+    same pytest process), so the test sees only what its own call loads. The modules are put back afterwards."""
+    for name in list(sys.modules):
+        if name.split(".")[0] in KERNEL_MODULES:
+            monkeypatch.delitem(sys.modules, name)
+
+
 def context(project: Path, surface: Surface = Surface.mcp) -> CallContext:
     return CallContext(
         project_root=project, session_id="s", call_id="c1", benchhand_version="0.3.0", surface=surface
     )
 
 
+@pytest.mark.usefixtures("no_kernel_loaded")
 def test_sdk_describe_through_the_chain_lists_safe_cut_validated_and_stamped_without_a_kernel(
     tmp_path: Path,
 ) -> None:
@@ -44,14 +60,24 @@ def test_sdk_describe_through_the_chain_lists_safe_cut_validated_and_stamped_wit
     assert safe_cut.model_dump(mode="json") == {
         "module": "benchhand_sdk.safe",
         "name": "safe_cut",
-        "signature": "(source: Any, *tools: Any) -> Any",
-        "summary": "``source`` less every one of ``tools``, in one Boolean.",
+        "signature": (
+            "(source: Any, *tools: Any, require_change: bool = False, expected_net_mm3: float | None = None, "
+            "tolerance_mm3: float | None = None) -> Any"
+        ),
+        "summary": (
+            "``source`` less every one of ``tools``, in one Boolean. "
+            "The opt-in guard requires a change and a net removal"
+        ),
         "kernels": ["cadquery", "build123d"],
     }
-    assert [entry.name for entry in description.functions] == ["safe_cut", "safe_fuse", "safe_intersect"]
+    assert [entry.name for entry in description.functions if entry.module == "benchhand_sdk.safe"] == [
+        "safe_cut",
+        "safe_fuse",
+        "safe_intersect",
+    ]
     assert result.provenance is not None
     assert result.provenance.tool == "sdk.describe"
-    assert [name for name in KERNEL_MODULES if name in sys.modules] == []
+    assert kernel_modules_loaded() == []
 
 
 def test_sdk_describe_returns_the_listing_the_sdk_ships(tmp_path: Path) -> None:

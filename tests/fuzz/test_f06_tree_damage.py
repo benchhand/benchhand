@@ -90,6 +90,9 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
     # reaches either.
     if tool in {"record.read", "record.write_decision"}:
         return ExpectedOutcome("ok", ())
+    # sdk.describe lists the SDK's functions and reads nothing from the project tree.
+    if tool == "sdk.describe":
+        return ExpectedOutcome("ok", ())
     if (
         tool == "result.retrieve"
     ):  # the seed's handle names no saved result in a fresh worker, whatever is damaged
@@ -303,13 +306,14 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
+def test_only_the_recheck_record_result_sdk_and_version_families_run_on_debug_today(
     f06_context: TreeContext,
 ) -> None:
     assert f06_context.families.runnable == {
         "recheck": ("recheck.stamp", "recheck.verify"),
         "record": ("record.read", "record.write_decision"),
         "result": ("result.retrieve",),
+        "sdk": ("sdk.describe",),
         "version": ("version.verify",),
     }
 
