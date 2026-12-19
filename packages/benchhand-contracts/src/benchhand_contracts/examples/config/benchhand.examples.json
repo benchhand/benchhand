@@ -34,6 +34,10 @@
           },
           "freecad": {
             "probe_timeout_s": 300
+          },
+          "kernel": {
+            "build_workers": 8,
+            "diff_time_budget_s": 60
           }
         }
       ],
@@ -88,6 +92,10 @@
             "freecad": {
               "probe_timeout_s": 300
             },
+            "kernel": {
+              "build_workers": 8,
+              "diff_time_budget_s": 60
+            },
             "x-conformance-unknown": true
           }
         },
@@ -115,6 +123,10 @@
             },
             "freecad": {
               "probe_timeout_s": 300
+            },
+            "kernel": {
+              "build_workers": 8,
+              "diff_time_budget_s": 60
             }
           }
         }
