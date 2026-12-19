@@ -459,6 +459,9 @@ _OWN: Mapping[str, str] = {
     "freecad.addon_digest_mismatch": "a FreeCAD addon's commit archive doesn't hash to the sha256 its provider's lock pins, so nothing of it was extracted",
     "freecad.addon_extract_refused": "a FreeCAD addon's commit archive can't be extracted inside its staging folder",
     "freecad.addon_fetch_failed": "a FreeCAD addon's commit archive couldn't be fetched within its bounds",
+    "freecad.download_digest_mismatch": "a FreeCAD download doesn't hash to the sha256 the version list pins, so nothing of it was unpacked",
+    "freecad.download_failed": "a FreeCAD download couldn't be fetched or installed, and its staging was removed",
+    "freecad.download_limit": "a FreeCAD download passed the fixed time or byte limit of the download step, or the step waited past its deadline for another installer",
     "freecad.lock_abi_mismatch": "a FreeCAD provider's lock pins a distribution with no wheel that FreeCAD's Python accepts",
     "freecad.version_list_invalid": "the FreeCAD version list breaks its contract or lists a version or a platform twice, so it offers nothing",
     # guide: the guide tool

@@ -312,7 +312,7 @@ def _managed(host: Host, notes: list[Finding]) -> Iterator[Path]:
         folders = sorted((entry for entry in host.managed_root.iterdir() if entry.is_dir()), key=str)
     except OSError:
         return
-    installs = [(record, folder) for folder in folders if (record := _record(folder)) is not None]
+    installs = [(record, folder) for folder in folders if (record := read_record(folder)) is not None]
     # A stable sort, so installs of one version keep their folder order.
     installs.sort(key=lambda pair: version_key(pair[0].version), reverse=True)
     for record, folder in installs:
@@ -323,7 +323,7 @@ def _managed(host: Host, notes: list[Finding]) -> Iterator[Path]:
             yield command
 
 
-def _record(folder: Path) -> FreecadInstall | None:
+def read_record(folder: Path) -> FreecadInstall | None:
     """The install record of ``folder`` when it is a regular file within the cap that the published schema
     accepts, else None."""
     try:
