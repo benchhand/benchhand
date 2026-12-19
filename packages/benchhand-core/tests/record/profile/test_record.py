@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import errno
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -608,6 +609,55 @@ def test_a_second_recording_of_a_machining_only_product_after_a_printing_one_dro
     result = record(lamp_arm, accept=COMMON)
     assert result.findings == []
     assert profile(lamp_arm)["processes"] == {}
+
+
+def test_a_recording_reports_the_decision_of_the_profile_it_replaced(template: Path) -> None:
+    first = record(template, accept=COMMON)
+    second = record(template, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+    assert [(result.decision, result.replaced) for result in (first, second)] == [
+        ("DR-001", None),
+        ("DR-002", "DR-001"),
+    ]
+
+
+def test_of_two_overlapping_recordings_the_later_reports_that_it_replaced_the_earlier(
+    template: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first recording holds the project lock, paused before it stages its decision, while the second starts
+    from the same state, the product with no profile, and waits for the lock. The second then reads the first's
+    committed profile, replaces it and says so: the two never both report a first recording (bhn-0x8nz)."""
+    inside, resume = threading.Event(), threading.Event()
+    render = recorder.render_new_decision
+
+    def paused(decision: Any) -> Any:
+        if threading.current_thread().name == "first":
+            inside.set()
+            assert resume.wait(30)
+        return render(decision)
+
+    monkeypatch.setattr(recorder, "render_new_decision", paused)
+    results: dict[str, Recorded] = {}
+    answers = {"first": {}, "second": {"/flow/profile/stack_up": "off"}}
+
+    def run(name: str) -> None:
+        results[name] = record(template, answers[name], accept=COMMON)
+
+    first = threading.Thread(target=run, args=("first",), name="first")
+    second = threading.Thread(target=run, args=("second",), name="second")
+    first.start()
+    assert inside.wait(30)
+    second.start()
+    second.join(0.5)
+    assert second.is_alive(), "the second recording waits for the lock the first holds"
+    resume.set()
+    first.join(30)
+    second.join(30)
+    assert [(results[name].decision, results[name].replaced) for name in ("first", "second")] == [
+        ("DR-001", None),
+        ("DR-002", "DR-001"),
+    ]
+    assert (results["first"].findings, results["second"].findings) == ([], [])
+    assert (profile(template)["decision"], profile(template)["stack_up"]) == ("DR-002", "off")
 
 
 # --- a recording that is refused changes nothing ------------------------------------------------------------------

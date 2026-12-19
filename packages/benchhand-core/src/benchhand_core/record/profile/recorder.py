@@ -16,7 +16,9 @@ field (`yaml_edit.merge_entry`): only the values that change are spliced and a s
 comments around them stay. A recording that would still drop a comment, such as one inside a stale field or inside a
 mapping that a scalar replaces, is refused (`profile.layout_unsupported`), and nothing changes. So is one that would
 change, replace or remove a YAML block scalar (`|` or `>`) inside the profile, and one whose edit would leave text
-that doesn't parse; a block scalar that keeps its value stays as written. The
+that doesn't parse; a block scalar that keeps its value stays as written. A recording reports the decision of the
+profile it replaced, read under the lock (`Recorded.replaced`), so when two recordings overlap, the later one says
+that it replaced the earlier one's profile. The
 transaction replaces product.yaml only while it holds the bytes the new text was built from, so an editor's save
 in between refuses the recording with `record.changed_on_disk` (`RecordTransaction.write`, `expect`).
 
@@ -101,11 +103,15 @@ class Recording:
 class Recorded:
     """The result of `record_profile`: the decision written and each field's `asked` entry, or the findings that
     refused the recording, in which case `decision` is None and nothing was written. `findings` holds what the
-    transaction's start recovered, when it recorded."""
+    transaction's start recovered, when it recorded. `replaced` is the decision that the profile this recording
+    replaced cited, as read under the project lock: a caller that started from another state, such as one that
+    asked the questions before an overlapping recording landed, sees which profile it replaced. It is None when the
+    product held no profile, or one that cited no decision."""
 
     decision: str | None
     asked: Mapping[str, str]
     findings: list[Finding]
+    replaced: str | None = None
 
     @property
     def refused(self) -> bool:
@@ -124,18 +130,20 @@ def record_profile(root: Path, recording: Recording) -> Recorded:
     """Record the profile of the project at `root`, or refuse it with findings and change nothing."""
     try:
         with RecordTransaction(root) as transaction:
-            written, asked = _stage(root, recording, transaction)
+            written, asked, replaced = _stage(root, recording, transaction)
     except _RefusedError as refusal:
         return Recorded(None, {}, refusal.findings)
     except RecordError as failure:
         return Recorded(None, {}, failure.findings())
-    return Recorded(written, asked, transaction.recovered)
+    return Recorded(written, asked, transaction.recovered, replaced)
 
 
-def _stage(root: Path, recording: Recording, transaction: RecordTransaction) -> tuple[str, dict[str, str]]:
-    """Stage the product text and the decision file in `transaction`; the decision id and the `asked` entries. The
-    product's bytes are read before the record, so a save that lands after them, the record read included, refuses
-    the transaction (`record.changed_on_disk`)."""
+def _stage(
+    root: Path, recording: Recording, transaction: RecordTransaction
+) -> tuple[str, dict[str, str], str | None]:
+    """Stage the product text and the decision file in `transaction`; the decision id, the `asked` entries and the
+    decision the replaced profile cited. The product's bytes are read before the record, so a save that lands
+    after them, the record read included, refuses the transaction (`record.changed_on_disk`)."""
     source = read_bytes(root, documents.PRODUCT.path)
     read = read_record(root)
     product = _product(read)
@@ -158,7 +166,7 @@ def _stage(root: Path, recording: Recording, transaction: RecordTransaction) -> 
     # STUB(bhn-z9pz): swap this for the approvals spec's decision writer (AP-1, bhn-pu2) once it writes inside a
     # RecordTransaction. store.save_decision opens a transaction of its own, so it can't join this one.
     transaction.create(path, rendered)
-    return decision, asked
+    return decision, asked, _cited(product)
 
 
 def _product(read: RecordRead) -> Mapping[str, Any]:
@@ -176,6 +184,13 @@ def _product(read: RecordRead) -> Mapping[str, Any]:
         failure = broken[0] if broken else RecordMissingError(documents.PRODUCT.path)
         raise _RefusedError(failure.findings())
     return as_json(read.product)  # type: ignore[no-any-return]
+
+
+def _cited(product: Mapping[str, Any]) -> str | None:
+    """The decision the product's profile cites, or None when it holds no profile or one that cites none."""
+    profile = product.get("flow", {}).get("profile")
+    decision = profile.get("decision") if isinstance(profile, Mapping) else None
+    return decision if isinstance(decision, str) else None
 
 
 def _applicable(product: Mapping[str, Any], read: RecordRead, recording: Recording) -> tuple[Question, ...]:
