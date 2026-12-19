@@ -7,11 +7,16 @@ record transaction (spec 005, FR-002 to FR-007, FR-081, FR-082 and FR-087; resea
 
 `record_profile(root, recording)` takes, for each applicable field, an answer or an accepted default, and an
 optional decision id. It writes `flow.profile` and `storage.sealed_binaries` of `design/product.yaml` as text, through
-`migrate.yaml_edit.Document`, so comments, key order and flow style stay and every string is quoted, and an accepted
+`migrate.yaml_edit`, so comments, key order and flow style stay and every string is quoted, and an accepted
 design decision, `design/decisions/DR-###-flow-profile.md`, that lists every answer and who gave it. Both files are
 staged in one `RecordTransaction`, which allocates the decision id under the project lock, so a failure in either
 write leaves both as they were. The recorder never writes `flow.profile.storage_results_in_git` or
-`storage.results_in_git` (FR-087). A second recording replaces `flow.profile` whole, under its new decision (FR-005).
+`storage.results_in_git` (FR-087). A second recording replaces `flow.profile` under its new decision (FR-005), field by
+field (`yaml_edit.merge_entry`): only the values that change are spliced and a stale field is removed, so the
+comments around them stay. A recording that would still drop a comment, such as one inside a stale field or inside a
+mapping that a scalar replaces, is refused (`profile.layout_unsupported`), and nothing changes. The
+transaction replaces product.yaml only while it holds the bytes the new text was built from, so an editor's save
+in between refuses the recording with `record.changed_on_disk` (`RecordTransaction.write`, `expect`).
 
 A refusal is a list of findings, never an exception, and changes nothing. The first findings name a skipped option, an
 answer to a question that doesn't apply (`profile.option_skipped`, FR-004); then, per question in order, one that is
@@ -38,7 +43,7 @@ from benchhand_contracts.models.record.decision_schema import DesignDecision, St
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
-from benchhand_core.record.migrate.yaml_edit import Document, LayoutError
+from benchhand_core.record.migrate.yaml_edit import LayoutError, comments, merge_entry
 from benchhand_core.record.model import Decision, as_json
 from benchhand_core.record.profile.questions import (
     PRODUCT_SCHEMA_ID,
@@ -51,9 +56,10 @@ from benchhand_core.record.profile.questions import (
 from benchhand_core.record.store import (
     RecordRead,
     RecordTransaction,
+    decoded_text,
     document_from_text,
+    read_bytes,
     read_record,
-    read_text,
     render_new_decision,
 )
 
@@ -122,7 +128,10 @@ def record_profile(root: Path, recording: Recording) -> Recorded:
 
 
 def _stage(root: Path, recording: Recording, transaction: RecordTransaction) -> tuple[str, dict[str, str]]:
-    """Stage the product text and the decision file in `transaction`; the decision id and the `asked` entries."""
+    """Stage the product text and the decision file in `transaction`; the decision id and the `asked` entries. The
+    product's bytes are read before the record, so a save that lands after them, the record read included, refuses
+    the transaction (`record.changed_on_disk`)."""
+    source = read_bytes(root, documents.PRODUCT.path)
     read = read_record(root)
     product = _product(read)
     questions = _applicable(product, read, recording)
@@ -138,8 +147,8 @@ def _stage(root: Path, recording: Recording, transaction: RecordTransaction) -> 
     decision = _decision_id(transaction, recording)
     asked = _asked(questions, recording)
     profile = _profile(questions, recording, decision, asked)
-    text = _product_text(root, profile, _value(recording, STORAGE))
-    transaction.write(documents.PRODUCT.path, text)
+    text = _product_text(decoded_text(documents.PRODUCT.path, source), profile, _value(recording, STORAGE))
+    transaction.write(documents.PRODUCT.path, text, expect=source)
     path, rendered = render_new_decision(_decision(decision, recording, questions, asked))
     # STUB(bhn-z9pz): swap this for the approvals spec's decision writer (AP-1, bhn-pu2) once it writes inside a
     # RecordTransaction. store.save_decision opens a transaction of its own, so it can't join this one.
@@ -311,13 +320,13 @@ def _put(tree: dict[str, Any], path: str, value: Any) -> None:
     tree[last] = copy.deepcopy(value)
 
 
-def _product_text(root: Path, profile: Mapping[str, Any], sealed_binaries: Any) -> str:
-    """The text of product.yaml with `flow.profile` and `storage.sealed_binaries` set, and checked against its
-    contract."""
-    text = read_text(root, documents.PRODUCT.path)
+def _product_text(source: str, profile: Mapping[str, Any], sealed_binaries: Any) -> str:
+    """The text `source` of product.yaml with `flow.profile` and `storage.sealed_binaries` set, field by field,
+    keeping every comment, and checked against its contract."""
     try:
-        text = _set(text, ("flow",), "profile", profile)
-        text = _set(text, ("storage",), "sealed_binaries", sealed_binaries, create=True)
+        text = merge_entry(source, ("flow",), "profile", profile)
+        text = merge_entry(text, ("storage",), "sealed_binaries", sealed_binaries, create=True)
+        _keeps_comments(source, text)
     except LayoutError as layout:
         message = f"product.yaml can't be edited as text: {layout.message}"
         raise _RefusedError(
@@ -331,21 +340,14 @@ def _product_text(root: Path, profile: Mapping[str, Any], sealed_binaries: Any) 
     return text
 
 
-def _set(text: str, path: tuple[str, ...], key: str, value: Any, *, create: bool = False) -> str:
-    """`text` with `key` of the mapping at `path` set to `value`; with `create`, the mapping at `path` is made
-    at the root when it is missing."""
-    document = Document.parse(text)
-    target = next(document.mappings_at(path), None)
-    if target is None:
-        root = document.root_target()
-        if not create or root is None:
-            raise LayoutError(
-                path, f"{'/'.join(path)} is no mapping", "Write it as a mapping, then record again."
-            )
-        document.set_entry(root, path[0], {key: value})
-    else:
-        document.set_entry(target, key, value)
-    return document.result()
+def _keeps_comments(source: str, text: str) -> None:
+    """Refuse an edit that drops or changes a comment of `source` (FR-007), at the profile."""
+    if comments(source) != comments(text):
+        raise LayoutError(
+            ("flow", "profile"),
+            "recording would drop a comment inside flow.profile",
+            "Move the comment out of the field that changes, or remove it, then record again.",
+        )
 
 
 def _decision(

@@ -31,6 +31,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record import documents, store
+from benchhand_core.record.profile import recorder
 from benchhand_core.record.profile.questions import QUESTIONS
 from benchhand_core.record.profile.recorder import Recorded, Recording, record_profile
 
@@ -436,6 +437,102 @@ def test_a_second_recording_in_block_style_replaces_the_profile_in_place(templat
     assert '    stack_up: "on"\n' in text
     assert profile(template)["decision"] == "DR-002"
     assert yaml.safe_load(text)["use_case"]["status"] == "unknown"  # what follows the profile is untouched
+
+
+def test_a_second_recording_keeps_every_comment_inside_the_profile(template: Path) -> None:
+    """FR-007: comments after `profile:`, between its fields and inside a nested field all stay, since only the
+    values that change are spliced."""
+    record(template, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+    text = product_text(template)
+    for old, new in (
+        ("  profile:\n", "  profile:  # recorded at INTENT\n"),
+        (
+            '    decision: "DR-001"\n',
+            '    decision: "DR-001"  # the decision that holds it\n    # the FEA answer\n',
+        ),
+        ("      enabled: true\n", "      enabled: true\n      # accurate until the owner asks for fast\n"),
+        ('    stack_up: "off"\n', '    stack_up: "off"  # no stack case yet\n    # the critique answer\n'),
+    ):
+        assert old in text
+        text = text.replace(old, new)
+    (template / PRODUCT).write_text(text, encoding="utf-8")
+    kept = [line.strip() for line in text.splitlines() if "#" in line]
+
+    result = record(
+        template, {"/flow/profile/stack_up": "on", "/flow/profile/critique": "light"}, accept=COMMON
+    )
+    assert (result.decision, result.findings) == ("DR-002", [])
+    after = product_text(template)
+    for line in (
+        "  profile:  # recorded at INTENT\n",
+        '    decision: "DR-002"  # the decision that holds it\n    # the FEA answer\n    fea:\n',
+        "      enabled: true\n      # accurate until the owner asks for fast\n",
+        '    stack_up: "on"  # no stack case yet\n    # the critique answer\n    critique: "light"\n',
+    ):
+        assert line in after
+    assert [line.strip() for line in after.splitlines() if "#" in line] == [
+        line.replace('"DR-001"', '"DR-002"').replace('"off"', '"on"') for line in kept
+    ]
+    assert (profile(template)["stack_up"], profile(template)["critique"]) == ("on", "light")
+
+
+def test_a_second_recording_keeps_the_comments_of_a_flow_style_profile(flow_style: Path) -> None:
+    record(flow_style, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+    text = product_text(flow_style)
+    old = ', stack_up: "off",'
+    assert old in text
+    (flow_style / PRODUCT).write_text(
+        text.replace(old, ',  # the FEA answer\n    stack_up: "off",'), encoding="utf-8"
+    )
+
+    result = record(flow_style, {"/flow/profile/critique": "light"}, accept=COMMON)
+    assert result.findings == []
+    after = product_text(flow_style)
+    assert ',  # the FEA answer\n    stack_up: "auto", critique: "light",' in after
+    assert (profile(flow_style)["decision"], profile(flow_style)["critique"]) == ("DR-002", "light")
+
+
+def test_a_second_recording_that_would_drop_a_comment_in_a_stale_field_is_refused_and_changes_nothing(
+    template: Path,
+) -> None:
+    """The prototype's `storage_results_in_git` goes on a new recording (FR-087); the comment on its line can't
+    stay, so the recording is refused and product.yaml is byte-identical."""
+    record(template, accept=COMMON)
+    text = product_text(template).replace(
+        '    motion: "auto"\n',
+        '    motion: "auto"\n    storage_results_in_git: false  # the prototype\'s answer\n',
+    )
+    (template / PRODUCT).write_text(text, encoding="utf-8")
+    before = design(template)
+    result = record(template, accept=COMMON)
+    assert (result.decision, codes(result)) == (None, [("profile.layout_unsupported", "/flow/profile")])
+    assert "comment" in result.findings[0].message
+    assert design(template) == before
+
+
+def test_an_editor_save_after_the_product_is_read_refuses_the_recording_and_keeps_the_save(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0026's editor save: product.yaml is saved after the recorder built its new text from it and before the
+    transaction's snapshot. The recording is refused with `record.changed_on_disk` and writes nothing."""
+    saved = (lamp_arm / PRODUCT).read_bytes() + b"# saved by an editor\n"
+    build = recorder._product_text
+
+    def build_then_save(*args: Any) -> str:
+        text = build(*args)
+        (lamp_arm / PRODUCT).write_bytes(saved)
+        return text
+
+    monkeypatch.setattr(recorder, "_product_text", build_then_save)
+    decisions = tree(lamp_arm / documents.DECISIONS_DIR)
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING])
+    assert (result.decision, [(finding.code, finding.path) for finding in result.findings]) == (
+        None,
+        [("record.changed_on_disk", PRODUCT)],
+    )
+    assert (lamp_arm / PRODUCT).read_bytes() == saved
+    assert tree(lamp_arm / documents.DECISIONS_DIR) == decisions
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 
 def test_a_second_recording_of_a_machining_only_product_after_a_printing_one_drops_the_printing_answers(

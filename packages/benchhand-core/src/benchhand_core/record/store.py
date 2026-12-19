@@ -73,7 +73,7 @@ import posixpath
 import re
 import secrets
 import stat
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
@@ -1274,6 +1274,19 @@ class RecordTargetExistsError(RecordError):
         )
 
 
+class RecordChangedError(RecordError):
+    """A file a record transaction replaces (`RecordTransaction.write` with `expect`) no longer holds the bytes its
+    new text was built from, as when an editor saved it after the caller read it: the transaction writes nothing,
+    and the file stays as it is."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            path,
+            "the file changed on disk after it was read, so nothing is written over it; read it again and retry",
+            code="record.changed_on_disk",
+        )
+
+
 class RecordTransaction:
     """Several record file writes as one (spec 005, FR-006, FR-081; data-model.md, Record transaction).
 
@@ -1300,6 +1313,9 @@ class RecordTransaction:
             set()
         )  # each resolved destination `create` staged, installed without a replace
         self._allocated: set[str] = set()
+        self._expected: dict[
+            str, tuple[str, bytes]
+        ] = {}  # each destination `write` checks, to its path and bytes
         self._stack = contextlib.ExitStack()
         self._entered = False
 
@@ -1324,20 +1340,24 @@ class RecordTransaction:
         with self._stack:
             if kind is None and self._writes:
                 self._held()
-                _apply(self.root, self._writes, self._created)
+                _apply(self.root, self._writes, self._created, self._expected)
 
     def _held(self) -> None:
         if not self._entered:
             raise ValueError("a record transaction is used inside its with block")
 
-    def write(self, path: str, text: str) -> None:
+    def write(self, path: str, text: str, *, expect: bytes | None = None) -> None:
         """Stage `text` as the record file at `path`, written when the transaction exits cleanly. `path` is
         resolved now, once (`_destination`), and that destination is the one backed up, written, journalled and
         rolled back. A second record path that resolves to the same file is refused with `record.path_refused`
         before anything is written, and a `text` past its byte bound (`byte_limit`) with `record.too_large`, since
-        the next read of `path` refuses it. A recovery reads a target within the fixed text cap to recognise its
+        the next read of `path` refuses it. With `expect`, the bytes `text` was built from, a target whose bytes
+        at the snapshot are other ones refuses the transaction with `record.changed_on_disk` (`RecordChangedError`)
+        before anything is written. A recovery reads a target within the fixed text cap to recognise its
         after-state, whatever the bound was when it was staged."""
-        self._stage(path, text, _destination)
+        destination = self._stage(path, text, _destination)
+        if expect is not None:
+            self._expected[destination] = (path, expect)
 
     def _stage(self, path: str, text: str, resolve: Callable[[Path, str], str]) -> str:
         self._held()
@@ -1547,13 +1567,20 @@ def settle_journal(project: Path, lock: ProjectLock) -> list[Finding]:
 # --- writing, committing and rolling back
 
 
-def _apply(root: Path, writes: dict[str, str | None], created: set[str]) -> None:
+def _apply(
+    root: Path,
+    writes: dict[str, str | None],
+    created: set[str],
+    expected: Mapping[str, tuple[str, bytes]] | None = None,
+) -> None:
     """Write every staged file, `writes` by its resolved destination (`_destination`), as one transaction, under
     the project lock: journal every target's earlier bytes and after-state, replace each target, bump the
     generation, then commit by renaming the journal away (`_commit`). Each target of `created` is installed
     without a replace: one that is there already, or lands before its link, refuses with
-    `RecordTargetExistsError`, before `.benchhand/record-txn/` is made when it is there at the snapshot. A failure
-    before that rename rolls every target the transaction reached back, then raises."""
+    `RecordTargetExistsError`, before `.benchhand/record-txn/` is made when it is there at the snapshot. A target
+    of `expected` (its record path and bytes, by destination) whose bytes at the snapshot are other ones refuses
+    with `RecordChangedError`, before that folder is made. A failure before that rename rolls every target the
+    transaction reached back, then raises."""
     # A new file's name is checked before any target is read, without following a link there, so a link at
     # that name refuses as taken even when reading through it would fail (S13 final delta).
     taken = [path for path in writes if path in created and os.path.lexists(_at(root, path))]
@@ -1563,6 +1590,9 @@ def _apply(root: Path, writes: dict[str, str | None], created: set[str]) -> None
     taken = [entry.path for entry in entries if entry.path in created and entry.earlier is not None]
     if taken:
         raise RecordTargetExistsError(taken[0])
+    changed = [named for entry in entries if (named := _changed(entry, expected or {})) is not None]
+    if changed:
+        raise RecordChangedError(changed[0])
     data = _journal_data(entries)
     folder = _transaction_folder(root)
     _write_journal(folder, data)
@@ -1585,6 +1615,14 @@ def _apply(root: Path, writes: dict[str, str | None], created: set[str]) -> None
         _roll_back(root, folder, entries[:attempted])
         raise
     _commit(folder, discard)
+
+
+def _changed(entry: Journalled, expected: Mapping[str, tuple[str, bytes]]) -> str | None:
+    """The record path of `entry`'s target when its bytes at the snapshot aren't the expected ones, else None."""
+    if entry.path not in expected:
+        return None
+    path, data = expected[entry.path]
+    return None if entry.earlier == data else path
 
 
 def _journal_entry(root: Path, path: str, text: str | None) -> Journalled:

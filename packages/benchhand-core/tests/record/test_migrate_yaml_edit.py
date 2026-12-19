@@ -126,3 +126,43 @@ def test_an_entry_the_mapping_has_is_replaced_whole_and_once(text: str, expected
 def test_an_entry_in_a_shared_mapping_or_holding_an_anchor_is_refused(text: str) -> None:
     with pytest.raises(yaml_edit.LayoutError):
         _set(text, "k", {"n": "v"})
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "expected"),
+    [
+        # a changed scalar is spliced alone; the comments around it stay, and an unchanged one keeps its bytes
+        (
+            "a:\n  k:  # after the key\n    # before n\n    n: 1  # on n\n    b: true\n",
+            {"n": 2, "b": True},
+            "a:\n  k:  # after the key\n    # before n\n    n: 2  # on n\n    b: true\n",
+        ),
+        # a plain string is rewritten quoted
+        ("a:\n  k:\n    s: off\n", {"s": "off"}, 'a:\n  k:\n    s: "off"\n'),
+        # a new entry goes last, a stale one goes, in flow style with a trailing comma, which stays last
+        ("a: {k: {n: 1, old: 2,}}\n", {"n": 1, "new": 3}, "a: {k: {n: 1, new: 3,}}\n"),
+        # a nested mapping and its parent both gain an entry at one place
+        (
+            "a:\n  k:\n    m:\n      x: 1\n",
+            {"m": {"x": 1, "y": 2}, "z": 3},
+            "a:\n  k:\n    m:\n      x: 1\n      y: 2\n    z: 3\n",
+        ),
+        # every entry stale: the new ones are added first, so the mapping never goes empty
+        ("a:\n  k:\n    old: 1\n", {"n": 1}, "a:\n  k:\n    n: 1\n"),
+        # a mapping emptied is written {} whole
+        ("a:\n  k:\n    old: 1\n", {}, "a:\n  k: {}\n"),
+    ],
+)
+def test_merge_entry_edits_only_what_changes(text: str, value: dict[str, object], expected: str) -> None:
+    assert yaml_edit.merge_entry(text, A, "k", value) == expected
+
+
+def test_merge_entry_makes_a_missing_mapping_at_the_root_only_when_asked() -> None:
+    assert yaml_edit.merge_entry("b: 1\n", A, "k", "v", create=True) == 'b: 1\na:\n  k: "v"\n'
+    with pytest.raises(yaml_edit.LayoutError):
+        yaml_edit.merge_entry("b: 1\n", A, "k", "v")
+
+
+def test_comments_are_found_outside_scalars_only() -> None:
+    text = '# head\na: "x # not one"  # one\nb: c#d\nc: |\n  # not one either\nd: 1 #tail\n'
+    assert yaml_edit.comments(text) == ["# head", "# one", "#tail"]

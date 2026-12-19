@@ -118,6 +118,7 @@ _OWN: Mapping[str, str] = {
     "profile.option_skipped": "an answer is given for a question that doesn't apply to the product",
     # record: reading, validating and writing the record
     "record.busy": "another process holds the record's lock",
+    "record.changed_on_disk": "a record file changed on disk after an update read it, so nothing was written",
     "record.check_skipped": "a check didn't run, because a document it needs can't be used",
     "record.commit_unconfirmed": "an update is in place, but its commit isn't known to be on disk",
     "record.csv_columns": "a CSV header lacks a required column, or names an unknown or repeated one",

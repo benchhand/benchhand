@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Targeted edits of YAML text: rename a key, replace a scalar value, insert or remove mapping entries.
+"""Targeted edits of YAML text: rename a key, replace a scalar value, insert or remove mapping entries, and bring
+a mapping to a new value entry by entry (`merge_entry`).
 
 Each edit is a splice at the character positions PyYAML's composer reports for the nodes it touches, so every
 other byte of the file (comments, key order, quoting, flow or block style, indentation, line endings) stays as
@@ -314,6 +315,56 @@ class Document:
             rendered = f"{key}:{_block_text(value, column + 2, _newline(self.text))}"
         self.splices.append(Splice(name.start_mark.index, end, rendered))
 
+    def merge_step(self, target: Target, key: str, value: Any) -> bool:
+        """Make the first edit that brings `key` of `target` nearer to `value`, a JSON scalar or a mapping of them;
+        whether there was one to make. A mapping that replaces a mapping is edited entry by entry, its new entries
+        added last and its stale ones removed after, and a scalar that replaces a scalar is spliced over its own
+        text alone, so the text around each value that changes, comments included, stays. Any other value replaces
+        the entry whole (`set_entry`). Each edit is made on the text the edit before it left (`merge_entry`)."""
+        index = self._locate(target, key)
+        old = None if index is None else target.mapping.value[index][1]
+        if isinstance(old, MappingNode) and isinstance(value, Mapping):
+            if value:
+                return self._merge_mapping(self._child(target, key, old), value)
+            if not old.value:
+                return False  # {} stays {}
+        elif isinstance(old, ScalarNode) and not isinstance(value, Mapping) and old.style not in ("|", ">"):
+            return self._splice_scalar(target, key, old, value)
+        self.set_entry(target, key, value)
+        return True
+
+    def _child(self, target: Target, key: str, node: MappingNode) -> Target:
+        shared = target.shared or self._shared(node) or entry(node, MERGE_KEY) is not None
+        return Target((*target.steps, key), node, shared)
+
+    def _merge_mapping(self, target: Target, value: Mapping[str, Any]) -> bool:
+        for name, item in value.items():
+            if self.merge_step(target, name, item):
+                return True
+        stale = next(
+            (
+                str(key.value)
+                for key, _ in target.mapping.value
+                if isinstance(key, ScalarNode) and key.value not in value
+            ),
+            None,
+        )
+        if stale is None:
+            return False
+        self.remove_entries(target, (stale,))
+        return True
+
+    def _splice_scalar(self, target: Target, key: str, old: ScalarNode, value: Any) -> bool:
+        """Write `value` as JSON text over the scalar `old`, the value of `key`; whether its text changed."""
+        rendered = json.dumps(value, ensure_ascii=False)
+        start, end = old.start_mark.index, old.end_mark.index
+        if self.text[start:end] == rendered:
+            return False
+        if self._anchors_in(start, end) or self._shared(old):
+            raise LayoutError((*target.steps, key), f"{key} holds a YAML anchor", SHARED_FIX)
+        self.splices.append(Splice(start, end, rendered))
+        return True
+
     def remove_entries(self, target: Target, keys: tuple[str, ...]) -> None:
         """Remove the entries of `keys` from `target`; a mapping left empty becomes {}. An anchor inside a
         removed entry refuses the edit, since an alias elsewhere may name it."""
@@ -333,6 +384,57 @@ class Document:
 
 
 _PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_/]*")
+_COMMENT = re.compile(r"(?:^|(?<=[ \t]))#", re.MULTILINE)
+MAX_MERGE_EDITS = 1000
+MAPPING_FIX = "Write it as a mapping, then try again."
+
+
+def merge_entry(
+    text: str,
+    path: tuple[str, ...],
+    key: str,
+    value: Mapping[str, Any] | str | float | bool | None,
+    *,
+    create: bool = False,
+) -> str:
+    """`text` with `key` of the first mapping at `path` brought to `value`, one edit at a time
+    (`Document.merge_step`), each made on the text the edit before it left, so no two edits share a place. With
+    `create`, a mapping at `path` that is missing is made at the root. A layout no edit can change in place
+    raises LayoutError."""
+    for _ in range(MAX_MERGE_EDITS):
+        document = Document.parse(text)
+        target = next(document.mappings_at(path), None)
+        if target is None:
+            root = document.root_target()
+            if not create or root is None or len(path) != 1:
+                raise LayoutError(path, f"{'/'.join(path)} is no mapping", MAPPING_FIX)
+            document.set_entry(root, path[0], {key: value})
+        elif not document.merge_step(target, key, value):
+            return text
+        text = document.result()
+    raise LayoutError((*path, key), f"{key} takes more than {MAX_MERGE_EDITS} edits", BLOCK_FIX)
+
+
+def comments(text: str) -> list[str]:
+    """The comments of the YAML `text`, in order: each `#` that starts a line or follows white space, outside
+    every scalar, to the end of its line."""
+    spans = sorted(
+        (token.start_mark.index, token.end_mark.index)
+        for token in yaml.scan(text, Loader=yaml.SafeLoader)
+        if isinstance(token, yaml.ScalarToken)
+    )
+    starts = [start for start, _ in spans]
+    found = []
+    done = 0  # where the last comment found ends
+    for match in _COMMENT.finditer(text):
+        at = match.start()
+        inside = bisect.bisect_right(starts, at) - 1
+        if at < done or (inside >= 0 and spans[inside][1] > at):
+            continue
+        end = len(text) if (newline := text.find("\n", at)) < 0 else newline
+        found.append(text[at:end].rstrip())
+        done = end
+    return found
 
 
 def _newline(text: str) -> str:
