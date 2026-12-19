@@ -348,7 +348,9 @@ def _moved_change(record: UnitRecord, member: str, parent: str | None) -> str | 
 def _move_refusal(path: str, plan: _Planned, member: str, step: _Step, record: UnitRecord) -> Finding | None:
     """The refusal of moving `member` into the new child of `plan`, or None when the move keeps the record."""
     source = record.subassembly_of(member)
-    if source is not None and record.definitions[source].get("final_assembly") is True:
+    if source is None or record.definitions[source].get("final_assembly") is not True:
+        source = record.final_owner(member)
+    if source is not None:
         message = (
             f"moving {member} into the new subassembly {plan.key} would take it out of {source}, which has "
             "final_assembly: true"
