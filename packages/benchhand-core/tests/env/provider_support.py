@@ -10,7 +10,7 @@ validates them, and a real environment warmer builds a ``uv`` provider's environ
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from api.wheel_support import FakeUv, lock_for
@@ -55,13 +55,15 @@ network = false
 
 @dataclass
 class Session:
-    """The host and warmer of one session, and the cache root the warmer builds under."""
+    """The host and warmer of one session, the cache root the warmer builds under, and the name of each provider
+    whose build request the warmer asked for, in order."""
 
     host: ProviderHost
     warmer: EnvironmentWarmer
     cache: Path
     user: Path
     project: Path
+    requested: list[str] = field(default_factory=list)
 
 
 def write_provider(folder: Path, name: str, environment: str = SYSTEM, text: str | None = None) -> str:
@@ -86,7 +88,8 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
     """A session whose user lists one manifest for each of ``providers`` (name to environment text) and each of
     ``raw`` (folder name to the manifest's own text, which may be broken). ``select`` is ``providers.select``.
     ``project_listing`` are locations only the project's file names. The warmer's request for a provider is its
-    ``uv`` lock over the offline wheel, or none for a provider that builds no environment."""
+    ``uv`` lock over the offline wheel, or none for a provider that builds no environment; either way the session
+    records that the warmer asked (``Session.requested``)."""
     user, project = tmp_path / "user", tmp_path / "project"
     project.mkdir(exist_ok=True)
     locations = [write_provider(user / name, name, environment) for name, environment in providers.items()]
@@ -104,8 +107,10 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
     )
     cache = tmp_path / "cache"
     lock = lock_for(wheels, "1.0")
+    requested: list[str] = []
 
     def request_of(provider: DiscoveredProvider) -> BuildRequest | None:
+        requested.append(provider.name)
         return (
             BuildRequest(provider.name, ">=3.12", ("synthpkg",), lock)
             if provider.manifest.environment.kind == "uv"
@@ -123,4 +128,11 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
         builtin_root=builtin,
         roots=[tmp_path / "site"],
     )
-    return Session(host, warmer, cache, user, project)
+    return Session(host, warmer, cache, user, project, requested)
+
+
+def select(live: Session, *names: str) -> None:
+    """Rewrite the user's ``providers.select`` of ``live`` to ``names``, keeping its manifest locations."""
+    listing = live.user / "benchhand.toml"
+    kept = [line for line in listing.read_text().splitlines() if not line.startswith("select =")]
+    listing.write_text("\n".join([*kept, f"select = {json.dumps(list(names))}", ""]))

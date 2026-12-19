@@ -21,6 +21,7 @@ import textwrap
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -65,7 +66,7 @@ from benchhand_core.providers.environments.warmer import EnvironmentState
 from job_support import running, wait_until
 from record_support import convert
 
-from .provider_support import SYSTEM, Session, manifest_text, session
+from .provider_support import SYSTEM, Session, manifest_text, select, session
 from .provider_support import UV as UV_ENVIRONMENT
 
 P, W, F, S, U = (
@@ -1101,7 +1102,7 @@ def provider_report(tmp_path: Path, live: Session) -> Any:
         environ=machine(tmp_path, UV_OK),
         config=ConfigCheck([]),
         project_root=None,
-        providers=provider_checks(live.host.inspect),
+        providers=provider_checks(live.host),
     )
     return DoctorService(sources, benchhand_version="1").run()
 
@@ -1193,7 +1194,7 @@ def test_doctor_failures_name_different_fixes(tmp_path: Path, wheels: Path, fake
         environ=machine(tmp_path, None),
         config=ConfigCheck([]),
         project_root=None,
-        providers=provider_checks(live.host.inspect),
+        providers=provider_checks(live.host),
     )
     checks = by_id(DoctorService(sources, benchhand_version="1").run())
     live.host.close()
@@ -1266,12 +1267,13 @@ def test_doctor_a_system_provider_has_no_environment_to_build(
 
 
 def inspected_as(live: Session, environment: EnvironmentState) -> Any:
-    """The inspection of ``live``'s only provider, with its environment state replaced."""
+    """``live``'s host, its only provider's environment state replaced in what it inspects."""
     inspection = live.host.inspect()
     (entry,) = inspection.providers
-    return lambda: dataclasses.replace(
+    replaced = dataclasses.replace(
         inspection, providers=(dataclasses.replace(entry, environment=environment),)
     )
+    return SimpleNamespace(inspect=lambda: replaced, check_inputs=live.host.check_inputs)
 
 
 @pytest.mark.parametrize(
@@ -1309,3 +1311,57 @@ def test_doctor_environment_states_the_warmer_can_report(  # noqa: PLR0913 - the
     check = only(ProviderEnvironmentCheck("beta", "beta", inspect))
     assert (check.status, check.reason) == (status, reason)
     assert check.warm == WarmState(state=WarmUpValue(environment.warm_up), progress=environment.progress)
+
+
+# --- r1 P1: a settings or manifest edit after discovery fails every provider check, never a pass -----------------
+
+PROVIDER_CHECKS = (
+    "provider.manifests",
+    "provider.manifest.alpha",
+    "provider.manifest.beta",
+    "provider.environment.alpha",
+    "provider.environment.beta",
+)
+CHANGED = "infra.provider.manifest_changed"
+CHANGED_FIX = (
+    "Restart benchhand to pick up the changed settings or manifests, then run benchhand doctor again."
+)
+
+
+def edit_manifest(live: Session) -> None:
+    (live.user / "beta" / "benchhand-provider.toml").write_text(
+        manifest_text("beta", UV_ENVIRONMENT).replace('version = "1.0.0"', 'version = "1.0.1"')
+    )
+
+
+def add_project_settings(live: Session) -> None:
+    (live.project / "benchhand.toml").write_text("[providers]\n")
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [edit_manifest, lambda live: select(live, "alpha"), add_project_settings],
+    ids=["manifest edited", "selection edited", "settings file appeared"],
+)
+def test_doctor_an_edit_after_discovery_fails_each_provider_check_with_manifest_changed(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, edit: Any
+) -> None:
+    live = session(
+        tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha", "beta")
+    )
+    warm_up(live)
+    before = by_id(provider_report(tmp_path, live))
+    assert [before[name].status for name in PROVIDER_CHECKS] == [P, P, P, S, P]
+    built = fake_uv.commands()
+
+    edit(live)
+    report = provider_report(tmp_path, live)
+    live.host.close()
+
+    checks = by_id(report)
+    for name in PROVIDER_CHECKS:
+        check = checks[name]
+        assert (check.status, check.fix, facts_of(check)) == (F, CHANGED_FIX, {"code": CHANGED}), name
+        assert check.reason and "changed since the host discovered" in check.reason
+    assert report.status is DoctorStatus.fail
+    assert fake_uv.commands() == built

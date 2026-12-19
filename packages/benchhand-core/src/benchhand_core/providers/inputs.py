@@ -266,6 +266,25 @@ def presence_changed(looked: Iterable[tuple[Path, bool, str]]) -> ProviderFailur
     return None
 
 
+def check_unchanged(files: Iterable[InputFile]) -> ProviderFailure | None:
+    """Why the settings and manifest files among ``files`` no longer show what discovery validated, or None when
+    each still holds the bytes discovery read: the per-call input check of a caller that isn't a tool call, such
+    as the doctor or setup, which has no step interface to open them through. Each is read to its end, at most
+    ``MAX_INPUT_BYTES`` and once; one that is gone, can't be read, is over the cap or hashes otherwise is
+    ``infra.provider.manifest_changed`` (fail closed). A lock is left to its build, which checks its sha256."""
+    for file in files:
+        if file.kind == "lock":
+            continue
+        try:
+            with file.real.open("rb") as stream:
+                data = stream.read(MAX_INPUT_BYTES + 1)
+        except (OSError, ValueError):
+            return _changed(file, "is gone or unreadable")
+        if len(data) > MAX_INPUT_BYTES or hashlib.sha256(data).hexdigest() != file.sha256:
+            return _changed(file, "changed")
+    return None
+
+
 def check_opened(
     name: str, inputs: OpenedInputs | None, files: Iterable[InputFile]
 ) -> ProviderFailure | None:
