@@ -16,8 +16,8 @@ provider and starts none of them:
   loaded: ``importlib.util.find_spec`` on ``pkg.sub`` would import ``pkg``, so it isn't used (FR-040, FR-042).
 
 Each manifest is validated before anything starts. One that fails stays out with ``infra.provider.manifest_invalid``
-naming the manifest and the schema path of the broken rule (FR-001). No hash of provider code or of a manifest is
-computed here (FR-046).
+naming the manifest and the schema path of the broken rule (FR-001). No hash of provider code is computed here
+(FR-046); the sha256 of each manifest's bytes it read, valid or not, is kept for the call's file report (FR-066).
 
 Precedence (FR-043, A-7): a manifest listed twice by its resolved path is one provider; then the built-in provider
 wins over the settings one, and that over an entry point, and every other provider of the name is refused with
@@ -38,15 +38,22 @@ inside its root is read at the collapsed path, and one that collapses out of its
 link is followed, even out of the root
 (FR-074; ADR-0026). An entry point's manifest must lie under the server environment's site-packages, links
 followed: one outside it isn't read (``infra.provider.outside_root``).
+
+Presence: discovery records whether an entry was there at every manifest path it probes, whether or not it read a
+manifest from it: each built-in folder without a manifest, each nearer candidate of an entry point that held none,
+and each location the user's file lists that the loader couldn't resolve. A call then refuses, with
+``infra.provider.manifest_changed``, a manifest that appeared at one of them since, which could outrank the
+provider discovery chose. Recording a path authorizes nothing.
 """
 
 from __future__ import annotations
 
 import sysconfig
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from functools import partial
 from importlib import metadata
 from pathlib import Path, PurePosixPath
 
@@ -66,7 +73,8 @@ from benchhand_core.config.providers import (
 )
 from benchhand_core.providers.calls import HookOutcome, failed, missing_hook
 from benchhand_core.providers.diagnostics import ProviderFailure, host_failure, provider_failure
-from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, load_manifest
+from benchhand_core.providers.inputs import entry_present
+from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, read_manifest
 
 ENTRY_POINT_GROUP = "benchhand.providers"
 """The entry-point group an installed package registers its provider under."""
@@ -93,6 +101,33 @@ _PRECEDENCE: tuple[Source, ...] = (Source.BUILTIN, Source.SETTINGS, Source.ENTRY
 
 
 @dataclass(frozen=True)
+class ManifestRead:
+    """One manifest file discovery read whole, valid or not (FR-066): its real path, the sha256 of the bytes read,
+    the label findings name it by, and the provider name its manifest gives, or None for one that was refused."""
+
+    path: Path
+    sha256: str
+    label: str
+    name: str | None = None
+
+
+@dataclass(frozen=True)
+class ManifestLook:
+    """One manifest path discovery looked at: the resolved path it tried to read, whether an entry was there (False
+    only for one ``lstat`` proved absent), and the label findings name it by."""
+
+    path: Path
+    present: bool
+    label: str
+    by_file: bool = False
+    """Whether ``present`` is the predicate discovery chose a manifest by, ``is_file``, rather than the entry's
+    presence: a candidate it passed over, such as a dangling link, counts as present only once it leads to a file."""
+    lookup: Path | None = None
+    """For a path discovery read, the path it was given before links were followed: a call refuses one that leads to
+    another file now, such as a link switched to another manifest. None for a path it only probed."""
+
+
+@dataclass(frozen=True)
 class DiscoveredProvider:
     """A validated manifest and where it came from. ``cli`` holds the entries FR-053 keeps."""
 
@@ -110,6 +145,9 @@ class DiscoveredProvider:
     findings: tuple[Finding, ...] = ()
     """The findings about this manifest itself, such as a repeated ``cli`` name; ``Discovery.findings`` lists them
     too."""
+    sha256: str = ""
+    """The sha256 of the manifest bytes that discovery validated (FR-066): the one read of the file, which a call's
+    opener compares its own bytes with."""
 
     @property
     def name(self) -> str:
@@ -144,6 +182,12 @@ class Discovery:
     findings: tuple[Finding, ...]
     settings: ProviderSettings = field(default_factory=ProviderSettings)
     refused: tuple[DiscoveredProvider, ...] = ()
+    reads: tuple[ManifestRead, ...] = ()
+    """Every manifest file read, apart from the candidates: an invalid, unselected or refused one too, so a call's
+    report names each file the discovery read (FR-066)."""
+    looked: tuple[ManifestLook, ...] = ()
+    """Every manifest path discovery looked at, and whether a file was there, so a call refuses one that appeared or
+    is gone since."""
 
     def serving(self, kind: str, hook_id: str) -> tuple[DiscoveredProvider, ...]:
         """The runnable providers that declare the hook."""
@@ -231,6 +275,8 @@ class _Scan:
     def __init__(self) -> None:
         self.candidates: list[DiscoveredProvider] = []
         self.findings: list[Finding] = []
+        self.reads: list[ManifestRead] = []
+        self.looked: list[ManifestLook] = []
 
     def add(  # noqa: PLR0913 - one candidate's source, name and place
         self, source: Source, label: str, path: Path, location: str | None = None, holder: Path | None = None
@@ -238,7 +284,7 @@ class _Scan:
         """Resolve ``path`` once and read that target; a failure is a finding and no candidate."""
         real = self.resolve(label, path)
         if real is not None:
-            self.read(source, label, real, location, holder)
+            self.read(source, label, real, location, holder, lookup=path)
 
     def resolve(self, label: str, path: Path) -> Path | None:
         """The real path of ``path``, or None, with a finding, for a link loop or a name the OS can't hold."""
@@ -249,18 +295,32 @@ class _Scan:
             return None
 
     def read(  # noqa: PLR0913 - one candidate's source, name and place
-        self, source: Source, label: str, real: Path, location: str | None = None, holder: Path | None = None
+        self,
+        source: Source,
+        label: str,
+        real: Path,
+        location: str | None = None,
+        holder: Path | None = None,
+        *,
+        lookup: Path,
     ) -> None:
-        """Read and validate the manifest at ``real``, an already resolved path, and open nothing else."""
+        """Read and validate the manifest at ``real``, an already resolved path, and open nothing else. ``lookup``
+        is the path ``real`` was resolved from."""
+        self.looked.append(ManifestLook(real, entry_present(real) is not False, label, lookup=lookup))
         try:
-            manifest = load_manifest(real)
+            manifest, digest = read_manifest(real)
         except ManifestInvalid as invalid:
+            if invalid.sha256:
+                self.reads.append(ManifestRead(real, invalid.sha256, label))
             self._invalid(label, invalid)
         except (OSError, ValueError):
             self._invalid(label, ManifestInvalid([ManifestProblem("can't be read")]))
         else:
+            self.reads.append(ManifestRead(real, digest, label, manifest.name))
             cli = tuple(manifest.cli or ())
-            self.candidates.append(DiscoveredProvider(manifest, source, label, real, cli, location, holder))
+            self.candidates.append(
+                DiscoveredProvider(manifest, source, label, real, cli, location, holder, sha256=digest)
+            )
 
     def _invalid(self, label: str, invalid: ManifestInvalid) -> None:
         for problem in invalid.problems:
@@ -276,10 +336,29 @@ class _Scan:
                 )
             )
 
+    def probe(self, label: str, path: Path, *, by_file: bool = False) -> None:
+        """Record a path discovery looked at and read no manifest from, so a call refuses a file that appears there
+        later: a manifest there could outrank the provider found instead. With ``by_file`` the path is a candidate
+        discovery passed over because ``is_file`` was false, and that is what is recorded, so a dangling link whose
+        target appears counts as a change. A path whose entry the system won't tell about is left out, since no
+        later answer could be compared with it."""
+        if by_file:
+            self.looked.append(ManifestLook(path, path.is_file(), label, by_file=True))
+            return
+        present = entry_present(path)
+        if present is not None:
+            self.looked.append(ManifestLook(path, present, label))
+
     def builtin(self, root: Path) -> None:
-        for folder in sorted(root.iterdir()) if root.is_dir() else []:
+        if not root.is_dir():
+            self.probe("the built-in providers folder", root)
+            return
+        for folder in sorted(root.iterdir()):
+            label = f"built-in {folder.name}"
             if (folder / MANIFEST_FILE).is_file():
-                self.add(Source.BUILTIN, f"built-in {folder.name}", folder / MANIFEST_FILE)
+                self.add(Source.BUILTIN, label, folder / MANIFEST_FILE)
+            elif folder.is_dir():
+                self.probe(label, folder / MANIFEST_FILE, by_file=True)
 
     def settings(self, authorized: Iterable[AuthorizedLocation]) -> None:
         """Read each location the loader authorized, resolved again now, as launch resolves it (FR-074)."""
@@ -294,13 +373,28 @@ class _Scan:
             if real is None:
                 self.findings.append(_outside_root(item.location, label, "the manifest", _CORRECT_FIX))
             else:
-                self.read(Source.SETTINGS, label, real, item.location, holder)
+                lookup = collapsed_location(item.location, holder) or real
+                self.read(Source.SETTINGS, label, real, item.location, holder, lookup=lookup)
+
+    def unresolved(self, unauthorized: Iterable[UnauthorizedLocation]) -> None:
+        """Record each location the user's file lists that the loader couldn't resolve, as the path it names now: a
+        manifest created there later is the user's own and outranks an entry point's, so it isn't taken as new.
+        This authorizes nothing: the location stays on the unauthorized list."""
+        for item in unauthorized:
+            if item.reason is not UnauthorizedReason.UNRESOLVED:
+                continue
+            try:
+                named = resolve_listed(item.location, item.file.parent)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if named is not None:
+                self.probe(f"providers.manifests {item.location}", named)
 
     def entry_points(self, roots: Sequence[Path]) -> None:
         for point in sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=_entry_key):
             dist = point.dist.name if point.dist else "unknown"
             label = f"entry point {point.name} of {dist}"
-            manifest = _registered_manifest(point)
+            manifest = _registered_manifest(point, partial(self.probe, label, by_file=True))
             if manifest is None:
                 self._invalid(
                     label, ManifestInvalid([ManifestProblem(f"the package has no {MANIFEST_FILE}")])
@@ -316,7 +410,7 @@ class _Scan:
         if real is None:
             return
         if any(real.is_relative_to(root) for root in roots):
-            self.read(Source.ENTRY_POINT, label, real)
+            self.read(Source.ENTRY_POINT, label, real, lookup=manifest)
         else:
             self.findings.append(_outside_root(point.name, label, "the entry point's manifest", _INSTALL_FIX))
 
@@ -335,9 +429,10 @@ def _outside_root(name: str, label: str, what: str, fix: str) -> Finding:
     )
 
 
-def _registered_manifest(point: metadata.EntryPoint) -> Path | None:
+def _registered_manifest(point: metadata.EntryPoint, missed: Callable[[Path], None]) -> Path | None:
     """The manifest of a registered package: ``benchhand-provider.toml`` in the entry point's module folder, or in
-    the nearest parent package that has one, found from the distribution's metadata. No module is imported."""
+    the nearest parent package that has one, found from the distribution's metadata. No module is imported. Each
+    nearer candidate that holds no file is given to ``missed``, and so is each when none is found."""
     if point.dist is None:
         return None
     parts = point.module.split(".")
@@ -345,6 +440,7 @@ def _registered_manifest(point: metadata.EntryPoint) -> Path | None:
         candidate = Path(str(point.dist.locate_file(PurePosixPath(*parts, MANIFEST_FILE))))
         if candidate.is_file():
             return candidate
+        missed(candidate)
         parts.pop()
     return None
 
@@ -463,6 +559,7 @@ def discover(
     scan = _Scan()
     scan.builtin(builtin_root or Path(builtin.__file__).parent)
     scan.settings(loaded.providers.authorized)
+    scan.unresolved(loaded.providers.unauthorized)
     scan.entry_points([root.resolve() for root in (roots if roots is not None else provider_roots())])
     winners, refused, findings = _by_precedence(scan.candidates)
     findings = [*scan.findings, *findings]
@@ -479,4 +576,6 @@ def discover(
         tuple([*findings, *not_selectable]),
         loaded.config.providers or ProviderSettings(),
         tuple(refused),
+        tuple(scan.reads),
+        tuple(scan.looked),
     )

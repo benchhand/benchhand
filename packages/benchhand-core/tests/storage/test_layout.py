@@ -64,6 +64,8 @@ _DATA_MODEL_LAYOUT = [
     ".benchhand/rules",  # :34
     ".benchhand/jobs/job-1.fence",  # :36
     ".benchhand/work/bracket",  # :37
+    ".benchhand/exports",  # :39
+    ".benchhand/exports/v3",  # :39
     ".benchhand/logs/jobs",  # :38
     ".benchhand/logs/audit",  # :38
 ]
@@ -162,6 +164,8 @@ def test_the_layout_matches_spec_003(tmp_path: Path) -> None:
             [".benchhand/staging/.seal-4242-start-77"],
         ),
         "work": ([layout.work("bracket")], [".benchhand/work/bracket"]),
+        "exports": ([layout.exports], [".benchhand/exports"]),
+        "export": ([layout.export("v3")], [".benchhand/exports/v3"]),
         "logs": ([layout.logs], [".benchhand/logs"]),
         "audit_logs": ([layout.audit_logs], [".benchhand/logs/audit"]),
         "job_logs": ([layout.job_logs], [".benchhand/logs/jobs"]),
@@ -290,9 +294,18 @@ def test_a_job_id_outside_the_job_id_contract_is_refused(tmp_path: Path, method:
         getattr(ProjectLayout(tmp_path), method)(job_id)
 
 
+def test_exports_sit_beside_sealed_and_never_below_it(tmp_path: Path) -> None:
+    """FR-003: exports/<V>/ is generated output of model.export, so it is not under sealed/ (spec 016, FR-065)."""
+    layout = ProjectLayout(tmp_path)
+    assert layout.export("v3") == tmp_path / ".benchhand" / "exports" / "v3"
+    assert not layout.export("v3").is_relative_to(layout.sealed_root)
+
+
 @pytest.mark.parametrize("label", ["v0", "3", "v3.", "..", "v3/x"])
 def test_a_version_path_needs_a_version_label(tmp_path: Path, label: str) -> None:
     layout = ProjectLayout(tmp_path)
+    with pytest.raises(ValueError, match="version"):
+        layout.export(label)
     with pytest.raises(ValueError, match="version"):
         layout.sealed_version(label)
     with pytest.raises(ValueError, match="version"):
@@ -487,6 +500,8 @@ _DOCUMENTED_MACHINE_PATHS: dict[str, set[str]] = {
     "removing_build": {".benchhand/staging/.removing-<job-id>"},
     "seal_assembly": {".benchhand/staging/.seal-<pid>-<identity>"},
     "work": {".benchhand/work/<unit>"},
+    "exports": {".benchhand/exports"},
+    "export": {".benchhand/exports/<V>"},
     "logs": {".benchhand/logs"},
     "audit_logs": {".benchhand/logs/audit"},
     "job_logs": {".benchhand/logs/jobs"},

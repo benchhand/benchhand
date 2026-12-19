@@ -37,7 +37,7 @@ from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOf
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.jobs.recovery import INTERRUPTED_ERROR
 from benchhand_core.jobs.service import LAUNCH_FAILED
-from benchhand_core.storage import bundles, cleanup, seal, staged_results, staging
+from benchhand_core.storage import bundles, cleanup, recovery, seal, staged_results, staging
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.ignores import render_gitattributes, render_gitignore, restore_managed_files
@@ -758,6 +758,164 @@ def test_a_sealed_file_git_ignores_despite_the_managed_exceptions_refuses_the_se
     assert _tree(layout.root / ".benchhand") == before
 
 
+def test_a_record_gitignore_that_ignores_snapshot_files_refuses_the_seal_naming_each_path(
+    layout: ProjectLayout,
+) -> None:
+    """FR-071 (bhn-hbkqa): the record's own `.gitignore`, at any depth in `design/`, is copied into the snapshot,
+    where it outranks the managed un-ignore rule; the seal places it there before it asks git, and refuses."""
+    _git_project(layout)
+    (layout.design / ".gitignore").write_text("*.pdf\n")
+    (layout.design / "parts/.gitignore").write_text("part.yaml\n")
+    _build(layout)
+    before = _tree(layout.root / ".benchhand")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.severity.value, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            "error",
+            "Git ignores files the version would track, despite the managed exceptions: "
+            ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml, "
+            ".benchhand/sealed/versions/v1/record/sources/datasheet.pdf. Nothing was written.",
+        )
+    ]
+    assert _tree(layout.root / ".benchhand") == before
+    assert _versions(layout) == []
+
+
+def test_a_record_gitattributes_that_converts_snapshot_files_refuses_the_seal(layout: ProjectLayout) -> None:
+    """The record's own `.gitattributes` is placed where the snapshot puts it too."""
+    _git_project(layout)
+    (layout.design / "parts/.gitattributes").write_text("*.yaml eol=crlf\n")
+    _build(layout)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.converted",
+            "Git would convert files the version would track at checkout: "
+            ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml (eol=crlf). Nothing was written.",
+        )
+    ]
+    assert _versions(layout) == []
+
+
+def test_a_record_gitignore_that_excludes_a_folder_refuses_the_seal_naming_each_file_below_it(
+    layout: ProjectLayout,
+) -> None:
+    """A directory rule in the record's `.gitignore` hides every snapshot file below that folder."""
+    _git_project(layout)
+    (layout.design / ".gitignore").write_text("parts/\n")
+    _build(layout)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            "Git ignores files the version would track, despite the managed exceptions: "
+            ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml. Nothing was written.",
+        )
+    ]
+    assert _versions(layout) == []
+
+
+@pytest.mark.parametrize(
+    ("rules", "shadowed"),
+    [
+        ("*.yaml\n!product.yaml\n", ["parts/LMP-0001/part.yaml"]),  # the later negation reopens product.yaml
+        ("!product.yaml\n*.yaml\n", ["parts/LMP-0001/part.yaml", "product.yaml"]),  # the later rule wins
+    ],
+)
+def test_a_record_gitignore_s_negation_reopens_a_file_only_after_the_rule_it_undoes(
+    layout: ProjectLayout, rules: str, shadowed: list[str]
+) -> None:
+    """Git reads the record's rules in their order, the last match winning: a `!` line reopens only what an earlier
+    line ignored."""
+    _git_project(layout)
+    (layout.design / ".gitignore").write_text(rules)
+    _build(layout)
+
+    refused = _refused(seal.seal(layout))
+
+    named = ", ".join(f".benchhand/sealed/versions/v1/record/{path}" for path in shadowed)
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            f"Git ignores files the version would track, despite the managed exceptions: {named}. Nothing was written.",
+        )
+    ]
+
+
+def _case_insensitive(folder: Path) -> bool:
+    """Whether the file system of `folder` finds a name whatever its case: a probe file, looked up in capitals."""
+    probe = folder / "case-probe"
+    probe.write_bytes(b"")
+    try:
+        return (folder / "CASE-PROBE").exists()
+    finally:
+        probe.unlink()
+
+
+def _case_variant_gitignore(layout: ProjectLayout) -> None:
+    """A record with a STEP source and, beside it, a `.GitIgnore` that ignores `*.step`."""
+    _git_project(layout)
+    (layout.design / "sources/bracket.step").write_text("ISO-10303-21;\n")
+    (layout.design / "sources/.GitIgnore").write_text("*.step\n")
+    _build(layout)
+
+
+def test_a_case_variant_gitignore_on_a_case_insensitive_volume_refuses_the_seal(
+    layout: ProjectLayout,
+) -> None:
+    """P1 (hbkqab r1): on a case-insensitive volume git finds `sources/.GitIgnore` as `sources/.gitignore`, so its
+    rule hides the snapshot's STEP. The check looks the canonical name up on the project's file system and places
+    the file under that name, whatever the case rules of the scratch folder's file system."""
+    if not _case_insensitive(layout.root):
+        pytest.skip("the project's file system is case-sensitive")
+    _case_variant_gitignore(layout)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            "Git ignores files the version would track, despite the managed exceptions: "
+            ".benchhand/sealed/versions/v1/record/sources/bracket.step. Nothing was written.",
+        )
+    ]
+    assert _versions(layout) == []
+
+
+def test_a_case_variant_gitignore_on_a_case_sensitive_volume_is_no_rule_file_and_the_seal_goes_on(
+    layout: ProjectLayout,
+) -> None:
+    """On a case-sensitive volume git never reads `sources/.GitIgnore` as rules: it is a record file like any
+    other, so the seal neither refuses nor takes its `*.step` rule."""
+    if _case_insensitive(layout.root):
+        pytest.skip("the project's file system is case-insensitive")
+    _case_variant_gitignore(layout)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.version == "v1"
+    assert (layout.sealed_root / "versions/v1/record/sources/.GitIgnore").read_text() == "*.step\n"
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+
+
+def test_a_record_gitignore_that_ignores_no_snapshot_file_seals(layout: ProjectLayout) -> None:
+    _git_project(layout)
+    (layout.design / "sources/.gitignore").write_text("*.FCBak\n")
+    _build(layout)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.version == "v1"
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+
+
 def test_a_git_project_with_the_managed_files_seals_and_its_version_verifies(layout: ProjectLayout) -> None:
     """The tracking check passes on the managed rules alone, with a top-level rule that ignores `*.json`."""
     _git_project(layout)
@@ -775,7 +933,7 @@ def test_a_failure_after_the_commit_point_answers_seal_incomplete_and_the_versio
 ) -> None:
     _build(layout)
 
-    def no_claim(_layout: ProjectLayout, _label: str) -> Path:
+    def no_claim(_layout: ProjectLayout, _label: str, _manifest: bytes) -> Path:
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(seal, "write_label_claim", no_claim)
@@ -1381,7 +1539,7 @@ def test_cleanup_keeps_an_interrupted_earlier_seal_build_with_its_intent_and_tak
     second = _build(layout, "job-2", minute=2, result=False)
     _check(layout, second, "LMP-0001", job_id="job-2")
 
-    with mock.patch.object(seal, "recover", return_value=()):
+    with mock.patch.object(seal, "recover", return_value=recovery.Recovery(())):
         outcome = _sealed(seal.seal(layout))
 
     assert (outcome.version, outcome.staging_removed) == ("v2", ("job-2",))

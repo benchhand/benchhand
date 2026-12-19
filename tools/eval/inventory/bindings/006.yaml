@@ -718,7 +718,7 @@
 - id: S006-FR-025
   kind: cited
   test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_magnets_bonded_then_cured_then_the_hanger_installed_is_clean
-  bound_sha256: 889d4bd6dcaed964c97cd5e60a7bb12fb6b46b7167d3ddc693337fdaaef386e1
+  bound_sha256: 0ee10fd91a81b865ac1f544da2e058cabc51b5dda14ad4777997ef96e09dda2b
 
 - id: S006-FR-026
   kind: cited
@@ -771,7 +771,7 @@
       `[<id>]`. - `assembly-install-place` turns `kind: install`
       into `kind: place`. The record goes in the notes of the record-migration
       spec''s epic.'
-  bound_sha256: 817a67d800f91179169ecebef73c573e87c1ccd2aefa3e5843a31601fa510ac6
+  bound_sha256: 98d3b1eb303e66ae00623d80e8d90fec37e8169abab57bd81eebfd385a8bba52
 
 - id: S006-FR-032
   kind: simple
@@ -794,7 +794,7 @@
       opening no path itself. Out-of-root and symlink refusal is
       spec 003's storage path control (bead `bhn-kumu`), which every
       legacy read goes through.
-  bound_sha256: d6776166ce1806c606b835726d33fc68db339c2d2e5dd3d45413cd19f9aff819
+  bound_sha256: e1e0c2332fb7a49eb4734b4f41916ac7ae6521bd60e5e2750b9d6a2daceb0f4e
 
 - id: S006-FR-034
   kind: simple
@@ -1091,7 +1091,7 @@
   expected:
     requirement: The contracts check records only minor bumps for
       this spec's contract changes, and no major bump.
-  bound_sha256: 0ad508734da320d5518f1c86398995a2e8dbf030860eeeb9ef3967a486cfbd90
+  bound_sha256: 30096ab55454451f776c7e46ddc2d227bf1e45378e93c7aeabb469b4261e2e16
 
 - id: S006-SC-008
   kind: simple

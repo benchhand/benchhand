@@ -1019,16 +1019,18 @@
   kind: simple
   surface: internal
   expected:
-    requirement: Each changed contract MUST raise its minor version,
-      and the breaking-change check MUST report nothing. The exceptions
-      are `record/manufacturing-capabilities` and `record/decision`,
-      which take 2.0.0. Each major announces a reviewed change the
-      check can't prove widening, and every committed and known
-      record still validates. `record_version` stays 3, so no migrate
-      step is involved. A contract that gains `x-dimension` takes
-      a minor bump, and its versioning entry MUST state the one
-      exception of FR-060.
-  bound_sha256: 4a61c6adfb5d1eb49b4a2a4025148ebc79c777767e1a21451253f88af34e4f41
+    requirement: Each changed contract MUST raise its minor version, and the
+      breaking-change check MUST report nothing. The exceptions are
+      `record/manufacturing-capabilities`, `record/decision` and
+      `record/part`, which take 2.0.0. Each major announces a reviewed
+      change the check can't prove widening, and every committed and
+      known record still validates. `record/part` is the third, and its
+      objects are closed, so the check reports each new conditional and
+      open `oneOf` as unproven, though no 1.6.0 part can hold a new
+      field. `record_version` stays 3, so no migrate step is involved. A
+      contract that gains `x-dimension` takes a minor bump, and its
+      versioning entry MUST state the one exception of FR-060.
+  bound_sha256: 4b53132f840ec154bcf695e7b3bed0ca7d9cc1b37f9f954442cb7e33f30b631d
 
 - id: S005-FR-045
   kind: simple
@@ -1186,11 +1188,12 @@
   kind: simple
   surface: internal
   expected:
-    requirement: A part with no `parameters`, and a parameter of
-      the script that has no spec, MUST stay valid. The change is
-      a minor bump with no migration. Whether a release needs a
-      spec for every parameter is spec 36's.
-  bound_sha256: 3e7deba7176dc825cd88a48aae6ef23f2effed341ed6ba2bc6de5adeb48695f4
+    requirement: A part with no `parameters`, and a parameter of the script that
+      has no spec, MUST stay valid. The change adds no required field
+      and needs no migration; the `record/part` version is the 2.0.0
+      exception of FR-044. Whether a release needs a spec for every
+      parameter is spec 36's.
+  bound_sha256: ddc9898232394fe4581b0ac907b884af53316265d3365ac739b8ff348736cdb9
 
 - id: S005-FR-067
   kind: simple
@@ -1297,13 +1300,13 @@
   kind: simple
   surface: internal
   expected:
-    requirement: A part with no print settings and no cosmetic face
-      MUST stay valid, and the change is a minor bump. The record
-      service MUST return a part's print settings per operation
-      as one list, for the mass and analysis of spec 9 and the print
-      sheet of spec 36. The settings MUST NOT be written into a
-      3MF.
-  bound_sha256: 15955642354a109caeb4ec5bdc4a8559a8e64e7fc0e695bf0f69607df7f8bee8
+    requirement: A part with no print settings and no cosmetic face MUST stay
+      valid, and needs no migration; the `record/part` version is the
+      2.0.0 exception of FR-044. The record service MUST return a part's
+      print settings per operation as one list, for the mass and
+      analysis of spec 9 and the print sheet of spec 36. The settings
+      MUST NOT be written into a 3MF.
+  bound_sha256: b96315e12fd0bc876303b039025e71a324373046d2af67248aaebe3575c6db9f
 
 - id: S005-FR-077
   kind: simple
@@ -1508,7 +1511,7 @@
 - id: S005-SC-010
   kind: cited
   test: tests/test_quantity_contract.py
-  bound_sha256: 1af087f95e56a5f4f8c71a1c69242dc171daadd8807ecfcbdeaec32683d76b18
+  bound_sha256: 59a6320bd28500aab2cc48fcc74cba5d356e613e142d248649b059f854a81f49
 
 - id: S005-SC-011
   kind: cited

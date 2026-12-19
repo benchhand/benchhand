@@ -8,8 +8,8 @@ names a part with `make_buy: existing` is dropped from each candidate before the
 with no other entry is dropped whole. A recorded final choice of a dropped candidate is `selection.choice_eliminated`,
 which `selection.assess`, the refresh and the confirmation already carry.
 
-The prototype's two cases for a value that is no string (a list part number, a list recommendation role) are not
-ported: the typed contract refuses both before the rules run, so they were never selection behaviour."""
+The prototype's two cases for a value that is no string (a list part number, a list recommendation role) are ported
+as reads: the typed contract refuses both before the rules run, so each gives a schema finding and no report."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from typing import Any
 from benchhand_contracts.models.record.selection_assessment_schema import Status13
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.selection.assess import assess
+from benchhand_core.record.selection.reader import read_typed
 from benchhand_core.record.selection.rules.eligibility import CHOICE_ELIMINATED
 
 from .support import (
@@ -171,3 +172,50 @@ def test_a_stale_profile_on_an_existing_equipment_row_is_ignored(lamp_arm: Path)
     [only] = found.decisions[0].candidates
     assert (only.status, found.decisions[0].recommendation.primary) == (Status13.final, "printed")
     assert found.findings == []
+
+
+SELECTION_YAML = "design/manufacturing/selection.yaml"
+
+
+def test_a_candidate_part_number_that_is_no_string_is_one_schema_finding_and_no_crash(lamp_arm: Path) -> None:
+    """Ported from #333's RequiredChecks.test_a_non_string_candidate_part_number_is_read_without_raising (2ef059f8):
+    the typed contract refuses a list part number before the rules read it, so the read gives no report and one
+    finding at the entry, never an exception."""
+    record_with_existing_mount(lamp_arm, fixture(candidate("printed", [print_part(FIRST_PART)])))
+    edit_yaml(lamp_arm / SELECTION_YAML, lambda data: data["candidates"][0]["parts"][0].update(PN=[MOUNT]))
+
+    run = assess(lamp_arm)
+
+    assert run.report is None
+    assert [(f.code, f.path, f.pointer) for f in run.findings] == [
+        ("record.schema", SELECTION_YAML, "/candidates/0/parts/0/PN")
+    ]
+
+
+def test_a_recommendation_role_that_is_no_string_with_no_candidates_is_not_assessed(
+    lamp_arm: Path,
+) -> None:
+    """Ported from #333's ExistingEquipmentIsNotSelected
+    .test_a_non_string_recommendation_role_with_no_candidates_is_not_assessed (2ef059f8): the typed contract refuses
+    both an empty candidate list and a list in `recommendation.primary`, so nothing is assessed and the run carries
+    the loader's first finding."""
+    record_with_existing_mount(
+        lamp_arm, fixture(candidate("mount_only", [print_part(MOUNT)]), **confirmed("x"))
+    )
+
+    def change(data: dict[str, Any]) -> None:
+        data["candidates"] = []
+        data["recommendation"]["primary"] = ["mount_only"]
+
+    edit_yaml(lamp_arm / SELECTION_YAML, change)
+
+    read = read_typed(lamp_arm)
+    run = assess(lamp_arm)
+
+    assert read.record is None
+    assert [(f.code, f.path, f.pointer) for f in read.findings] == [
+        ("record.schema", SELECTION_YAML, "/candidates"),
+        ("record.schema", SELECTION_YAML, "/recommendation/primary"),
+    ]
+    assert run.report is None
+    assert run.findings == read.findings[:1]

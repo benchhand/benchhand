@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Targeted edits of YAML text: rename a key, replace a scalar value, insert or remove mapping entries.
+"""Targeted edits of YAML text: rename a key, replace a scalar value, insert or remove mapping entries, add a key
+after another, remove block-sequence items and append block-sequence entries.
 
 Each edit is a splice at the character positions PyYAML's composer reports for the nodes it touches, so every
 other byte of the file (comments, key order, quoting, flow or block style, indentation, line endings) stays as
@@ -11,13 +12,16 @@ written. A round-trip dump through a YAML library would re-flow the flow mapping
 An edit that would change an anchored node, a node reached through an alias, or a mapping with a merge key
 raises LayoutError instead: the text of a shared node is not the place of one value. So does an edit of a
 node the editor cannot locate by its delimiter tokens: a tagged or anchored key or value, a flow mapping whose
-marks are not its braces, and a key that a mapping holds only through a merge key.
+marks are not its braces, and a key that a mapping holds only through a merge key. So does any edit of a text
+with a line break written as a bare carriage return (\\r): YAML ends a line and a comment there, but the
+splices find lines by \\n, so a splice could run on into the next entry.
 """
 
 from __future__ import annotations
 
 import bisect
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
@@ -46,6 +50,11 @@ SHARED_FIX = "Write the shared node out in full in place of its anchor (&) and i
 PLAIN_FIX = "Remove the YAML tag (!!) or anchor (&) from it, writing the value in full, then migrate again."
 BLOCK_FIX = "Write the mapping in block style, one entry per line, then migrate again."
 EXPLICIT_FIX = "Write the entry as `key: value` on one line, without the ? explicit-key marker, then migrate."
+BLOCK_SEQUENCE_FIX = "Write the sequence in block style, one `- item` per line, then migrate again."
+STR_TAG = "tag:yaml.org,2002:str"
+PLAIN_TEXT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")  # a plain scalar safe in flow and block context
+BARE_CR_FIX = "Write the file's line breaks as \\n or \\r\\n, then migrate again."
+BARE_CR = re.compile(r"\r(?!\n)")
 
 
 @dataclass(frozen=True, order=True)
@@ -68,8 +77,9 @@ class Target:
 
 def _compose(text: str) -> tuple[Node | None, tuple[int, ...]]:
     """The composed root, and where each anchor (&name) starts. An alias (*name) is not an anchor: removing
-    one removes a use, not the shared node."""
-    composed = compose_yaml(text)
+    one removes a use, not the shared node. Each alias is a node marked where the alias is written, so a splice
+    never takes the anchor's marks."""
+    composed = compose_yaml(text, alias_occurrences=True)
     return composed.root, composed.anchor_starts
 
 
@@ -123,12 +133,23 @@ def _after_line(text: str, index: int) -> int:
     return len(text) if newline < 0 else newline + 1
 
 
-def _content_end(node: Node) -> int:
+def _alias(text: str, node: Node) -> bool:
+    """Whether `node` stands for an alias (*name): only an alias starts with `*`, a plain scalar never does."""
+    return text[node.start_mark.index : node.start_mark.index + 1] == "*"
+
+
+def _content_end(text: str, node: Node) -> int:
     """Where `node`'s own text ends. A block collection's end mark sits at the next token, past the line
-    breaks and comments that follow it, so its end is its last child's."""
-    if isinstance(node, MappingNode | SequenceNode) and not node.flow_style and node.value:
+    breaks and comments that follow it, so its end is its last child's. An alias ends where it is written,
+    whatever the node it names holds."""
+    if (
+        isinstance(node, MappingNode | SequenceNode)
+        and not node.flow_style
+        and node.value
+        and not _alias(text, node)
+    ):
         last = node.value[-1]
-        return _content_end(last[1] if isinstance(node, MappingNode) else last)
+        return _content_end(text, last[1] if isinstance(node, MappingNode) else last)
     return node.end_mark.index
 
 
@@ -161,7 +182,8 @@ class Document:
         return cls(text, root, anchored)
 
     def _shared(self, node: Node) -> bool:
-        return self._anchors_in(node.start_mark.index, node.start_mark.index + 1)
+        """Whether `node` is an anchored node or an alias to one."""
+        return _alias(self.text, node) or self._anchors_in(node.start_mark.index, node.start_mark.index + 1)
 
     def _anchors_in(self, start: int, end: int) -> bool:
         index = bisect.bisect_left(self.anchored, start)
@@ -230,7 +252,13 @@ class Document:
             raise LayoutError(target.steps, message, PLAIN_FIX)
 
     def result(self) -> str:
-        """The text with every splice made; the same splice made twice counts once."""
+        """The text with every splice made; the same splice made twice counts once. A text with a bare carriage
+        return line break is refused before any splice is made."""
+        if self.splices:
+            _refuse_bare_cr(self.text)
+        for splice in self.splices:
+            if splice.end < splice.start:
+                raise LayoutError((), "an edit would delete text before its own start", BLOCK_FIX)
         ordered = sorted(set(self.splices), reverse=True)
         for later, earlier in zip(ordered, ordered[1:], strict=False):
             if earlier.end > later.start:
@@ -250,6 +278,17 @@ class Document:
             return
         self._check_plain(target, key, value)
         self.splices.append(_scalar_splice(value, plain))
+
+    def replace_text(self, target: Target, key: str, text: str) -> None:
+        """Write `text` as `key`'s value, a YAML string however it reads: in the quotes the old value had, else
+        plain when it reads back as that string, else single-quoted (`on` stays a string, not a boolean)."""
+        index = self._locate(target, key)
+        value = None if index is None else target.mapping.value[index][1]
+        if not isinstance(value, ScalarNode) or (value.value == text and value.tag == STR_TAG):
+            return
+        self._check_plain(target, key, value)
+        written = yaml_string(text, value.style if value.style in ("'", '"') else None)
+        self.splices.append(Splice(value.start_mark.index, value.end_mark.index, written))
 
     def rename_key(self, target: Target, old: str, new: str) -> None:
         index = self._locate(target, old)
@@ -274,6 +313,76 @@ class Document:
         at = mapping.value[0][0].start_mark.index if mapping.value else mapping.start_mark.index
         self.splices.append(Splice(at, at, lines.replace("\n", newline)))
 
+    def insert_after(self, target: Target, after: str, key: str, plain: str, newline: str = "\n") -> None:
+        """Add the entry `key: plain` (written as given: a number, or text through `yaml_string`) right after
+        `after`'s, in a block mapping on its own line at `after`'s indentation, or in a flow mapping after its
+        value."""
+        index = self._locate(target, after)
+        if index is None:
+            message = f"{after} is missing, so there is no place to add {key}"
+            raise LayoutError((*target.steps, after), message, BLOCK_FIX)
+        self._refuse_shared(target, key)
+        name, value = target.mapping.value[index]
+        self._check_plain(target, after, value)
+        end = _content_end(self.text, value)
+        if target.mapping.flow_style:
+            self._check_braces(target)
+            self.splices.append(Splice(end, end, f", {key}: {plain}"))
+            return
+        entry_text = f"{' ' * name.start_mark.column}{key}: {plain}"
+        self.splices.append(_line_splice(self.text, _after_line(self.text, end), entry_text, newline))
+
+    def _refuse_shared_sequence(self, target: Target, key: str, sequence: SequenceNode) -> None:
+        """Refuse an edit of a sequence written with an anchor or reached through an alias: every alias of it
+        would change too (a `closes: *inside` loses what `parts: &inside` loses)."""
+        if self._shared(sequence):
+            message = f"{key} is a sequence shared through a YAML anchor (&) or alias (*)"
+            raise LayoutError((*target.steps, key), message, SHARED_FIX)
+
+    def remove_items(self, target: Target, key: str, values: frozenset[str]) -> None:
+        """Remove the items of `values` (plain scalars) from the block sequence at `key`, each with its own line.
+        The caller keeps one item at least: a sequence left empty is removed with `remove_entries`."""
+        index = self._locate(target, key)
+        sequence = None if index is None else target.mapping.value[index][1]
+        if not isinstance(sequence, SequenceNode):
+            return
+        self._refuse_shared_sequence(target, key, sequence)
+        if sequence.flow_style:
+            raise LayoutError((*target.steps, key), f"{key} is a flow sequence", BLOCK_SEQUENCE_FIX)
+        for item in sequence.value:
+            if isinstance(item, ScalarNode) and item.value in values:
+                self._check_plain(target, key, item)
+                self.splices.append(self._item_line(target, key, item))
+
+    def _item_line(self, target: Target, key: str, item: ScalarNode) -> Splice:
+        """The splice that removes `item`'s own line of a block sequence."""
+        start = item.start_mark.index
+        before = self.text[_line_start(self.text, start) : start].strip()
+        if before != "-":
+            raise LayoutError((*target.steps, key), f"an item of {key} shares its line", BLOCK_SEQUENCE_FIX)
+        return Splice(_line_start(self.text, start), _after_line(self.text, item.end_mark.index), "")
+
+    def append_items(
+        self, target: Target, key: str, items: list[dict[str, object]], newline: str = "\n"
+    ) -> None:
+        """Add `items` (mappings), in order, after the last entry of the block sequence at `key`, dashed at the
+        column the sequence's own dashes use. One splice holds them all, so their order stays as given."""
+        index = self._locate(target, key)
+        sequence = None if index is None else target.mapping.value[index][1]
+        if not isinstance(sequence, SequenceNode) or not sequence.value:
+            raise LayoutError((*target.steps, key), f"{key} is not a list with an entry", BLOCK_SEQUENCE_FIX)
+        self._refuse_shared_sequence(target, key, sequence)
+        if sequence.flow_style:
+            raise LayoutError((*target.steps, key), f"{key} is a flow sequence", BLOCK_SEQUENCE_FIX)
+        dumped = yaml.safe_dump(items, sort_keys=False, allow_unicode=True, width=1 << 30)
+        pad = " " * sequence.start_mark.column
+        text = "".join(f"{pad}{line}{newline}" for line in dumped.splitlines())
+        self.splices.append(
+            _line_splice(
+                self.text, _after_line(self.text, _content_end(self.text, sequence.value[-1])), text, newline
+            )
+        )
+
     def remove_entries(self, target: Target, keys: tuple[str, ...]) -> None:
         """Remove the entries of `keys` from `target`; a mapping left empty becomes {}. An anchor inside a
         removed entry refuses the edit, since an alias elsewhere may name it."""
@@ -282,7 +391,7 @@ class Document:
             return
         for index in removed:
             key, value = target.mapping.value[index]
-            if self._anchors_in(key.start_mark.index, _content_end(value)):
+            if self._anchors_in(key.start_mark.index, _content_end(self.text, value)):
                 name = str(key.value)
                 raise LayoutError((*target.steps, name), f"{name} holds a YAML anchor", SHARED_FIX)
         if target.mapping.flow_style:
@@ -292,9 +401,74 @@ class Document:
             self.splices.extend(_block_removal(self.text, target.mapping, removed))
 
 
+def _line_splice(text: str, at: int, lines: str, newline: str) -> Splice:
+    """Insert `lines` (each ending in a line break, or a single line without one) as whole lines at `at`, a line
+    start or the end of a text with no final line break, which then gets one first."""
+    body = lines if lines.endswith(newline) else lines + newline
+    if at == len(text) and not text.endswith("\n"):
+        return Splice(at, at, newline + body[: -len(newline)])
+    return Splice(at, at, body)
+
+
+def _refuse_bare_cr(text: str) -> None:
+    """Refuse a text with a line break written as a bare carriage return: the splices find lines by \\n."""
+    found = BARE_CR.search(text)
+    if found is not None:
+        line = len(re.findall(r"\r\n?|\n", text[: found.start()])) + 1
+        message = (
+            f"line {line} ends in a bare carriage return (\\r), a line break the edit's splices can't place"
+        )
+        raise LayoutError((), message, BARE_CR_FIX)
+
+
 def _scalar_splice(node: ScalarNode, plain: str) -> Splice:
     quote = node.style if node.style in ("'", '"') else ""
     return Splice(node.start_mark.index, node.end_mark.index, f"{quote}{plain}{quote}")
+
+
+def yaml_string(text: str, style: str | None = None) -> str:
+    """`text` written as a YAML string scalar that is safe in block and flow context: in `style` (' or ") when
+    given, else plain when it reads back as that string, else single-quoted; double-quoted (JSON escapes) when it
+    holds a character a single-quoted scalar can't carry as written."""
+    printable = text.isprintable()
+    if style == '"' or not printable:
+        return json.dumps(text, ensure_ascii=False)
+    if style is None and PLAIN_TEXT.match(text) and _reads_as_text(text):
+        return text
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _reads_as_text(text: str) -> bool:
+    """Whether `text`, written plain, resolves to a string: not `on`, `null`, `1e3` or another typed scalar."""
+    try:
+        return yaml.safe_load(text) == text
+    except yaml.YAMLError:
+        return False
+
+
+def _flow_entry_splice(text: str, entry: tuple[Node, Node]) -> Splice:
+    """One removed flow entry that a kept entry follows: from its key to its own comma, and the white space and
+    comment on its line after it. A comment line of its own below stays with the entry it precedes. An entry
+    alone on its lines takes its lines with it."""
+    key, value = entry
+    start = key.start_mark.index
+    comma = _next_token(text, _content_end(text, value))
+    if text[comma : comma + 1] != ",":
+        raise LayoutError((), "a flow entry does not end at a comma", BLOCK_FIX)
+    end = comma + 1
+    while text[end : end + 1] in (" ", "\t"):
+        end += 1
+    if text[end : end + 1] == "#":
+        end = _line_end(text, end)
+    if text[end : end + 1] in ("\r", "\n") and not text[_line_start(text, start) : start].strip():
+        return Splice(_line_start(text, start), _after_line(text, end), "")
+    return Splice(start, end, "")
+
+
+def _line_end(text: str, index: int) -> int:
+    """The index of the line break that ends the line `index` is on, or the end of the text."""
+    newline = text.find("\n", index)
+    return len(text) if newline < 0 else newline
 
 
 def _flow_removal(text: str, mapping: MappingNode, removed: set[int]) -> list[Splice]:
@@ -305,15 +479,11 @@ def _flow_removal(text: str, mapping: MappingNode, removed: set[int]) -> list[Sp
     if not kept:
         return [Splice(mapping.start_mark.index + 1, mapping.end_mark.index - 1, "")]
     last_kept = kept[-1]
-    splices = [
-        Splice(entries[index][0].start_mark.index, entries[index + 1][0].start_mark.index, "")
-        for index in sorted(removed)
-        if index < last_kept
-    ]
+    splices = [_flow_entry_splice(text, entries[index]) for index in sorted(removed) if index < last_kept]
     if last_kept + 1 < len(entries):
-        comma = _next_token(text, _content_end(entries[last_kept][1]))
+        comma = _next_token(text, _content_end(text, entries[last_kept][1]))
         tail = entries[last_kept + 1][0].start_mark.index
-        end = _content_end(entries[-1][1])
+        end = _content_end(text, entries[-1][1])
         after = _next_token(text, end)
         if text[after : after + 1] == ",":
             end = after + 1
@@ -334,7 +504,7 @@ def _explicit_key(text: str, key: Node) -> bool:
 def _block_removal(text: str, mapping: MappingNode, removed: set[int]) -> list[Splice]:
     entries = mapping.value
     if len(removed) == len(entries):
-        return [Splice(entries[0][0].start_mark.index, _content_end(entries[-1][1]), "{}")]
+        return [Splice(entries[0][0].start_mark.index, _content_end(text, entries[-1][1]), "{}")]
     splices = []
     covered: set[int] = set()
     for index in sorted(removed):
@@ -343,7 +513,7 @@ def _block_removal(text: str, mapping: MappingNode, removed: set[int]) -> list[S
         start = entries[index][0].start_mark.index
         prefix = text[_line_start(text, start) : start].strip()
         if not prefix:
-            end = _after_line(text, _content_end(entries[index][1]))
+            end = _after_line(text, _content_end(text, entries[index][1]))
             splices.append(Splice(_line_start(text, start), end, ""))
             continue
         if not prefix.endswith("-"):

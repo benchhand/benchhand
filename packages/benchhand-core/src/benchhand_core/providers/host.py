@@ -7,9 +7,14 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
 
 - ``discover()`` runs discovery once for the session, from spec 009's loader output, and returns that result after.
 - ``inspect()`` reports every discovered provider and each unauthorized location, and starts nothing (SC-009).
-- ``lease(name)`` gives a lease on a runnable provider. Each provider is one ``ManagedProvider`` for the session,
-  started by its first lease. It never raises: a lease on a name that isn't runnable, on a kind the host can't
+- ``lease(name, inputs=...)`` gives a lease on a runnable provider, for the bytes its call opened through the step
+  interface (``open_inputs``): the settings files and the provider's manifest must be among them and match the
+  discovery's, or the lease holds no provider (fail closed). Each provider is one ``ManagedProvider`` for the
+  session; the lease that starts its process, the first or one after a failed start or an idle shutdown, starts it
+  from its own opened bytes. It never raises: a lease on a name that isn't runnable, on a kind the host can't
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
+- ``check_inputs()`` is the lease's input check for a caller with no step interface, the doctor and setup: it reads each settings
+  and manifest file again and refuses a change since discovery with ``infra.provider.manifest_changed``.
 - ``preflight(name)`` is the preflight accessor (FR-030): the environment key of a runnable provider and the
   distributions it resolves, from its manifest and lock, before the environment is built or the provider starts.
 - ``lease(name).call(method, params, reply_headroom=..., budget_cap=...)`` is the dispatch seam (FR-019): as the
@@ -31,16 +36,28 @@ match, and checks them again before every launch: a failure, a cache folder the 
 search and the download (FR-074), and the host's close cancels a download under way: the start then spawns
 nothing. The addons and the lock are installed into that folder by spec 015's build.
 
-A ``uv`` provider isn't started yet: its lease holds no provider, and its calls are UNKNOWN with
-``infra.provider.environment_failed``, starting nothing, not even a timer thread.
+A ``uv`` provider runs its command's program from its built environment's ``bin`` folder. The start builds the
+environment with the builder, from the manifest's lock when it names one, and the launch check runs first. The lock's
+bytes come from the opener of the lease that starts it (``lease(name, inputs=...)``), never from a path the host
+opens: bytes over the cap or that don't match the manifest's lock sha256 fail the start before any ``uv`` command and
+before ``initialize`` (FR-066, FR-076). A program that isn't in the environment fails the start with
+``provider-environment-failed``; a host with no builder refuses the lease so, before it manages the provider. The
+host's close cancels a build under way.
+
+The files a call reads (FR-066, critique C4): ``input_files()`` lists every ``benchhand.toml`` and manifest discovery
+read, valid or not, each under its named root with the sha256 of the bytes read, and with providers named it adds the
+lock of each, which a start may read. ``open_inputs(report, ...)`` opens them through spec 011's step interface,
+once, and refuses a settings or manifest file that changed since discovery with ``infra.provider.manifest_changed``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
@@ -81,6 +98,23 @@ from benchhand_core.providers.environments.freecad import (
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution, pinned_files
 from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE, provider_files_variables
 from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
+from benchhand_core.providers.inputs import (
+    MAX_INPUT_BYTES,
+    InputFile,
+    InputRoots,
+    OpenedInputs,
+    check_opened,
+    check_unchanged,
+    lock_file,
+    manifest_file,
+    open_inputs,
+    over_cap,
+    presence_changed,
+    read_file,
+    settings_file,
+    settings_target_changed,
+    target_changed,
+)
 from benchhand_core.providers.inspection import Inspection, inspect_discovery
 from benchhand_core.providers.process import Cancellation
 from benchhand_core.providers.residency import (
@@ -90,6 +124,9 @@ from benchhand_core.providers.residency import (
     closed_failure,
     hand_off_close,
 )
+
+if TYPE_CHECKING:
+    from benchhand_core.middleware.step import ToolReport
 
 
 @dataclass(frozen=True)
@@ -124,8 +161,9 @@ class ProviderHost:
     ``loaded`` is spec 009's loader output, ``project_root`` the folder a provider runs in. ``warmer`` gives the
     environment states the inspection reports; without one every environment reads ``missing``. ``builtin_root``
     and ``roots`` go to ``discover()``. ``freecad`` finds the interpreter of a ``freecad`` provider, and ``builder``
-    builds its files-only environment; without a builder a ``freecad`` provider that lists files isn't started.
-    One lock guards the discovery, the managed providers and the close."""
+    builds its files-only environment; without a builder a ``freecad`` provider that lists files isn't started, and
+    a ``uv`` provider isn't started. ``input_roots`` are the folders of the named roots the call's context names, which
+    place the files of ``input_files``. One lock guards the discovery, the managed providers and the close."""
 
     def __init__(  # noqa: PLR0913 - the loader output, the project and the three discovery inputs, each named
         self,
@@ -137,7 +175,9 @@ class ProviderHost:
         roots: Sequence[Path] | None = None,
         freecad: FreeCADPython | None = None,
         builder: EnvironmentBuilder | None = None,
+        input_roots: InputRoots | None = None,
     ) -> None:
+        self._input_roots = input_roots or InputRoots(project=project_root)
         self._freecad: FreeCADPython = freecad or NoFreeCAD()
         self._builder = builder
         self._loaded = loaded
@@ -170,29 +210,111 @@ class ProviderHost:
             return EnvironmentState(name, "missing", "unavailable")
         return self._warmer.state(name)
 
-    def lease(self, name: str) -> ProviderLease:
-        """A lease on the runnable provider ``name``, starting its process when none is up. Never raises; after the
-        close it runs no discovery."""
+    @property
+    def input_roots(self) -> InputRoots:
+        """The folders of the named roots that place the files of ``input_files``."""
+        return self._input_roots
+
+    def lease(self, name: str, *, inputs: OpenedInputs | None = None) -> ProviderLease:
+        """A lease on the runnable provider ``name``, starting its process when none is up. ``inputs`` are the bytes
+        the call opened for the provider's files (``open_inputs``). The lease needs them: the settings files and the
+        provider's manifest must be among them and hash to the discovery's sha256, or it holds no provider, with
+        ``infra.provider.inputs_unopened`` or ``infra.provider.manifest_changed``, and nothing is built or started.
+        When this lease starts the process, the start takes the lock of a ``uv`` provider from them. Never raises;
+        after the close it runs no discovery."""
         with self._lock:
             if self._closed:
                 return ProviderLease(None, None, closed_failure(name))
         discovery = self.discover()
+        provider = next((each for each in discovery.providers if each.name == name), None)
+        if provider is None:
+            return ProviderLease(None, None, _not_runnable(discovery, name))
+        checked = [*self._settings_files(), manifest_file(provider, self._input_roots)]
+        refusal = (
+            self._presence_refusal()
+            or check_opened(name, inputs, checked)
+            or _unstartable(provider, self._builder)
+        )
+        if refusal is not None:
+            return ProviderLease(None, None, refusal)
+        assert inputs is not None  # check_opened refuses a lease without them
         with self._lock:
             if self._closed:
                 return ProviderLease(None, None, closed_failure(name))
             managed = self._managed.get(name)
+            closing = threading.Event() if managed is None else managed.closing
+            preparation = _Preparation(self._freecad, self._builder, closing, inputs)
+            start = _starter(provider, self._project_root, preparation)
             if managed is None:
-                provider = next((each for each in discovery.providers if each.name == name), None)
-                refusal = _not_runnable(discovery, name) if provider is None else _unstartable(provider)
-                if provider is None or refusal is not None:
-                    return ProviderLease(None, None, refusal)
-                closing = threading.Event()
-                start = _starter(
-                    provider, self._project_root, _Preparation(self._freecad, self._builder, closing)
-                )
                 managed = ManagedProvider(provider.manifest, start, closing=closing, policy=self._policy)
                 self._managed[name] = managed
-        return managed.lease()
+        return managed.lease(start)
+
+    def _settings_files(self) -> list[InputFile]:
+        return [settings_file(read, self._input_roots) for read in self._loaded.reads]
+
+    def _presence_refusal(self) -> ProviderFailure | None:
+        """``infra.provider.manifest_changed`` when a settings path the loader looked at, or a manifest path
+        discovery looked at, has a file now where it had none, or none where it had one, or a settings or manifest
+        path it read leads to another file now; else None."""
+        settings = [(path, present, "a benchhand.toml", False) for path, present in self._loaded.looked]
+        looked = self.discover().looked
+        manifests = [
+            (each.path, each.present, f"the provider manifest {each.label}", each.by_file) for each in looked
+        ]
+        links = [
+            (each.lookup, each.path, f"the provider manifest {each.label}")
+            for each in looked
+            if each.lookup is not None
+        ]
+        return (
+            presence_changed([*settings, *manifests])
+            or settings_target_changed(self._loaded.reads)
+            or target_changed(links)
+        )
+
+    def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
+        """The files the host read, each under its project path or named root with the sha256 of the bytes it
+        read (FR-066): every ``benchhand.toml`` the loader read and every manifest discovery read, runnable,
+        unselected, refused by a collision or invalid. With names, it adds the lock of each ``uv`` provider among
+        them that names one, which this call's start reads if its lease is the one that starts the process; a lock
+        that resolves outside its provider's package is left out, since it is never opened. A name that isn't
+        runnable adds nothing. The list holds what the host read so far, whatever a call does next, so a call that
+        fails before negotiation reports it all."""
+        files = (file for file in self._call_files(providers) if file.refusal is None)
+        return _distinct_files(list(files))
+
+    def _call_files(self, providers: Sequence[str] | None) -> tuple[InputFile, ...]:
+        """``input_files(providers)``, with a refused lock kept, so that its opening fails."""
+        discovery = self.discover()
+        files = self._settings_files() + [read_file(each, self._input_roots) for each in discovery.reads]
+        for each in (
+            item for item in discovery.providers if providers is not None and item.name in providers
+        ):
+            lock = lock_file(each, self._input_roots)
+            files += [] if lock is None else [lock]
+        return _distinct_files(files, by_owner=True)
+
+    def open_inputs(self, report: ToolReport, providers: Sequence[str] | None = None) -> OpenedInputs:
+        """Open ``input_files(providers)`` through ``report``, spec 011's step interface, which reports each as a tool
+        input with the digest of the bytes it opens, and keep the bytes: the start of a provider takes them and opens
+        no path again. Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file
+        that differs from the one discovery read, ``infra.provider.environment_failed`` for a lock outside its
+        provider's package, which isn't opened, or over the cap, and the opener's ``InputOutsideRoots`` for a file
+        outside every root. A settings or manifest path that had no file at discovery and has one now, or had one and
+        has none, is ``infra.provider.manifest_changed`` too, before anything is opened."""
+        refusal = self._presence_refusal()
+        if refusal is not None:
+            raise refusal
+        return open_inputs(report, self._call_files(providers))
+
+    def check_inputs(self) -> ProviderFailure | None:
+        """The per-call input check for a caller with no step interface, such as the doctor or setup: None when
+        every settings and manifest file discovery read still holds the same bytes and every path it looked at is
+        as present as it was, else the refusal, ``infra.provider.manifest_changed``. Discovery runs once per
+        session, so after such a change its inspection no longer shows the settings, and a lease would refuse the
+        call: a caller reports nothing from it and builds nothing for it. Starts nothing and reloads nothing."""
+        return self._presence_refusal() or check_unchanged(self._call_files(None))
 
     def preflight(self, name: str) -> Preflight:
         """The environment key and the pinned distributions of the runnable provider ``name``, from its manifest and
@@ -249,31 +371,42 @@ def _not_runnable(discovery: Discovery, name: str) -> ProviderFailure:
     return provider_failure(HOOK_MISSING, f"no runnable provider is named {name}")
 
 
-def _unstartable(provider: DiscoveredProvider) -> ProviderFailure | None:
-    """Why the host can't start ``provider`` at all, or None for a ``system`` or ``freecad`` provider, which it can."""
-    kind = provider.manifest.environment.kind
-    if kind in ("system", "freecad"):
-        return None
-    # STUB(bhn-5lyd-uv): the uv kind starts once the host builds and finds its environment.
-    return host_failure(
-        PROVIDER_ENVIRONMENT_FAILED,
-        f"the host can't start a {kind} provider yet, so {provider.name} isn't started",
-    )
+def _unstartable(provider: DiscoveredProvider, builder: EnvironmentBuilder | None) -> ProviderFailure | None:
+    """Why the host can't start ``provider`` at all, before it manages it: a ``uv`` provider on a host with no
+    builder. None for any other."""
+    if provider.manifest.environment.kind == "uv" and builder is None:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"{provider.name} is a uv provider and this host has no environment builder, so it isn't started",
+        )
+    return None
+
+
+def _distinct_files(files: Sequence[InputFile], *, by_owner: bool = False) -> tuple[InputFile, ...]:
+    """``files`` in order, each file once by its path, or once for each owner of it with ``by_owner``: a lock two
+    providers pin is read once but each keeps its own."""
+    seen: dict[tuple[Path, str | None], InputFile] = {}
+    for file in files:
+        seen.setdefault((file.real, file.owner if by_owner else None), file)
+    return tuple(seen.values())
 
 
 @dataclass(frozen=True)
 class _Preparation:
-    """What a ``freecad`` start needs before its spawn: the locator, the builder of its files, and the event the
-    provider's close sets, which cancels a build under way and any spawn after it."""
+    """What a start needs before its spawn: the locator of a ``freecad`` provider, the builder of its environment,
+    the event the provider's close sets, which cancels a build under way and any spawn after it, and the bytes the
+    call of the lease opened, which hold the lock of a ``uv`` provider as it was chosen when opened."""
 
     freecad: FreeCADPython
     builder: EnvironmentBuilder | None
     closing: threading.Event
+    inputs: OpenedInputs
 
 
 def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Preparation) -> Starter:
-    """How the host starts ``provider``: a ``system`` provider's command as written, found on ``PATH``, or a
-    ``freecad`` provider's under the interpreter of a supported FreeCAD."""
+    """How the host starts ``provider``: a ``system`` provider's command as written, found on ``PATH``, a
+    ``freecad`` provider's under the interpreter of a supported FreeCAD, or a ``uv`` provider's from its built
+    environment."""
 
     def start(
         *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
@@ -283,8 +416,11 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
             {},
             None,
         )
-        if provider.manifest.environment.kind == "freecad":
+        kind = provider.manifest.environment.kind
+        if kind == "freecad":
             prepared = _freecad_launch(provider, preparation)
+        elif kind == "uv":
+            prepared = _uv_launch(provider, preparation)
         if (
             preparation.closing.is_set()
         ):  # the close came while the start prepared, or cancelled it: spawn nothing
@@ -353,3 +489,102 @@ def _files_environment(
             f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
             f"{error.strerror or error}",
         )
+
+
+def _uv_launch(
+    provider: DiscoveredProvider, preparation: _Preparation
+) -> tuple[list[str], dict[str, str], None] | ProviderFailure:
+    """The command and the host-set variables of a ``uv`` provider's launch, or why it can't launch. As for a
+    ``freecad`` provider, nothing is built for a platform that can't run providers or a provider the launch check
+    refuses (FR-074). The environment is built from the manifest's lock when it names one (FR-030, FR-076)."""
+    if (refusal := platform_refusal() or check_launch(provider)) is not None:
+        return refusal
+    built = _uv_environment(provider, preparation)
+    if isinstance(built, ProviderFailure):
+        return built
+    command = _environment_command(provider, built)
+    if isinstance(command, ProviderFailure):
+        return command
+    variables = {ENV_KEY_VARIABLE: built.key.digest}
+    variables.update(provider_files_variables(built.path, pinned_files(provider.manifest)))
+    return command, variables, None
+
+
+def _uv_environment(
+    provider: DiscoveredProvider, preparation: _Preparation
+) -> BuiltEnvironment | ProviderFailure:
+    """The finished environment of a ``uv`` provider, built from the lock's bytes when it has a lock: the lock is
+    checked against its sha256 before the builder runs any ``uv`` command, and the builder gets its text, never its
+    path. The provider's close cancels the build."""
+    builder, environment = preparation.builder, provider.manifest.environment
+    if builder is None:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"{provider.name} is a uv provider and this host has no environment builder, so it isn't started",
+        )
+    lock = _lock_text(provider, preparation)
+    if isinstance(lock, ProviderFailure):
+        return lock
+    request = BuildRequest(
+        provider.name,
+        getattr(environment, "requires_python", ""),
+        tuple(getattr(environment, "dependencies", ())),
+        lock,
+        tuple(getattr(environment, "files", None) or ()),
+    )
+    try:
+        return builder.build(request, cancel=preparation.closing)
+    except EnvironmentBuildFailure as failure:
+        return failure
+    except OSError as error:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
+            f"{error.strerror or error}",
+        )
+
+
+def _lock_text(provider: DiscoveredProvider, preparation: _Preparation) -> str | None | ProviderFailure:
+    """The text of the lock's bytes this lease's call opened, or None for a provider with no lock, or the failure of
+    a lock that wasn't opened, is over the cap, doesn't match the manifest's sha256 over all its bytes or isn't
+    text. The file is never read or resolved here (FR-066)."""
+    lock = getattr(provider.manifest.environment, "lock", None)
+    if lock is None:
+        return None
+    opened = preparation.inputs.lock_of(provider.name)
+    if opened is None:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the lock of {provider.name} wasn't opened through the step interface for this call, so it isn't started",
+        )
+    file, data = opened
+    if len(data) > MAX_INPUT_BYTES:
+        return over_cap(file)
+    if hashlib.sha256(data).hexdigest() != lock.sha256:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the lock of the manifest {provider.name} doesn't hash to its sha256, so nothing is built",
+        )
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED, f"the lock of the manifest {provider.name} isn't UTF-8 text"
+        )
+
+
+def _environment_command(
+    provider: DiscoveredProvider, built: BuiltEnvironment
+) -> list[str] | ProviderFailure:
+    """The manifest's command with its program taken from the environment's ``bin`` folder. The program is a bare
+    name there, ``python`` or an installed script; one that isn't is refused, so a ``uv`` provider never runs
+    under a program the build didn't make."""
+    program, *arguments = provider.manifest.command
+    found = built.path / "bin" / program
+    if "/" in program or not found.is_file():
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the command of {provider.name} must name a program in its environment's bin folder, "
+            "such as python or an installed script, so it isn't started",
+        )
+    return [str(found), *arguments]

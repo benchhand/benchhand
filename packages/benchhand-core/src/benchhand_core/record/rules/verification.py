@@ -8,17 +8,17 @@ requirement id given twice, which would let one row stand for two requirements.
 The matrix is read by header name (`store.matrix_from_text`). A column the header lacks or names twice leaves the
 checks that need it nothing to judge, so each such check is skipped and named once, with `record.check_skipped`.
 Only a contract-valid row counts toward coverage, a not_applicable row with its reason or decision among them. A
-not_applicable or waived row's decision id is checked against the record's decisions by the rule the evidence
-assessment shares."""
+not_applicable or waived row's decision id is checked against the record's decisions, and a not_applicable row on
+its decision alone needs one that approves, by the rules the evidence assessment shares."""
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 
 from benchhand_core.record import contracts, documents
 from benchhand_core.record.finding import Finding, error, info, pointer
-from benchhand_core.record.model import Requirements
-from benchhand_core.record.rules.decisions import DECIDED_RESULTS, unknown_decision
+from benchhand_core.record.model import Decision, Requirements
+from benchhand_core.record.rules.decisions import DECIDED_RESULTS, unapproved_basis, unknown_decision
 from benchhand_core.record.store import MatrixRow, VerificationMatrix
 
 VERIFICATION = documents.VERIFICATION.path
@@ -142,27 +142,37 @@ def _unreadable_skip(decision: str) -> Finding:
 
 
 def decision_references(
-    matrix: VerificationMatrix, decisions: Collection[str], unreadable: Collection[str]
+    matrix: VerificationMatrix, decisions: Mapping[str, Decision], unreadable: Collection[str]
 ) -> list[Finding]:
     """Each not_applicable or waived row whose decision id names none of the record's readable `decisions`
-    (FR-008). The decision column is optional, so a header without it leaves nothing to check. A decision cell
-    that breaks the row contract is the reader's finding. What the check can't judge is named once (FR-027): a
-    decision column named twice, a row whose result is unknown, and each `unreadable` decision a row cites, whose
-    record keeps its reader error instead of a second finding."""
+    (FR-008), and each not_applicable row without a reason whose decision doesn't approve (`unapproved_basis`). The
+    decision column is optional, so a header without it leaves nothing to check. A decision cell that breaks the
+    row contract is the reader's finding. What the check can't judge is named once (FR-027): a decision column
+    named twice, a row whose result is unknown, and each `unreadable` decision a row cites, whose record keeps its
+    reader error instead of a second finding."""
     if "decision" in matrix.duplicated:
         return _decision_ambiguous(matrix)
     findings: list[Finding] = []
     skipped: dict[str, Finding] = {}
     for row in matrix.rows:
         decision = row.cells.get("decision")
-        if not isinstance(decision, str) or decision in decisions:
+        if not isinstance(decision, str):
             continue
         if _result_unread(row):
-            skipped.setdefault("result", _result_skip(matrix))
-        elif row.cells["result"] not in DECIDED_RESULTS:
-            continue
-        elif decision in unreadable:
-            skipped.setdefault(decision, _unreadable_skip(decision))
-        elif (finding := unknown_decision(row.cells["result"], decision, decisions, row.index)) is not None:
+            if decision not in decisions:
+                skipped.setdefault("result", _result_skip(matrix))
+        elif decision in unreadable and decision not in decisions:
+            if row.cells["result"] in DECIDED_RESULTS:
+                skipped.setdefault(decision, _unreadable_skip(decision))
+        elif (finding := _row_decision(row, decision, decisions)) is not None:
             findings.append(finding)
     return findings + list(skipped.values())
+
+
+def _row_decision(row: MatrixRow, decision: str, decisions: Mapping[str, Decision]) -> Finding | None:
+    """The finding of `row`'s decision, by the rules the evidence assessment shares: an unknown decision, or a
+    not_applicable row on a decision that doesn't approve alone."""
+    result = row.cells["result"]
+    return unknown_decision(result, decision, decisions, row.index) or unapproved_basis(
+        result, row.cells.get("reason"), decision, decisions, row.index
+    )

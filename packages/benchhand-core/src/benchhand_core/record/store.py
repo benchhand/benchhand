@@ -123,6 +123,7 @@ from benchhand_core.record.ignore import is_junk
 from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import (
     MANUFACTURING_DOCUMENTS,
+    AnnotationEdits,
     Assembly,
     BomRow,
     Decision,
@@ -137,6 +138,7 @@ from benchhand_core.record.model import (
     Trials,
     VerificationRow,
     as_json,
+    recheck_exclusive_fields,
 )
 from benchhand_core.record.rules import run_limits
 from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic, write_new
@@ -245,6 +247,8 @@ class RecordRead:
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
     trials: Trials | None = None
+    # design/annotations.yaml, optional and only read for validation: no save writes it (spec 005, FR-042)
+    annotations: AnnotationEdits | None = None
     # the part folders whose part.yaml is past a work bound; each keeps its record.too_large, and no rule reports
     # its part number as unknown (FR-026)
     refused_parts: set[str] = field(default_factory=set)
@@ -352,11 +356,23 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 # --- reading -----------------------------------------------------------------------------------------
 
 
+def project_file(root: Path, path: str, at: str | None = None) -> Path:
+    """The record path `path` under `root`, at the project path `at` when it is given, resolved by `inside` before it
+    is listed or opened. One that resolves outside the project folder, as through a link that leads out, gives
+    `record.path_refused` naming `path`; a link whose target stays inside is followed. A path that can't be resolved
+    gives OSError. The record reader and migrate's read and copy take each path through it."""
+    try:
+        return inside(root, at or path)
+    except PathOutsideRootError:
+        raise _path_refused(path, "resolves outside the project folder") from None
+
+
 def _read_bytes(root: Path, path: str, at: str | None = None) -> bytes:
     """The bytes of the record file `path` under `root`, read at the project path `at` when it is given, by
-    `read_bounded`: past the file's byte bound (`byte_limit`) is RecordTooLargeError, a file that isn't regular an
-    OSError, and an absent one FileNotFoundError. An error names `path`."""
-    return read_bounded(root / (at or path), path)
+    `read_bounded` once `project_file` resolved it inside the project: one that resolves outside is
+    `record.path_refused`, past the file's byte bound (`byte_limit`) is RecordTooLargeError, a file that isn't
+    regular an OSError, and an absent one FileNotFoundError. An error names `path`."""
+    return read_bounded(project_file(root, path, at), path)
 
 
 def _read_failure(failure: OSError) -> str:
@@ -630,24 +646,41 @@ def _misnamed_part(name: str, pn: str, names: list[str]) -> RecordReadError:
     return RecordReadError(path, f"directory name does not match PN {pn}", code="part.directory_mismatch")
 
 
-def _scan(root: Path, directory: Path, pattern: str) -> list[Path]:
-    """The files under `directory` that match `pattern`, in name order, without OS and tool junk."""
-    return sorted(path for path in directory.glob(pattern) if not is_junk(path.relative_to(root)))
+def _scan(directory: Path, folder: str, pattern: str) -> list[Path]:
+    """The files under `directory`, the project folder `folder` resolved, that match `pattern`, in name order,
+    without OS and tool junk. Each file is resolved again when it is read."""
+    found = (path for path in directory.glob(pattern))
+    return sorted(path for path in found if not is_junk(Path(folder) / path.relative_to(directory)))
 
 
-def _part_folders(root: Path, directory: Path) -> list[str]:
-    """The names of the folders in `directory`, without OS and tool junk, in name order: the ones the reader
-    looks for a part.yaml in. A directory that can't be listed holds none."""
+def _part_folder(root: Path, at: str, entry: os.DirEntry[str]) -> bool:
+    """Whether the entry of the parts folder, read at the project path `at`, is a part folder the reader looks in:
+    a folder that is no junk. A link is resolved under `root` first, so a link that leads out of the project gives
+    `record.path_refused`, naming the part folder under design/, before it is listed."""
+    if is_junk(Path(at) / entry.name):
+        return False
+    if entry.is_symlink():
+        project_file(root, f"{documents.PARTS_DIR}/{entry.name}", f"{at}/{entry.name}")
+    return entry.is_dir()
+
+
+def _part_folders(root: Path, directory: Path, at: str) -> tuple[list[str], list[RecordError]]:
+    """The names of the folders in `directory`, the parts folder read at `at` resolved, without OS and tool junk,
+    in name order: the ones the reader looks for a part.yaml in; and the refusal of each one that resolves outside
+    the project. A directory that can't be listed holds none."""
     names: list[str] = []
+    refused: list[RecordError] = []
     try:
         with os.scandir(directory) as entries:
             for entry in entries:
-                if is_junk(Path(entry.path).relative_to(root)) or not entry.is_dir():
-                    continue
-                names.append(entry.name)
+                try:
+                    if _part_folder(root, at, entry):
+                        names.append(entry.name)
+                except RecordError as refusal:
+                    refused.append(refusal)
     except OSError:
-        return []
-    return sorted(names)
+        return [], refused
+    return sorted(names), refused
 
 
 class _Reader:
@@ -676,6 +709,18 @@ class _Reader:
             _decision_match(file_name)  # a misnamed file is refused before it is read
             return decision_from_text(file_name, self.text(documents.decision_path(file_name)))
         return read_decision(self.root, file_name)
+
+    def folder(self, path: str) -> Path | None:
+        """The record folder `path`, resolved inside the project before it is listed; None, with the refusal kept,
+        for one that resolves outside it, and None for one that can't be resolved or isn't a folder."""
+        try:
+            directory = project_file(self.root, path, self.at(path))
+        except RecordError as refusal:
+            self.keep(refusal)
+            return None
+        except OSError:
+            return None
+        return directory if directory.is_dir() else None
 
     def keep(self, error: RecordError) -> None:
         """Keep `error`; one past a work bound also names its path in `refused_paths`."""
@@ -713,11 +758,14 @@ class _Reader:
             self.read.verification = [row.model for row in matrix.rows if row.model is not None]
 
     def parts(self) -> None:
-        directory = self.root / self.at(documents.PARTS_DIR)
-        if not directory.is_dir():
+        if not (self.root / self.at(documents.PARTS_DIR)).is_dir():
             self.read.errors.append(RecordMissingError(documents.PARTS_DIR, "parts directory is missing"))
             return
-        names = _part_folders(self.root, directory)
+        directory = self.folder(documents.PARTS_DIR)
+        if directory is None:
+            return
+        names, refused = _part_folders(self.root, directory, self.at(documents.PARTS_DIR))
+        self.read.errors.extend(refused)
         found: dict[str, list[str]] = {}
         for name in names:
             part = self._part(name)
@@ -744,8 +792,9 @@ class _Reader:
         return None
 
     def decisions(self) -> None:
-        directory = self.root / self.at(documents.DECISIONS_DIR)
-        names = [path.name for path in _scan(self.root, directory, "DR-*.md")] if directory.is_dir() else []
+        directory = self.folder(documents.DECISIONS_DIR)
+        found = [] if directory is None else _scan(directory, self.at(documents.DECISIONS_DIR), "DR-*.md")
+        names = [path.name for path in found]
         for file_name in names:
             try:
                 decision = self.decision(file_name)
@@ -773,8 +822,9 @@ class _Reader:
             document = self.optional(documents.manufacturing(name))
             if document is not None:
                 self.read.manufacturing[name] = document
-        directory = self.root / self.at(documents.GUIDELINES_DIR)
-        for path in _scan(self.root, directory, "*.yaml") if directory.is_dir() else []:
+        directory = self.folder(documents.GUIDELINES_DIR)
+        found = [] if directory is None else _scan(directory, self.at(documents.GUIDELINES_DIR), "*.yaml")
+        for path in found:
             document = self.attempt(documents.guideline(path.stem))
             if document is not None:
                 self.read.guidelines[path.stem] = document
@@ -804,6 +854,16 @@ def read_inconsistent() -> RecordTransactionError:
     return RecordTransactionError(TXN_GENERATION, message, code=READ_INCONSISTENT)
 
 
+def read_decisions(root: Path) -> dict[str, Decision]:
+    """Every decision record under `root/design/decisions` that reads and meets its contract, by id, as one pass of
+    the record reader reads them: a file that doesn't read is left out, so a citation of it approves nothing
+    (`cites_approval`). It takes no lock and writes nothing; a caller that needs one committed state samples the
+    transaction state around it."""
+    reader = _Reader(root)
+    reader.decisions()
+    return reader.read.decisions
+
+
 def _read_once(root: Path, *, from_legacy: bool) -> RecordRead:
     reader = _Reader(root, from_legacy=from_legacy)
     read = reader.read
@@ -815,6 +875,7 @@ def _read_once(root: Path, *, from_legacy: bool) -> RecordRead:
     reader.verification()
     read.policy = reader.optional(documents.POLICY)
     read.trials = reader.optional(documents.TRIALS)
+    read.annotations = reader.optional(documents.ANNOTATIONS)
     reader.parts()
     reader.decisions()
     reader.manufacturing()
@@ -927,8 +988,9 @@ def _check_one_file_per_decision(root: Path, key: str, path: str) -> None:
 
 
 def _checked_decision(key: str, decision: Decision) -> tuple[str, Any]:
-    """The decision file's path and front matter as data, after checking its file name, its front matter and
-    that its id is `key`. Reads no file."""
+    """The decision file's path and front matter as data, after checking its file name, its front matter, that
+    its id is `key` and that a recheck record carries none of accepts, confirms or migrated_gate
+    (`decision.recheck_exclusive`, which record validation reports on a file written another way). Reads no file."""
     path = documents.decision_path(f"{key}-{decision.slug}.md")
     _check_decision_name(path, decision.slug)
     front = as_json(decision.front)
@@ -936,6 +998,12 @@ def _checked_decision(key: str, decision: Decision) -> tuple[str, Any]:
     if front["id"] != key:
         message = f"front matter id {front['id']} is saved as {key}"
         raise RecordError(path, message, code="decision.id_mismatch")
+    if found := recheck_exclusive_fields(decision):
+        message = (
+            f"{key} records a lowered recheck threshold and carries {', '.join(found)}; a recheck decision is "
+            "audit only and carries none of accepts, confirms or migrated_gate"
+        )
+        raise RecordError(path, message, code="decision.recheck_exclusive")
     return path, front
 
 

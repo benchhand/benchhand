@@ -219,6 +219,21 @@
           }
         },
         {
+          "id": "DR-027",
+          "kind": "design",
+          "title": "Recheck from specify (was layout)",
+          "date": "2026-12-01",
+          "status": "accepted",
+          "decision_makers": [
+            "benchhand flow engine"
+          ],
+          "recheck": {
+            "from": "layout",
+            "to": "specify",
+            "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+          }
+        },
+        {
           "id": "DR-003",
           "kind": "design",
           "title": "Press-fit pivot pins",
@@ -1053,6 +1068,66 @@
           "pointer": "/id",
           "instance": {
             "kind": "design",
+            "title": "Recheck from specify (was layout)",
+            "date": "2026-12-01",
+            "status": "accepted",
+            "decision_makers": [
+              "benchhand flow engine"
+            ],
+            "recheck": {
+              "from": "layout",
+              "to": "specify",
+              "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+            }
+          }
+        },
+        {
+          "example": 11,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-027",
+            "kind": "design",
+            "title": "Recheck from specify (was layout)",
+            "date": "2026-12-01",
+            "status": "accepted",
+            "decision_makers": [
+              "benchhand flow engine"
+            ],
+            "recheck": {
+              "from": "layout",
+              "to": "specify",
+              "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 11,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "design",
+            "title": "Recheck from specify (was layout)",
+            "date": "2026-12-01",
+            "status": "accepted",
+            "decision_makers": [
+              "benchhand flow engine"
+            ],
+            "recheck": {
+              "from": "layout",
+              "to": "specify",
+              "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+            }
+          }
+        },
+        {
+          "example": 12,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "design",
             "title": "Press-fit pivot pins",
             "date": "2026-10-26",
             "status": "superseded",
@@ -1062,7 +1137,7 @@
           }
         },
         {
-          "example": 11,
+          "example": 12,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -1078,7 +1153,7 @@
           }
         },
         {
-          "example": 11,
+          "example": 12,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -1093,7 +1168,7 @@
           }
         },
         {
-          "example": 12,
+          "example": 13,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -1107,7 +1182,7 @@
           }
         },
         {
-          "example": 12,
+          "example": 13,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -1123,7 +1198,7 @@
           }
         },
         {
-          "example": 12,
+          "example": 13,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {

@@ -23,6 +23,9 @@ RULE = "required_properties_in_properties"
 CONDITION = "a condition on a property the enclosing object declares"
 BESIDE_REF = "beside an allOf of $refs that declare the property"
 BESIDE_FACT_REF = "on the value of a fact whose $ref, beside it, declares the value a quantity"
+SINGLE_VALUE = (
+    "a not, beside a quantity $ref that declares the interval bounds, that refuses the interval form"
+)
 
 ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
     "record/common.schema.json": {
@@ -60,6 +63,14 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
     "record/part.schema.json": {
         "/$defs/existing/properties/dimensions/properties/value/required/0": ("lower", BESIDE_FACT_REF),
         "/$defs/existing/properties/dimensions/properties/value/required/1": ("upper", BESIDE_FACT_REF),
+        "/$defs/infill/properties/percentage/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
+        "/$defs/infill/properties/percentage/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/default/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/default/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/min/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/min/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/max/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/max/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
     },
     "record/manufacturing-materials.schema.json": {
         "/$defs/property/allOf/5/then/properties/conditions/not/required/0": ("gauge", CONDITION),

@@ -82,6 +82,13 @@ supersedes: [DR-060]
 # Void
 """
 UNCONFIRMED = [("approval.unconfirmed", "DR-050")]
+# The flow engine's recheck scope, which makes a decision audit only (spec 013, FR-043). Every record write refuses it
+# beside confirms or migrated_gate (decision.recheck_exclusive), so the cases that pair them write the file by hand,
+# as a person could.
+RECHECK = (
+    "recheck: {from: layout, to: specify, impact: "
+    + "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea}\n"
+)
 
 
 def _stage(root: Path, stage: str) -> None:
@@ -166,6 +173,24 @@ def test_an_accepted_design_decisions_confirms_lifts_the_freeze_block_the_same_w
 
     assert (result.status, result.findings) == (EnvelopeStatus.ok, ())
     assert _stage_of(migrated_at_freeze) == "release"
+
+
+def test_a_confirms_on_an_accepted_recheck_decision_lifts_nothing_at_the_freeze(
+    migrated_at_freeze: Path, gateless_freeze: LoadedFlow
+) -> None:
+    # bhn-mol-g7o.18 r1 P1: a recheck decision is audit only. The schema leaves the pairing with confirms to the
+    # record rules (decision.recheck_exclusive, fix r2), so the transition reads the hand-written file, and its
+    # confirmation reader skips it: the migrated decision stays unconfirmed and the freeze doesn't go through.
+    design = CONFIRMING_DESIGN.replace("STATUS", "accepted").replace("confirms:", RECHECK + "confirms:")
+    _put(migrated_at_freeze, "DR-060-design.md", design)
+    before = _project(migrated_at_freeze)
+
+    result = transition(_state(migrated_at_freeze, gateless_freeze))
+
+    assert result.status is EnvelopeStatus.refused and result.decision_id is None
+    assert _subjects(result.findings) == UNCONFIRMED
+    assert _project(migrated_at_freeze) == before
+    assert _stage_of(migrated_at_freeze) == "design_freeze"
 
 
 def test_a_confirms_on_a_rejected_design_decision_lifts_nothing_at_the_freeze(
@@ -329,6 +354,23 @@ def test_an_approval_the_trace_does_not_find_leaves_its_gate_unapproved(
     migrated_at_detail: Path, detail_flow: LoadedFlow, ident: str, text: str
 ) -> None:
     _put(migrated_at_detail, f"{ident}-migrated.md", text)
+    before = _project(migrated_at_detail)
+
+    result = transition(_state(migrated_at_detail, detail_flow), version="v1", request=_approval_request())
+
+    assert _unapproved(result) == ["parts"]
+    assert _project(migrated_at_detail) == before
+    assert _stage_of(migrated_at_detail) == "detail"
+
+
+def test_a_recheck_decision_with_a_trace_passes_no_gate(
+    migrated_at_detail: Path, detail_flow: LoadedFlow
+) -> None:
+    # bhn-mol-g7o.18 r1 P1: the schema leaves the pairing of recheck with migrated_gate to the record rules
+    # (decision.recheck_exclusive, fix r2), so the transition reads the hand-written file, and the migrated gate
+    # reader skips it: the gate stays unapproved and nothing is written.
+    traced = _traced("DR-053", ("parts", "detail")).replace("migrated_gate:", RECHECK + "migrated_gate:")
+    _put(migrated_at_detail, "DR-053-migrated.md", traced)
     before = _project(migrated_at_detail)
 
     result = transition(_state(migrated_at_detail, detail_flow), version="v1", request=_approval_request())

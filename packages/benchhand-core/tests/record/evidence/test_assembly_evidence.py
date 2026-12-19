@@ -282,7 +282,7 @@ def test_a_sealed_packet_cannot_override_a_record_decided_bench_or_tool_free_hol
     ]
     rows = ("assembly.access@op:bench-base", "assembly.access@op:hold-free", "assembly.access@op:hold-tool")
     edit(lamp_arm, "assembly.yaml", lambda document: document.update(operations=steps))
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("access",))
     write_packet(lamp_arm, "access", packet(lamp_arm, dict.fromkeys(rows, "pass")), sha)
     found = assessed(lamp_arm)
     assert [(found[row]["result"], found[row]["sources"]) for row in rows[:2]] == [
@@ -440,6 +440,36 @@ def test_a_change_to_an_unrelated_step_leaves_the_placed_parts_evidence_fresh(
     assert _results(steps, f"{ORDER}@{PLACE}") == {f"{ORDER}@{PLACE}": "pass"}
 
 
+def _joint(data: Any, ident: str) -> dict[str, Any]:
+    return next(joint for joint in data["joints"] if joint["id"] == ident)
+
+
+@pytest.mark.parametrize("family", [ORDER, ACCESS])
+def test_a_change_to_only_the_joint_a_retaining_step_names_stales_the_placed_parts_evidence(
+    steps: Path, built: tuple[Path, str], family: str
+) -> None:
+    """FR-020: the retaining step names J-005 in `verify_joint`; the held placement relies on that joint record."""
+    _, sha = built
+    edit(steps, "assembly.yaml", lambda data: _step(data, "tighten_cap").update(verify_joint="J-005"))
+    _entries(steps, sha, (family, PLACE))
+    ident = f"{family}@{PLACE}"
+    assert _results(steps, ident) == {ident: "pass"}
+    edit(steps, "assembly.yaml", lambda data: _joint(data, "J-005").update(origin=[161, 0, 40]))
+    assert _assessed(steps)[ident] == ("stale", ["EV-001 relied on interface that changed"])
+
+
+@pytest.mark.parametrize("family", [ORDER, ACCESS])
+def test_a_change_to_an_unrelated_joint_leaves_the_placed_parts_evidence_fresh(
+    steps: Path, built: tuple[Path, str], family: str
+) -> None:
+    _, sha = built
+    edit(steps, "assembly.yaml", lambda data: _step(data, "tighten_cap").update(verify_joint="J-005"))
+    _entries(steps, sha, (family, PLACE))
+    ident = f"{family}@{PLACE}"
+    edit(steps, "assembly.yaml", lambda data: _joint(data, "J-008").update(origin=[361, 0, 40]))
+    assert _results(steps, ident) == {ident: "pass"}
+
+
 @pytest.mark.parametrize(
     ("step", "pn"),
     [
@@ -523,7 +553,7 @@ def test_a_sealed_outcome_is_stale_by_the_parts_its_family_reads(
     """The build staleness path: a producer's pass of each family, sealed with the step and its tool part as built,
     is stale once a part its family reads changes: order reads the step's parts, access those and the envelope's."""
     edit(steps, "assembly.yaml", _cite(TOOL))
-    sha = build(steps)
+    sha = build(steps, carried=("assembly",))
     ids = (f"{ORDER}@{FASTEN}", f"{ACCESS}@{FASTEN}")
     write_packet(steps, "assembly", packet(steps, {ids[0]: "pass", ids[1]: "pass"}), sha)
     assert _results(steps, *ids) == {ids[0]: "pass", ids[1]: "pass"}

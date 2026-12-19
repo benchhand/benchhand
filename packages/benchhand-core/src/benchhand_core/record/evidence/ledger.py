@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from benchhand_contracts.models.record.common_schema import Obligation
@@ -103,6 +103,15 @@ class EntryContext:
     # what each accepted packet credits, by its bundle and obligation: the results its outcomes added to the
     # assessment (`packets.read_outcomes`), after the level, record-family and staleness rules
     checks: Mapping[str, Mapping[str, str]]
+    # the fingerprint view of the record, formed with the first entry that needs it and shared by every other
+    _views: list[fp.FingerprintView] = field(default_factory=list, init=False, repr=False, compare=False)
+
+    def fingerprint_view(self) -> fp.FingerprintView:
+        """The one fingerprint view of the assessed record: each entry reads its subject's fingerprints from it, so
+        the record's indexes and each part's values are formed once, however many entries the ledger holds."""
+        if not self._views:
+            self._views.append(fp.FingerprintView(self.record, self.inventory, self.built.current_geometry))
+        return self._views[0]
 
 
 @dataclass(frozen=True)
@@ -195,7 +204,7 @@ def _fingerprinted(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgem
     recorded = mapping(entry.get("fingerprints"))
     obligation = entry.get("obligation")
     family = obligation.split("@", 1)[0] if isinstance(obligation, str) else None
-    current = fp.fingerprints(ctx.record, ctx.inventory, subject, ctx.built.current_geometry, family)
+    current = fp.viewed_fingerprints(ctx.fingerprint_view(), subject, family)
     required = REQUIRED_DOMAINS[subject_kind(ctx.record, subject)].get(str(level), frozenset())
     missing = sorted((required | set(fp.unrecorded_domains(entry, current))) - set(recorded))
     if missing:
@@ -513,6 +522,28 @@ def untargeted_judgement(
     return EntryJudgement("unknown", (f"{ident} claims a pass its check does not show",), (finding,))
 
 
+def target_refusal(entry: JsonMap, index: int, obligation: Obligation) -> EntryJudgement | None:
+    """The judgement `unknown`, with its finding, that refuses `entry` as evidence for the target `obligation`, or
+    None when it may be credited: the entry is evidence at the target's own level and about the target's exact
+    location. Assessment (`credit`) and change impact (`service_downgrade`) both ask this, so impact lists only the
+    waivers that assessment credits."""
+    ident, level = entry.get("id"), obligation.level.value
+    subject = mapping(entry.get("subject"))
+    if entry.get("level") != level:
+        message = f"{ident} is {entry.get('level')} evidence; {obligation.id} asks {level}"
+        finding = entry_finding("evidence.level", index, message, obligation.id)
+        return EntryJudgement("unknown", (f"{ident} is evidence at another level",), (finding,))
+    if location(subject) != location(subject_of(obligation)):
+        where = obligation.id.split("@", 1)[1]
+        message = (
+            f"{ident} is about {obligation_anchor(subject)}, but {obligation.id} is about {where}: evidence "
+            "covers its own subject only"
+        )
+        finding = entry_finding("evidence.subject", index, message, obligation.id)
+        return EntryJudgement("unknown", (f"{ident} is about another subject",), (finding,))
+    return None
+
+
 def credit(
     entry: JsonMap, index: int, judged: EntryJudgement, obligation: Obligation, ctx: EntryContext
 ) -> EntryJudgement:
@@ -525,19 +556,9 @@ def credit(
     never compares the entry's level with the obligation's. A cad_valid entry could pass a
     physically_validated obligation, and one part's evidence a policy obligation of another."""
     ident, level = entry.get("id"), obligation.level.value
-    where = obligation.id.split("@", 1)[1]
-    subject = mapping(entry.get("subject"))
-    if entry.get("level") != level:
-        message = f"{ident} is {entry.get('level')} evidence; {obligation.id} asks {level}"
-        finding = entry_finding("evidence.level", index, message, obligation.id)
-        return EntryJudgement("unknown", (f"{ident} is evidence at another level",), (finding,))
-    if location(subject) != location(subject_of(obligation)):
-        message = (
-            f"{ident} is about {obligation_anchor(subject)}, but {obligation.id} is about {where}: evidence "
-            "covers its own subject only"
-        )
-        finding = entry_finding("evidence.subject", index, message, obligation.id)
-        return EntryJudgement("unknown", (f"{ident} is about another subject",), (finding,))
+    refused = target_refusal(entry, index, obligation)
+    if refused is not None:
+        return refused
     missing = _physical_gap(entry) if level == PHYSICAL and judged.result in ("pass", "fail") else []
     if missing:
         message = f"{ident} is physical evidence without {', '.join(missing)}: record the test it reports"
