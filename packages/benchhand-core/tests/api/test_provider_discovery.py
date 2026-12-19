@@ -2571,6 +2571,43 @@ def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a
     assert spawned == []
 
 
+def test_a_settings_path_whose_presence_the_system_wont_tell_refuses_the_call_before_uv_or_a_spawn(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, selecting("alpha"), builder=builder)  # no project file at discovery
+    assert [each.name for each in host.discover().providers] == ["alpha"]
+    project = tmp_path / "project" / "benchhand.toml"
+    real_lstat = os.lstat
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if Path(path) == project:  # the folder now refuses to be searched
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    spawned = spawns(monkeypatch)
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.open_inputs(report_of(tmp_path, site), ["alpha"])
+        lease = host.lease("alpha", inputs=as_on_disk(host, "alpha"))
+        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    unknown = (
+        "infra.provider.manifest_changed",
+        "a benchhand.toml can't be checked since discovery looked for it, so the call is refused; "
+        "restart to pick up the change",
+    )
+    assert (refused.value.code, refused.value.message) == unknown
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == unknown
+    assert outcome.coverage == "unknown"
+    assert fake_uv.commands() == []
+    assert spawned == []
+
+
 def test_a_settings_file_removed_after_discovery_refuses_the_call_before_uv_or_a_spawn(
     tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:

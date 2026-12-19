@@ -252,12 +252,13 @@ def entry_present(path: Path) -> bool | None:
 def presence_changed(looked: Iterable[tuple[Path, bool, str]]) -> ProviderFailure | None:
     """The refusal of a call when a settings or manifest path discovery looked at, given with whether an entry was
     there and what a failure calls it, now has a file where it had none, or has none where it had one:
-    ``infra.provider.manifest_changed``. Only the presence is compared, never a link's target; a path whose presence
-    the system won't tell is passed over. None when nothing appeared or went."""
+    ``infra.provider.manifest_changed``. Only the presence is compared, never a link's target. A path whose presence
+    the system won't tell now is refused too, since the call can't show it is unchanged (fail closed). None when
+    nothing appeared or went."""
     for path, present, subject in looked:
         now = entry_present(path)
-        if now is not None and now != present:
-            why = "is gone" if present else "appeared"
+        if now != present:
+            why = "can't be checked" if now is None else "is gone" if present else "appeared"
             return host_failure(
                 MANIFEST_CHANGED,
                 f"{subject} {why} since discovery looked for it, so the call is refused; restart to pick up the change",
