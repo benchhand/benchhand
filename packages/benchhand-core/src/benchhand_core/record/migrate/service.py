@@ -46,6 +46,7 @@ from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.migrate import inventory as scanning
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
+from benchhand_core.record.migrate.unit_install import unit_install_refusals
 from benchhand_core.record.rules import run_limits
 from benchhand_core.record.rules.stage_documents import (
     FlowUnreadableError,
@@ -358,7 +359,7 @@ def _checked(root: Path, from_version: int, product: Any, profile: _ProfileFlow)
     if plan.migration.status == MigrationStatus.refused:
         return plan
     remaining, notes = _validate_copy(root, plan.inventory, plan.migration.changes, profile)
-    findings = (*plan.migration.findings, *notes)
+    findings = (*plan.migration.findings, *notes, *unit_install_refusals(remaining))
     refused = _blocking(remaining) or _blocking(notes)
     status = MigrationStatus.refused if refused else MigrationStatus.ready
     return _Plan(
