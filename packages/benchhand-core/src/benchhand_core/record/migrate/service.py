@@ -337,7 +337,7 @@ def _unjudged(plan: _Plan, remaining: tuple[Finding, ...]) -> tuple[Finding, ...
     refused = {
         scanning.copied(finding.path)
         for finding in plan.migration.findings
-        if finding.code in HAND_EDIT_CODES
+        if finding.code in HAND_EDIT_CODES and finding.path is not None
     }
     return tuple(f for f in remaining if not (f.code == "record.schema" and f.path in refused))
 
