@@ -2839,6 +2839,31 @@ def test_two_providers_pinning_one_lock_both_start(
     assert [outcome.coverage for _, _, outcome in outcomes] == ["pass", "pass"]
 
 
+def test_a_nested_owner_whose_lock_is_outside_its_package_gets_its_own_refusal_after_a_valid_outer_owner(
+    tmp_path: Path, site: Path, wheels: Path
+) -> None:
+    lock = lock_for(wheels, "1.0")
+    outer = tmp_path / "user" / "outer"
+    inner = outer / "inner"
+    (outer / "locks").mkdir(parents=True)
+    inner.mkdir()
+    (outer / LOCK_PATH).write_text(lock)
+    (inner / "locks").mkdir()
+    (inner / LOCK_PATH).symlink_to(outer / LOCK_PATH)  # the same file, outside inner's package
+    pin = f'{UV}\n[environment.lock]\npath = "{LOCK_PATH}"\nsha256 = "{sha(lock.encode())}"\n'
+    write_manifest(outer, "outer", environment=pin, command=UV_PROGRAM)  # valid, and visited first
+    write_manifest(inner, "inner", environment=pin, command=UV_PROGRAM)
+    host = host_of(
+        tmp_path, site, listed("outer/benchhand-provider.toml", "outer/inner/benchhand-provider.toml")
+    )
+    with pytest.raises(ProviderFailure) as refused:
+        host.open_inputs(report_of(tmp_path, site), ["outer", "inner"])
+    assert (refused.value.code, refused.value.message) == (
+        "infra.provider.environment_failed",
+        "the lock of inner resolves outside its provider's package, so it isn't read and nothing is built",
+    )
+
+
 class SwappingReport:
     """A call's report that runs ``swap`` just before it opens a file: the folder of the lock changes after the host
     chose and checked the path, as an ordinary concurrent edit would."""

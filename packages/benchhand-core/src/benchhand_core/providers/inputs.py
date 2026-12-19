@@ -204,8 +204,13 @@ def _read_to_end(handle: InputHandle) -> bytes | None:
 
 def _narrowest(files: Iterable[InputFile], real: Path) -> Path | None:
     """The folder the opener must find ``real`` inside: of the owners of one lock, the deepest package. Each package
-    holds ``real``, so each is an ancestor of it and the deepest is inside all."""
-    folders = [each.within for each in files if each.real == real and each.within is not None]
+    holds ``real``, so each is an ancestor of it and the deepest is inside all. An owner that carries a refusal
+    doesn't count: its package doesn't hold ``real``, and its own refusal is raised when its turn comes."""
+    folders = [
+        each.within
+        for each in files
+        if each.real == real and each.within is not None and each.refusal is None
+    ]
     return max(folders, key=lambda folder: len(folder.parts), default=None)
 
 
