@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -129,6 +130,53 @@ def test_a_missing_program_is_incomplete_and_exits_2(monkeypatch: pytest.MonkeyP
 def test_a_failure_outranks_an_incomplete_item() -> None:
     results = [Result("a", "a", INCOMPLETE, ""), Result("b", "b", FAIL, ""), Result("c", "c", PASS, "")]
     assert exit_code(results) == 1
+
+
+def test_an_unknown_exit_is_incomplete_only_with_a_registered_reason() -> None:
+    """A command that can't observe what it checks exits UNKNOWN_EXIT and names its reason: incomplete, exit 2.
+    The same exit without a registered reason is a failure."""
+    named = f"! _pytest.outcomes.Exit: {gate.UNKNOWN_MARK}doctor.sandbox.untraced: strace is not on PATH !"
+    results = run_gate(config(), Runner({tuple(TRUSTED): (gate.UNKNOWN_EXIT, named)}), commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert (item.status, exit_code(results)) == (INCOMPLETE, 2)
+    assert item.evidence.endswith("exit 77: unknown, doctor.sandbox.untraced: strace is not on PATH"), item
+    for output in (f"{gate.UNKNOWN_MARK}doctor.sandbox.made_up: x", "no reason"):
+        results = run_gate(
+            config(), Runner({tuple(TRUSTED): (gate.UNKNOWN_EXIT, output)}), commands_only=True
+        )
+        assert (by_id(results)["acceptance-rc1"].status, exit_code(results)) == (FAIL, 1), output
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="the doctor-sandbox item runs under uv")
+def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(tmp_path: Path) -> None:
+    """The real doctor-sandbox module, on a runner whose ``unshare`` can't create a user namespace (an Ubuntu 24.04
+    runner without the sysctl), ends unknown before it builds a wheel, and the gate reports it incomplete with
+    ``doctor.sandbox.unavailable``: not a pass, and not the failure of a sandbox preflight."""
+    denied = tmp_path / "bin"
+    denied.mkdir()
+    (denied / "unshare").write_text(
+        "#!/bin/sh\necho 'unshare: write failed /proc/self/uid_map: Operation not permitted' >&2\nexit 1\n",
+        encoding="utf-8",
+    )
+    (denied / "unshare").chmod(0o755)
+    (denied / "uv").symlink_to(shutil.which("uv") or "uv")
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTEST_", "COV_"))}
+    env["PATH"] = os.pathsep.join([str(denied), "/usr/bin", "/bin"])
+    ran: list[tuple[str, ...]] = []
+
+    def sandbox_module(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        ran.append(tuple(argv))
+        inner = [sys.executable, "-m", "pytest", *argv[4:], "tests/test_release_doctor_sandbox.py"]
+        return subprocess.run(
+            inner, cwd=ROOT, env=env, capture_output=True, text=True, check=False, timeout=120
+        )
+
+    item = gate.check_command(
+        sandbox_module, {"id": "doctor-sandbox", "run": list(gate.TRUSTED_COMMANDS["doctor-sandbox"])}
+    )
+    assert ran == [gate.TRUSTED_COMMANDS["doctor-sandbox"]]
+    code = "doctor.sandbox.untraced" if sys.platform == "darwin" else "doctor.sandbox.unavailable"
+    assert (item.status, f"exit 77: unknown, {code}: " in item.evidence) == (INCOMPLETE, True), item
 
 
 # --- the tag against the candidates ---

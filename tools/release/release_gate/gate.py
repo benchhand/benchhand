@@ -4,8 +4,9 @@
 
 """The release-readiness gate (docs/release/readiness-gate.md).
 
-Exit 0 when every item passes, 1 when an item fails, 2 when an item could not run: a tool is missing, or the
-tracker output is empty or malformed. An exit of 2 is never a pass.
+Exit 0 when every item passes, 1 when an item fails, 2 when an item could not run: a tool is missing, the
+tracker output is empty or malformed, or a command reports that this runner can't observe what it checks
+(UNKNOWN_EXIT). An exit of 2 is never a pass.
 
 Command-only mode (CI) checks that every pinned command is configured as trusted, checks the tag against the
 configured candidates, and runs the commands. Full mode, the default, adds the tracker items, which need `bd`,
@@ -16,6 +17,7 @@ the release run found it, read with `gh`.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tomllib
@@ -46,6 +48,19 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
     "doctor-sandbox": ("uv", "run", "--locked", "pytest", "-m", "doctor_sandbox", "-p", "no:cacheprovider"),
 }
+
+# A command that can't observe what it checks on this runner exits UNKNOWN_EXIT and names one of these reasons in
+# its output as `release-gate unknown: <code>: <detail>`. The gate reports it incomplete, never a pass. An exit of
+# UNKNOWN_EXIT that names no registered reason is a failure.
+UNKNOWN_EXIT = 77
+UNKNOWN_MARK = "release-gate unknown: "
+UNKNOWN_REASONS: dict[str, str] = {
+    "doctor.sandbox.unavailable": "the runner can't set up the doctor sandbox (unshare with user, network and mount "
+    "namespaces on Linux)",
+    "doctor.sandbox.untraced": "the runner has no process tracer (strace on Linux) that follows doctor and its "
+    "children in the sandbox",
+}
+_UNKNOWN_LINE = re.compile(re.escape(UNKNOWN_MARK) + r"([a-z][a-z_.]*): (.*?)(?: !+)?$", re.MULTILINE)
 
 _ISSUE_KEYS: dict[str, type] = {"id": str, "status": str, "labels": list}
 _SIGN_OFF_KEYS = {"candidate", "approver", "date", "evidence"}
@@ -231,8 +246,16 @@ def check_candidate(config: dict, tag_name: str | None) -> Result:
 # --- commands ----------------------------------------------------------------------------------------------
 
 
+def _unknown_reason(output: str) -> str | None:
+    """The registered reason an UNKNOWN_EXIT run names, as `<code>: <detail>`, or None."""
+    for code, detail in _UNKNOWN_LINE.findall(output):
+        if code in UNKNOWN_REASONS:
+            return f"{code}: {detail.strip()}"
+    return None
+
+
 def check_command(runner: Runner, entry: dict) -> Result:
-    """Run one trusted command; a missing program is incomplete."""
+    """Run one trusted command; a missing program, or an unknown exit with a registered reason, is incomplete."""
     argv: list[str] = entry["run"]
     title = str(entry.get("title") or entry["id"])
     if shutil.which(argv[0]) is None:
@@ -241,6 +264,9 @@ def check_command(runner: Runner, entry: dict) -> Result:
     command = f"`{' '.join(argv)}` exit {done.returncode}"
     if done.returncode == 0:
         return Result(entry["id"], title, PASS, command)
+    reason = _unknown_reason(f"{done.stdout}\n{done.stderr}") if done.returncode == UNKNOWN_EXIT else None
+    if reason is not None:
+        return Result(entry["id"], title, INCOMPLETE, f"{command}: unknown, {reason}")
     tail = (done.stdout + done.stderr).strip().splitlines()[-3:]
     return Result(entry["id"], title, FAIL, f"{command}: {' / '.join(tail)}")
 
