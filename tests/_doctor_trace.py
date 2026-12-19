@@ -3,26 +3,44 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """What a traced ``benchhand doctor`` run may do (spec 009, research R13; bead bhn-goo6z): strace's logs of every
-process of the run, read against a fixed allowlist, so that anything the list doesn't name fails the run.
+process of the run, read against a fixed allowlist, so that anything the list doesn't name fails the run. It guards
+against honest mistakes, not deliberate evasion (ADR-0026).
 
 The sandbox test traces the run with ``TRACER``: one log per process or thread, every syscall, each descriptor shown
 with the object it refers to (``3</real/path>``, ``1<pipe:[7]>``, ``4<TCP:[9]>``), and an exit line at the end of
 each log. ``findings`` passes the logs only when there is a log, none is empty, each ends at its exit line, every
-line parses, and each call is one of:
+line parses, every child a call created has a log of its own, and each call is one of:
 
 (a) a call on the allowlist below that reads files or touches only the process's own memory, signals, pipes and
-    children, with every path decoded and resolved against a known base and every descriptor decoded; a write
-    goes to a pipe or ``/dev/null`` only, which a child's stdin is opened as;
+    children, with every path decoded and resolved against a known base and every descriptor decoded; a data
+    read is never from a socket, and a write goes to a pipe or ``/dev/null`` only, which a child's stdin is opened
+    as, the null character device (1:3) by strace's annotation and not only by its name;
 (b) a create of the audit folder, and a sync of the folder it was made in; or
 (c) an ``O_APPEND`` open of the one expected audit file, by its real path, and writes, a lock and a sync on it.
 
+A path of (b) or (c) with a ``..`` step in it is refused, whatever it resolves to.
+
 Anything else is a finding named by its code: a line that doesn't parse, a call off the list, a path or descriptor
 strace couldn't decode, a relative path without a known base, a write open or a path change, a change through a
-descriptor, any socket call, io_uring, an empty or unfinished log, or no log at all.
+descriptor, any socket call or data read from a socket, io_uring, a child created untraced (``CLONE_UNTRACED``)
+or without a log of its own, an empty or unfinished log, or no log at all.
 
 The honest audit writer opens its file ``O_RDWR|O_APPEND``: it reads the file's last byte with ``pread`` to know
 whether a line has to start on a fresh line (benchhand_core/middleware/audit.py, ``_append_line``). A read-write
 open is allowed for the audit file, as long as it appends; no open of it may truncate.
+
+Accepted gaps. Each takes deliberate evasion, which an honest doctor built by benchhand never does, so the reader
+doesn't look for it:
+
+- A symlink followed by ``..`` in a write path: the reader collapses ``..`` before it resolves symlinks, where the
+  kernel follows the link first (the ``..`` refusal above covers the plain form); and a ``mkdir`` of the audit
+  folder is credited even when it failed with ``EROFS``.
+- An ``mprotect`` that makes a read-only shared map of a writable descriptor writable: only a map's first
+  protection is checked.
+- A ``kill`` with a negative target is checked against the run's task ids, not its observed process groups; and
+  x86_64's ``dup2``, ``poll`` and ``epoll_wait`` pass without their descriptors decoded.
+- strace 5.15's own behaviour: the gate trusts its capability probe (a decoded ``AT_FDCWD`` and the exit lines),
+  not a version number, and this reader is tested against the strace on the runner, not against 5.15.
 """
 
 from __future__ import annotations
@@ -31,7 +49,7 @@ import codecs
 import os
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 TRACER = ("-ff", "-q", "-y", "-yy", "-s", "65535", "-e", "trace=all", "-e", "signal=none")
@@ -47,6 +65,7 @@ UNPARSED, OFF_LIST, UNDECODED, UNRESOLVED = (
 )
 WRITE_OPEN, PATH_CHANGE, FD_CHANGE = "trace.write_open", "trace.path_change", "trace.fd_change"
 NETWORK, IO_URING = "trace.network", "trace.io_uring"
+UNTRACED, CHILD_MISSING = "trace.untraced", "trace.child_missing"
 MISSING, EMPTY, UNFINISHED = "trace.missing", "trace.empty", "trace.unfinished"
 
 # --- the allowlist -------------------------------------------------------------------------------------------
@@ -59,19 +78,20 @@ _PROCESS = frozenset(
         "futex", "set_tid_address", "set_robust_list", "rseq", "gettid", "getpid", "getppid", "getpgid", "getuid",
         "geteuid", "getgid", "getegid", "rt_sigaction", "rt_sigprocmask", "rt_sigreturn", "sigaltstack",
         "restart_syscall", "sched_getaffinity", "getrandom", "uname",
-        # children: the probe starts ``uv`` in a session of its own and waits for it
-        "clone", "clone3", "vfork", "wait4", "setsid", "exit", "exit_group",
+        # children: the probe starts ``uv`` in a session of its own and waits for it; a creation is checked below
+        "wait4", "setsid", "exit", "exit_group",
         # pipes and the poll on them
         "pipe2", "dup3", "epoll_create1", "epoll_ctl", "epoll_pwait", "ppoll",
         # x86_64's forms of the calls above, which its glibc still makes
         "arch_prctl", "pipe", "dup2", "poll", "epoll_wait",
     }
 )  # fmt: skip
-"""Calls that touch only the process itself; ``mmap``, ``kill`` and ``prlimit64`` are checked further below."""
-_READ_FD = frozenset(
-    {"read", "pread64", "readv", "lseek", "fstat", "fstatfs", "getdents64", "getdents", "close"}
-)
-"""Calls that read through a descriptor, or close it."""
+"""Calls that touch only the process itself; ``mmap``, ``kill``, ``prlimit64`` and a child's creation are checked
+further below."""
+_READ_FD = frozenset({"lseek", "fstat", "fstatfs", "getdents64", "getdents", "close"})
+"""Calls that read a descriptor's metadata or folder, or close it."""
+_READ_DATA = frozenset({"read", "pread64", "readv", "preadv", "preadv2"})
+"""Calls that read data through a descriptor: never from a socket."""
 _READ_AT = frozenset({"newfstatat", "statx", "faccessat", "faccessat2", "readlinkat"})
 """Calls that read a path relative to a descriptor: metadata, access and links."""
 _READ_PATH = frozenset({"execve", "getcwd", "stat", "lstat", "access", "readlink"})
@@ -107,15 +127,16 @@ _FD_CHANGES = frozenset(
 )  # fmt: skip
 """Calls off the list, named by what they are: the finding says which."""
 
-_DEV_NULL = "/dev/null"
-"""A child's stdin: ``subprocess`` opens it read-write; it holds nothing."""
+_DEV_NULL = ("/dev/null", "char 1:3")
+"""A child's stdin, which ``subprocess`` opens read-write and which holds nothing: its path, and its device as
+``-yy`` shows it."""
 _WRITE_FLAGS = ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND", "O_TMPFILE")
 
 # --- what strace prints ----------------------------------------------------------------------------------------
 
-_OBJECT = r"(?:<(?P<{0}>(?:[^<>\\]|\\.)*)(?:<[^<>]*>)?>)?"
-"""A descriptor's object after ``-y``: ``</path>``, ``<pipe:[7]>``, or ``</dev/null<char 1:3>>``; ``<`` and ``>``
-inside it are escaped."""
+_OBJECT = r"(?:<(?P<{0}>(?:[^<>\\]|\\.)*)(?:<(?P<{0}_device>[^<>]*)>)?>)?"
+"""A descriptor's object after ``-y``: ``</path>``, ``<pipe:[7]>``, or ``</dev/null<char 1:3>>``, its device kept
+apart; ``<`` and ``>`` inside it are escaped."""
 _STRING = r'(?:"(?P<path>(?:[^"\\]|\\.)*)"(?P<cut>\.\.\.)?|(?P<raw>[^,]*))'
 """A path argument: a quoted string, cut when ``...`` follows, or what strace prints for one it couldn't read."""
 _CALL = re.compile(
@@ -135,6 +156,9 @@ _MMAP = re.compile(
     r"\w+, \d+, (?P<prot>[\w|]+), (?P<flags>[\w|]+), (?P<fd>-?\d+)" + _OBJECT.format("object") + r", \w+$"
 )
 _PIPE = re.compile(r"pipe:\[\d+\]")
+_SOCKET = re.compile(r"(?:socket|[A-Z][A-Z0-9]*(?:-[A-Z]+)?):\[.*\]")
+"""A socket as ``-yy`` shows it: ``TCP:[...]``, ``UDPv6:[...]``, ``UNIX-STREAM:[...]``, ``NETLINK:[...]`` or
+``socket:[7]``."""
 
 
 @dataclass(frozen=True)
@@ -159,6 +183,7 @@ class Call:
     result: str | None
     errno: str | None = None
     object: str | None = None
+    device: str | None = None
 
 
 @dataclass
@@ -169,6 +194,7 @@ class Process:
     allowed: Allowed
     pids: frozenset[int]
     cwd: str | None = None
+    children: set[int] = field(default_factory=set)
 
 
 def _unescape(text: str) -> str:
@@ -204,6 +230,16 @@ def _object(match: re.Match[str]) -> str | None:
     return None if match["object"] is None else _unescape(match["object"])
 
 
+def _null(path: str | None, device: str | None) -> bool:
+    """Whether a descriptor's object is the null device: its path, and its device by strace's annotation."""
+    return (path, device) == _DEV_NULL
+
+
+def _up(match: re.Match[str]) -> bool:
+    """Whether a call's path takes a ``..`` step, which the write exception never grants."""
+    return ".." in _unescape(match["path"]).split("/")
+
+
 def _target(call: Call, process: Process) -> tuple[str | None, re.Match[str] | None, str | None]:
     """The path a call names, resolved against its descriptor or the process's working folder, the match, and why
     the path is unknown."""
@@ -222,6 +258,14 @@ def _target(call: Call, process: Process) -> tuple[str | None, re.Match[str] | N
 
 def _read_fd(call: Call, process: Process) -> str | None:
     return _descriptor(call)[1]
+
+
+def _read_data(call: Call, process: Process) -> str | None:
+    """A data read through a decoded descriptor that isn't a socket: a read from one is network traffic."""
+    match, unknown = _descriptor(call)
+    if match is None or unknown:
+        return unknown
+    return NETWORK if _SOCKET.fullmatch(_object(match) or "") else None
 
 
 def _read_path(call: Call, process: Process) -> str | None:
@@ -249,21 +293,21 @@ def _open(call: Call, process: Process) -> str | None:
     writes = {flag for flag in flags.split("|") if flag in _WRITE_FLAGS}
     if not writes:
         return unknown
-    if unknown or path is None:
+    if unknown or path is None or match is None:
         return unknown or UNDECODED
     landed = None if call.object is None else _unescape(call.object)
-    if real(path) == _DEV_NULL and landed == _DEV_NULL:
+    if real(path) == _DEV_NULL[0] and _null(landed, call.device):
         return None
     audit = process.allowed.audit_files
-    appends = "O_APPEND" in writes and not writes & {"O_TRUNC", "O_TMPFILE"}
+    appends = "O_APPEND" in writes and not writes & {"O_TRUNC", "O_TMPFILE"} and not _up(match)
     return None if appends and real(path) in audit and landed in audit else WRITE_OPEN
 
 
 def _mkdir(call: Call, process: Process) -> str | None:
-    path, _, unknown = _target(call, process)
-    if unknown or path is None:
+    path, match, unknown = _target(call, process)
+    if unknown or path is None or match is None:
         return unknown or UNDECODED
-    return None if real(path) == process.allowed.audit_folder else PATH_CHANGE
+    return None if real(path) == process.allowed.audit_folder and not _up(match) else PATH_CHANGE
 
 
 def _on(
@@ -277,7 +321,7 @@ def _on(
             return unknown
         target = _object(match) or ""
         if target in set(objects(process.allowed)) or (
-            pipes and (_PIPE.fullmatch(target) or target == _DEV_NULL)
+            pipes and (_PIPE.fullmatch(target) or _null(target, match["object_device"]))
         ):
             return None
         return FD_CHANGE
@@ -314,6 +358,15 @@ def _mmap(call: Call, process: Process) -> str | None:
     return FD_CHANGE if "MAP_SHARED" in match["flags"] and "PROT_WRITE" in match["prot"] else None
 
 
+def _create(call: Call, process: Process) -> str | None:
+    """A child's creation: never untraced, and the child it returns must have a log of its own (``findings``)."""
+    if "CLONE_UNTRACED" in call.args:
+        return UNTRACED
+    if call.result is not None and call.result.isdigit() and int(call.result) > 0:
+        process.children.add(int(call.result))
+    return None
+
+
 def _kill(call: Call, process: Process) -> str | None:
     """A signal to a process of the run, or its group: never to a process outside it."""
     target = call.args.split(", ", 1)[0]
@@ -341,6 +394,8 @@ def _cd(call: Call, process: Process) -> str | None:
 _CHECKS: dict[str, Callable[[Call, Process], str | None]] = {
     **dict.fromkeys(_PROCESS, lambda call, process: None),
     **dict.fromkeys(_READ_FD, _read_fd),
+    **dict.fromkeys(_READ_DATA, _read_data),
+    **dict.fromkeys(("clone", "clone3", "vfork"), _create),
     **dict.fromkeys(_READ_AT | _READ_PATH, _read_path),
     **dict.fromkeys(("open", "openat", "openat2"), _open),
     **dict.fromkeys(("mkdir", "mkdirat"), _mkdir),
@@ -368,7 +423,9 @@ def _off_list(name: str) -> str:
 def _parse(line: str) -> Call | None:
     done = _CALL.match(line)
     if done is not None:
-        return Call(done["name"], done["args"], done["result"], done["errno"], done["object"])
+        return Call(
+            done["name"], done["args"], done["result"], done["errno"], done["object"], done["object_device"]
+        )
     cut = _UNFINISHED.match(line)
     return None if cut is None else Call(cut["name"], cut["args"], None)
 
@@ -382,11 +439,10 @@ def check_line(line: str, process: Process) -> str | None:
     return _off_list(call.name) if check is None else check(call, process)
 
 
-def _log_findings(log: Path, allowed: Allowed, pids: frozenset[int]) -> list[str]:
+def _log_findings(log: Path, process: Process) -> list[str]:
     lines = log.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
     if not lines:
         return [f"{EMPTY}: {log.name} holds no call"]
-    process = Process(allowed, pids)
     found = []
     for number, line in enumerate(lines[:-1], 1):
         code = check_line(line, process)
@@ -398,9 +454,17 @@ def _log_findings(log: Path, allowed: Allowed, pids: frozenset[int]) -> list[str
 
 
 def findings(trace: Path, allowed: Allowed) -> list[str]:
-    """Every finding of the logs ``trace/call.<pid>``, each as ``<code>: <log>:<line>: <call>``."""
+    """Every finding of the logs ``trace/call.<pid>``, each as ``<code>: <log>:<line>: <call>``, and one for each
+    child a call created that has no log of its own."""
     logs = sorted(trace.glob("call.*"))
     if not logs:
         return [f"{MISSING}: strace wrote no log in {trace}"]
     pids = frozenset(int(log.suffix[1:]) for log in logs if log.suffix[1:].isdigit())
-    return [finding for log in logs for finding in _log_findings(log, allowed, pids)]
+    found: list[str] = []
+    children: set[int] = set()
+    for log in logs:
+        process = Process(allowed, pids)
+        found += _log_findings(log, process)
+        children |= process.children
+    missing = sorted(children - pids)
+    return found + [f"{CHILD_MISSING}: a call created {pid}, but call.{pid} isn't there" for pid in missing]

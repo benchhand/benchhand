@@ -3,13 +3,16 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Release gate: the packaged CLI's ``doctor`` in a sandbox that writes nothing and reaches no network (spec 009,
-research R13, SC-003; bead bhn-goo6z). The release gate runs it as `pytest -m doctor_sandbox -n 0`.
+research R13, SC-003; bead bhn-goo6z). The release gate runs it as `pytest -m doctor_sandbox -n 0 -rA`, without an
+inherited PYTEST_ADDOPTS or PYTEST_PLUGINS, and passes it only when the `-rA` lines show the packaged-doctor case
+passed fresh and seeded.
 
 ``benchhand doctor`` runs from the installed wheels (tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the release's
 own), with its children, ``uv --version`` and any provider probe, in a sandbox on Linux: ``unshare`` gives the run
 its own user, network and mount namespaces. The network namespace is empty, so every connect fails. Every mount is
 remounted read-only, HOME and the project among them, except the project's ``.benchhand/logs`` folder, the one place
-the chain's audit entry goes, and a scratch folder for the trace.
+the chain's audit entry goes, and a scratch folder for the trace. The run's stdin is ``/dev/null``, so it inherits
+no socket or terminal.
 
 Inside the sandbox strace follows doctor and every process it starts and records every syscall (research R13), so
 an attempt the sandbox refused still shows when the process that made it hides the error. The trace is read against
@@ -19,7 +22,9 @@ fails the run with a named finding, and so does a trace that is missing, empty, 
 
 The test also fails on a refused call in doctor's output and on any change under HOME or the project but the day's
 audit file. That file's earlier bytes must stay a byte-exact prefix of its new bytes, every earlier audit file must
-stay as it was, and the new bytes must be the one audit entry of ``env.doctor``. Before that the sandbox proves
+stay as it was, and the new bytes must be the one audit entry of ``env.doctor``, on a line of its own: after earlier
+bytes that don't end a line, the new bytes start with the LF that ends it, as the audit writer adds. Before that the
+sandbox proves
 itself: a write to HOME, to the project and to a scratch folder fails, a write to the logs folder succeeds, and a
 connect to a listening local socket fails.
 
@@ -187,7 +192,14 @@ class Sandbox:
         tracer = [self.found.strace, *TRACER, "-o", str(self.trace / "call"), "--"]
         argv = [*self.prefix, *(tracer if traced else []), *map(str, command)]
         return subprocess.run(  # noqa: S603 - a fixed argv, never a shell.
-            argv, cwd=cwd, env=env, capture_output=True, text=True, check=False, timeout=180
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
         )
 
 
@@ -235,15 +247,29 @@ def _kept(prior: dict[str, bytes], expected: set[str]) -> list[str]:
     return problems
 
 
+def _added(path: str, old: bytes) -> tuple[list[bytes], str | None]:
+    """The lines appended to ``path`` after its earlier bytes ``old``, and what is wrong with where they start: after
+    earlier bytes that don't end a line, the new bytes must start with the LF that ends it, or no new line is whole."""
+    new = Path(path).read_bytes()[len(old) :]
+    if new and old and not old.endswith(b"\n"):
+        if not new.startswith(b"\n"):
+            return [], f"audit: {path}: the new bytes don't start a line: the earlier bytes end without LF"
+        new = new[1:]
+    return new.splitlines(), None
+
+
 def _entries(prior: dict[str, bytes], expected: set[str]) -> list[str]:
     """The day's audit file is a regular file whose new lines are the one audit entry of ``env.doctor``."""
     problems, added = [], []
     for path in sorted(expected):
-        if os.path.lexists(path):
-            if not stat.S_ISREG(os.lstat(path).st_mode):
-                problems.append(f"audit: {path} isn't a regular file")
-                continue
-            added += Path(path).read_bytes()[len(prior.get(path, b"")) :].splitlines()
+        if not os.path.lexists(path):
+            continue
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            problems.append(f"audit: {path} isn't a regular file")
+            continue
+        lines, boundary = _added(path, prior.get(path, b""))
+        added += lines
+        problems += [boundary] if boundary else []
     try:
         entries = [json.loads(line) for line in added]
         for entry in entries:
@@ -351,8 +377,17 @@ def test_the_sandbox_refuses_every_write_but_the_logs_and_every_connect(
         assert sandbox.run(project, env, sys.executable, "-c", udp).returncode != 0
 
 
-def _problems(sandbox: Sandbox, env: dict[str, str], home: Path, project: Path) -> tuple[list[str], dict]:
-    """What is wrong with one traced ``benchhand doctor --json`` run in the sandbox, and its checks by id."""
+class Run(NamedTuple):
+    """What is wrong with one traced doctor run, its checks by id, and the audit files it may have appended to."""
+
+    problems: list[str]
+    checks: dict
+    expected: set[str]
+
+
+def _problems(sandbox: Sandbox, env: dict[str, str], home: Path, project: Path) -> Run:
+    """What is wrong with one traced ``benchhand doctor --json`` run in the sandbox, and its checks by id. The day's
+    audit file is either UTC day's, the one before the run or the one after, when the run spans midnight."""
     days = {_today()}
     before, prior = _snapshot(home, project), _audit_bytes(project)
     done = sandbox.run(project, env, "benchhand", "doctor", "--json", traced=True)
@@ -366,32 +401,78 @@ def _problems(sandbox: Sandbox, env: dict[str, str], home: Path, project: Path) 
         envelope = json.loads(done.stdout)
         checks = {check["id"]: check for check in envelope["payload"]["checks"]}
     except (ValueError, KeyError, TypeError):
-        return [*problems, f"output: no doctor envelope: {output}"], {}
+        return Run([*problems, f"output: no doctor envelope: {output}"], {}, expected)
     if envelope["status"] != "ok":
         problems.append(f"output: envelope status {envelope['status']}")
     if checks.get("uv", {}).get("status") != "pass":  # the uv probe ran in the sandbox and passed
         problems.append("output: the uv check didn't pass")
-    return problems, checks
+    return Run(problems, checks, expected)
 
 
-@pytest.mark.parametrize("seeded", [False, True], ids=["fresh", "seeded"])
+@pytest.mark.parametrize("project", ["fresh", "seeded", "unterminated", "midnight"])
 def test_doctor_from_the_packaged_cli_writes_only_its_audit_entry_and_uses_no_network(
-    machine: tuple[Sandbox, dict[str, str], Path, Path], seeded: bool
+    machine: tuple[Sandbox, dict[str, str], Path, Path], monkeypatch: pytest.MonkeyPatch, project: str
 ) -> None:
     """``benchhand doctor`` runs to its envelope with HOME and the project read-only and no network: every call of
     every process of the run is on the allowlist, no check or finding says a call was refused, and nothing changed
     but the day's audit file, which gained doctor's one entry after its earlier bytes. Fresh, doctor creates the
-    audit folder and file; seeded, it appends to the day's file and leaves an earlier day's as it was."""
-    sandbox, env, home, project = machine
-    if seeded:
-        _seed(sandbox, env, project)
-    prior = _audit_bytes(project)
-    problems, checks = _problems(sandbox, env, home, project)
-    assert problems == []
-    assert checks["uv"]["status"] == "pass"
-    after = _audit_bytes(project)
-    assert set(after) == set(prior) | {str(project / AUDIT / f"{_today()}.jsonl")}
+    audit folder and file; seeded, it appends to the day's file and leaves an earlier day's as it was;
+    unterminated, the day's file ends without LF and doctor's entry starts with one. Across midnight, the day after
+    the run is a day with no file, and the file doctor wrote, the day before's, still counts."""
+    sandbox, env, home, project_path = machine
+    if project in ("seeded", "unterminated"):
+        _seed(sandbox, env, project_path)
+    if project == "unterminated":
+        day = project_path / AUDIT / f"{_today()}.jsonl"
+        day.write_bytes(day.read_bytes().rstrip(b"\n"))
+    if project == "midnight":
+        days = iter([_today()])
+        monkeypatch.setattr(sys.modules[__name__], "_today", lambda: next(days, "2999-12-31"))
+    prior = _audit_bytes(project_path)
+    run = _problems(sandbox, env, home, project_path)
+    assert run.problems == []
+    assert run.checks["uv"]["status"] == "pass"
+    after = _audit_bytes(project_path)
+    assert set(prior) <= set(after), (prior, after)
+    assert set(after) - set(prior) <= run.expected, (prior, after)
     assert all(after[path].startswith(old) for path, old in prior.items())
+
+
+def test_the_new_entry_starts_a_line_of_its_own_after_earlier_bytes_without_lf(
+    machine: tuple[Sandbox, dict[str, str], Path, Path],
+) -> None:
+    """Seeded with doctor's real entry, the day's file ends without LF. The writer's own leading LF before the new
+    entry is accepted as the end of the earlier line, not a blank record; a new entry without it joins the earlier
+    line, so no new line is whole, and that is a named problem."""
+    sandbox, env, _, project = machine
+    _seed(sandbox, env, project)
+    day = str(project / AUDIT / f"{_today()}.jsonl")
+    entry = Path(day).read_bytes()
+    earlier = entry.rstrip(b"\n")
+    Path(day).write_bytes(earlier + b"\n" + entry)
+    assert _entries({day: earlier}, {day}) == []
+    Path(day).write_bytes(earlier + entry)
+    problems = _entries({day: earlier}, {day})
+    assert f"audit: {day}: the new bytes don't start a line: the earlier bytes end without LF" in problems
+
+
+def test_the_sandbox_gives_its_command_no_stdin(machine: tuple[Sandbox, dict[str, str], Path, Path]) -> None:
+    """Where the test's own stdin is a socket, the sandboxed command's is ``/dev/null``: nothing it reads comes
+    from the network."""
+    sandbox, env, _, project = machine
+    saved = os.dup(0)
+    ours, theirs = socket.socketpair()
+    try:
+        os.dup2(ours.fileno(), 0)
+        done = sandbox.run(
+            project, env, sys.executable, "-c", "import os; print(os.readlink('/proc/self/fd/0'))"
+        )
+    finally:
+        os.dup2(saved, 0)
+        os.close(saved)
+        ours.close()
+        theirs.close()
+    assert done.stdout.strip() == "/dev/null", done
 
 
 def test_a_runner_without_user_namespaces_or_strace_is_unknown(observer: Observer, tmp_path: Path) -> None:
@@ -496,7 +577,7 @@ def test_a_child_that_attempts_a_denied_operation_and_still_reports_its_version_
         **env,
         "PATH": os.pathsep.join([env["PATH"].split(os.pathsep)[0], str(fake), "/usr/bin", "/bin"]),
     }
-    problems, checks = _problems(sandbox, probed, home, project)
+    problems, checks, _ = _problems(sandbox, probed, home, project)
     assert checks["uv"]["status"] == "pass", checks.get("uv")
     assert [problem for problem in problems if problem.startswith("output:")] == []
     assert {problem.split(":", 1)[0] for problem in problems} == {prefix for prefix, _ in attempt.caught}, (

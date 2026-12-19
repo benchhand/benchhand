@@ -42,6 +42,8 @@ def config(**changes: object) -> dict:
 
 PASSED = "3 passed in 0.12s"
 """What a trusted command prints when its tests pass: pytest's summary."""
+SHOWN = "".join(f"PASSED {test}\n" for test in gate.REQUIRED_PASSES["doctor-sandbox"])
+"""The `-rA` lines of the doctor-sandbox item's required tests, which its exit of 0 must show."""
 
 
 class Runner:
@@ -55,7 +57,7 @@ class Runner:
     def __call__(self, argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
         self.ran.append(tuple(argv))
         trusted = tuple(argv) in gate.TRUSTED_COMMANDS.values()
-        code, out = self.answers.get(tuple(argv), (0, PASSED if trusted else ""))
+        code, out = self.answers.get(tuple(argv), (0, SHOWN + PASSED if trusted else ""))
         return subprocess.CompletedProcess(list(argv), code, out, "bd: boom" if code else "")
 
 
@@ -182,11 +184,55 @@ def test_an_exit_of_0_passes_only_when_a_test_passed(output: str, status: str, e
     """An all-skipped run, such as pytest-xdist workers that skip where the observer can't run, exits 0 and is
     never a pass: the gate reports it incomplete with the registered pytest.none_passed."""
     argv = gate.TRUSTED_COMMANDS["doctor-sandbox"]
-    results = run_gate(config(), Runner({argv: (0, output)}), commands_only=True)
+    results = run_gate(config(), Runner({argv: (0, SHOWN + output)}), commands_only=True)
     item = by_id(results)["doctor-sandbox"]
     assert (item.status, exit_code(results)) == (status, {PASS: 0, INCOMPLETE: 2}[status]), item
     assert evidence in item.evidence, item
     assert gate.NONE_PASSED in gate.UNKNOWN_REASONS
+
+
+@pytest.mark.parametrize(
+    ("shown", "missing"),
+    [
+        ("", "[fresh], "),
+        (SHOWN.splitlines()[0], "[seeded]"),
+        (SHOWN.replace("PASSED", "SKIPPED [1]"), "[fresh], "),
+        (SHOWN.replace("[seeded]", "[seeded-other]"), "[seeded]"),
+    ],
+    ids=["none-shown", "seeded-not-shown", "skipped", "another-case"],
+)
+def test_an_exit_of_0_passes_only_when_the_required_tests_are_shown_passed(shown: str, missing: str) -> None:
+    """The doctor-sandbox item passes only when its `-rA` output lists the packaged-doctor cases, fresh and seeded,
+    as passed: a run that passed some other test, such as an inherited selection of the observer's own case, is
+    incomplete with pytest.required_not_passed."""
+    argv = gate.TRUSTED_COMMANDS["doctor-sandbox"]
+    results = run_gate(config(), Runner({argv: (0, f"{shown}\n1 passed in 0.10s")}), commands_only=True)
+    item = by_id(results)["doctor-sandbox"]
+    assert (item.status, exit_code(results)) == (INCOMPLETE, 2), item
+    assert f"unknown, {gate.REQUIRED_NOT_PASSED}: not shown passed: " in item.evidence, item
+    assert missing in item.evidence, item
+    assert gate.REQUIRED_NOT_PASSED in gate.UNKNOWN_REASONS
+
+
+def test_the_doctor_sandbox_item_runs_without_an_inherited_pytest_selection_or_plugin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate's own runner drops PYTEST_ADDOPTS and PYTEST_PLUGINS for the doctor-sandbox item, and only for it."""
+    seen: list[dict[str, str]] = []
+
+    def run(argv: Sequence[str], **options: object) -> subprocess.CompletedProcess[str]:
+        env = options.get("env")
+        seen.append(dict(env) if isinstance(env, dict) else dict(os.environ))
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_a_runner_without")
+    monkeypatch.setenv("PYTEST_PLUGINS", "some_plugin")
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    gate.run_process(gate.TRUSTED_COMMANDS["doctor-sandbox"])
+    gate.run_process(["bd", "list"])
+    assert not {"PYTEST_ADDOPTS", "PYTEST_PLUGINS"} & set(seen[0]), seen[0]
+    assert seen[0]["PATH"] == os.environ["PATH"]
+    assert seen[1]["PYTEST_ADDOPTS"] == "-k test_a_runner_without"
 
 
 def _sandbox_module(env: dict[str, str], ran: list[tuple[str, ...]]) -> gate.Runner:
@@ -236,6 +282,24 @@ def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(
     assert ran == [gate.TRUSTED_COMMANDS["doctor-sandbox"]]
     code = "doctor.sandbox.untraced" if sys.platform == "darwin" else "doctor.sandbox.unavailable"
     assert (item.status, f"exit 77: unknown, {code}: " in item.evidence) == (INCOMPLETE, True), item
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="the doctor-sandbox item runs under uv")
+def test_an_inherited_selection_of_another_case_leaves_the_doctor_sandbox_item_incomplete() -> None:
+    """The real doctor-sandbox module, its pinned argv with an inherited ``PYTEST_ADDOPTS='-k
+    test_a_runner_without'``: pytest runs only the observer's own case, which passes without a wheel or doctor. The
+    gate reports the item incomplete, never a pass: with pytest.required_not_passed where the runner can observe
+    the run, or unknown before any test where it can't."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTEST_", "COV_"))}
+    env["PYTEST_ADDOPTS"] = "-k test_a_runner_without"
+    ran: list[tuple[str, ...]] = []
+    item = gate.check_command(
+        _sandbox_module(env, ran),
+        {"id": "doctor-sandbox", "run": list(gate.TRUSTED_COMMANDS["doctor-sandbox"])},
+    )
+    assert item.status == INCOMPLETE, item
+    observed = f"exit 0: unknown, {gate.REQUIRED_NOT_PASSED}: not shown passed: " in item.evidence
+    assert observed or "exit 77: unknown, doctor.sandbox." in item.evidence, item
 
 
 # --- the tag against the candidates ---

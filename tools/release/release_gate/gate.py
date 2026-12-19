@@ -17,6 +17,7 @@ the release run found it, read with `gh`.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -47,21 +48,39 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc2": ("uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"),
     "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
     # -n 0 overrides an inherited PYTEST_ADDOPTS=-n N: a pytest-xdist worker can't end the run unknown (exit 77),
-    # so an observer that can't run would only skip.
+    # so an observer that can't run would only skip. -rA lists each passed test, so the gate can see that the
+    # packaged-doctor cases of REQUIRED_PASSES ran and passed.
     "doctor-sandbox": (
-        "uv", "run", "--locked", "pytest", "-m", "doctor_sandbox", "-p", "no:cacheprovider", "-n", "0",
+        "uv", "run", "--locked", "pytest", "-m", "doctor_sandbox", "-p", "no:cacheprovider", "-n", "0", "-rA",
     ),
 }  # fmt: skip
+
+_SANDBOX_TEST = (
+    "tests/test_release_doctor_sandbox.py::"
+    "test_doctor_from_the_packaged_cli_writes_only_its_audit_entry_and_uses_no_network"
+)
+REQUIRED_PASSES: dict[str, tuple[str, ...]] = {
+    "doctor-sandbox": (f"{_SANDBOX_TEST}[fresh]", f"{_SANDBOX_TEST}[seeded]"),
+}
+"""The tests a command's exit of 0 must show as passed (pytest's `-rA` lines), so that an inherited selection can't
+pass the item with some other test."""
+UNSET_ENV: dict[tuple[str, ...], tuple[str, ...]] = {
+    TRUSTED_COMMANDS["doctor-sandbox"]: ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"),
+}
+"""What a trusted command's environment drops, so that an inherited selection or plugin doesn't change its run."""
 
 # A command that can't observe what it checks on this runner exits UNKNOWN_EXIT and names one of these reasons in
 # its output as `release-gate unknown: <code>: <detail>`. The gate reports it incomplete, never a pass. An exit of
 # UNKNOWN_EXIT that names no registered reason is a failure. A command that exits 0 without a test that passed, every
-# test skipped or no summary to say, is incomplete with NONE_PASSED.
+# test skipped or no summary to say, is incomplete with NONE_PASSED; one whose output doesn't show each of its
+# REQUIRED_PASSES passed is incomplete with REQUIRED_NOT_PASSED.
 UNKNOWN_EXIT = 77
 UNKNOWN_MARK = "release-gate unknown: "
 NONE_PASSED = "pytest.none_passed"
+REQUIRED_NOT_PASSED = "pytest.required_not_passed"
 UNKNOWN_REASONS: dict[str, str] = {
     NONE_PASSED: "pytest exited 0, but its summary shows no test that passed: every test skipped, or no summary",
+    REQUIRED_NOT_PASSED: "pytest exited 0, but its output doesn't show each of the command's required tests passed",
     "doctor.sandbox.unavailable": "the runner can't set up the doctor sandbox (unshare with user, network and mount "
     "namespaces on Linux)",
     "doctor.sandbox.untraced": "the runner has no process tracer (strace on Linux) that follows doctor and its "
@@ -92,8 +111,11 @@ class Candidate:
 
 
 def run_process(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    """Run a gate command from the repository root, whatever the caller's directory."""
-    return subprocess.run(argv, capture_output=True, text=True, check=False, cwd=REPO_ROOT)
+    """Run a gate command from the repository root, whatever the caller's directory, without the variables
+    UNSET_ENV drops for it."""
+    unset = UNSET_ENV.get(tuple(argv), ())
+    env = {key: value for key, value in os.environ.items() if key not in unset}
+    return subprocess.run(argv, capture_output=True, text=True, check=False, cwd=REPO_ROOT, env=env)
 
 
 # --- configuration -----------------------------------------------------------------------------------------
@@ -272,9 +294,23 @@ def _none_passed(output: str) -> str | None:
     return None if re.search(r"\b[1-9]\d* passed\b", counts) else f"{NONE_PASSED}: {counts}"
 
 
+def _required_not_passed(command_id: str, output: str) -> str | None:
+    """Which of the command's REQUIRED_PASSES its `-rA` output doesn't list as `PASSED <test>`, or None."""
+    passed = set(re.findall(r"^PASSED (\S+)", output, re.MULTILINE))
+    missing = [test.rsplit("::", 1)[-1] for test in REQUIRED_PASSES.get(command_id, ()) if test not in passed]
+    return f"{REQUIRED_NOT_PASSED}: not shown passed: {', '.join(missing)}" if missing else None
+
+
+def _vacuous(command_id: str, argv: Sequence[str], output: str) -> str | None:
+    """Why a pytest command's exit of 0 isn't a pass, or None."""
+    if "pytest" not in argv:
+        return None
+    return _none_passed(output) or _required_not_passed(command_id, output)
+
+
 def check_command(runner: Runner, entry: dict) -> Result:
     """Run one trusted command; a missing program, an unknown exit with a registered reason, or an exit of 0 where
-    no test passed, is incomplete."""
+    no test passed or a required test isn't shown passed, is incomplete."""
     argv: list[str] = entry["run"]
     title = str(entry.get("title") or entry["id"])
     if shutil.which(argv[0]) is None:
@@ -282,7 +318,7 @@ def check_command(runner: Runner, entry: dict) -> Result:
     done = runner(argv)
     command = f"`{' '.join(argv)}` exit {done.returncode}"
     if done.returncode == 0:
-        vacuous = _none_passed(done.stdout) if "pytest" in argv else None
+        vacuous = _vacuous(entry["id"], argv, done.stdout)
         if vacuous is not None:
             return Result(entry["id"], title, INCOMPLETE, f"{command}: unknown, {vacuous}")
         return Result(entry["id"], title, PASS, command)

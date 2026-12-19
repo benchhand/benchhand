@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from _doctor_trace import (
+    CHILD_MISSING,
     EMPTY,
     FD_CHANGE,
     IO_URING,
@@ -24,6 +25,7 @@ from _doctor_trace import (
     UNFINISHED,
     UNPARSED,
     UNRESOLVED,
+    UNTRACED,
     WRITE_OPEN,
     Allowed,
     findings,
@@ -130,6 +132,16 @@ def test_an_honest_run_passes(tmp_path: Path) -> None:
         (['memfd_create("x", 0) = 3<memfd:x (deleted)>'], OFF_LIST),
         (["kill(1, SIGKILL) = -1 EPERM (Operation not permitted)"], OFF_LIST),
         (["prlimit64(0, RLIMIT_NOFILE, {rlim_cur=1, rlim_max=1}, NULL) = 0"], OFF_LIST),
+        (['read(0<UNIX-STREAM:[31]>, "x", 1) = 1'], NETWORK),
+        (['readv(0<TCP:[9]>, [{iov_base="x", iov_len=1}], 1) = 1'], NETWORK),
+        (["clone(child_stack=NULL, flags=CLONE_UNTRACED|SIGCHLD) = 200"], UNTRACED),
+        ([f'openat(AT_FDCWD<{P}>, "/dev/null", O_RDWR|O_CLOEXEC) = 3</dev/null>'], WRITE_OPEN),
+        (['write(3</dev/null<char 8:1>>, "x", 1) = 1'], FD_CHANGE),
+        ([f'mkdirat(AT_FDCWD<{P}>, "{P}/.benchhand/logs/x/../audit", 0777) = 0'], PATH_CHANGE),
+        (
+            [f'openat(AT_FDCWD<{P}>, "{AUDIT}/../audit/{DAY[-16:]}", O_RDWR|O_APPEND) = 3<{DAY}>'],
+            WRITE_OPEN,
+        ),
     ],
     ids=[
         "unparsed",
@@ -157,6 +169,13 @@ def test_an_honest_run_passes(tmp_path: Path) -> None:
         "memfd",
         "kill-outside-the-run",
         "new-limit",
+        "read-from-a-socket",
+        "readv-from-a-socket",
+        "untraced-clone",
+        "dev-null-without-its-device",
+        "dev-null-of-another-device",
+        "mkdir-through-a-parent-step",
+        "audit-open-through-a-parent-step",
     ],
 )
 def test_a_call_off_the_allowlist_is_a_named_finding(tmp_path: Path, lines: list[str], code: str) -> None:
@@ -171,3 +190,23 @@ def test_a_trace_that_is_missing_empty_or_unfinished_fails(tmp_path: Path) -> No
     assert _codes(findings(tmp_path, ALLOWED)) == [MISSING]
     assert _codes(findings(_logs(tmp_path, p100=HONEST, p200=[]), ALLOWED)) == [EMPTY]
     assert _codes(findings(_logs(tmp_path, p100=HONEST, p200=CHILD[:-1]), ALLOWED)) == [UNFINISHED]
+
+
+@pytest.mark.parametrize(
+    "created",
+    [
+        "clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0xffff) = 300",
+        "clone3({flags=CLONE_VM|CLONE_VFORK, exit_signal=SIGCHLD, stack=0xffff, stack_size=0x9000}, 88) = 300",
+        "vfork() = 300",
+    ],
+    ids=["clone", "clone3", "vfork"],
+)
+def test_a_child_created_without_a_log_is_a_named_finding(tmp_path: Path, created: str) -> None:
+    """The parent's log is complete and names child 300, but strace wrote no ``call.300``: the child's calls are
+    unseen, so the run fails. A failed creation names no child."""
+    parent = [*HONEST[:-2], created, *HONEST[-2:]]
+    found = findings(_logs(tmp_path, p100=parent, p200=CHILD), ALLOWED)
+    assert _codes(found) == [CHILD_MISSING], found
+    assert "call.300" in found[0], found
+    refused = [*HONEST[:-2], "vfork() = -1 EAGAIN (Resource temporarily unavailable)", *HONEST[-2:]]
+    assert findings(_logs(tmp_path, p100=refused, p200=CHILD), ALLOWED) == []

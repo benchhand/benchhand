@@ -94,4 +94,4 @@ run = ["uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"]
 [[command]]
 id = "doctor-sandbox"
 title = "The packaged CLI's doctor writes nothing and uses no network in a sandbox"
-run = ["uv", "run", "--locked", "pytest", "-m", "doctor_sandbox", "-p", "no:cacheprovider", "-n", "0"]
+run = ["uv", "run", "--locked", "pytest", "-m", "doctor_sandbox", "-p", "no:cacheprovider", "-n", "0", "-rA"]
