@@ -10,6 +10,10 @@ version, the sha256 of the wheels the install checks and its source, as typed fi
 with the extra indexes and find-links in order, or a direct URL. Two providers whose keys are equal share one
 environment; a different pinned file or a different wheel hash under equal versions gives another key.
 
+A ``freecad`` environment adds its own inputs under one more field (``FreecadKeyInputs``, spec 015, FR-024, FR-059): the
+Python ABI tag, the lock's sha256 and each addon's url and commit. A key without them holds no such field, so the
+keys of the other kinds don't change.
+
 The key never reads the declared dependencies, so declaring them in another order can't change it: it reads the
 resolved set, which is sorted here.
 """
@@ -67,6 +71,25 @@ class PinnedFileRef:
 
 
 @dataclass(frozen=True)
+class AddonRef:
+    """An addon of a ``freecad`` environment: its repository url and the full commit the environment holds."""
+
+    url: str
+    commit: str
+
+
+@dataclass(frozen=True)
+class FreecadKeyInputs:
+    """What a ``freecad`` environment's key covers beyond the resolved set and the pinned files: the ABI tag of
+    FreeCAD's Python (``cp311``), the sha256 of the lock's bytes and each addon's url and commit. The FreeCAD
+    version and the platform go in the key's interpreter and platform fields."""
+
+    abi: str
+    lock_sha256: str
+    addons: tuple[AddonRef, ...] = ()
+
+
+@dataclass(frozen=True)
 class EnvironmentKey:
     """The complete key, 64 lowercase hex digits. It names the environment's folder and fills its marker."""
 
@@ -118,6 +141,7 @@ def environment_key(
     platform_tag: str,
     resolved: tuple[ResolvedDistribution, ...] | list[ResolvedDistribution],
     files: tuple[PinnedFileRef, ...] | list[PinnedFileRef] = (),
+    freecad: FreecadKeyInputs | None = None,
 ) -> EnvironmentKey:
     """The key of one environment. ``resolved`` and ``files`` may come in any order. A distribution without a wheel
     hash, or a name that repeats, can't be keyed: the key must tell two wheels apart (FR-030)."""
@@ -133,10 +157,20 @@ def environment_key(
     pinned = sorted(files, key=lambda ref: ref.name)
     if len({ref.name for ref in pinned}) != len(pinned):
         raise ValueError("a pinned file name appears twice")
-    payload: JsonValue = {
+    payload: dict[str, JsonValue] = {
         "interpreter": interpreter_version,
         "platform": platform_tag,
         "resolved": [_distribution_value(dist) for dist in ordered],
         "files": [{"name": ref.name, "sha256": ref.sha256} for ref in pinned],
     }
+    if freecad is not None:
+        payload["freecad"] = _freecad_value(freecad)
     return EnvironmentKey(canonical_sha256(payload))
+
+
+def _freecad_value(inputs: FreecadKeyInputs) -> dict[str, JsonValue]:
+    if not inputs.abi or not inputs.lock_sha256:
+        raise ValueError("the ABI tag and the lock's sha256 are both part of a freecad key")
+    addons = sorted({(addon.url, addon.commit) for addon in inputs.addons})
+    listed: list[JsonValue] = [{"url": url, "commit": commit} for url, commit in addons]
+    return {"abi": inputs.abi, "lock_sha256": inputs.lock_sha256, "addons": listed}

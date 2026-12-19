@@ -5,7 +5,7 @@
 """Running one build tool, bounded and cancellable (spec 010, FR-035, FR-073, FR-075; security review S6).
 
 A tool runs as an argument list under spec 004's supervisor, in its own group, with the server's environment as it
-stands (FR-076; ADR-0026). Its output is read on threads of their own and kept as the last bytes only. A time limit
+stands (FR-076; ADR-0026), or with a whole environment its caller gives. Its output is read on threads of their own and kept as the last bytes only. A time limit
 or a cancel kills the group first, and only then waits, for a bounded time, for the output readers to drain what the
 tool wrote: a tool that floods its output or a callback that blocks can't hold the end of a build for long.
 """
@@ -165,16 +165,22 @@ def run_tool(  # noqa: PLR0913 - one tool's inputs, each keyword-only
     progress: ProgressCallback | None = None,
     held_fds: Sequence[int] = (),
     env: Mapping[str, str] | None = None,
+    inherit: bool = True,
 ) -> tuple[int, bytes]:
     """Run ``command``, an argument list, to its end: its exit status and the last ``tail_bytes`` bytes of its
-    output. ``env`` sets variables over the inherited environment. ``held_fds`` stay open in the supervisor until
-    the tool's group is gone (``SupervisedProcess``).
+    output. ``env`` sets variables over the inherited environment, or with ``inherit=False`` is the tool's whole
+    environment, so nothing of the server's reaches it unless ``env`` names it. ``held_fds`` stay open in the
+    supervisor until the tool's group is gone (``SupervisedProcess``).
     Raises ``ToolStopped`` after killing its group when ``bounds`` pass first, with the output the readers drained
     after the kill, and ``OSError`` when it can't be started."""
     if (reason := bounds.stop_reason()) is not None:
         raise ToolStopped(reason, b"")
     process = SupervisedProcess(
-        command, cwd=cwd, env={**os.environ, **(env or {})}, output=None, held_fds=held_fds
+        command,
+        cwd=cwd,
+        env={**(os.environ if inherit else {}), **(env or {})},
+        output=None,
+        held_fds=held_fds,
     )
     tail = _Tail(tail_bytes)
     readers: list[threading.Thread] = []
