@@ -355,11 +355,10 @@ def test_no_pinned_profile_names_recheck_domains(name: str) -> None:
     assert {stage: getattr(stages, stage).recheck_domains for stage in STAGES} == dict.fromkeys(STAGES)
 
 
-# The sha256 of each pinned profile's bytes: those on main before hybrid revision 2 shipped (bhn-mol-g7o.14), with
-# the one comment above `rules:` reworded once spec 002 shipped the lists (bhn-hf0q5). The parsed data is unchanged.
+# The sha256 of each pinned profile's bytes on main before hybrid revision 2 shipped (bhn-mol-g7o.14).
 PINNED_SHA256 = {
-    LEGACY: "c5ba12b6b0ff21b6bcdbf7b55dc4cf36f2a1205c428836ada9392d3c7aedd4c3",
-    HYBRID: "b382ed06512ed0e1d5d289f4649efb4004283b301c181713174695eb1424da56",
+    LEGACY: "f067ee69820a6803b2d00768e13544d616c5cf558be3b19917a69061cece6f19",
+    HYBRID: "551f5ddbd16fa74c068aa3cb1462afb306ef29e6d478762b2107f01217b2b755",
 }
 
 

@@ -300,7 +300,9 @@ stage_checks:
     stage.id == "release"
     && gates.items.exists(g, g.id == "release" && g.approved)
 
-# The four rule lists and their bundles sit beside this file (002, FR-021).
+# STUB(bhn-6dy): spec 002's B8 writes these four lists and their bundles
+# beside this file (002, FR-021); until then a load refuses each with
+# flow.load.bundle_unverified.
 rules:
   checks_by_iteration:
     file: checks-by-iteration.celpolicy
