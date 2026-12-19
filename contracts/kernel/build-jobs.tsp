@@ -261,12 +261,7 @@ scalar BuildJobArtifactRole extends string;
       stage: "parts",
       kernel: #{ name: "build123d", version: "0.13.0" },
       parts: #[
-        #{
-          pn: "LMP-0003",
-          status: "pass",
-          seconds: 1.8,
-          warnings: #[],
-        }
+        #{ pn: "LMP-0003", status: "pass", seconds: 1.8, warnings: #[] }
       ],
     },
     artifacts: #[
