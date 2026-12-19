@@ -225,6 +225,12 @@ class ProviderHost:
         """The folder a provider runs in, which a tool puts in a request's ``projectRoot``."""
         return self._project_root
 
+    @property
+    def environment_cache(self) -> Path | None:
+        """The cache folder the host's environment builder writes its locks and environments under, or None when
+        the host has no builder and so builds nothing."""
+        return None if self._builder is None else self._builder.cache
+
     def provider(self, name: str) -> DiscoveredProvider | ProviderFailure:
         """The runnable provider ``name``, or why it isn't: ``provider.unselected`` or ``provider.hook_missing``."""
         discovery = self.discover()

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import benchhand
+import benchhand.cli.edge as edge_module
 import benchhand_core.providers.process as process_module
 import pytest
 import typer
@@ -1155,3 +1156,75 @@ def test_mount_a_run_the_edge_refuses_before_dispatch_still_closes_the_host(
     assert code == 2, err
     assert err.startswith("error "), err
     assert len(closed) == 1
+
+
+# ------------------------------------------------------------------------------ the cache the builder writes in
+
+
+@pytest.mark.parametrize("target", ["project", "elsewhere"])
+def test_mount_an_envs_folder_linked_into_the_project_or_out_of_the_cache_is_refused_before_any_build_or_start(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    # spec 010 A-3: environments live outside every project. A <cache>/envs that is a link into the project, or out
+    # of the cache, gets no build lock and no environment, and no uv command or provider runs (delta1 P1).
+    monkeypatch.setenv("BENCHHAND_CACHE_DIR", str(tmp_path / "cache"))
+    command = ["python", str(BUILT_PROVIDER), "json", "cli/run"]
+    where = world(
+        tmp_path, {"uv-prov": manifest_text("uv-prov", command=command, environment=NO_DEPENDENCIES)}
+    )
+    at(where)
+    placed = Host.current
+    monkeypatch.setattr(
+        Host, "current", lambda: dataclasses.replace(placed(), uv=str(tmp_path / "bin" / "uv"))
+    )
+    linked = where.project / "envs" if target == "project" else tmp_path / "elsewhere"
+    linked.mkdir()
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "envs").symlink_to(linked)
+    attempts = spawns(monkeypatch)
+    code, out, _ = cli(["uv-prov", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 2, envelope["findings"]
+    assert [each["code"] for each in envelope["findings"]] == ["infra.provider.out_dir_refused"]
+    assert "envs folder" in envelope["findings"][0]["message"]
+    assert attempts == []
+    assert list(linked.iterdir()) == []
+
+
+def test_edge_the_builder_gets_the_cache_with_its_links_resolved(
+    tmp_path: Path, at: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The tool body checks <cache>/envs under the cache's resolved path, so the builder must write under that path.
+    real = tmp_path / "real-cache"
+    real.mkdir()
+    (tmp_path / "cache-link").symlink_to(real)
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    caches: list[Path] = []
+
+    def recording(uv: str, cache: Path, **options: Any) -> EnvironmentBuilder:
+        caches.append(cache)
+        return EnvironmentBuilder(uv, cache, **options)
+
+    monkeypatch.setattr(edge_module, "EnvironmentBuilder", recording)
+    environ = {"BENCHHAND_CACHE_DIR": str(tmp_path / "cache-link")}
+    host = dataclasses.replace(Host.current(), uv=str(tmp_path / "bin" / "uv"), environ=environ)
+    edge = build_edge(None, host)
+    edge.providers.close()  # type: ignore[union-attr]
+    assert caches == [real.resolve()]
+
+
+def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The builder runs uv in the cache's envs folder, where a relative PATH entry names nothing (delta1 P2).
+    program = tmp_path / "bin" / "uv"
+    program.parent.mkdir()
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+    found = Host.current().uv
+    assert found is not None
+    assert Path(found).is_absolute()
+    assert Path(found) == program

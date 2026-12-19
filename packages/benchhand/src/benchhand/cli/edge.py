@@ -179,7 +179,8 @@ class Host:
     """The site-packages folder an installed provider's manifest must lie under, the folder of the ``provider`` root
     (spec 011, FR-065), or None: then no installed provider is read."""
     uv: str | None = None
-    """The ``uv`` program the environment builder runs, found once, or None: then no ``uv`` provider is started."""
+    """The ``uv`` program the environment builder runs, found once as an absolute path, or None: then no ``uv``
+    provider is started."""
 
     def resolved_home(self) -> Path | None:
         """The home folder with links resolved, as the loader labels a path under it and the text output shows it
@@ -190,7 +191,7 @@ class Host:
     def current(cls) -> Host:
         """This process's host: the working directory, the platform's folders, the shipped flags file, the process
         environment, the server environment's site-packages, where discovery looks for an installed provider's
-        manifest (its first, the pure-Python one), and the ``uv`` on ``PATH``."""
+        manifest (its first, the pure-Python one), and the ``uv`` on ``PATH``, made absolute."""
         return cls(
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
@@ -199,7 +200,7 @@ class Host:
             flag_provider=file_provider,
             environ=os.environ,
             provider_dir=discovery.provider_roots()[0],
-            uv=shutil.which("uv", path=os.environ.get("PATH")),
+            uv=_absolute(shutil.which("uv", path=os.environ.get("PATH"))),
         )
 
 
@@ -536,13 +537,14 @@ def _provider_host(
 
 def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     """The environment builder of the run's provider host: the host's ``uv``, the user cache folder of
-    ``BENCHHAND_CACHE_DIR`` or the platform's, and the limits the run resolved. None when the host has no ``uv``, or
-    when ``BENCHHAND_CACHE_DIR`` can't name the cache: no ``uv`` provider is started then, and the tool body refuses
-    the call with the cache's own finding first (spec 010, FR-030, FR-075; A-3)."""
+    ``BENCHHAND_CACHE_DIR`` or the platform's with its links resolved, which the tool body checks before any build,
+    and the limits the run resolved. None when the host has no ``uv``, or when ``BENCHHAND_CACHE_DIR`` can't name the
+    cache: no ``uv`` provider is started then, and the tool body refuses the call with the cache's own finding first
+    (spec 010, FR-030, FR-075; A-3)."""
     if host.uv is None:
         return None
     try:
-        cache = cache_root(host.environ)
+        cache = _resolved(cache_root(host.environ))
     except CacheDirRefused:
         return None
 
@@ -634,6 +636,12 @@ def _require_object_schemas(folder: Traversable) -> None:
         for name in (entry.input_schema, entry.output_schema):
             if not isinstance(json.loads((folder / name).read_bytes()), dict):
                 raise ValueError("a bundled schema is not a JSON object")
+
+
+def _absolute(program: str | None) -> str | None:
+    """``program``, as ``shutil.which`` found it, made absolute against the working directory of the lookup, so a
+    ``PATH`` entry that is relative still names it when a build runs it in another folder; None stays None."""
+    return None if program is None else os.path.abspath(program)
 
 
 def _resolved(folder: Path) -> Path:
