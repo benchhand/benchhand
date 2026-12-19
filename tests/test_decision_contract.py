@@ -147,6 +147,22 @@ def test_the_engine_s_provisional_layout_freeze_with_channel_auto_is_valid() -> 
     assert violations(DECISION_ID, _provisional()) == []
 
 
+def test_a_provisional_decision_cites_the_result_files_of_checks_a_seal_carried() -> None:
+    """The provisional step cites each fast check it passed on, which a seal carried under .benchhand/sealed/: the
+    only checks a gate credits (audit G2, bhn-nshgn)."""
+    evidence = [".benchhand/sealed/checks/v3/assembly/result.json"]
+    front = DecisionFront.model_validate(_provisional(approval={"channel": "auto"}, evidence=evidence)).root
+    assert isinstance(front, GateDecision) and front.evidence == evidence
+
+
+@pytest.mark.parametrize(
+    "path",
+    [".benchhand/staging/job-1/results/checks/assembly/result.json", ".benchhand/sealed/../hw/x", "x.json"],
+)
+def test_a_decision_citing_evidence_outside_the_record_and_the_sealed_store_is_refused(path: str) -> None:
+    assert {"/evidence/0"} <= _pointers(_provisional(approval={"channel": "auto"}, evidence=[path]))
+
+
 @pytest.mark.parametrize("channel", ["chat", "app", "form"])
 def test_a_provisional_decision_approved_by_a_person_is_refused(channel: str) -> None:
     approval = {"channel": channel, "by": "A. Owner", "quote": "Yes."}
@@ -273,6 +289,9 @@ DESIGN_FIELDS = [
     ),
     ("carry_forward", {"version": "v4", "evidence": ["EV-002"]}, {"version": "v4", "evidence": []}),
     ("policy", {"before": BASIS, "after": BASIS[::-1]}, {"before": BASIS}),
+    # record/decision 2.3.0 (spec 012, FR-011; bead bhn-px53.2)
+    ("accepts_unproved_intervals", {"version": "v4"}, {"version": "4"}),
+    ("accepts_unproved_intervals", {"version": "v4"}, {"version": "v4", "intervals": []}),
 ]
 
 
@@ -295,6 +314,7 @@ def test_the_gate_decision_fields_stay_off_a_design_decision_and_the_design_fiel
 ):
     assert violations(DECISION_ID, _design(scope={"items": []})) != []
     assert violations(DECISION_ID, _gate(chosen_options=["Screw clamp"])) != []
+    assert violations(DECISION_ID, _gate(accepts_unproved_intervals={"version": "v1"})) != []
 
 
 def test_a_gate_decision_in_the_2_0_0_shape_still_validates() -> None:

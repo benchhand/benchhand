@@ -186,3 +186,22 @@ def test_a_folder_that_is_a_link_is_refused_below(root: Path) -> None:
 
     with pytest.raises(LinkedFolderError):
         read_regular_below(root / "linked", ["product.yaml"], 64)
+
+
+@pytest.mark.skipif(not hasattr(os, "O_PATH"), reason="search-only folder descriptors need O_PATH (Linux)")
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root bypasses folder read permission"
+)
+def test_a_search_only_folder_still_gives_its_readable_leaf(root: Path) -> None:
+    folder = root / "design" / "parts"
+    folder.mkdir()
+    (folder / "part.yaml").write_bytes(b"pn: LMP-0001\n")
+    root.joinpath("design").chmod(0o311)  # search without read, on the folder opened first
+    folder.chmod(0o311)  # and on a nested one
+    try:
+        with pytest.raises(PermissionError):
+            os.listdir(folder)  # the folder really is unlistable here
+        assert read_regular_below(root / "design", ["parts", "part.yaml"], 64) == b"pn: LMP-0001\n"
+    finally:
+        root.joinpath("design").chmod(0o755)
+        folder.chmod(0o755)

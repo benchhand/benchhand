@@ -46,8 +46,7 @@ from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import NOT_AVAILABLE, preview
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import render_new_decision
-from record.evidence.conftest import build_legacy as build
-from record.evidence.conftest import seal, sha256
+from record.evidence.conftest import build, seal_check, sha256
 from record.evidence.test_evidence import APPROVED, ROUTE, ledger_entry, packet, write_ledger
 
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
@@ -258,6 +257,37 @@ decision_makers: [someone]
 
 # An acceptance with no scope
 """
+
+
+# --- the decisions that accept a sweep's unproved intervals (FR-011, FR-051) -------------------------------------
+
+
+def _intervals_accepted(number: int, version: str, status: str) -> str:
+    return (
+        f"---\nid: DR-{number:03d}\nkind: design\ntitle: The unproved intervals of {version} accepted\n"
+        f"date: 2026-12-01\nstatus: {status}\ndecision_makers: [owner]\n"
+        f"accepts_unproved_intervals: {{version: {version}}}\n---\n\n# The unproved intervals accepted\n"
+    )
+
+
+def test_each_decision_reads_whether_it_accepts_unproved_intervals_from_the_record(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    _put(lamp_arm, "DR-052-accepted.md", _intervals_accepted(52, "v3", "accepted"))
+    _put(lamp_arm, "DR-053-proposed.md", _intervals_accepted(53, "v1", "proposed"))
+
+    found = _activation(lamp_arm, flow)["decisions"]["items"]
+
+    assert found == [
+        {"id": "DR-001", "accepts_unproved_intervals": False},
+        {"id": "DR-002", "accepts_unproved_intervals": False},
+        {"id": "DR-003", "accepts_unproved_intervals": False},
+        {"id": "DR-004", "accepts_unproved_intervals": False},
+        {"id": "DR-005", "accepts_unproved_intervals": False},
+        {"id": "DR-010", "accepts_unproved_intervals": False},
+        {"id": "DR-052", "version": "v3", "accepts_unproved_intervals": True},
+        {"id": "DR-053", "accepts_unproved_intervals": False},
+    ]
 
 
 # --- the commitment states (FR-068, FR-069) ----------------------------------------------------------------------
@@ -496,18 +526,18 @@ def _findings(root: Path, flow: LoadedFlow, *labels: str) -> list[dict[str, Any]
 
 def _second_version(root: Path) -> None:
     """v2 with the same failing route check as v1."""
-    sha = build(root, "v2")
-    bundle = root / "hw" / "checks" / "v2" / "route"
+    sha = build(root, "v2", carried=("route",))
+    bundle = root / ".benchhand/sealed/checks/v2/route"
     bundle.mkdir(parents=True)
     data = packet(root, {ROUTE: "fail"}, findings=[ROUTE_FAIL])
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
-    seal(bundle, version_manifest_sha256=sha)
+    seal_check(bundle, version_manifest_sha256=sha)
 
 
 def test_a_finding_of_the_version_goes_to_the_activity_its_code_routes_to(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    bundle = _failed_route(lamp_arm, build(lamp_arm))
+    bundle = _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
 
     (found,) = _findings(lamp_arm, hybrid_flow, "v1")
 
@@ -517,7 +547,10 @@ def test_a_finding_of_the_version_goes_to_the_activity_its_code_routes_to(
         "obligation": ROUTE,
         "severity": "major",
         "outcome": "fail",
-        "producer": {"bundle": "hw/checks/v1/route", "manifest_sha256": sha256(bundle / "manifest.json")},
+        "producer": {
+            "bundle": ".benchhand/sealed/checks/v1/route",
+            "manifest_sha256": sha256(bundle / "manifest.json"),
+        },
         "status": "open",
         "activity": "parts/cad-dfm-reviewer",
     }
@@ -526,7 +559,7 @@ def test_a_finding_of_the_version_goes_to_the_activity_its_code_routes_to(
 def test_a_finding_reads_the_status_and_decision_of_its_effective_disposition(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    bundle = _failed_route(lamp_arm, build(lamp_arm))
+    bundle = _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     _waive(lamp_arm, bundle)
 
     (found,) = _findings(lamp_arm, hybrid_flow, "v1")
@@ -572,7 +605,7 @@ def test_a_resolution_clears_the_open_major_requirement_only_on_an_approval_or_r
     r3 P1: one citing replacement evidence stands only when the cited ledger entry earns a pass, as the evidence
     assessor judges it. A failing entry, or a missing id cited beside a passing one, leaves the finding open:
     every cited replacement must pass."""
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("route",))
     bundle = _failed_route(lamp_arm, sha)
     if isinstance(backing, tuple):
         cited, result = backing
@@ -591,7 +624,7 @@ def test_a_resolution_clears_the_open_major_requirement_only_on_an_approval_or_r
 def test_a_finding_has_no_attempt_count_while_its_input_digests_are_unknown(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    _failed_route(lamp_arm, build(lamp_arm))
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     _second_version(lamp_arm)
 
     (on_v2,) = _findings(lamp_arm, hybrid_flow, "v1", "v2")
@@ -604,7 +637,7 @@ def test_a_finding_has_no_attempt_count_while_its_input_digests_are_unknown(
 def test_a_version_whose_check_bundle_is_stale_has_no_findings_given(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    bundle = _failed_route(lamp_arm, build(lamp_arm))
+    bundle = _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     result = bundle / "result.json"
     result.write_text(result.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
@@ -614,7 +647,7 @@ def test_a_version_whose_check_bundle_is_stale_has_no_findings_given(
 
 
 def test_a_version_with_no_finding_has_an_empty_list(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("route",))
     _write_bundle(lamp_arm, "route", packet(lamp_arm, {ROUTE: "pass"}), sha)
 
     assert _findings(lamp_arm, hybrid_flow, "v1") == []
@@ -766,7 +799,7 @@ def _legacy_approach(root: Path) -> None:
 def test_the_transition_gives_the_gates_each_versions_routed_findings(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    _failed_route(lamp_arm, build(lamp_arm))
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     call = replace(_state(lamp_arm, hybrid_flow), version="v1")
 
     assert transition_module._load(call) is None

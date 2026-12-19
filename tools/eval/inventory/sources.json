@@ -17776,8 +17776,8 @@
         "file": "specs/010-provider-runtime/spec.md",
         "line": 307,
         "ref": "FR-039",
-        "text_sha256": "532123785459e3c60a4ec34107b2dc9e489b25a56d7fe5efafb5340e3177121d",
-        "text": "**FR-039**: The host MUST reuse a ready or prebuilt environment, such as one in the container image, only when its marker records the same complete key. A shared or prebuilt environment MUST NOT be changed after its build: the host refuses an `admin` subcommand of a provider whose environment is shared with another provider or prebuilt, with `provider.cli_admin_shared_env` (design plan D2 and §8; ADR-0026).",
+        "text_sha256": "f861da5a96adaaf16e1ababde5ec14c0de55da6a64b3024f2db6b017727d7605",
+        "text": "**FR-039**: The host MUST reuse a ready or prebuilt environment, such as one in the container image, only when its marker records the same complete key. No subcommand MAY change an environment the host built. Environment-changing admin commands aren't supported yet. The host can't show that a built environment is private to its provider across processes, sessions and projects. So it MUST refuse every `admin` subcommand of a provider of any kind but `system`, with `provider.cli_admin_shared_env`, and start nothing. The host builds no environment for a `system` provider, so its `admin` subcommands run. Bead `bhn-oc3v9` owns admin subcommands on a private environment (design plan D2 and §8, ADR-0026, lead ruling 2026-12-19 on PR #685).",
         "spec": "010"
       },
       "report_only": false

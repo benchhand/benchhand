@@ -1206,6 +1206,34 @@ def test_two_record_paths_that_resolve_to_one_file_are_refused_before_anything_i
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 
+def test_a_write_built_from_bytes_an_editor_has_since_saved_over_is_refused_and_nothing_is_written(
+    lamp_arm: Path,
+) -> None:
+    """ADR-0026's editor save: the caller read product.yaml, an editor saved it, then the transaction exits. The
+    bytes at the snapshot aren't the ones the new text was built from, so it refuses with `record.changed_on_disk`
+    and the editor's save stays; with the bytes unchanged, the same write lands."""
+    source = (lamp_arm / PRODUCT).read_bytes()
+    texts = changed_pair(lamp_arm)
+    saved = source + b"# saved by an editor\n"
+    before: dict[str, bytes] = {}
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(PRODUCT, texts[PRODUCT], expect=source)
+        transaction.write(REQUIREMENTS, texts[REQUIREMENTS])
+        (lamp_arm / PRODUCT).write_bytes(saved)
+        before = project_files(lamp_arm)
+
+    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
+        ("record.changed_on_disk", PRODUCT)
+    ]
+    assert project_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+    with store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(PRODUCT, texts[PRODUCT], expect=saved)
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == texts[PRODUCT]
+
+
 def test_a_record_path_linked_to_the_project_lock_is_refused_and_the_lock_is_left_alone(
     lamp_arm: Path,
 ) -> None:

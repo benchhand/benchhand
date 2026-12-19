@@ -107,6 +107,21 @@ class Status1(Enum):
     superseded = "superseded"
 
 
+class IntervalAcceptance(ContractModel):
+    """
+    The version whose unproved between-sample intervals a decision accepts
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+
+
 class CarryForward(ContractModel):
     """
     The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once
@@ -280,6 +295,10 @@ class DesignDecision(ContractModel):
     """
     The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052)
     """
+    accepts_unproved_intervals: IntervalAcceptance | None = None
+    """
+    The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051)
+    """
     recheck: RecheckScope | None = None
     """
     The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive)
@@ -339,10 +358,15 @@ class GateDecision(ContractModel):
     The built version the gate decided on
     """
     evidence: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]] | None, Field(min_length=1)
+        list[
+            Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+            | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
+        ]
+        | None,
+        Field(min_length=1),
     ] = None
     """
-    The result files the gate decided on
+    The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths
     """
     supersedes: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(min_length=1)
@@ -528,6 +552,15 @@ class DecisionFrontMatter(RootModel[DecisionFrontMatter1 | DecisionFrontMatter2]
                     "status": "accepted",
                     "decision_makers": ["A. Owner"],
                     "confirms": ["DR-002"],
+                },
+                {
+                    "id": "DR-022",
+                    "kind": "design",
+                    "title": "The unproved sweep intervals of v4 accepted",
+                    "date": "2026-11-27",
+                    "status": "accepted",
+                    "decision_makers": ["A. Owner"],
+                    "accepts_unproved_intervals": {"version": "v4"},
                 },
                 {
                     "id": "DR-024",

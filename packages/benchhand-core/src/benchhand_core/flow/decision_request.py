@@ -225,8 +225,7 @@ class RequestContext:
     the gate view shows the version's items by fingerprint only. `pending` holds the ids of the VOIDs among
     `decisions` that the caller judges on but hasn't written: a refusal never cites one as a record (FR-017).
 
-    STUB(bhn-bdbzh): the transition service fills `intervals` from the decision records' `accepts_unproved_intervals`
-    fact once a decision field says it, as `activation._decision_facts` does for the activation."""
+    STUB(bhn-2pbd): `intervals` is None while the full check's sweep isn't assessed (`activation.interval_facts`)."""
 
     flow: Flow
     policy: EffectivePolicy | None
@@ -487,15 +486,19 @@ def _relaxation(context: RequestContext, gate: str) -> str | None:
     return found.decision
 
 
-def _accepts_intervals(context: RequestContext, request: TransitionRequest) -> str | None:
-    """The highest-numbered acceptance of the unproved intervals on the request's own version, when the full check
-    left some; None when none is left, when the request names no version and when no acceptance is on it (FR-011).
-    An acceptance on an earlier version never qualifies."""
-    facts = context.intervals
-    if facts is None or not facts.left or request.version is None:
+def accepting_decision(facts: IntervalFacts | None, version: str | None) -> str | None:
+    """The highest-numbered acceptance of the unproved intervals on `version`, when the full check left some; None
+    when none is left, when there is no version and when no acceptance is on it (FR-011). An acceptance on an earlier
+    version never qualifies."""
+    if facts is None or not facts.left or version is None:
         return None
-    same = [found for found in facts.acceptances if found.version == request.version]
+    same = [found for found in facts.acceptances if found.version == version]
     return max(same, key=lambda found: int(found.id.removeprefix("DR-"))).id if same else None
+
+
+def _accepts_intervals(context: RequestContext, request: TransitionRequest) -> str | None:
+    """The citation of the decision that accepts the unproved intervals on the request's own version (FR-011)."""
+    return accepting_decision(context.intervals, request.version)
 
 
 def _complete(context: RequestContext) -> ItemScope:
@@ -907,7 +910,10 @@ __all__ = [
     "CHECKS_TOOL",
     "GUIDE_TOOL",
     "TRANSITION_TOOL",
+    "IntervalAcceptance",
+    "IntervalFacts",
     "RequestContext",
+    "accepting_decision",
     "decision_for_request",
     "engine_void",
     "provisional_for_request",
