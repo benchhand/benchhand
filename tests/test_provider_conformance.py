@@ -28,6 +28,7 @@ from provider_conformance.cli import (
     REFERENCE,
     builtin_manifests,
     builtin_root,
+    main,
     provider_command,
     run_all,
     run_provider,
@@ -246,6 +247,29 @@ def test_the_provider_command_runs_the_current_interpreter_on_the_script_beside_
     for command, arguments in cases.items():
         assert provider_command(list(command), tmp_path) == [sys.executable, *arguments], command
     assert provider_command(["node", "provider.py"], tmp_path) == ["node", "provider.py"]
+
+
+def test_one_manifest_runs_alone_with_only_the_cases_named(capsys: pytest.CaptureFixture[str]) -> None:
+    """``--manifest`` with ``--case``: what ``just kernel-conformance`` runs inside a kernel environment."""
+    manifest = REFERENCE / "benchhand-provider.toml"
+    assert main(["--manifest", str(manifest), "--case", "initialize", "--case", "coverage"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"== echo ({manifest})\n")
+    assert _statuses(out) == {"initialize": "PASS", "coverage": "PASS"}
+    assert out.endswith("\necho: exit 0\n")
+
+
+def test_one_manifest_without_inputs_beside_it_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bare = _built_in(tmp_path, "bare", name="bare", script="raw_provider.py", inputs=False)
+    assert main(["--manifest", str(bare / "benchhand-provider.toml"), "--case", "initialize"]) == 2
+    assert "conformance incomplete: no conformance-inputs.json beside" in capsys.readouterr().out
+
+
+def test_a_case_without_a_manifest_runs_nothing_and_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--case", "initialize"]) == 2
+    assert capsys.readouterr().err == "conformance incomplete: --case needs --manifest\n"
 
 
 # The recipe and CI -----------------------------------------------------------------------------

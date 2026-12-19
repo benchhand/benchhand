@@ -7,7 +7,8 @@ benchhand-kernel is MPL-2.0. List item 42's release workflow publishes it to PyP
 ## Layout
 
 - `pyproject.toml`: the distribution. It names no kernel, so `uv sync --all-packages` installs it into the workspace environment without one.
-- `src/benchhand_kernel/`: the provider code. The hooks land with the next K3 tasks.
+- `src/benchhand_kernel/`: the provider code. `python -m benchhand_kernel`, each manifest's command, serves the three hooks as the provider of the one kernel installed beside it (`provider.py`). No stage or operation is served yet: each valid request answers coverage unknown, with a reason that names the provider, its kernel and that kernel's version, and a request that breaks its input contract gets `invalid-params`.
+- `manifests/conformance-inputs.json`: the conformance kit's inputs for both manifests.
 - `manifests/kernel-cadquery.toml` and `manifests/kernel-build123d.toml`: the two manifests, each of kind `kernel` with the hooks `build`, `export` and `inspect`. Each pins `benchhand-kernel==<version>` beside its kernel pins. Neither is resident (FR-052).
 - `manifests/locks/`: one hash-pinned lock per provider. Each manifest names its lock relative to its own folder, as spec 010's loader reads it. The wheel ships `manifests/` as `benchhand_kernel/manifests/`, so the same paths hold in an install (FR-063), and the sdist ships it too.
 - `locks/`: the lock project and the test lock of each suite (below).
@@ -41,11 +42,13 @@ just kernel-env build123d                                    # build kernel-buil
 just kernel-test build123d                                   # its suite, tests/kernel
 just kernel-test cadquery -- providers/kernel/tests/kernel   # named paths
 just kernel-test standalone                                  # tests/standalone
+just kernel-conformance cadquery                             # the conformance kit's smoke cases, in its environment
 ```
 
-`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. The pull request CI job stays kernel-free (`docs/testing.md`), and the `kernels` job runs both kernel suites and the standalone suite.
+`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. `kernel-conformance` builds from the manifest's lock and runs spec 010's conformance kit with that environment's Python, through the kit's per-manifest runner (`provider_conformance --manifest`), with the `conformance-inputs.json` beside the manifest: its registration smoke cases, `initialize` and `coverage`. The typed build, export and inspect cases follow the hooks that serve them. `tests/unit/` needs no kernel and runs in the workspace environment with the other unit tests. The pull request CI job stays kernel-free (`docs/testing.md`), and the `kernels` job runs both kernel suites and the standalone suite.
 
 ## Not built yet
 
-- The hooks, the header parser, the worker pool, the quiet OCCT logs and the stdout capture: the next K3 tasks.
+- Every stage and operation of the hooks (K4 to K7), the header parser, the worker pool, the quiet OCCT logs and the stdout capture: the next K3 tasks.
+- The CI steps for `kernel-test` and `kernel-conformance`: `ci.yml` belongs to its owner, and the kernel-suite wiring is handed to runner-pool.
 - The host's launch of these manifests through spec 010's `ProviderHost` (`bhn-5lyd`). The host finds a manifest as `benchhand-provider.toml`, while these two are named after their providers.
