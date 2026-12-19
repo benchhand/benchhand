@@ -135,7 +135,11 @@ class Job:
         self.process.wait(timeout=WAIT)
 
     def assert_group_gone(self) -> None:
-        wait_until(lambda: not self.survivors(), f"every process of the job's group to end ({self.survivors()})", GONE_WITHIN)
+        wait_until(
+            lambda: not self.survivors(),
+            f"every process of the job's group to end ({self.survivors()})",
+            GONE_WITHIN,
+        )
 
 
 @pytest.fixture
@@ -218,7 +222,9 @@ def test_job_ends_when_the_provider_is_killed(jobs: Callable[[str, str], Job], s
     job.assert_group_gone()
 
 
-def test_job_ends_when_the_provider_dies_before_job_main(jobs: Callable[[str, str], Job], stand_in: Path) -> None:
+def test_job_ends_when_the_provider_dies_before_job_main(
+    jobs: Callable[[str, str], Job], stand_in: Path
+) -> None:
     """The stand-in hangs as a FreeCAD stuck before the script would, ignores TERM, and its helper holds the pipes."""
     job = jobs("hung", "hang")
     provider = start_under_a_provider(job, stand_in)
@@ -318,7 +324,9 @@ def forbidden_imports(source: str) -> list[str]:
             names = [node.module or "", *[f"{node.module}.{alias.name}" for alias in node.names]]
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             names = [node.value]
-        found += [name for name in names if any(name == bad or name.startswith(bad + ".") for bad in forbidden)]
+        found += [
+            name for name in names if any(name == bad or name.startswith(bad + ".") for bad in forbidden)
+        ]
     return found
 
 

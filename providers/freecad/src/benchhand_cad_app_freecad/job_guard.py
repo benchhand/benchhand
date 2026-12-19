@@ -96,7 +96,9 @@ class _WakeUp:
         os.set_blocking(write_fd, False)
         signal.set_wakeup_fd(write_fd)
         for number in _WAKE_SIGNALS:
-            signal.signal(number, _ignore_in_python)  # a Python handler is what makes the C one write the byte
+            signal.signal(
+                number, _ignore_in_python
+            )  # a Python handler is what makes the C one write the byte
 
     def stop_requested(self) -> bool:
         """Drain the numbers written so far; whether one of them asks for a stop."""
