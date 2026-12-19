@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from importlib.resources import files
 from importlib.resources.abc import Traversable
+from pathlib import Path
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow.flow_schema import FlowStage
@@ -32,6 +33,7 @@ from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error, info
 from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.store import RecordRead
+from benchhand_core.storage.observed import note_packaged
 
 StageOutputs = Mapping[str, Stage]
 """Each record document, named relative to design/ as `FlowStage.outputs` names it (a directory ends in /), to the
@@ -69,7 +71,11 @@ def _packaged_flow(name: str = FLOW_FILE) -> Traversable:
 
 
 def _packaged_flow_bytes(name: str = FLOW_FILE) -> bytes:
-    return _packaged_flow(name).read_bytes()
+    """The packaged flow's bytes, told to the packaged-read observer before anything parses them (FR-045)."""
+    resource = _packaged_flow(name)
+    raw = resource.read_bytes()
+    note_packaged(Path(str(resource)), raw)
+    return raw
 
 
 # Hybrid revision 2, data/hybrid-2.yaml: hybrid revision 1 with layout_freeze's selection-currency requirement and
@@ -97,15 +103,6 @@ def _profile_key(pin: FlowDefinition | None) -> tuple[str, int] | None:
 def shipped_stage_outputs() -> StageOutputs:
     """The stage-output map of the shipped legacy flow (`shipped_flow`)."""
     return stage_outputs(shipped_flow())
-
-
-def shipped_flow_resource(pin: FlowDefinition | None = None) -> Traversable:
-    """The packaged file `shipped_flow(pin)` reads, which a tool reports as its input (FR-045). ValueError for
-    a pin no packaged flow has (`known_profile`)."""
-    name = _PROFILE_FILES.get(_profile_key(pin))
-    if name is None:
-        raise ValueError("no packaged flow for this profile pin")
-    return _packaged_flow(name)
 
 
 def shipped_flow(pin: FlowDefinition | None = None) -> Flow:

@@ -49,10 +49,16 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.record.evidence import scope
+from benchhand_core.record.evidence.obligations import required_checks
+from benchhand_core.record.evidence.view import view
+from benchhand_core.record.model import as_json
+from benchhand_core.record.rules import stage_documents
 from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
+from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.tools import evidence_tools
 from flow.conftest import lamp_arm as lamp_arm  # a converted lamp-arm project root
 from middleware.test_audit_step import entries_in
 from recheck_support import FLAGS_FILE
@@ -66,6 +72,8 @@ TOO_LARGE = "chain.validation.arguments_too_large"
 FLOW_FILE = ("package", "benchhand_core/flow/data/flow.yaml")
 SCOPE_FILE = ("package", "benchhand_core/record/evidence/data/service-scope.yaml")
 DAY = date(2026, 12, 20)
+READBACK = "cad.readback@LMP-0001"
+CAD_BUNDLE = ".benchhand/sealed/checks/v1/cad"
 
 pytestmark = pytest.mark.skipif(
     not Path("/proc/self/fd").is_dir(), reason="the opens are named through /proc"
@@ -345,6 +353,124 @@ def test_a_refused_packet_is_an_error_with_digest_unavailable_after_the_blocking
         assert result.payload is None
 
 
+def carried_refused_packet(root: Path, refusal: str) -> None:
+    """test_evidence's carried packet the assessment refuses, sealed for v1 and listed as carried: one whose pass
+    result its fail outcome contradicts (test_a_packet_contradicting_itself_is_refused), or one that expects the
+    readback of another part than the record's (test_a_packet_for_another_subject_is_not_credited)."""
+    version_sha = build(root, carried=("cad",))
+    known = {o.id: as_json(o) for o in required_checks(view(load_record(root))).obligations}
+    outcome = "fail" if refusal == "contradicts itself" else "pass"
+    expected = (
+        known[READBACK]
+        if refusal == "contradicts itself"
+        else {**known[READBACK], "subject": {"PN": "LMP-0002"}}
+    )
+    row = {"obligation": READBACK, "outcome": outcome, "method": "TST", "coverage": "the sealed STEP only"}
+    data = {**carried_packet(), "expected": [expected], "outcomes": [row]}
+    bundle = root / CAD_BUNDLE
+    bundle.mkdir(parents=True)
+    (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
+    seal_check(bundle, version_manifest_sha256=version_sha)
+
+
+def assert_no_acceptance(result: Envelope, tool: str) -> None:
+    """No digest and no formed acceptance anywhere: the assessment's acceptance refused, the digest no payload."""
+    assert not has_digest(result)
+    assert '"formed"' not in json.dumps(wire(result))
+    if tool == ASSESS:
+        assert wire(result)["payload"]["acceptance"]["status"] == "refused"
+    else:
+        assert result.payload is None
+
+
+@pytest.mark.parametrize("tool", EVIDENCE_TOOLS)
+@pytest.mark.parametrize("refusal", ["contradicts itself", "another subject"])
+def test_a_carried_packet_the_assessment_refuses_is_an_error_after_the_packet_finding_and_no_digest(
+    lamp_arm: Path, tool: str, refusal: str
+) -> None:
+    """bhn-f9nh r1, P1: a carried, sealed packet the assessment refuses (`packet.invalid`) refuses the acceptance,
+    so neither tool credits a digest over it."""
+    carried_refused_packet(lamp_arm, refusal)
+    result = call(lamp_arm, tool)
+    assert result.status is EnvelopeStatus.error
+    assert codes(result) == ["packet.invalid", "evidence.digest_unavailable"]
+    assert result.findings[0].path == f"{CAD_BUNDLE}/result.json"
+    assert f"{CAD_BUNDLE}/result.json" in result.findings[1].message
+    assert actions(result) == ["fix the named findings"]
+    assert_no_acceptance(result, tool)
+
+
+@pytest.mark.parametrize("tool", EVIDENCE_TOOLS)
+def test_neither_tool_trusts_a_formed_acceptance_beside_a_blocking_packet_finding(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """Defence in depth: should an assessment ever form a digest beside a refused packet, the bodies still refuse
+    it, the packet finding first."""
+    real = evidence_tools.assess
+
+    def forming(*arguments: Any) -> EvidenceAssessment:
+        found = real(*arguments)
+        assert found.acceptance.status == "formed"
+        data = found.model_dump(mode="json", by_alias=True, exclude_none=True)
+        refused = {
+            "code": "packet.invalid",
+            "severity": "error",
+            "path": f"{CAD_BUNDLE}/result.json",
+            "message": "x",
+        }
+        return EvidenceAssessment.model_validate({**data, "findings": [*data["findings"], refused]})
+
+    monkeypatch.setattr(evidence_tools, "assess", forming)
+    sealed(lamp_arm)
+    result = call(lamp_arm, tool)
+    assert result.status is EnvelopeStatus.error
+    assert codes(result) == ["packet.invalid", "evidence.digest_unavailable"]
+    assert_no_acceptance(result, tool)
+
+
+# --- the version choice: a published seal, never a reservation (bhn-f9nh r1, P2) -------------------------------
+
+
+def reserved(root: Path, label: str) -> None:
+    """An empty version folder `label`: it reserves its label (`taken_labels`) but publishes no version."""
+    (root / ".benchhand/sealed/versions" / label).mkdir(parents=True)
+
+
+@pytest.mark.parametrize("tool", EVIDENCE_TOOLS)
+def test_an_empty_version_folder_beside_a_sealed_one_is_passed_over_for_the_sealed_one(
+    lamp_arm: Path, tool: str
+) -> None:
+    sealed(lamp_arm)
+    reserved(lamp_arm, "v2")
+    result = call(lamp_arm, tool)
+    assert result.status is EnvelopeStatus.ok, [found.message for found in result.findings]
+    if tool == ASSESS:
+        assert wire(result)["payload"]["version"] == "v1"
+    else:
+        assert has_digest(result)
+
+
+@pytest.mark.parametrize("tool", EVIDENCE_TOOLS)
+def test_an_empty_version_folder_alone_is_no_sealed_version(lamp_arm: Path, tool: str) -> None:
+    reserved(lamp_arm, "v1")
+    result = call(lamp_arm, tool)
+    assert result.status is EnvelopeStatus.refused
+    assert codes(result) == ["evidence.no_version"]
+    assert not has_digest(result)
+
+
+@pytest.mark.parametrize("tool", EVIDENCE_TOOLS)
+def test_naming_an_empty_version_folder_is_the_argument_finding_on_version(lamp_arm: Path, tool: str) -> None:
+    sealed(lamp_arm)
+    reserved(lamp_arm, "v2")
+    result = call(lamp_arm, tool, {"version": "v2"})
+    assert result.status is EnvelopeStatus.error
+    (finding,) = result.findings
+    assert finding.code == "evidence.version_unknown"
+    assert finding.argument is not None and finding.argument.pointer == "/version"
+    assert not has_digest(result)
+
+
 # --- the argument bounds (011 FR-069) -------------------------------------------------------------------
 
 
@@ -402,25 +528,70 @@ def test_each_tool_reports_exactly_the_files_it_opens_with_the_digest_of_each(
     assert stamped == files_digest(lamp_arm, stamped)
 
 
-def test_record_validate_reports_the_loaded_flow_and_the_scope_table_under_the_package_root(
-    lamp_arm: Path,
-) -> None:
+def test_record_validate_reports_the_loaded_flow_under_the_package_root(lamp_arm: Path) -> None:
     stamped = reported(call(lamp_arm, VALIDATE))
-    assert {FLOW_FILE, SCOPE_FILE} <= set(stamped)
+    assert FLOW_FILE in stamped
     assert (None, "design/product.yaml") in stamped
 
 
+@pytest.mark.parametrize("tool", ALL_TOOLS)
 def test_a_packaged_file_outside_the_call_s_package_root_is_refused_by_the_report_and_never_stamped(
-    lamp_arm: Path, tmp_path: Path
+    lamp_arm: Path, tmp_path: Path, tool: str
 ) -> None:
     """The edge names the folder of the `benchhand` package as its package root, and the packaged flow and the
-    service-class table lie in `benchhand_core`: the report refuses both, the stamp doesn't name them."""
+    service-class table lie in `benchhand_core`: the report refuses each, the stamp doesn't name them."""
+    sealed(lamp_arm)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    result = call(lamp_arm, VALIDATE, package_root=elsewhere)
-    assert codes(result) == ["chain.provenance.input_outside_roots"] * 2
+    result = call(lamp_arm, tool, package_root=elsewhere)
+    assert codes(result) == ["chain.provenance.input_outside_roots"]
     assert not any(root == "package" for root, _path in reported(result))
     assert (None, "design/product.yaml") in reported(result)
+
+
+def packaged_copy(tmp_path: Path, package: str, file: str) -> Path:
+    """A copy of the packaged file `file` of `package` in a package folder of `tmp_path`, laid out as installed:
+    `<tmp>/installed/<package as a path>/<file>`. Returns the file."""
+    real = Path(benchhand_core.__file__).resolve().parent.parent / package.replace(".", "/") / file
+    copy = tmp_path / "installed" / package.replace(".", "/") / file
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(real.read_bytes())
+    return copy
+
+
+def test_a_packaged_flow_that_does_not_parse_is_reported_with_the_digest_of_the_bytes_read(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-f9nh r1, P3: the loader tells the flow's bytes before it parses them, so a flow that opens but isn't
+    YAML is in the stamp of the error it gives."""
+    flow = packaged_copy(tmp_path, "benchhand_core.flow", "data/flow.yaml")
+    flow.write_bytes(b"stages: [unclosed\n  - : :\n")
+    monkeypatch.setattr(stage_documents, "files", lambda _package: flow.parent.parent)
+    result = call(lamp_arm, VALIDATE, package_root=tmp_path / "installed")
+    assert reported(result)[FLOW_FILE] == hashlib.sha256(flow.read_bytes()).hexdigest()
+    assert result.status is EnvelopeStatus.error
+    assert codes(result) == ["flow.load.not_yaml"]
+
+
+@pytest.mark.parametrize("tool", EVIDENCE_TOOLS)
+def test_the_scope_table_is_stamped_with_the_digest_of_the_bytes_its_cached_load_parsed(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """bhn-f9nh r1, P3: one read and one digest. The table loads once a process; a later call that judges by it
+    stamps the bytes that load parsed, without reading the file again, though it changed since."""
+    table = packaged_copy(tmp_path, "benchhand_core.record.evidence", f"data/{scope.TABLE_FILE}")
+    parsed = hashlib.sha256(table.read_bytes()).hexdigest()
+    monkeypatch.setattr(scope, "files", lambda _package: table.parent.parent)
+    scope._loaded.cache_clear()  # noqa: SLF001 (load the copy)
+    try:
+        sealed(lamp_arm)
+        first = call(lamp_arm, tool, package_root=tmp_path / "installed")
+        table.write_bytes(table.read_bytes() + b"# changed after the load\n")
+        second = call(lamp_arm, tool, package_root=tmp_path / "installed")
+    finally:
+        scope._loaded.cache_clear()  # noqa: SLF001
+    assert first.status is second.status is EnvelopeStatus.ok
+    assert reported(first)[SCOPE_FILE] == reported(second)[SCOPE_FILE] == parsed
 
 
 def test_the_evidence_tools_report_the_ledger_packets_payloads_and_the_scope_table(lamp_arm: Path) -> None:

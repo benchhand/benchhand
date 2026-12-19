@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The read observer of `storage.inside` (spec 007, FR-045): each file the bounded readers read to the end is told
-to the observer installed for the block, with the sha256 of the bytes read, and to no other."""
+to the observer installed for the block, with the sha256 of the bytes read, and to no other. A packaged file's
+loader tells its own observer, never the project's."""
 
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from benchhand_core.storage.inside import (
     read_regular_below,
     sha256_regular,
 )
-from benchhand_core.storage.observed import observing
+from benchhand_core.storage.observed import note_packaged, observing, observing_packaged
 
 DATA = b"observed bytes\n"
 SHA = hashlib.sha256(DATA).hexdigest()
@@ -48,3 +49,21 @@ def test_a_read_refused_over_its_cap_is_not_told_and_a_read_outside_the_block_is
             read_regular(folder / "a/b/file.txt", 3)
     read_regular(folder / "a/b/file.txt", 100)
     assert seen == []
+
+
+def test_a_packaged_read_is_told_to_the_packaged_observer_alone_with_the_digest_of_its_bytes(
+    folder: Path,
+) -> None:
+    project: list[tuple[Path, str]] = []
+    packaged: list[tuple[Path, str]] = []
+    packaged_file = folder / "package/data/table.yaml"
+    with (
+        observing(lambda path, sha256: project.append((path, sha256))),
+        observing_packaged(lambda path, sha256: packaged.append((path, sha256))),
+    ):
+        note_packaged(packaged_file, DATA)  # the bytes a loader is about to parse
+        note_packaged(packaged_file, SHA)  # the digest a cached load kept
+        read_regular(folder / "a/b/file.txt", 100)
+    note_packaged(packaged_file, DATA)  # outside the block: told to none
+    assert packaged == [(packaged_file, SHA)] * 2
+    assert project == [(folder / "a/b/file.txt", SHA)]

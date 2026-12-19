@@ -15,7 +15,8 @@ The findings are the envelope's, and the payload is empty (``NoPayload``). The v
 finding is an error, ``not_assessed`` when a check was skipped (``record.check_skipped``), else ``pass``. A call with
 no project is an ``error``, and a packaged flow that doesn't read is an ``error`` with its flow-load code, never a
 validation against no flow. Every file the call read is reported to the chain (FR-045): the record's, the packaged
-flow and the shipped service-class table."""
+flow, as its loader read it before parsing, so a flow that doesn't parse is reported too, and the shipped
+service-class table, by the digest of the bytes its cached load parsed."""
 
 from __future__ import annotations
 
@@ -33,7 +34,6 @@ from benchhand_core.flow.policy import asks_user_by_gate
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
-from benchhand_core.record.evidence import scope
 from benchhand_core.record.finding import Severity, error
 from benchhand_core.record.rules.stage_documents import (
     FLOW_FILE,
@@ -41,11 +41,10 @@ from benchhand_core.record.rules.stage_documents import (
     StageOutputs,
     known_profile,
     shipped_flow,
-    shipped_flow_resource,
     stage_outputs,
 )
 from benchhand_core.record.validate import CHECK_SKIPPED, validate
-from benchhand_core.tools.reads import report_packaged, reporting
+from benchhand_core.tools.reads import reporting
 
 __all__ = ["TOOL", "record_validate_body"]
 
@@ -111,13 +110,11 @@ def record_validate_body() -> ToolBody:
         if root is None:
             finding = error(NO_PROJECT, documents.DESIGN, _NO_PROJECT)
             return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
-        report_packaged(call, [scope.table_resource()])
         with reporting(call):
             try:
                 flow = _flow(root)
             except FlowUnreadableError as failure:
                 return _unreadable_flow(failure)
-            report_packaged(call, [shipped_flow_resource(flow.pin)])
             findings = validate(root, stage_outputs=flow.outputs, asks_user=flow.asks_user, edges=flow.edges)
         return build(
             ResultParts(status=EnvelopeStatus.ok, findings=findings, payload={}, check=[_verdict(findings)])

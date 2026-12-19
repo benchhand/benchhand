@@ -5,18 +5,20 @@
 """The ``evidence.assess`` and ``evidence.digest`` tool bodies (spec 007, FR-028, FR-044, FR-045; bead bhn-f9nh).
 
 Both resolve the one sealed version they work on before any other work: the ``version`` the call names, or the
-latest sealed version. Each refusal is an envelope with a named finding and a next action, and carries no digest:
+latest sealed version. A sealed version is one a seal published (``published_labels``): a label only an empty or
+unsealed folder reserves is none. Each refusal is an envelope with a named finding and a next action, and carries
+no digest:
 
 - no sealed version: ``refused``, ``evidence.no_version``; next action, seal a version;
 - a label with two seals: ``refused``, spec 003's ``version.label_collision`` naming both; next action, remove the
   losing claim;
-- a ``version`` no label holds: ``error``, ``evidence.version_unknown``, a finding on the argument ``/version``; next
-  action, name a sealed version;
+- a ``version`` no published label holds: ``error``, ``evidence.version_unknown``, a finding on the argument
+  ``/version``; next action, name a sealed version;
 - a version that doesn't read as built, or a record that doesn't read: ``error``, with the reader's findings; next
   action, fix the named findings;
-- a digest that can't form: ``error``, ``evidence.digest_unavailable``, after the findings that stopped it; next
-  action, fix the named findings. ``evidence.assess`` then keeps its assessment as the payload, whose acceptance is
-  refused with its reason and holds no digest.
+- a digest that can't form: ``error``, ``evidence.digest_unavailable``, after the findings that stopped it, a packet
+  refused, carried or not, among them; next action, fix the named findings. ``evidence.assess`` then keeps its
+  assessment as the payload, whose acceptance is refused with its reason and holds no digest.
 
 The assessment runs on the record and the sealed version as they stand in the working tree, with the shipped
 guideline sets not read, as the recheck stamp does, and the sealed history under ``hw/`` never read (the
@@ -28,7 +30,7 @@ call.
 
 Every file the call read is reported to the chain (FR-045): the record's, the packet manifests and payloads and the
 ledger, which the readers open through ``storage.inside``, and the shipped service-class table, under the ``package``
-root."""
+root, by the digest of the bytes its cached load parsed."""
 
 from __future__ import annotations
 
@@ -39,7 +41,7 @@ from datetime import date
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.common.finding_schema import FindingArgument
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
-from benchhand_contracts.models.record.evidence_assessment_schema import AcceptanceFormed
+from benchhand_contracts.models.record.evidence_assessment_schema import AcceptanceFormed, AcceptanceRefused
 from benchhand_contracts.models.validation.tools_schema import (
     EvidenceAssessInput,
     EvidenceDigest,
@@ -50,14 +52,13 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.record.errors import RecordError
-from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Severity, argument
 from benchhand_core.record.store import read_record
-from benchhand_core.storage.labels import check_label_collisions, taken_labels
+from benchhand_core.storage.labels import check_label_collisions, published_labels
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.tools.reads import report_packaged, reporting
+from benchhand_core.tools.reads import reporting
 
 __all__ = [
     "ASSESS_TOOL",
@@ -136,8 +137,9 @@ def _unknown_version(tool: _Tool, version: str) -> Envelope:
 
 
 def _version(tool: _Tool, layout: ProjectLayout, named: str | None) -> str | Envelope:
-    """The label to work on, resolved once: `named`, or the highest sealed label; or the refusal."""
-    labels = set(taken_labels(layout))
+    """The label to work on, resolved once: `named`, or the highest published label; or the refusal. A label only
+    an empty or unsealed folder reserves is no sealed version."""
+    labels = published_labels(layout)
     if named is not None and named not in labels:
         return _unknown_version(tool, named)
     if not labels:
@@ -161,7 +163,6 @@ def _assessed(tool: _Tool, call: CallState, label: str, today: date) -> Envelope
     try:
         record = read_record(root).record()
         built = read_built_version(root, record, label, shipped_guidelines=None)
-        report_packaged(call, [scope.table_resource()])
         assessment = assess(record, built, today)
     except (
         RecordError
@@ -197,6 +198,17 @@ def _findings(assessment: EvidenceAssessment) -> list[Finding]:
     ]
 
 
+def _trusted(assessment: EvidenceAssessment) -> EvidenceAssessment:
+    """`assessment` with its acceptance refused when a blocking packet finding stands beside a formed one: a refused
+    packet, carried or not, has no digest stand over it. The assessment never forms one there; this is defence in
+    depth, so neither tool trusts ``formed`` alone."""
+    refused = [found for found in _blocking(_findings(assessment)) if found.code.startswith("packet.")]
+    if not refused or not isinstance(assessment.acceptance, AcceptanceFormed):
+        return assessment
+    reason = "; ".join(f"{found.path}: {found.message}" for found in refused)
+    return assessment.model_copy(update={"acceptance": AcceptanceRefused(status="refused", reason=reason)})
+
+
 def _unavailable(assessment: EvidenceAssessment, tool: str, payload: object = None) -> Envelope | None:
     """The refusal of an assessment whose acceptance can't be formed: the findings that stopped it, then
     ``evidence.digest_unavailable`` with the reason; None when the digest formed."""
@@ -208,7 +220,8 @@ def _unavailable(assessment: EvidenceAssessment, tool: str, payload: object = No
     return _failed([*_blocking(_findings(assessment)), finding], _action(tool, _FIX), payload)
 
 
-def _assess_envelope(assessment: EvidenceAssessment) -> Envelope:
+def _assess_envelope(assessed: EvidenceAssessment) -> Envelope:
+    assessment = _trusted(assessed)
     payload = assessment.model_dump(mode="json", by_alias=True, exclude_none=True)
     refused = _unavailable(assessment, ASSESS_TOOL, payload)
     if refused is not None:
@@ -216,7 +229,8 @@ def _assess_envelope(assessment: EvidenceAssessment) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.ok, findings=_findings(assessment), payload=payload))
 
 
-def _digest_envelope(assessment: EvidenceAssessment) -> Envelope:
+def _digest_envelope(assessed: EvidenceAssessment) -> Envelope:
+    assessment = _trusted(assessed)
     refused = _unavailable(assessment, DIGEST_TOOL)
     if refused is not None:
         return refused

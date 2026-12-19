@@ -9,7 +9,11 @@ reader and the label check each open their own. `observing` installs one observe
 block, and `inside.read_regular`, `read_regular_below` and `sha256_regular`, which every project file is read
 through, tell it each file they read to the end with the sha256 of the bytes. The observer is bound to the
 current context, so another thread or task is never seen, and it is reset when the block ends. With none
-installed a read costs nothing: no byte is hashed for it."""
+installed a read costs nothing: no byte is hashed for it.
+
+A packaged file, a loaded flow or the shipped service-class table, is no project file: its loader tells
+`note_packaged` the bytes it is about to parse, and `observing_packaged` installs the observer of those reads in the
+same way."""
 
 from __future__ import annotations
 
@@ -19,12 +23,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
-__all__ = ["Observer", "note_bytes", "note_digest", "observing"]
+__all__ = ["Observer", "note_bytes", "note_digest", "note_packaged", "observing", "observing_packaged"]
 
 Observer = Callable[[Path, str], None]
 """Told the path of a file read to the end and the sha256 of the bytes read."""
 
 _observer: ContextVar[Observer | None] = ContextVar("benchhand_read_observer", default=None)
+_packaged: ContextVar[Observer | None] = ContextVar("benchhand_packaged_read_observer", default=None)
 
 
 @contextmanager
@@ -49,3 +54,21 @@ def note_digest(path: Path, sha256: str) -> None:
     observer = _observer.get()
     if observer is not None:
         observer(path, sha256)
+
+
+@contextmanager
+def observing_packaged(observer: Observer) -> Iterator[None]:
+    """Tell `observer` each packaged file the calls inside the block load (`note_packaged`)."""
+    token = _packaged.set(observer)
+    try:
+        yield
+    finally:
+        _packaged.reset(token)
+
+
+def note_packaged(path: Path, data: bytes | str) -> None:
+    """Tell the packaged-read observer, if any, that the packaged file `path` was read: `data` is the bytes about to
+    be parsed, or the sha256 of the bytes a cached load parsed."""
+    observer = _packaged.get()
+    if observer is not None:
+        observer(path, data if isinstance(data, str) else hashlib.sha256(data).hexdigest())

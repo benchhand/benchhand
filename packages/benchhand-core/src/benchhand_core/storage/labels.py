@@ -8,6 +8,9 @@
 the label claims. With `legacy_record` the prototype's `hw/versions/` entries count too. A label is never reused,
 so an empty folder, an unsealed one and a claim whose folder is gone each hold their label.
 
+`published_labels` gives the labels a seal published, a claim or a version folder's manifest, never one only an
+empty or unsealed folder reserves.
+
 `write_label_claim` writes `sealed/versions/<V>.<sha12>.claim.json` once a version has published. Its fields come
 from the generated `LabelClaim` model: the label, the version digest (FR-059, the sha256 of the raw bytes of
 `<V>/manifest.json`, whose first 12 hex digits are in the file name) and the build digest of the staged build the
@@ -133,6 +136,22 @@ def taken_labels(layout: ProjectLayout) -> Iterator[str]:
         if (label := _label_of(layout, name)) is not None:
             yield label
     yield from _legacy_labels(layout)
+
+
+def published_labels(layout: ProjectLayout) -> frozenset[str]:
+    """Each label of `sealed/versions/` that a seal published: one a claim file names, or whose version folder holds
+    a `manifest.json` entry, whether or not it reads. An empty or unsealed folder only reserves its label
+    (`taken_labels`), and publishes nothing. A damaged seal stays published, so a reader of it refuses it: a claim
+    whose folder is gone or doesn't verify (`check_label_collisions`), or a manifest that doesn't read. The prototype's
+    `hw/versions/` is not read. Only reads."""
+    versions = layout.sealed(BundleKind.versions)
+    found: set[str] = set()
+    for name in _names(versions):
+        if (parts := _claim_parts(layout, name)) is not None:
+            found.add(parts[0])
+        elif _is_label(layout, name) and os.path.lexists(versions / name / MANIFEST):
+            found.add(name)
+    return frozenset(found)
 
 
 def next_label(layout: ProjectLayout) -> str:

@@ -113,10 +113,11 @@ HIDDEN_PLACEHOLDERS = frozenset({"provider.cli", "provider.cli_admin"})
 FR-062, bhn-st9hf): the chain refuses them as ``chain.dispatch.unknown_tool`` on every surface, admin or not."""
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
-EDGE_PACKAGE_GAP = ["chain.provenance.input_outside_roots"] * 2
-"""What the command-line edge adds to a ``record.validate`` run: the packaged flow and the shipped service-class
-table lie in ``benchhand_core``, outside the package root the edge names (``benchhand``'s folder), so the stamp
-can't name them. A known gap of the edge, as for ``rules.compile`` (``test_f05_paths.py``)."""
+EDGE_PACKAGE_GAP = ["chain.provenance.input_outside_roots"]
+"""What the command-line edge adds to a ``record.validate`` run: the packaged flow lies in ``benchhand_core``, outside
+the package root the edge names (``benchhand``'s folder), so the stamp can't name it. The seed's validation consults
+no service-class table, so none is reported. A known gap of the edge, as for ``rules.compile``
+(``test_f05_paths.py``)."""
 BUILT_SEED_RESULTS = {
     "env.doctor": ("ok", []),
     "evidence.assess": ("error", ["evidence.version_unknown"]),
