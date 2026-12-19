@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 
@@ -52,9 +54,14 @@ class FakeUv:
     log: Path
     pids: Path
     set: Callable[..., None]
+    argv: Path | None = None
 
     def commands(self) -> list[str]:
         return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def arguments(self) -> list[dict[str, Any]]:
+        """Each command's arguments and the text of the files they named when it ran (``FAKE_UV_ARGV``)."""
+        return [json.loads(line) for line in self.argv.read_text().splitlines()] if self.argv else []
 
     def processes(self) -> list[int]:
         return [int(line) for line in self.pids.read_text().split()] if self.pids.exists() else []

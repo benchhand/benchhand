@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import urllib.request
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -35,11 +36,12 @@ import benchhand_core.providers.environments.builder as builder_module
 import benchhand_core.providers.process as process_module
 import benchhand_core.providers.residency as residency_module
 import pytest
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.jobs.process import SupervisedProcess
-from benchhand_core.providers import PinnedDistribution, ProviderHost
+from benchhand_core.middleware.step import INPUT_DEF, CallContext, Surface, ToolReport
+from benchhand_core.providers import InputRoots, PinnedDistribution, ProviderHost
 from benchhand_core.providers.calls import start_provider
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import Discovery, Source, check_launch, discover
@@ -53,6 +55,8 @@ from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
 from benchhand_core.providers.manifests import load_manifest
 from job_support import running, wait_until
+
+from .wheel_support import FakeUv, lock_for, sha
 
 OPENED: list[str] = []
 
@@ -2042,3 +2046,321 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
     assert len(began) > 1  # it tried again
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
     assert 0 < budget <= 0.7
+
+
+# ---------------------------------------------------------------------------- the input-file report (FR-066, C4)
+
+BUILT_PROVIDER = Path(__file__).resolve().parents[1] / "fixtures" / "built_provider.py"
+ENTRY = tuple[str | None, str, str]
+"""A reported file as the stamp names it: its root's name or None for the project, its relative path, its sha256."""
+
+
+def sha_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def named(files: Iterable[Any]) -> list[ENTRY]:
+    """The files of a report, each as its root's name or None, its path and its sha256, in a fixed order. Takes the
+    host's ``InputFile`` or the step interface's ``ReportedInput``."""
+    return sorted([((f.root.value if f.root else None), f.path, f.sha256) for f in files], key=str)
+
+
+def roots_of(tmp_path: Path, site: Path) -> InputRoots:
+    """The folders the edge sets in a call's context, one for each root a file here lies under."""
+    return InputRoots(
+        project=tmp_path / "project",
+        user_config=tmp_path / "user",
+        package=tmp_path / "builtin",
+        provider=site,
+    )
+
+
+def report_of(tmp_path: Path, site: Path) -> ToolReport:
+    """The report of one call whose context names the same roots as the host's ``InputRoots``."""
+    context = CallContext(
+        project_root=tmp_path / "project",
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.cli,
+        user_config_root=tmp_path / "user",
+        package_root=tmp_path / "builtin",
+        provider_root=site,
+    )
+    return ToolReport(context)
+
+
+def input_host(tmp_path: Path, site: Path, **options: Any) -> ProviderHost:
+    """The host of the session whose providers are the synthetic three: a built-in system provider, a listed uv one and
+    a registered freecad one, over a user's and a project's ``benchhand.toml``."""
+    user = install_synthetic_providers(tmp_path, site)
+    (tmp_path / "project" / "benchhand.toml").write_text(selecting("alpha", "beta", "gamma"))
+    host = host_of(tmp_path, site, user, **options)
+    host.discover()
+    return host
+
+
+def all_files(tmp_path: Path, site: Path) -> list[ENTRY]:
+    return sorted(
+        [
+            ("user-config", "benchhand.toml", sha_of(tmp_path / "user" / "benchhand.toml")),
+            (None, "benchhand.toml", sha_of(tmp_path / "project" / "benchhand.toml")),
+            (
+                "package",
+                "alpha/benchhand-provider.toml",
+                sha_of(tmp_path / "builtin/alpha/benchhand-provider.toml"),
+            ),
+            (
+                "user-config",
+                "beta/benchhand-provider.toml",
+                sha_of(tmp_path / "user/beta/benchhand-provider.toml"),
+            ),
+            (
+                "user-config",
+                "delta/benchhand-provider.toml",
+                sha_of(tmp_path / "user/delta/benchhand-provider.toml"),
+            ),
+            (
+                "provider",
+                "gamma_pkg/benchhand-provider.toml",
+                sha_of(site / "gamma_pkg/benchhand-provider.toml"),
+            ),
+        ],
+        key=str,
+    )
+
+
+def test_input_files_lists_every_settings_and_manifest_file_read_with_its_root_and_sha256(
+    tmp_path: Path, site: Path
+) -> None:
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    assert sorted(named(host.input_files()), key=str) == all_files(tmp_path, site)
+    assert (
+        host.input_files()[0].real == (tmp_path / "user" / "benchhand.toml").resolve()
+    )  # the path the loader read
+
+
+def test_input_files_entries_validate_against_the_provenance_input_shape(tmp_path: Path, site: Path) -> None:
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    entries = [file.entry() for file in host.input_files()]
+    assert {"root": "package", "path": "alpha/benchhand-provider.toml"}.items() <= entries[2].items()
+    assert "root" not in entries[1]  # the project's file is a project path
+    assert [violations(INPUT_DEF, entry) for entry in entries] == [[]] * len(entries)
+
+
+def test_input_files_a_tool_body_that_reports_them_gets_stamp_digests_equal_to_their_sha256(
+    tmp_path: Path, site: Path
+) -> None:
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    report = report_of(tmp_path, site)
+    host.open_inputs(report)
+    report.freeze()
+    assert sorted(named(report.inputs), key=str) == all_files(tmp_path, site)
+    assert report.refusals == []
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_input_files_a_manifest_changed_on_disk_after_discovery_is_refused_and_the_provider_not_called(
+    tmp_path: Path, site: Path
+) -> None:
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    changed = tmp_path / "user" / "beta" / "benchhand-provider.toml"
+    changed.write_text(changed.read_text().replace('version = "1.0.0"', 'version = "9.9.9"'))
+    with pytest.raises(ProviderFailure) as refused:  # the guard of nothing_runs fails the test on any start
+        host.open_inputs(report_of(tmp_path, site), ["beta"])
+    assert refused.value.code == "infra.provider.manifest_changed"
+    assert refused.value.message == (
+        "the manifest of beta changed since discovery read it, so the call is refused; "
+        "restart to pick up the change"
+    )
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
+    tmp_path: Path, site: Path
+) -> None:
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    project = tmp_path / "project" / "benchhand.toml"
+    project.write_text(project.read_text() + "\n# edited\n")
+    with pytest.raises(ProviderFailure) as refused:
+        host.open_inputs(report_of(tmp_path, site), ["alpha"])
+    assert refused.value.code == "infra.provider.manifest_changed"
+    assert refused.value.message.startswith("a benchhand.toml changed since discovery read it")
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_input_files_a_call_refused_before_negotiation_still_reports_the_files_read(
+    tmp_path: Path, site: Path
+) -> None:
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["gamma"])
+    try:
+        outcome = host.lease("gamma", inputs=opened).call("solver/solve", {}).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.external_missing"  # no FreeCAD: refused before any negotiation
+    report.freeze()
+    gamma = [
+        row
+        for row in all_files(tmp_path, site)
+        if row[1] in {"benchhand.toml", "gamma_pkg/benchhand-provider.toml"}
+    ]
+    assert sorted(named(report.inputs), key=str) == sorted(gamma, key=str)
+
+
+LOCK_PATH = "locks/requirements.txt"
+
+
+def locked(lock_text: str) -> str:
+    """A ``uv`` environment whose lock is ``locks/requirements.txt`` with the sha256 of ``lock_text``."""
+    return f'{UV}\n[environment.lock]\npath = "{LOCK_PATH}"\nsha256 = "{sha(lock_text.encode())}"\n'
+
+
+def test_input_files_a_provider_that_builds_reports_its_lock_under_package_or_provider_with_its_sha256(
+    tmp_path: Path, site: Path
+) -> None:
+    lock = "synthpkg==1.0 --hash=sha256:" + "a" * 64 + "\n"
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=locked(lock))
+    (tmp_path / "builtin" / "alpha" / "locks").mkdir()
+    (tmp_path / "builtin" / "alpha" / LOCK_PATH).write_text(lock)
+    register(
+        site,
+        "gamma-dist",
+        "gamma = gamma_pkg:main",
+        "gamma_pkg",
+        manifest_text("gamma", environment=locked(lock)),
+    )
+    (site / "gamma_pkg" / "locks").mkdir()
+    (site / "gamma_pkg" / LOCK_PATH).write_text(lock)
+    host = host_of(tmp_path, site, None, input_roots=roots_of(tmp_path, site))
+    only_manifests = named(host.input_files())
+    both = named(host.input_files(["alpha", "gamma"]))
+    assert [row for row in both if row not in only_manifests] == [
+        ("package", f"alpha/{LOCK_PATH}", sha(lock.encode())),
+        ("provider", f"gamma_pkg/{LOCK_PATH}", sha(lock.encode())),
+    ]
+    assert not [row for row in only_manifests if row[1].endswith("requirements.txt")]  # no call, no lock read
+
+
+def built_in_world(tmp_path: Path, site: Path, wheels: Path) -> tuple[str, Path]:
+    """A built-in ``uv`` provider ``alpha`` with a real lock over the synthetic wheel; its lock's text and path."""
+    lock = lock_for(wheels, "1.0")
+    folder = tmp_path / "builtin" / "alpha"
+    command = ("python", str(BUILT_PROVIDER), "synthpkg")
+    write_manifest(folder, "alpha", environment=locked(lock), command=command)
+    (folder / "locks").mkdir()
+    (folder / LOCK_PATH).write_text(lock)
+    return lock, folder / LOCK_PATH
+
+
+def solve_alpha(host: ProviderHost, tmp_path: Path, inputs: Any) -> Any:
+    (tmp_path / "project" / "out").mkdir(exist_ok=True)
+    params = {
+        "projectRoot": str(tmp_path / "project"),
+        "outDir": str(tmp_path / "project" / "out"),
+        "input": {},
+    }
+    try:
+        return host.lease("alpha", inputs=inputs).call("solver/solve", params).result(WAIT_SECONDS)
+    finally:
+        host.close()
+
+
+def blocked_opens(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> list[str]:
+    """From now on, an ``open`` of any of ``paths`` fails the test, through ``open``, ``io.open`` and ``os.open``.
+    Returns the attempts."""
+    blocked = {str(path) for path in paths} | {str(path.resolve()) for path in paths}
+    attempts: list[str] = []
+
+    def guarded(real: Any) -> Any:
+        def wrapper(file: Any, *args: Any, **kwargs: Any) -> Any:
+            if isinstance(file, (str, os.PathLike)) and os.fspath(file) in blocked:
+                attempts.append(os.fspath(file))
+                raise AssertionError(f"{os.fspath(file)} was opened again")
+            return real(file, *args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr(builtins, "open", guarded(builtins.open))
+    monkeypatch.setattr(io, "open", guarded(io.open))
+    monkeypatch.setattr(os, "open", guarded(os.open))
+    return attempts
+
+
+def test_input_files_the_host_and_the_builder_finish_the_call_from_the_opened_bytes_and_a_copy_of_the_lock(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock, lock_path = built_in_world(tmp_path, site, wheels)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, None, builder=builder, input_roots=roots_of(tmp_path, site))
+    host.discover()
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["alpha"])
+    attempts = blocked_opens(monkeypatch, lock_path, tmp_path / "builtin/alpha/benchhand-provider.toml")
+    outcome = solve_alpha(host, tmp_path, opened)
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result["output"]["version"] == "1.0"
+    assert attempts == []
+    report.freeze()
+    assert ("package", f"alpha/{LOCK_PATH}", sha(lock.encode())) in named(report.inputs)
+    (sync,) = [each for each in fake_uv.arguments() if each["arguments"][:2] == ["pip", "sync"]]
+    copy = sync["arguments"][sync["arguments"].index("--require-hashes") + 1]
+    assert copy != str(lock_path)
+    assert not Path(copy).is_relative_to(tmp_path / "builtin")
+    assert sync["files"][copy] == lock  # the copy held the lock's bytes as the tool opened them
+    assert str(lock_path) not in [argument for each in fake_uv.arguments() for argument in each["arguments"]]
+
+
+def test_input_files_lock_bytes_that_no_longer_match_the_sha256_fail_the_build_before_uv_and_initialize(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock, lock_path = built_in_world(tmp_path, site, wheels)
+    host = host_of(
+        tmp_path,
+        site,
+        None,
+        builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache"),
+        input_roots=roots_of(tmp_path, site),
+    )
+    host.discover()
+    lock_path.write_text(
+        lock + "# edited after discovery\n"
+    )  # the lock's bytes change; its manifest's sha256 doesn't
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["alpha"])
+    spawned = spawns(monkeypatch)  # an initialize needs a spawn
+    outcome = solve_alpha(host, tmp_path, opened)
+    assert outcome.failure is not None
+    assert (outcome.failure.code, outcome.failure.message) == (
+        "infra.provider.environment_failed",
+        "the lock of the manifest alpha doesn't hash to its sha256, so nothing is built",
+    )
+    assert fake_uv.commands() == []
+    assert spawned == []
+    report.freeze()
+    assert ("package", f"alpha/{LOCK_PATH}", sha((lock + "# edited after discovery\n").encode())) in named(
+        report.inputs
+    )  # the stamp names the bytes the build refused
+
+
+def test_input_files_a_uv_provider_with_a_lock_that_no_tool_opened_is_not_built(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built_in_world(tmp_path, site, wheels)
+    host = host_of(
+        tmp_path,
+        site,
+        None,
+        builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache"),
+        input_roots=roots_of(tmp_path, site),
+    )
+    spawned = spawns(monkeypatch)
+    outcome = solve_alpha(host, tmp_path, None)
+    assert outcome.failure is not None
+    assert outcome.failure.message == (
+        "the lock of alpha wasn't opened through the step interface for this call, so it isn't started"
+    )
+    assert fake_uv.commands() == []
+    assert spawned == []

@@ -134,9 +134,10 @@ def fake_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheels: Path) -> Fa
     monkeypatch.setenv("FAKE_UV_REAL", real)
     monkeypatch.setenv("FAKE_UV_LOG", str(log))
     monkeypatch.setenv("FAKE_UV_PIDS", str(pids))
+    monkeypatch.setenv("FAKE_UV_ARGV", str(argv := tmp_path / "uv-arguments.log"))
 
     def setter(**variables: str) -> None:
         for name, value in variables.items():
             monkeypatch.setenv(name, value)
 
-    return FakeUv(script, log, pids, setter)
+    return FakeUv(script, log, pids, setter, argv)
