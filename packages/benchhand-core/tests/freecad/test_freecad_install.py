@@ -396,6 +396,59 @@ def test_a_repeated_member_counts_toward_the_entry_cap(
     assert _files(staging / "fits") == ["Addon"]
 
 
+ALIASES = {
+    "case": (("Addon/Readme.md", b"one"), ("Addon/README.md", b"two")),
+    "case-of-a-folder": (("Addon/a.py", b"one"), ("ADDON/b.py", b"two")),
+    "unicode-normalization": (("Addon/caf\u00e9.py", b"one"), ("Addon/cafe\u0301.py", b"two")),
+    "a-file-twice": (("Addon/init.py", b"one"), ("Addon/init.py", b"two")),
+    "under-a-file": (("Addon/init.py", b"one"), ("Addon/init.py/inner.py", b"two")),
+}
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+@pytest.mark.parametrize("first, second", ALIASES.values(), ids=ALIASES.keys())
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_member_that_lands_on_one_already_written_is_refused(
+    tmp_path: Path, staging: Path, kind: str, first: tuple[str, bytes], second: tuple[str, bytes]
+) -> None:
+    """Two names a case- or normalization-insensitive volume takes as one, a file written twice, or a path under a
+    file would overwrite a member, or fail on one volume only. The second is refused before it is written, on every
+    volume."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        if kind == "tar":
+            members = [(_member(name), data) for name, data in (first, second)]
+            archive, call = _tar(tmp_path / "in" / "alias.tar.gz", *members), extract_tar
+        else:
+            archive, call = _zip(tmp_path / "in" / "alias.zip", first, second), extract_zip
+
+    message = str(_refused(call, archive, staging))
+
+    assert repr(second[0]) in message
+    written = [path for path in staging.rglob("*") if path.is_file()]
+    assert [path.read_bytes() for path in written] == ([b"one"] if kind == "tar" else [])
+
+
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_tar_member_under_a_link_is_refused_so_nothing_is_written_through_it(
+    tmp_path: Path, staging: Path
+) -> None:
+    """A link to a folder of the archive, then a member under the link: the ``data`` filter lets it through, since
+    it stays in staging, and it would overwrite ``Addon/init.py``."""
+    tar = _tar(
+        tmp_path / "in" / "through.tar.gz",
+        (_member("Addon", tarfile.DIRTYPE), b""),
+        (_member("Addon/init.py"), b"good"),
+        (_member("link", tarfile.SYMTYPE, "Addon"), b""),
+        (_member("link/init.py"), b"evil"),
+    )
+
+    assert "'link/init.py' would be written over or through another" in str(
+        _refused(extract_tar, tar, staging)
+    )
+    assert (staging / "Addon" / "init.py").read_bytes() == b"good"
+
+
 def _clock(monkeypatch: pytest.MonkeyPatch, passed: Callable[[], bool]) -> None:
     """Gives ``unpack`` a clock that reads 0 until ``passed`` holds, then 100: past a deadline of 50."""
     clock = SimpleNamespace(monotonic=lambda: 100.0 if passed() else 0.0, sleep=time.sleep)

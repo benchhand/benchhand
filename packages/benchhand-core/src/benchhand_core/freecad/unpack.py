@@ -13,7 +13,10 @@ that was hashed; a dmg or an AppImage is named by the absolute path it was hashe
 an empty staging folder and removes it after a refusal (FR-016). Each function writes inside ``staging`` only and
 holds the fixed caps ``EXTRACT_MAX_BYTES`` and ``EXTRACT_MAX_ENTRIES`` of ``benchhand_core.env.limits`` while it
 writes, read at each call. Every folder an extraction makes counts as an entry, the ones a nested member implies
-included, and so does every tar or zip member, a repeated one included:
+included, and so does every tar or zip member, a repeated one included. A tar or zip member is refused before it
+is written when it would land on a path already written: another name of it on a volume that ignores case or
+Unicode normalization, such as ``Readme.md`` beside ``README.md``, a file written twice, or a path under a file or
+a link. A folder named again is kept:
 
 - ``extract_tar``: a tar refused before a member that has an absolute or ``..`` name, a type other than a file, a
   folder or a link, or would pass a cap, is written; the stdlib ``data`` filter stays as a second check;
@@ -42,6 +45,7 @@ import stat
 import subprocess
 import tarfile
 import time
+import unicodedata
 import zipfile
 from collections import Counter
 from collections.abc import Iterator
@@ -97,7 +101,8 @@ class _Tally:
     entries: int = 0
     members: int = 0
     written: int = 0
-    paths: set[PurePosixPath] = field(default_factory=set)
+    paths: dict[str, tuple[PurePosixPath, bool]] = field(default_factory=dict)
+    """Each path written so far, keyed by ``_alias_key``, with whether it is a folder."""
 
     def entry(self) -> None:
         self.entries += 1
@@ -113,13 +118,38 @@ class _Tally:
         if self.written > env_limits.EXTRACT_MAX_BYTES:
             raise ExtractRefused(f"the archive expands to more than {env_limits.EXTRACT_MAX_BYTES:,} bytes")
 
-    def path(self, relative: PurePosixPath) -> None:
-        """Count ``relative`` and each folder above it that isn't counted yet, before any of them is made."""
-        for depth in range(1, len(relative.parts) + 1):
-            prefix = PurePosixPath(*relative.parts[:depth])
-            if prefix not in self.paths:
-                self.entry()
-                self.paths.add(prefix)
+    def path(self, relative: PurePosixPath, *, folder: bool) -> None:
+        """Count ``relative``, a folder when ``folder`` holds, and each folder above it that isn't counted yet,
+        before any of them is made. A path that would land on one already written is refused, before it is
+        written: one that is another name of it on a volume that ignores case or Unicode normalization, a file
+        written twice, a folder over a file, or one under a file or a link, which would write through the link."""
+        for depth in range(1, len(relative.parts)):
+            self._claim(PurePosixPath(*relative.parts[:depth]), relative, folder=True)
+        self._claim(relative, relative, folder=folder)
+
+    def _claim(self, path: PurePosixPath, member: PurePosixPath, *, folder: bool) -> None:
+        """Count ``path``, ``member`` itself or a folder above it, unless it lands on a path already written."""
+        key = _alias_key(path)
+        seen = self.paths.get(key)
+        if seen is None:
+            self.entry()
+            self.paths[key] = (path, folder)
+            return
+        if seen[0] != path:
+            raise ExtractRefused(
+                f"the member {member.as_posix()!r} lands on {seen[0].as_posix()!r} where case or Unicode "
+                "normalization is ignored"
+            )
+        if not (folder and seen[1]):
+            raise ExtractRefused(f"the member {member.as_posix()!r} would be written over or through another")
+
+
+def _alias_key(path: PurePosixPath) -> str:
+    """``path`` as a volume that ignores case and Unicode normalization sees it, folded more widely than any
+    such volume, so that two names one of them would take as one always share a key."""
+    return "/".join(
+        unicodedata.normalize("NFKC", unicodedata.normalize("NFKD", part).casefold()) for part in path.parts
+    )
 
 
 def _cap_entries(count: int) -> None:
@@ -191,7 +221,9 @@ def extract_tar(archive: Path, staging: Path, *, sha256: str, deadline: float) -
                 _check_deadline(deadline)
                 _check_tar_member(member)
                 tally.member()
-                tally.path(_member_path("tar", member.name, PurePosixPath(member.name)))
+                tally.path(
+                    _member_path("tar", member.name, PurePosixPath(member.name)), folder=member.isdir()
+                )
                 tally.add(member.size if member.isreg() else 0)
                 bundle.extract(member, staging, filter="data")
     except tarfile.FilterError as refused:
@@ -236,7 +268,7 @@ def _zip_destination(root: Path, member: zipfile.ZipInfo, tally: _Tally) -> Path
     if not destination.resolve().is_relative_to(root):
         raise ExtractRefused(f"the zip member {name!r} escapes the staging folder")
     tally.member()
-    tally.path(relative)
+    tally.path(relative, folder=member.is_dir())
     return destination
 
 

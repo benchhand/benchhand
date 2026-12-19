@@ -26382,8 +26382,8 @@
         "file": "specs/015-freecad-runtime/spec.md",
         "line": 319,
         "ref": "FR-063",
-        "text_sha256": "0d07709b453229291c1a2db8024a3cc25e1735f4bb36db5c669f7e7c38cd183b",
-        "text": "**FR-063**: Each version entry MUST record the URL of the release's published checksum asset, `checksums_url`. A change to an entry's url or sha256 MUST be checked against that published checksum. The compatibility workflow runs that check nightly and on every change to the list. `just pins-check` stays a drift check. At run time, setup and the lookup use only the shipped package data, and setup never fetches a replacement checksum. (Source: security review S1.)",
+        "text_sha256": "2cafc5d314f1bd4ec930b051e1569a2d68945780e49e407fea0c87113a7a5ab2",
+        "text": "**FR-063**: Each version entry MUST record where its release publishes the sha256 of each download, `checksums_url`. It names one of two forms. The first is a checksum asset of sha256 and file name lines. The second ends in `/` and names the release's download folder, where FreeCAD publishes `<file>-SHA256.txt` beside each download. In the folder form, each download's url MUST lie in that folder. A change to an entry's url or sha256 MUST be checked against that published checksum. The compatibility workflow runs that check nightly and on every change to the list. `just pins-check` stays a drift check. At run time, setup and the lookup use only the shipped package data, and setup never fetches a replacement checksum. (Source: security review S1.)",
         "spec": "015"
       },
       "report_only": false

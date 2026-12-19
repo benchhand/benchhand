@@ -10,6 +10,7 @@ A local HTTPS server, with a certificate only these tests trust, stands in for G
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import math
@@ -312,6 +313,51 @@ def test_an_archive_with_an_escaping_member_is_refused_and_nothing_is_written_ou
     )
     assert [path.name for path in tmp_path.rglob("escaped*")] == []
     assert not Path("/tmp/escaped-addon-member.txt").exists()  # noqa: S108 - the name the archive tried
+    assert_no_marker(environment)
+
+
+def test_an_archive_whose_files_alias_on_a_case_insensitive_volume_is_refused(
+    server: Codeload, environment: Path
+) -> None:
+    """A git tree can hold ``Readme.md`` and ``README.md``; on a case-insensitive volume the second overwrites the
+    first. The archive is refused on every volume, and nothing is placed under Mod."""
+    data = tarball(f"FreeCAD_SheetMetal-{SHEETMETAL[2]}", {"Readme.md": b"one\n", "README.md": b"two\n"})
+    server.serve(SHEETMETAL, data)
+
+    failure = failure_of(environment, lock_of((SHEETMETAL, data)), addon(*SHEETMETAL))
+
+    top = f"FreeCAD_SheetMetal-{SHEETMETAL[2]}"
+    assert failure.kind == "freecad.addon_extract_refused"
+    assert failure.message.endswith(
+        f"the member '{top}/README.md' lands on '{top}/Readme.md' where case or Unicode normalization is ignored"
+    )
+    assert_no_marker(environment)
+
+
+@pytest.mark.parametrize("failing", ["mkdir", "iterdir"])
+def test_a_staging_folder_that_cant_be_made_or_read_is_a_typed_extract_refusal(
+    server: Codeload, environment: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """A full disk when the extraction folder is made, or a read of it that fails, is
+    ``freecad.addon_extract_refused``, not an ``OSError``, and the staging folder is still removed."""
+    data = codeload(*SHEETMETAL)
+    server.serve(SHEETMETAL, data)
+    real = getattr(Path, failing)
+
+    def fail(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name == "tree" and self.parent.name.startswith(".addon-"):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, failing, fail)
+
+    failure = failure_of(environment, lock_of((SHEETMETAL, data)), addon(*SHEETMETAL))
+
+    assert failure.kind == "freecad.addon_extract_refused"
+    assert failure.state == "finished"
+    assert failure.message.endswith(
+        "wasn't installed: its staging folder can't be used: No space left on device"
+    )
     assert_no_marker(environment)
 
 

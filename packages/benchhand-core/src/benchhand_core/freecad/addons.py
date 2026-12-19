@@ -163,15 +163,23 @@ def _install(  # noqa: PLR0913 - one addon and the bounds of its fetch
         ) from None
     try:
         downloaded = _fetch(archive, staging, timeout_s=timeout_s, cancel=cancel, build_due=build_due)
-        tree = staging / "tree"
-        tree.mkdir()
-        try:
-            extract_tar(downloaded, tree, sha256=archive.sha256, deadline=build_due)
-            _place(_top_folder(tree), mod / addon_name(archive))
-        except ExtractRefused as refused:
-            raise AddonFailure(ADDON_EXTRACT_REFUSED, archive, str(refused), state="finished") from None
+        _extract(archive, downloaded, staging / "tree", mod / addon_name(archive), deadline=build_due)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+
+
+def _extract(archive: AddonArchive, downloaded: Path, tree: Path, target: Path, *, deadline: float) -> None:
+    """Extract ``downloaded`` into the new folder ``tree`` and rename its one top folder to ``target``. A refusal,
+    or a staging folder that can't be made or read, such as on a full disk, is an ``AddonFailure``."""
+    try:
+        tree.mkdir()
+        extract_tar(downloaded, tree, sha256=archive.sha256, deadline=deadline)
+        _place(_top_folder(tree), target)
+    except ExtractRefused as refused:
+        raise AddonFailure(ADDON_EXTRACT_REFUSED, archive, str(refused), state="finished") from None
+    except OSError as error:
+        reason = f"its staging folder can't be used: {error.strerror or error}"
+        raise AddonFailure(ADDON_EXTRACT_REFUSED, archive, reason, state="finished") from None
 
 
 def _fetch(
