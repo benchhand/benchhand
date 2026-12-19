@@ -15,7 +15,7 @@ rigor or both. A finding never quotes a record string (FR-082).
 The kinds and their names, as the prototype's `flow_profile_gate.conflicts` gave them:
 
 - `fea_off`: FEA off against a requirement whose verification step is `fea`, or an authored case under
-  `design/analysis/cases/` (`cases.authored_cases`) that no interface cites as its stack-up case;
+  `design/analysis/cases/` (`cases.authored_cases`);
 - `stack_up_off`: stack-up off against a critical interface;
 - `fea_without_critique`: FEA on against a light or no critique;
 - `supports_free`: support-free printing against a part whose FDM operation plans supports;
@@ -25,8 +25,10 @@ The kinds and their names, as the prototype's `flow_profile_gate.conflicts` gave
 - `safety_off`, `regulated_off`: any off or light answer under a safety-critical service class, or under the
   regulated rigor of design/policy.yaml.
 
-The prototype read an authored FEA case's `case.yaml` for its FEA step. The check lists the case folder only and
-parses no case, so each case an interface doesn't cite as its stack-up case counts as an FEA case.
+The prototype read an authored case's `case.yaml` to tell an FEA case from a stack-up case. The check lists the
+case folder only and parses no case, and a case folder declares no type the listing could see, so every authored
+case counts as an FEA case: an interface that cites a case as its stack-up case doesn't exempt it, since a stale or
+mistaken citation would hide an FEA case.
 
 Every function takes the documents as their files state them (`as_json`) and reads a value of the wrong shape as
 absent, so no input crashes it (FR-047)."""
@@ -39,7 +41,7 @@ from typing import Any
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer
-from benchhand_core.record.profile.cases import CASE_ID, CASES_DIR
+from benchhand_core.record.profile.cases import CASES_DIR
 
 CONFLICT = "profile.conflict"
 PROFILE = ("flow", "profile")
@@ -60,14 +62,14 @@ PLANNED_SUPPORTS = frozenset({"reachable_noncritical", "finished_critical"})
 @dataclass(frozen=True)
 class Record:
     """The documents a conflict reads, each as its file states it; a document that didn't read is None. `cases`
-    are the names of the authored cases (`cases.authored_cases`)."""
+    are the authored cases (`cases.authored_cases`): a case folder's id, or None for any other entry."""
 
     product: Mapping[str, Any]
     requirements: Any = None
     interfaces: Any = None
     parts: Mapping[str, Any] = field(default_factory=dict)
     policy: Any = None
-    cases: tuple[str, ...] = ()
+    cases: tuple[str | None, ...] = ()
 
     @property
     def profile(self) -> Any:
@@ -152,15 +154,9 @@ def fea_off(record: Record) -> Iterator[Finding]:
 
 
 def _fea_cases(record: Record) -> list[tuple[str, str | None]]:
-    """The location of each authored case that no interface cites as its stack-up case, with its id as the
-    subject. A case whose name is no case id is the case folder's, once, since its name isn't safe to show."""
-    stack = {at(interface, "functional", "variation", "stack_case") for _i, interface in _interfaces(record)}
-    found: dict[str, str | None] = {}
-    for name in record.cases:
-        if CASE_ID.fullmatch(name) is None:
-            found[CASES_DIR] = None
-        elif name not in stack:
-            found[f"{CASES_DIR}/{name}"] = name
+    """The location of each authored case folder, with its id as the subject. Any other authored entry is the
+    case folder's, once, since its name isn't safe to show."""
+    found = {CASES_DIR if name is None else f"{CASES_DIR}/{name}": name for name in record.cases}
     return sorted(found.items())
 
 

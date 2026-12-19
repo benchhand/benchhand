@@ -77,7 +77,7 @@ def check_profile(root: Path) -> list[Finding]:
 
 
 def _record(
-    read: RecordRead, product: Mapping[str, Any], parts: Mapping[str, Any], cases: tuple[str, ...]
+    read: RecordRead, product: Mapping[str, Any], parts: Mapping[str, Any], cases: tuple[str | None, ...]
 ) -> Record:
     policy = None if read.policy is None else as_json(read.policy)
     requirements = None if read.requirements is None else as_json(read.requirements)

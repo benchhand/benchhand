@@ -9,7 +9,10 @@ Ported from the `Conflicts` cases of `reference/skills/cad-record/tests/test_flo
 differs from the oracle, and why:
 
 - The oracle's gate took the parsed documents and FEA case ids; here the check reads the record from disk, and an
-  authored FEA case is an entry of `design/analysis/cases/`, listed and never parsed.
+  authored FEA case is an entry of `design/analysis/cases/`, listed and never parsed. The oracle's
+  `test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case` told the case types apart by `case.yaml`'s
+  contents; a case folder declares no type the listing could see, so here a stack-up case conflicts with FEA off
+  too, whether or not an interface cites it.
 - A conflict is one `profile.conflict` per pair: it sits at the record value the profile conflicts with, by file and
   pointer, and its message names the profile field, so no two findings of the code share a location (FR-083). The
   oracle's `refuse` flag has no counterpart: every conflict is an error, and whether it blocks at a stage is spec
@@ -102,11 +105,17 @@ def found(root: Path) -> list[tuple[str, str | None, str | None, str | None, str
     ]
 
 
-def author_case(root: Path, name: str) -> None:
+FEA_CASE = "step: bracket.step\nloads: []\n"
+"""The oracle's authored FEA case (`reference/skills/cad-record/tests/test_validate.py:1016`)."""
+STACK_CASE = "contributors: []\n"
+"""The oracle's stack-up case (`reference/skills/cad-record/tests/test_validate.py:1022`)."""
+
+
+def author_case(root: Path, name: str, text: str = FEA_CASE) -> None:
     """An authored analysis case, as migrate copies the prototype's `hw/analysis/cases/<ID>/case.yaml`."""
     folder = root / CASES / name
     folder.mkdir(parents=True)
-    (folder / "case.yaml").write_text("id: bracket\n", encoding="utf-8")
+    (folder / "case.yaml").write_text(text, encoding="utf-8")
 
 
 def add_joint(interfaces: Any, index: int = 0) -> None:
@@ -156,14 +165,16 @@ def test_fea_off_conflicts_with_each_fea_case_and_requirement_at_its_own_locatio
     ]
 
 
-def test_a_stack_up_case_an_interface_cites_and_os_junk_are_no_fea_case(printing: Path) -> None:
-    author_case(printing, "hinge_stack")
-    author_case(printing, "bracket_load")
+def test_a_case_an_interface_cites_as_its_stack_up_case_still_conflicts_and_os_junk_is_no_case(
+    printing: Path,
+) -> None:
+    author_case(printing, "bracket_load", FEA_CASE)
+    author_case(printing, "arm_stack", STACK_CASE)
     (printing / CASES / ".DS_Store").write_bytes(b"")
 
     def stacked(interfaces: Any) -> None:
         interfaces["interfaces"][0]["functional"]["variation"] = {
-            "stack_case": "hinge_stack",
+            "stack_case": "bracket_load",  # a stale or mistaken citation of the FEA case
             "contributors": ["manufacture"],
             "method": "worst_case",
         }
@@ -171,21 +182,45 @@ def test_a_stack_up_case_an_interface_cites_and_os_junk_are_no_fea_case(printing
     edit(printing, INTERFACES, stacked)
     answer(printing, fea={"enabled": False})
     assert [(path, subject) for _kind, path, _at, subject, _other in found(printing)] == [
-        (f"{CASES}/bracket_load", "bracket_load")
+        (f"{CASES}/arm_stack", "arm_stack"),
+        (f"{CASES}/bracket_load", "bracket_load"),
     ]
 
 
-def test_cases_whose_names_are_no_case_id_conflict_once_at_the_case_folder(printing: Path) -> None:
+def test_entries_that_are_no_case_folder_with_a_case_id_conflict_once_at_the_case_folder(
+    printing: Path,
+) -> None:
     author_case(printing, f"Bracket {SECRET}")
     (printing / CASES / "notes.md").write_text(SECRET, encoding="utf-8")
+    (printing / CASES / "customer-codename").write_text("", encoding="utf-8")
+    author_case(printing, "linked_target")
+    (printing / CASES / "customer-linked").symlink_to("linked_target", target_is_directory=True)
     answer(printing, fea={"enabled": False})
-    assert found(printing) == [("fea_off", CASES, None, None, f"{PRODUCT} at {FEA}")]
-    assert SECRET not in json.dumps([finding.model_dump(mode="json") for finding in check_profile(printing)])
+    assert found(printing) == [
+        ("fea_off", CASES, None, None, f"{PRODUCT} at {FEA}"),
+        ("fea_off", f"{CASES}/linked_target", None, "linked_target", f"{PRODUCT} at {FEA}"),
+    ]
+    serialized = json.dumps([finding.model_dump(mode="json") for finding in check_profile(printing)])
+    for hidden in (SECRET, "customer-codename", "customer-linked"):
+        assert hidden not in serialized
 
 
 def test_a_case_folder_that_cant_be_listed_is_a_named_finding_while_fea_is_off(printing: Path) -> None:
     (printing / CASES).parent.mkdir(parents=True)
     (printing / CASES).write_text("", encoding="utf-8")
+    assert check_profile(printing) == []
+    answer(printing, fea={"enabled": False})
+    assert [(finding.code, finding.path) for finding in check_profile(printing)] == [
+        ("record.unreadable", CASES)
+    ]
+
+
+@pytest.mark.parametrize("link", [CASES, str(Path(CASES).parent)])
+def test_a_present_link_to_a_missing_case_folder_is_a_named_finding_while_fea_is_off(
+    printing: Path, link: str
+) -> None:
+    (printing / link).parent.mkdir(parents=True, exist_ok=True)
+    (printing / link).symlink_to(printing / "design" / "moved", target_is_directory=True)
     assert check_profile(printing) == []
     answer(printing, fea={"enabled": False})
     assert [(finding.code, finding.path) for finding in check_profile(printing)] == [
@@ -212,6 +247,16 @@ def test_a_case_folder_past_its_entry_bound_gives_one_refusal_and_no_conflict(pr
     findings = check_profile(printing)
     assert [(finding.code, finding.path, finding.subject) for finding in findings] == [
         ("record.too_large", CASES, PROFILE_CASE_LIMIT.name)
+    ]
+
+
+def test_junk_entries_count_against_the_entry_bound(printing: Path) -> None:
+    (printing / CASES).mkdir(parents=True)
+    for index in range(PROFILE_CASE_LIMIT.value + 1):
+        (printing / CASES / f"._case_{index}").write_bytes(b"")
+    answer(printing, fea={"enabled": False})
+    assert [(finding.code, finding.path) for finding in check_profile(printing)] == [
+        ("record.too_large", CASES)
     ]
 
 
