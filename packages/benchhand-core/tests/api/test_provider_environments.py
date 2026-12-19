@@ -822,6 +822,27 @@ def test_build_a_deleted_locked_environment_rebuilds_to_the_same_resolved_set_an
     assert before["version"] == "1.0"
 
 
+def test_resolve_the_interpreter_probe_runs_no_startup_import_from_pythonpath_and_writes_no_bytecode(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A project-local PYTHONPATH with an ordinary sitecustomize: a probe that imported it would run it and give it a
+    # __pycache__ outside the cache before any later check (FR-039; bead bhn-oc3v9).
+    startup = tmp_path / "project-site"
+    startup.mkdir()
+    ran = tmp_path / "sitecustomize-ran"
+    (startup / "sitecustomize.py").write_text(
+        f"import pathlib, startup_helper\npathlib.Path({str(ran)!r}).touch()\n"
+    )
+    (startup / "startup_helper.py").write_text("VALUE = 1\n")
+    monkeypatch.setenv("PYTHONPATH", str(startup))
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    builder = builder_in(tmp_path)
+    resolved = builder.resolve(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert len(resolved.key.digest) == 64  # the probe answered
+    assert not ran.exists()
+    assert sorted(path.name for path in startup.iterdir()) == ["sitecustomize.py", "startup_helper.py"]
+
+
 def test_build_an_unlocked_provider_whose_find_links_gain_a_newer_wheel_rebuilds_to_a_new_key_the_host_reports(
     tmp_path: Path, wheels: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

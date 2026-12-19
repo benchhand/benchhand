@@ -14,7 +14,10 @@ The caller gives ``{provider, command, args}`` and nothing of the host. The body
    descriptor the call runs under (``provider.cli_access_mismatch``). An ``admin`` entry of a provider whose
    environment the host builds, any kind but ``system``, is always refused with ``provider.cli_admin_shared_env``
    and starts no process: the host can't yet show that such an environment is private to the provider, across its
-   processes, sessions and projects, so it never lets a subcommand change one (FR-039; bead bhn-oc3v9). A
+   processes, sessions and projects, so it never lets a subcommand change one (FR-039; bead bhn-oc3v9). A lock or
+   lease on the key can't show it either. The cache keys a folder by its content and shares it across projects
+   (A-3), so a changed folder keeps its key, and a later host in another project reuses it as built. Admitting
+   such a command needs a private copy under a key of its own, for example one derived from the project. A
    ``system`` provider runs in no environment the host builds, so its ``admin`` entries run;
 3. checks ``<cache>/cli``: a folder of its own inside the cache, links resolved, made from the cache's resolved path
    and never its spelling, and not inside the project, judged by the identity of each folder above it, or the
