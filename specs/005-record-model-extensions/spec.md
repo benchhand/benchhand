@@ -545,10 +545,14 @@ History: a `model.py` or a STEP artifact that resolved outside the record root, 
 - **FR-028**: `manifest_sha256` MUST be the sha256 of the sealed version manifest the approver saw, in the form of the
   record's other sha256 values. It MUST need the decision's `version`. (Source: D-31;
   `contracts/record/product.tsp:326`.)
-- **FR-029**: When the sealed manifest of the decision's version is available, a hash that differs from it MUST give a
+- **FR-029** (deferred with FR-079): The owner cut this on 2026-12-06 (security cut). Bead `bhn-sqtk` (the rule and its
+  stub reader) is closed as will not do, so no comparison code exists. When the sealed manifest of the decision's
+  version is available, a hash that differs from it MUST give a
   finding of severity error that names both hashes. (Source: D-31; constitution V; Assumption A-7.)
-- **FR-030**: When no sealed manifest is available, the hash MUST be reported as unverified, never as matching. A
-  sealed manifest whose verification fails MUST give its own integrity finding (FR-079) in place of the unverified one.
+- **FR-030** (deferred with FR-079): The owner cut this on 2026-12-06 (security cut). Bead `bhn-sqtk` is closed as will
+  not do, so no code reports the hash as unverified. When no sealed manifest is available, the hash MUST be reported
+  as unverified, never as matching. A sealed manifest whose verification fails MUST give its own integrity finding
+  (FR-079, also deferred) in place of the unverified one.
   (Source: RULE-05; Assumption A-7; security review S1.)
 
 **FreeCAD environment pins (User Story 6)**
