@@ -2524,7 +2524,7 @@ def _place_loose(root: Path, role: str) -> None:
     edit(root, "assembly.yaml", place)
 
 
-def _summary(findings: list[Finding]) -> list[tuple[str, str, str | None, str | None]]:
+def _summary(findings: list[Finding]) -> list[tuple[str, str | None, str | None, str | None]]:
     return [(f.code, f.path, f.pointer, f.subject) for f in findings]
 
 
