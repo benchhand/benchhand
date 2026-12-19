@@ -717,16 +717,16 @@ def overlapping_argument(inject: Callable[[Answer], list[str]]) -> Iterator[None
     kernel_warnings.clear()
 
 
-def test_a_fuse_that_returns_the_body_unchanged_reports_the_kernels_self_intersection_warning(
-    overlapping_argument: None,
-) -> None:
+@pytest.mark.usefixtures("overlapping_argument")
+def test_a_fuse_that_returns_the_body_unchanged_reports_the_kernels_self_intersection_warning() -> None:
     result = safe_fuse(JOINED, MID)
     assert volume(result) == pytest.approx(1500.0, abs=1e-6)
     assert len(kernel_warnings.recorded()) == 1
     assert kernel_warnings.recorded()[0].startswith(SELF_INTERSECTION)
 
 
-def test_a_refused_fuse_carries_the_kernels_warning_in_its_error_text(overlapping_argument: None) -> None:
+@pytest.mark.usefixtures("overlapping_argument")
+def test_a_refused_fuse_carries_the_kernels_warning_in_its_error_text() -> None:
     message = refusal(lambda: safe_fuse(JOINED, MID, require_change=True))
     head = (
         "safe_fuse guard require_change failed: the result's volume 1500 mm^3 is the source's 1500 mm^3, "
@@ -735,9 +735,8 @@ def test_a_refused_fuse_carries_the_kernels_warning_in_its_error_text(overlappin
     assert message.startswith(head + "; kernel warnings: " + SELF_INTERSECTION)
 
 
-def test_the_outcome_is_the_same_with_the_warnings_suppressed(
-    overlapping_argument: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.usefixtures("overlapping_argument")
+def test_the_outcome_is_the_same_with_the_warnings_suppressed(monkeypatch: pytest.MonkeyPatch) -> None:
     accepted = volume(safe_fuse(JOINED, MID))
     refused = refusal(lambda: safe_fuse(JOINED, MID, require_change=True))
     monkeypatch.setattr(_occ, "filler_warnings", lambda _filler: [])
@@ -759,8 +758,9 @@ def test_a_refusal_without_a_kernel_warning_has_no_warning_text(
     assert kernel_warnings.recorded() == ()
 
 
+@pytest.mark.usefixtures("overlapping_argument")
 def test_the_warnings_of_one_edit_stay_out_of_the_text_of_the_next(
-    overlapping_argument: None, inject: Callable[[Answer], list[str]]
+    inject: Callable[[Answer], list[str]],
 ) -> None:
     safe_fuse(JOINED, MID)
     assert len(kernel_warnings.recorded()) == 1
