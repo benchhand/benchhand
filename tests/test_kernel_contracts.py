@@ -12,17 +12,37 @@ from __future__ import annotations
 import copy
 import json
 import shutil
+from dataclasses import dataclass, field
+from datetime import date
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from ajv_support import CALLS, ajv_verdicts, run_ajv
+from benchhand.flags import FLAGS, FLAGS_FILE
+from benchhand.flags import KERNEL_TOOLS as KERNEL_TOOLS_FLAG
 from benchhand_contracts import kernel_tree_bounds, violations
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.kernel.settings_schema import KernelSettings
 from benchhand_contracts.models.model.diff_schema import VersionDiffResult
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildInput, KernelInspectInput
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
+from benchhand_contracts.models.tool.descriptor_schema import ToolDescriptor
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
+from benchhand_core.config.load import ConfigRead
+from benchhand_core.middleware import (
+    CallState,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
+    Surface,
+    build_chain,
+)
+from benchhand_core.middleware.descriptors import DeclaredTool, check_descriptors, defined_flags
+from jsonschema import Draft202012Validator
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 PROTOCOL = f"{CONTRACTS}provider/protocol.schema.json"
@@ -208,6 +228,7 @@ FIXTURE_CASES = {
         *(
             f"{DIFF}#/$defs/{name}"
             for name in (
+                "DiffInput",
                 "DiffUnchangedRow",
                 "DiffExactRow",
                 "DiffApproximateRow",
@@ -1119,3 +1140,329 @@ def test_the_ajv_validators_agree_with_the_schemas() -> None:
         True,
         False,
     ]
+
+
+# ---- the kernel tools' contracts: model.*, sdk.describe, the kernel-tools flag (T002, bead bhn-nob7x) ----------
+
+BUILD = f"{CONTRACTS}model/build.schema.json"
+EXPORT = f"{CONTRACTS}model/export.schema.json"
+INSPECT = f"{CONTRACTS}model/inspect.schema.json"
+DESCRIBE = f"{CONTRACTS}sdk/describe.schema.json"
+KERNEL_TOOLS = (
+    "model.build",
+    "model.diff",
+    "model.export",
+    "model.inspect",
+    "model.interference",
+    "model.mass_props",
+    "model.measure",
+    "model.section",
+)
+TOOL_CONTRACTS = {
+    "model.build": (BUILD, f"{BUILD}#/$defs/BuildPayload"),
+    "model.diff": (f"{DIFF}#/$defs/DiffInput", DIFF),
+    "model.export": (EXPORT, f"{EXPORT}#/$defs/ExportPayload"),
+    "model.inspect": (f"{INSPECT}#/$defs/InspectInput", f"{INSPECT}#/$defs/InspectPartsPayload"),
+    "model.interference": (f"{INSPECT}#/$defs/InterferenceInput", f"{INSPECT}#/$defs/InterferencePayload"),
+    "model.mass_props": (f"{INSPECT}#/$defs/MassPropsInput", f"{INSPECT}#/$defs/MassPropsPayload"),
+    "model.measure": (f"{INSPECT}#/$defs/MeasureInput", f"{INSPECT}#/$defs/MeasurePayload"),
+    "model.section": (f"{INSPECT}#/$defs/SectionInput", f"{INSPECT}#/$defs/SectionPayload"),
+    "sdk.describe": (DESCRIBE, f"{DESCRIBE}#/$defs/SdkDescription"),
+}
+TOOLS_FOLDER = files("benchhand_contracts").joinpath("tools")
+
+
+def _registry_entries() -> dict[str, dict[str, Any]]:
+    registry = json.loads(TOOLS_FOLDER.joinpath("registry.json").read_text())
+    return {entry["descriptor"]["name"]: entry for entry in registry["tools"]}
+
+
+def _examples_of(schema_id: str) -> list[Any]:
+    root, _, name = schema_id.partition("#/$defs/")
+    schema = _schema(root.removeprefix(CONTRACTS))
+    return copy.deepcopy((schema["$defs"][name] if name else schema)["examples"])
+
+
+def test_the_registry_holds_the_nine_kernel_and_sdk_descriptors_with_their_bundled_schemas() -> None:
+    entries = _registry_entries()
+    for name, (input_id, payload_id) in TOOL_CONTRACTS.items():
+        entry = entries[name]
+        assert (entry["input"], entry["payload"]) == (
+            {"id": input_id, "version": "0.1.0"},
+            {"id": payload_id, "version": "0.1.0"},
+        ), name
+        assert (entry["input_schema"], entry["output_schema"]) == (
+            f"{name}.input.schema.json",
+            f"{name}.output.schema.json",
+        )
+        bundled_input = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
+        bundled_output = json.loads(TOOLS_FOLDER.joinpath(entry["output_schema"]).read_text())
+        assert bundled_input["x-contract"] == {"id": input_id, "version": "0.1.0"}
+        assert bundled_output["x-payload"] == {"id": payload_id, "version": "0.1.0"}
+        assert entry["descriptor"]["phase"] == 4
+        assert entry["descriptor"]["stage_gate_class"] == "none"
+
+
+@pytest.mark.parametrize(
+    ("name", "access", "mode"),
+    [
+        ("model.build", "write", "sync-or-job"),
+        ("model.export", "write", "sync-or-job"),
+        ("model.measure", "read", "sync"),
+        ("model.section", "read", "sync-or-job"),
+        ("model.mass_props", "read", "sync"),
+        ("model.interference", "read", "sync-or-job"),
+        ("model.inspect", "read", "sync-or-job"),
+        ("model.diff", "read", "sync-or-job"),
+        ("sdk.describe", "read", "sync"),
+    ],
+)
+def test_each_kernel_descriptor_has_its_access_execution_mode_and_flag(
+    name: str, access: str, mode: str
+) -> None:
+    descriptor = _registry_entries()[name]["descriptor"]
+    assert (descriptor["access"], descriptor["execution_mode"]) == (access, mode)
+    assert descriptor.get("flag") == (None if name == "sdk.describe" else "kernel-tools")
+
+
+@pytest.mark.parametrize("name", sorted(TOOL_CONTRACTS))
+def test_each_tools_example_input_validates_against_its_bundled_input_schema(name: str) -> None:
+    entry = _registry_entries()[name]
+    bundled = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
+    examples = _examples_of(TOOL_CONTRACTS[name][0])
+    assert examples, name
+    validator = Draft202012Validator(bundled)
+    assert [list(validator.iter_errors(example)) for example in examples] == [[] for _ in examples]
+    assert [_paths(TOOL_CONTRACTS[name][0], example) for example in examples] == [[] for _ in examples]
+
+
+@pytest.mark.parametrize("name", sorted(TOOL_CONTRACTS))
+def test_each_tools_example_payload_validates_against_its_payload_contract(name: str) -> None:
+    payload_id = TOOL_CONTRACTS[name][1]
+    examples = _examples_of(payload_id)
+    assert examples, name
+    assert [_paths(payload_id, example) for example in examples] == [[] for _ in examples]
+
+
+def _declared(name: str, **changes: Any) -> DeclaredTool:
+    entry = _registry_entries()[name]
+    descriptor = {**entry["descriptor"], **changes}
+    return DeclaredTool(
+        ToolDescriptor.model_validate({key: value for key, value in descriptor.items() if value is not None}),
+        "contracts/model/build.tsp",
+        ["parts", "kernel", "idempotency_key"],
+        entry["payload"]["id"],
+    )
+
+
+def test_a_model_descriptor_without_kernel_tools_fails_the_descriptor_check() -> None:
+    flags = ("kernel-tools", "jobs-start")
+    assert check_descriptors([_declared("model.build")], flags) == []
+    for flag in (None, "jobs-start"):
+        found = check_descriptors([_declared("model.build", flag=flag)], flags)
+        assert [(each.code, each.subject, each.message) for each in found] == [
+            (
+                "tool.kernel_flag_missing",
+                "model.build",
+                "tool model.build: a model.* tool carries the flag kernel-tools",
+            )
+        ]
+
+
+def test_sdk_describe_needs_no_flag_in_the_descriptor_check() -> None:
+    assert check_descriptors([_declared("sdk.describe")], ()) == []
+
+
+def test_the_model_build_descriptor_names_idempotency_key_and_its_input_declares_it() -> None:
+    entry = _registry_entries()["model.build"]
+    assert entry["descriptor"]["idempotency_key"] == "idempotency_key"
+    bundled = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
+    assert sorted(bundled["properties"]) == ["idempotency_key", "kernel", "parts"]
+    assert violations(BUILD, {"idempotency_key": "build:2026-12-18:01"}) == []
+    assert _paths(BUILD, {"idempotency_key": "has space"}) == [
+        ("/idempotency_key", f"{CONTRACTS}jobs/job.schema.json#/$defs/IdempotencyKey/pattern")
+    ]
+
+
+def test_the_model_build_description_gives_the_any_stage_rule_and_no_write_guard() -> None:
+    description = _registry_entries()["model.build"]["descriptor"]["description"]
+    assert "Runs at any stage: building is never checked against `flow.stage`." in description
+    for word in ("guard", "sandbox", "audit hook", "write_refused"):
+        assert word not in description
+
+
+def test_a_build_payload_with_failed_cancelled_and_not_run_rows_validates() -> None:
+    payload = {
+        "job_id": "build-01JDQ5",
+        "parts": [
+            {"pn": "LMP-0001", "state": "built"},
+            {"pn": "LMP-0002", "state": "reused"},
+            {
+                "pn": "LMP-0003",
+                "state": "failed",
+                "error": {
+                    "code": "kernel.model_raised",
+                    "message": "boom",
+                    "file": "design/parts/LMP-0003/model.py",
+                    "line": 7,
+                },
+            },
+            {"pn": "LMP-0004", "state": "cancelled"},
+            {"pn": "LMP-0005", "state": "not_run"},
+        ],
+        "assembly": "not_run",
+    }
+    assert _paths(f"{BUILD}#/$defs/BuildPayload", payload) == []
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"pn": "LMP-0003", "state": "failed"},
+        {"pn": "LMP-0003", "state": "built", "error": {"code": "kernel.model_raised", "message": "boom"}},
+        {"pn": "LMP-0003", "state": "skipped"},
+        {
+            "pn": "LMP-0003",
+            "state": "failed",
+            "error": {"code": "kernel.model_raised", "message": "boom", "line": 3},
+        },
+    ],
+    ids=["failed without error", "error on a built part", "unknown state", "line without file"],
+)
+def test_a_build_row_that_breaks_its_state_rule_is_refused(row: dict[str, Any]) -> None:
+    payload = {"job_id": "build-01JDQ5", "parts": [row], "assembly": "not_run"}
+    assert violations(f"{BUILD}#/$defs/BuildPayload", payload)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "valid"),
+    [
+        ({"version": "v4"}, True),
+        ({"version": {"staged": "build-01JDQ4"}, "parts": ["LMP-0003"]}, True),
+        ({"step": "design/studies/bracket.step", "select": {"kind": "bounds"}}, True),
+        ({"step": "design/studies/bracket.step"}, False),
+        ({"select": {"kind": "bounds"}}, False),
+        ({"version": "v4", "step": "design/studies/bracket.step", "select": {"kind": "faces"}}, False),
+        ({"step": "design/studies/bracket.step", "select": {"kind": "faces"}, "parts": ["LMP-0003"]}, False),
+        ({"step": "/etc/passwd", "select": {"kind": "faces"}}, False),
+        ({}, False),
+    ],
+    ids=[
+        "a version",
+        "a staged build and parts",
+        "a step with its select",
+        "a step without select",
+        "a select without step",
+        "a version and a step",
+        "a step with parts",
+        "an absolute step path",
+        "nothing",
+    ],
+)
+def test_model_inspect_takes_a_version_or_a_step_with_its_select(
+    arguments: dict[str, Any], valid: bool
+) -> None:
+    assert (violations(f"{INSPECT}#/$defs/InspectInput", arguments) == []) is valid
+
+
+@pytest.mark.parametrize(
+    ("version", "valid"),
+    [
+        ("v4", True),
+        ({"staged": "build-01JDQ4"}, True),
+        ("latest", False),
+        ({"staged": "../x"}, False),
+        ({}, False),
+    ],
+)
+def test_model_export_takes_a_sealed_label_or_a_staged_job_id(version: Any, valid: bool) -> None:
+    assert (violations(EXPORT, {"version": version, "formats": ["stl"]}) == []) is valid
+
+
+def test_model_diff_takes_two_version_labels_and_nothing_else() -> None:
+    assert violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3", "b": "v4"}) == []
+    assert violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3"})
+    assert violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3", "b": {"staged": "build-01JDQ4"}})
+    assert violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3", "b": "v4", "budget_s": 5})
+
+
+def test_sdk_describe_takes_no_argument_and_lists_each_functions_kernels() -> None:
+    assert violations(DESCRIBE, {}) == []
+    assert violations(DESCRIBE, {"module": "benchhand_sdk"})
+    function = {"module": "benchhand_sdk.safe", "name": "safe_cut", "signature": "(a, b)", "summary": "Cut."}
+    description = f"{DESCRIBE}#/$defs/SdkDescription"
+    assert (
+        violations(
+            description, {"sdk_version": "0.3.0", "functions": [{**function, "kernels": ["build123d"]}]}
+        )
+        == []
+    )
+    assert violations(description, {"sdk_version": "0.3.0", "functions": [{**function, "kernels": []}]})
+    assert violations(
+        description, {"sdk_version": "0.3.0", "functions": [{**function, "kernels": ["freecad"]}]}
+    )
+
+
+@dataclass(frozen=True)
+class _RunInputs:
+    """A run's inputs as a body factory sees them, with no project and no configuration file."""
+
+    project_root: Path | None = None
+    config_files: tuple[ConfigRead, ...] = ()
+    yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
+    home: Path | None = None
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
+
+    def config(self) -> BenchhandConfig:
+        return BenchhandConfig()
+
+    def report_config(self, call: CallState) -> None:
+        return None
+
+
+SHIPPED_FLAGS = defined_flags(ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
+
+
+def _mcp_kernel_view(enabled: set[str]) -> list[str]:
+    registry, _chain = build_chain(_RunInputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=enabled)
+    return sorted(name for name in registry.view(Surface.mcp) if name.startswith(("model.", "sdk.")))
+
+
+def test_with_kernel_tools_off_the_mcp_view_holds_sdk_describe_and_no_model_tool() -> None:
+    assert "kernel-tools" in SHIPPED_FLAGS
+    assert _mcp_kernel_view(set()) == ["sdk.describe"]
+
+
+def test_with_kernel_tools_on_the_mcp_view_holds_all_eight_model_tools() -> None:
+    assert _mcp_kernel_view({"kernel-tools"}) == [*KERNEL_TOOLS, "sdk.describe"]
+
+
+def test_the_kernel_tools_flag_is_off_by_default_with_its_owner_and_removal_date() -> None:
+    assert (KERNEL_TOOLS_FLAG.key, KERNEL_TOOLS_FLAG.default, KERNEL_TOOLS_FLAG.owner) == (
+        "kernel-tools",
+        False,
+        "spec 016",
+    )
+    assert KERNEL_TOOLS_FLAG.remove_by == date(2027, 6, 30)
+    assert KERNEL_TOOLS_FLAG in FLAGS
+    shipped = yaml.safe_load(FLAGS_FILE.read_text(encoding="utf-8"))["flags"]["kernel-tools"]
+    assert shipped["variants"][shipped["defaultVariant"]] is False
+
+
+def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
+    doc = VERSIONING.read_text(encoding="utf-8")
+    for contract in ("model/build", "model/export", "model/inspect", "sdk/describe"):
+        assert f"`{contract}.schema.json` (version `0.1.0`) is provisional." in doc
+        assert (
+            _schema(f"{contract}.schema.json")["x-version"],
+            _schema(f"{contract}.schema.json")["x-status"],
+        ) == (
+            "0.1.0",
+            "provisional",
+        )
+    assert "`model/diff.schema.json` 0.1.0 also holds `DiffInput`" in doc

@@ -108,6 +108,25 @@ class DiffErrorMethod(Enum):
     approximate = "approximate"
 
 
+class DiffInput(ContractModel):
+    """
+    The arguments of model.diff: the two sealed versions to compare, a the earlier and b the later (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: Annotated[str, Field(max_length=16, pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label of at most 16 characters: Records.Common.version, bounded
+    """
+    b: Annotated[str, Field(max_length=16, pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label of at most 16 characters: Records.Common.version, bounded
+    """
+
+
 class DiffUnchangedRow(ContractModel):
     """
     A part that didn't change: by hash when its STEP data sections hash equal, or by exact when the partition found no A-only and no B-only volume

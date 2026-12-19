@@ -4,12 +4,30 @@
 
 import "@typespec/json-schema";
 import "../record/common.tsp";
+import "../tool/descriptor.tsp";
 
 using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.github.io/benchhand/contracts/model/diff/")
 namespace Models.Diff;
+
+const ModelDiffTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "model.diff",
+  title: "Compare two versions",
+  description: "Compares two sealed versions part by part and returns one row per part in either version. A part whose STEP data sections hash equal is unchanged without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition under the time budget. A part the budget doesn't reach is approximate, with its voxel pitch, or unknown, never unchanged; a part whose comparison fails is an error row, and the diff goes on. Measures only and gives no verdict.",
+  access: "read",
+  stage_gate_class: "none",
+  execution_mode: "sync-or-job",
+  phase: 4,
+  flag: "kernel-tools",
+  annotations: #{
+    read_only: true,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
 
 /** Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the payload of model.diff, which the host builds: the kernel/inspect hook's diff operation returns only the rows of the parts the host's fast path didn't settle, and the host merges them with its fast-path rows and adds the version labels, the budget in force and complete. List item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison, and one the exact partition finds equal is unchanged by exact; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part only one version has is added or removed, with no method. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201) */
 @summary("benchhand version diff result, provisional")
@@ -54,6 +72,14 @@ model VersionDiffResult {
 
   /** false when any row is approximate, unknown or an error, and true otherwise */
   complete: boolean;
+}
+
+/** The arguments of model.diff: the two sealed versions to compare, a the earlier and b the later (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult */
+@extension("x-tool", ModelDiffTool)
+@extension("x-tool-payload", VersionDiffResult)
+model DiffInput {
+  a: DiffVersion;
+  b: DiffVersion;
 }
 
 /** A built version label of at most 16 characters: Records.Common.version, bounded */
@@ -218,6 +244,8 @@ alias DiffVolumes = {
     complete: false,
   }
 );
+
+@@example(DiffInput, #{ a: "v3", b: "v4" });
 
 @@example(
   DiffUnchangedRow,

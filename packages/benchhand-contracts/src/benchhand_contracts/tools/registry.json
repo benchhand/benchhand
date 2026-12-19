@@ -410,6 +410,231 @@
     },
     {
       "descriptor": {
+        "name": "model.build",
+        "title": "Build the record",
+        "description": "Builds each part whose inputs changed in its kernel provider, CadQuery or build123d, from its `model.py`, and writes STEP AP242, GLB, each part's build record and `build.json` last into a staged build under `.benchhand/staging/<job-id>/`. A part whose inputs are unchanged stands in from its stored build. Runs at any stage: building is never checked against `flow.stage`. Every build is a job: the call waits for it, or returns its handle when it estimates the work at over 30 s. Refused before any kernel runs when the record fails its budget or completeness check, or `kernel` doesn't match a part's `model.py`. A failed or cancelled build stages nothing.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync-or-job",
+        "idempotency_key": "idempotency_key",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/build.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/build.schema.json#/$defs/BuildPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "model.build.input.schema.json",
+      "output_schema": "model.build.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "model.diff",
+        "title": "Compare two versions",
+        "description": "Compares two sealed versions part by part and returns one row per part in either version. A part whose STEP data sections hash equal is unchanged without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition under the time budget. A part the budget doesn't reach is approximate, with its voxel pitch, or unknown, never unchanged; a part whose comparison fails is an error row, and the diff goes on. Measures only and gives no verdict.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync-or-job",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json#/$defs/DiffInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "model.diff.input.schema.json",
+      "output_schema": "model.diff.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "model.export",
+        "title": "Export meshes",
+        "description": "Exports each part of a sealed version, or of a staged build by its job id, as STL, 3MF or both, with the part's colour and material from that version's record. Writes the checked files under `.benchhand/exports/<version>/`, never into the record, staging or `.benchhand/sealed/`. Each file is named with its sha256, beside its mesh check: closed, wound outward and free of cracks. Refuses a version that doesn't exist and a part it doesn't hold.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync-or-job",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/export.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/export.schema.json#/$defs/ExportPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "model.export.input.schema.json",
+      "output_schema": "model.export.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "model.inspect",
+        "title": "Inspect geometry",
+        "description": "Statically inspects the parts of a built version: validity, solid count, face count, bounds and OCCT's strict Boolean check as a report, never a gate. Or queries one STEP file in the project that isn't a part of the record: its faces, its bounds, or a distance between two faces or points. A malformed query gives one finding. Writes nothing and gives no verdict.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync-or-job",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InspectInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InspectPartsPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "model.inspect.input.schema.json",
+      "output_schema": "model.inspect.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "model.interference",
+        "title": "Interference between occurrences",
+        "description": "Returns the overlap volume in mm³ of each pair of placed occurrences of a built version, the pairs named or every pair. Measures only: the interference verdict belongs to the checks. Writes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync-or-job",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InterferenceInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InterferencePayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "model.interference.input.schema.json",
+      "output_schema": "model.interference.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "model.mass_props",
+        "title": "Mass properties",
+        "description": "Returns each part's volume and centre of mass in a built version, and its mass from the density of the material its record names. A part whose record names no material gets no mass. Writes nothing and gives no verdict.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MassPropsInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MassPropsPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "model.mass_props.input.schema.json",
+      "output_schema": "model.mass_props.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "model.measure",
+        "title": "Measure a distance",
+        "description": "Measures the exact distance between two references of a built version, each a part, a face of a part by its B-rep index, or a point in mm, from a kernel call. Reads the version's geometry; writes nothing and gives no verdict.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MeasureInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MeasurePayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "model.measure.input.schema.json",
+      "output_schema": "model.measure.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "model.section",
+        "title": "Section a version",
+        "description": "Cuts the parts of a built version, or the parts named, by a plane and returns the section's area and perimeter, with its drawing as an SVG artifact. Reads the version's geometry; writes nothing to the record and gives no verdict.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync-or-job",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/SectionInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/SectionPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "model.section.input.schema.json",
+      "output_schema": "model.section.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "project.open",
         "title": "Open a project",
         "description": "Reports the project this session is bound to: its folder, what set it and whether the calling client's sandbox is read-only. With `folder`, an absolute path, binds the session to that folder when no project is bound yet and the folder holds a record. A session holds one project: a folder with no record, or a folder other than the bound project, is refused and the session keeps its project. Writes nothing in the project.",
@@ -678,6 +903,33 @@
       },
       "input_schema": "rules.compile.input.schema.json",
       "output_schema": "rules.compile.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "sdk.describe",
+        "title": "Describe the part SDK",
+        "description": "Returns the signature of each public function of the installed benchhand-sdk that a model.py imports, with its module, its one-line summary and the kernels that support it. Reads the SDK's generated listing; starts no kernel and writes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 4,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/sdk/describe.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/sdk/describe.schema.json#/$defs/SdkDescription",
+        "version": "0.1.0"
+      },
+      "input_schema": "sdk.describe.input.schema.json",
+      "output_schema": "sdk.describe.output.schema.json"
     },
     {
       "descriptor": {

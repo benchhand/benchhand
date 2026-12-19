@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/model.diff.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json#/$defs/DiffInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of model.diff: the two sealed versions to compare, a the earlier and b the later (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "a",
+    "b"
+  ],
+  "properties": {
+    "a": {
+      "$ref": "#/$defs/model.diff.DiffVersion"
+    },
+    "b": {
+      "$ref": "#/$defs/model.diff.DiffVersion"
+    }
+  },
+  "examples": [
+    {
+      "a": "v3",
+      "b": "v4"
+    }
+  ],
+  "$defs": {
+    "model.diff.DiffVersion": {
+      "description": "A built version label of at most 16 characters: Records.Common.version, bounded",
+      "type": "string",
+      "maxLength": 16,
+      "pattern": "^v[1-9][0-9]*$"
+    }
+  }
+}

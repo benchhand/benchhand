@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 from benchhand import cli as cli_package
+from benchhand import flags
 from benchhand.cli import main
 from benchhand.cli.edge import Edge, Host
 from benchhand.cli.readonly import (
@@ -56,8 +57,21 @@ PARTS_ID = f"{CONTRACTS}version/parts.schema.json"
 NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
 ENVELOPE_SCHEMA_ID = f"{CONTRACTS}envelope/envelope.schema.json"
 INSPECT = "model.inspect"
+KERNEL_TOOLS = flags.KERNEL_TOOLS.key
+"""The flag every model.* descriptor carries (spec 016, research R12): the synthetic model.* tools carry it too, and
+the runs that use them turn it on."""
 BAD_VALUE = "chain.validation.argument_invalid"
 """The finding spec 011's validation step gives a value that fails the tool's input contract."""
+
+
+def _kernel_tools_on(folder: Path) -> Path:
+    """A flags.yaml in ``folder``: the shipped one with kernel-tools turned on."""
+    text = flags.FLAGS_FILE.read_text(encoding="utf-8")
+    head, _, tail = text.partition(f"  {KERNEL_TOOLS}:\n")
+    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
+    path = folder / "flags.yaml"
+    path.write_text(f"{head}  {KERNEL_TOOLS}:\n{on}", encoding="utf-8")
+    return path
 
 
 def _write_registry(
@@ -80,6 +94,7 @@ def _write_registry(
             stage_gate_class=StageGateClass.none,
             execution_mode=ExecutionMode.sync,
             phase=3,
+            flag=KERNEL_TOOLS if name.startswith("model.") else None,
             annotations=ToolAnnotations(
                 read_only=access == Access.read, destructive=False, idempotent=True, open_world=False
             ),
@@ -157,8 +172,15 @@ def synthetic(
     def install(tools: list[str], extra: Mapping[str, Any] | None = None) -> Calls:
         calls = Calls()
         folder = _write_registry(tmp_path / "tools", tools, extra=extra)
+        flags_file = _kernel_tools_on(tmp_path)
         real = Host.current
-        monkeypatch.setattr(Host, "current", lambda: replace(real(), registry_folder=folder))
+        monkeypatch.setattr(
+            Host,
+            "current",
+            lambda: replace(
+                real(), registry_folder=folder, flag_provider=lambda: flags.file_provider(flags_file)
+            ),
+        )
         monkeypatch.setattr(wiring, "BODIES", {name: _body(name, calls) for name in tools})
         return calls
 
@@ -280,8 +302,15 @@ def test_a_tool_the_registry_names_but_has_no_body_for_gives_no_subcommand(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The shipped registry names version.parts, which no spec has built (a placeholder body): ``parts list`` is
-    named by the registry file, yet the built registry doesn't hold it, so it isn't a command."""
-    assert sorted(file_rows(REGISTRY_FOLDER)) == [("parts", "list"), ("parts", "show")]
+    named by the registry file, yet the built registry doesn't hold it, so it isn't a command. model.diff,
+    model.inspect and model.measure aren't built either, and their flag kernel-tools is off."""
+    assert sorted(file_rows(REGISTRY_FOLDER)) == [
+        ("diff",),
+        ("inspect",),
+        ("measure",),
+        ("parts", "list"),
+        ("parts", "show"),
+    ]
     code, out, err = _run(["parts", "list"], capsys)
     assert code == 2
     assert out == ""
@@ -293,9 +322,11 @@ def test_the_rows_of_a_built_registry_are_the_table_rows_whose_tool_is_read(
 ) -> None:
     folder = _write_registry(tmp_path / "tools", [INSPECT, "docset.show"])
     calls = Calls()
+    flags_file = _kernel_tools_on(tmp_path)
     edge = make_edge(
         bodies={INSPECT: _body(INSPECT, calls), "docset.show": _body("docset.show", calls)},
         registry_folder=folder,
+        provider=lambda: flags.file_provider(flags_file),
     )
     assert sorted(registry_rows(edge.registry)) == [("docset", "show"), ("inspect",)]
     assert sorted(file_rows(folder)) == [("docset", "show"), ("inspect",)]

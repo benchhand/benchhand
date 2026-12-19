@@ -558,6 +558,7 @@ _OWN: Mapping[str, str] = {
     "tool.contract_unavailable": "a contract that the tool registry names can't be read",
     "tool.entry_without_body": "a registry entry has no tool body",
     "tool.flag_unknown": "a descriptor names a flag that flags.yaml doesn't define",
+    "tool.kernel_flag_missing": "a model.* descriptor doesn't carry the flag kernel-tools",
     "tool.key_field_missing": "a descriptor's idempotency key isn't a field of its input contract",
     "tool.name_duplicate": "two descriptors have the same name",
     "tool.not_built": "the tool isn't built yet",

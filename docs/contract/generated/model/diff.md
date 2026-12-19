@@ -143,6 +143,28 @@ Example:
 
 ## Definitions
 
+### `DiffInput`
+
+The arguments of model.diff: the two sealed versions to compare, a the earlier and b the later (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `a` | [`DiffVersion`](#diffversion) | yes |  |
+| `b` | [`DiffVersion`](#diffversion) | yes |  |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "a": "v3",
+  "b": "v4"
+}
+```
+
 ### `DiffVersion`
 
 A built version label of at most 16 characters: Records.Common.version, bounded
