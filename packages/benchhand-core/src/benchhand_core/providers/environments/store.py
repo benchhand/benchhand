@@ -42,6 +42,7 @@ MARKER_FILE = "benchhand-environment.json"
 """The marker, the last file a build writes: it records the complete key of the folder that holds it."""
 FILES_FOLDER = "files"
 PROVIDER_FILES_VARIABLE = "BENCHHAND_PROVIDER_FILES"
+ENV_KEY_VARIABLE = "BENCHHAND_ENV_KEY"
 MAX_MARKER_BYTES = 4096
 """A marker holds one 64-digit key; a larger file isn't one."""
 CACHE_DIR_NOT_ABSOLUTE = "cache.dir_not_absolute"
