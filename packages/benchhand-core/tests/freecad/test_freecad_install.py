@@ -1700,21 +1700,14 @@ def test_a_dmg_download_installs_through_the_stand_in_hdiutil(tmp_path: Path, hd
     assert hdiutil.read_text().splitlines()[-1] == "detach .mount"
 
 
-def test_the_default_transport_fetches_only_https(tmp_path: Path) -> None:
+def test_the_default_transport_fetches_only_https() -> None:
     """The default transport refuses a url that isn't https without connecting, and a redirect to one."""
-    served: list[str] = []
-
-    class Handler(urllib.request.BaseHandler):
-        def http_open(self, request: urllib.request.Request) -> None:
-            served.append(request.full_url)
-
     with pytest.raises(urllib.error.URLError, match="isn't https"):
         install.fetch_https("http://127.0.0.1:9/a.AppImage", 1.0)
     handler = install._HttpsOnly()  # noqa: SLF001
     request = urllib.request.Request("https://example.com/a.AppImage")
     with pytest.raises(urllib.error.URLError, match="isn't https"):
         handler.redirect_request(request, io.BytesIO(), 302, "Found", {}, "http://example.com/b.AppImage")  # type: ignore[arg-type]
-    assert served == []
 
 
 def _imports_the_step(source: str) -> bool:
