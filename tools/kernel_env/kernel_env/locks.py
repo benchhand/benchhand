@@ -1,0 +1,196 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The suites of ``providers/kernel`` and their locks (spec 016, FR-006; research R1).
+
+Each suite has a small uv project under ``locks/<suite>/`` whose ``uv.lock`` pins every distribution of its
+environment for CPython 3.12, with the sha256 of each file. ``write_locks`` locks each project and exports it with
+``uv export --frozen``: the suite's lock, which a manifest names, and its test lock, the same set plus the ``test``
+group. An export leaves out every package that ``uv.lock`` takes from a folder (the project itself and the
+workspace packages), which aren't published: ``environments.py`` adds them as wheels built from the checkout.
+
+``drift`` gives every way the committed files differ from what ``write_locks`` would write: a lock or test lock
+that isn't the export, a manifest whose lock sha256 isn't the lock's, a manifest whose dependencies aren't its
+project's with ``benchhand-kernel`` pinned at the package's version, and, when ``locked`` is set, a ``uv.lock`` that
+no longer matches its project (``uv lock --check``, which may read the index).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import subprocess
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+KERNEL_ROOT = REPO_ROOT / "providers" / "kernel"
+PACKAGE = "benchhand-kernel"
+EXPORT_TIMEOUT_S = 120
+LOCK_TIMEOUT_S = 600
+_SHA_LINE = re.compile(r'^sha256 = "[0-9a-f]{64}"$', re.MULTILINE)
+_FOLDER_SOURCES = ("directory", "editable", "path", "virtual")
+
+
+@dataclass(frozen=True)
+class Suite:
+    """One suite of ``providers/kernel``: its lock project, the manifest that names its lock (None for the
+    standalone suite, which no provider runs), and the tests ``kernel-test`` runs by default."""
+
+    name: str
+    manifest: str | None
+    tests: str
+
+    def project(self, root: Path) -> Path:
+        return root / "locks" / self.name
+
+    def lock(self, root: Path) -> Path | None:
+        return None if self.manifest is None else root / "locks" / f"{self.manifest}.txt"
+
+    def test_lock(self, root: Path) -> Path:
+        return root / "locks" / f"{self.manifest or self.name}.test.txt"
+
+    def manifest_path(self, root: Path) -> Path | None:
+        return None if self.manifest is None else root / "manifests" / f"{self.manifest}.toml"
+
+
+SUITES = {
+    suite.name: suite
+    for suite in (
+        Suite("cadquery", "kernel-cadquery", "providers/kernel/tests/kernel"),
+        Suite("build123d", "kernel-build123d", "providers/kernel/tests/kernel"),
+        Suite("standalone", None, "providers/kernel/tests/standalone"),
+    )
+}
+
+
+class LockError(RuntimeError):
+    """A uv command that failed, with the end of its output."""
+
+
+def _uv() -> str:
+    uv = shutil.which("uv")
+    if uv is None:
+        raise LockError("uv isn't on PATH")
+    return uv
+
+
+def _run(arguments: list[str], timeout: int) -> str:
+    done = subprocess.run(  # noqa: S603 - a fixed argv
+        [_uv(), *arguments], capture_output=True, text=True, timeout=timeout, check=False
+    )
+    if done.returncode != 0:
+        raise LockError(f"uv {arguments[0]} failed: {done.stderr.strip()[-2000:]}")
+    return done.stdout
+
+
+def folder_packages(project: Path) -> dict[str, Path]:
+    """Each package ``uv.lock`` takes from a folder, the workspace packages, by name, with its folder; the project
+    itself, which is virtual, is left out."""
+    lock = tomllib.loads((project / "uv.lock").read_text(encoding="utf-8"))
+    found: dict[str, Path] = {}
+    for package in lock.get("package", []):
+        source = package.get("source", {})
+        kind = next((key for key in _FOLDER_SOURCES if key in source), None)
+        if kind is not None and kind != "virtual":
+            found[package["name"]] = (project / source[kind]).resolve()
+    return found
+
+
+def _header(suite: Suite, test: bool) -> str:
+    what = f"the test lock of the {suite.name} suite" if test else f"the lock of {suite.manifest}"
+    return (
+        f"# {what[0].upper()}{what[1:]}, exported by `just kernel-lock` from locks/{suite.name}/uv.lock for CPython 3.12.\n"
+        "# The workspace packages are left out: `just kernel-env` adds each as a wheel built from the checkout.\n"
+    )
+
+
+def export(suite: Suite, root: Path, *, test: bool) -> str:
+    """The lock text ``write_locks`` writes for ``suite``: its export, or with ``test`` its test export."""
+    project = suite.project(root)
+    left_out = [
+        argument for name in sorted(folder_packages(project)) for argument in ("--no-emit-package", name)
+    ]
+    groups = ["--group", "test"] if test else []
+    arguments = ["export", "--frozen", "--no-default-groups", *groups, "--no-emit-project", *left_out]
+    arguments += ["--no-header", "--format", "requirements-txt", "--project", str(project)]
+    return _header(suite, test) + _run(arguments, EXPORT_TIMEOUT_S)
+
+
+def _package_version(root: Path) -> str:
+    return tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+
+
+def manifest_dependencies(suite: Suite, root: Path) -> list[str]:
+    """The dependencies a suite's manifest declares: its project's, with benchhand-kernel pinned at the version of
+    ``providers/kernel/pyproject.toml`` (FR-063)."""
+    declared = tomllib.loads((suite.project(root) / "pyproject.toml").read_text(encoding="utf-8"))
+    pin = f"{PACKAGE}=={_package_version(root)}"
+    return [pin if name == PACKAGE else name for name in declared["project"]["dependencies"]]
+
+
+def _manifest(suite: Suite, root: Path) -> dict[str, object] | None:
+    path = suite.manifest_path(root)
+    return None if path is None else tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def write_locks(root: Path = KERNEL_ROOT) -> None:
+    """Lock each suite's project, write its lock and test lock, and set its manifest's lock sha256."""
+    for suite in SUITES.values():
+        _run(["lock", "--project", str(suite.project(root))], LOCK_TIMEOUT_S)
+        suite.test_lock(root).write_text(export(suite, root, test=True), encoding="utf-8")
+        lock, manifest = suite.lock(root), suite.manifest_path(root)
+        if lock is None or manifest is None:
+            continue
+        body = export(suite, root, test=False).encode()
+        lock.write_bytes(body)
+        digest = hashlib.sha256(body).hexdigest()
+        text = manifest.read_text(encoding="utf-8")
+        manifest.write_text(_SHA_LINE.sub(f'sha256 = "{digest}"', text, count=1), encoding="utf-8")
+
+
+def _file_drift(path: Path, expected: str) -> list[str]:
+    if not path.is_file():
+        return [f"{path.name} is missing"]
+    if path.read_text(encoding="utf-8") != expected:
+        return [f"{path.name} isn't the export of its uv.lock"]
+    return []
+
+
+def _manifest_drift(suite: Suite, root: Path, lock: Path) -> list[str]:
+    manifest = _manifest(suite, root)
+    if manifest is None:
+        return []
+    problems: list[str] = []
+    environment = manifest.get("environment")
+    pinned = environment.get("lock", {}) if isinstance(environment, dict) else {}
+    if lock.is_file() and pinned.get("sha256") != hashlib.sha256(lock.read_bytes()).hexdigest():
+        problems.append(f"{suite.manifest}.toml: its lock sha256 isn't the sha256 of {lock.name}")
+    if pinned.get("path") != f"locks/{lock.name}":
+        problems.append(f"{suite.manifest}.toml: its lock path isn't locks/{lock.name}")
+    declared = environment.get("dependencies") if isinstance(environment, dict) else None
+    if declared != manifest_dependencies(suite, root):
+        problems.append(f"{suite.manifest}.toml: its dependencies aren't its lock project's")
+    return problems
+
+
+def drift(root: Path = KERNEL_ROOT, *, locked: bool = True) -> list[str]:
+    """Every difference between the committed locks and manifests and what ``write_locks`` would write."""
+    problems: list[str] = []
+    for suite in SUITES.values():
+        if locked:
+            try:
+                _run(["lock", "--check", "--project", str(suite.project(root))], LOCK_TIMEOUT_S)
+            except LockError:
+                problems.append(
+                    f"locks/{suite.name}/uv.lock doesn't match its pyproject.toml: run just kernel-lock"
+                )
+        problems += _file_drift(suite.test_lock(root), export(suite, root, test=True))
+        lock = suite.lock(root)
+        if lock is not None:
+            problems += _file_drift(lock, export(suite, root, test=False))
+            problems += _manifest_drift(suite, root, lock)
+    return problems

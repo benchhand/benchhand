@@ -1,0 +1,117 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A suite's environment, built through spec 010's environment builder (spec 016, FR-006; research R1).
+
+The lock text the builder gets is the suite's committed lock, or its test lock, with one direct pin in front for
+each workspace package its ``uv.lock`` takes from a folder: ``<name> @ file:///<wheel> --hash=sha256:<digest>``. Each
+wheel is built from the checkout with ``uv build`` and stored once by its sha256 under the cache root, so the
+environment key covers the provider's own code by wheel hash, and a rebuild of the same sources finds the same
+environment. A manifest's lock is read once and checked against its sha256 before anything is built.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import subprocess
+import tempfile
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder
+from benchhand_core.providers.environments.store import cache_root
+from benchhand_core.providers.manifests import load_manifest
+
+from kernel_env.locks import KERNEL_ROOT, LockError, Suite, folder_packages
+
+WHEELS_FOLDER = "workspace-wheels"
+"""The folder under the cache root that holds each built workspace wheel, under its sha256."""
+WHEEL_BUILD_TIMEOUT_S = 300
+
+
+@dataclass(frozen=True)
+class Wheel:
+    """A workspace package's wheel, stored under its sha256."""
+
+    name: str
+    path: Path
+    sha256: str
+
+    def pin(self) -> str:
+        return f"{self.name} @ {self.path.as_uri()} --hash=sha256:{self.sha256}\n"
+
+
+def store_wheel(built: Path, store: Path) -> Wheel:
+    data = built.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    folder = store / digest
+    final = folder / built.name
+    if not final.is_file():
+        folder.mkdir(parents=True, exist_ok=True)
+        partial = folder / f".{built.name}.{os.urandom(4).hex()}"
+        partial.write_bytes(data)
+        partial.replace(final)  # one rename: another writer of this digest writes the same bytes
+    name = built.name.split("-", 1)[0].replace("_", "-")
+    return Wheel(name, final, digest)
+
+
+def build_wheels(folders: dict[str, Path], store: Path) -> list[Wheel]:
+    """A wheel of each workspace package in ``folders``, built with ``uv build`` and stored by its sha256."""
+    uv = shutil.which("uv")
+    if uv is None:
+        raise LockError("uv isn't on PATH")
+    wheels: list[Wheel] = []
+    with tempfile.TemporaryDirectory(prefix="benchhand-kernel-wheels-") as scratch:
+        for name, folder in sorted(folders.items()):
+            out = Path(scratch, name)
+            done = subprocess.run(  # noqa: S603 - a fixed argv
+                [uv, "build", "--wheel", "--quiet", "--out-dir", str(out), str(folder)],
+                capture_output=True,
+                text=True,
+                timeout=WHEEL_BUILD_TIMEOUT_S,
+                check=False,
+            )
+            built = sorted(out.glob("*.whl"))
+            if done.returncode != 0 or len(built) != 1:
+                raise LockError(f"the wheel of {name} didn't build: {done.stderr.strip()[-2000:]}")
+            wheels.append(store_wheel(built[0], store))
+    return wheels
+
+
+def lock_bytes(suite: Suite, root: Path, *, test: bool) -> bytes:
+    """The suite's lock or test lock as committed. A manifest's lock must hash to the manifest's sha256."""
+    path = suite.test_lock(root) if test else suite.lock(root)
+    if path is None:
+        raise LockError(f"the {suite.name} suite has no provider, so no lock: use its test lock")
+    data = path.read_bytes()
+    manifest_path = suite.manifest_path(root)
+    if not test and manifest_path is not None:
+        lock = getattr(load_manifest(manifest_path).environment, "lock", None)
+        if lock is None or hashlib.sha256(data).hexdigest() != lock.sha256:
+            raise LockError(
+                f"{path.name} doesn't hash to the sha256 of {manifest_path.name}: run just kernel-lock"
+            )
+    return data
+
+
+def _requires_python(suite: Suite, root: Path) -> str:
+    project = tomllib.loads((suite.project(root) / "pyproject.toml").read_text(encoding="utf-8"))
+    return project["project"]["requires-python"]
+
+
+def build_environment(suite: Suite, *, test: bool, root: Path = KERNEL_ROOT) -> Path:
+    """The folder of the suite's environment, built from its lock (or its test lock) and the workspace wheels."""
+    lock = lock_bytes(suite, root, test=test).decode("utf-8")
+    cache = cache_root(os.environ)
+    wheels = build_wheels(folder_packages(suite.project(root)), cache / WHEELS_FOLDER)
+    text = "".join(wheel.pin() for wheel in wheels) + lock
+    uv = shutil.which("uv")
+    if uv is None:
+        raise LockError("uv isn't on PATH")
+    provider = f"{suite.manifest or 'kernel-' + suite.name}{'-test' if test else ''}"
+    request = BuildRequest(provider, _requires_python(suite, root), (), text)
+    return EnvironmentBuilder(uv=uv, cache=cache).build(request).path

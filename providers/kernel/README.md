@@ -1,0 +1,50 @@
+# benchhand-kernel
+
+The kernel providers of benchhand: `kernel-cadquery` and `kernel-build123d` (spec 016, FR-006, FR-063). One distribution holds the code of both, and two manifests make two providers from it. Each provider serves the hooks `kernel/build`, `kernel/export` and `kernel/inspect` over provider protocol 1, and runs in its own environment, so CadQuery (OCP 7.9) and build123d (OCP 8.0) never share a process.
+
+benchhand-kernel is MPL-2.0. List item 42's release workflow publishes it to PyPI at every benchhand release, at benchhand's exact version.
+
+## Layout
+
+- `pyproject.toml`: the distribution. It names no kernel, so `uv sync --all-packages` installs it into the workspace environment without one.
+- `src/benchhand_kernel/`: the provider code. The hooks land with the next K3 tasks.
+- `manifests/kernel-cadquery.toml` and `manifests/kernel-build123d.toml`: the two manifests, each of kind `kernel` with the hooks `build`, `export` and `inspect`. Each pins `benchhand-kernel==<version>` beside its kernel pins. Neither is resident (FR-052).
+- `locks/`: one hash-pinned lock per provider, and a test lock per suite (below).
+- `tests/kernel/`: the suite that runs in a kernel environment. `tests/standalone/`: the suite that runs with build123d and benchhand-sdk alone (FR-050).
+
+## Locks
+
+Each lock is exported from a small uv project under `locks/<suite>/`, whose `uv.lock` pins every distribution with the sha256 of each of its files, for CPython 3.12:
+
+| Suite | Project | Lock | Test lock |
+| --- | --- | --- | --- |
+| `cadquery` | `locks/cadquery/` | `locks/kernel-cadquery.txt`, the manifest's lock | `locks/kernel-cadquery.test.txt` |
+| `build123d` | `locks/build123d/` | `locks/kernel-build123d.txt`, the manifest's lock | `locks/kernel-build123d.test.txt` |
+| `standalone` | `locks/standalone/` | none | `locks/standalone.test.txt` |
+
+A test lock is its suite's lock plus pytest, from the same `uv.lock`.
+
+The workspace packages, `benchhand-kernel`, `benchhand-provider`, `benchhand-contracts` and `benchhand-sdk`, aren't published yet, so no lock names them. `just kernel-env` builds a wheel of each one the suite needs from this checkout, and adds each wheel to the lock as a direct `file:` pin with its sha256. Spec 010's environment builder then builds the environment from that text, so the environment key covers those wheels too. Once list item 42 publishes the packages, the locks pin them from the index instead.
+
+To change a pin, edit the project's `pyproject.toml`, then:
+
+```sh
+just kernel-lock            # uv lock, then export each lock and set each manifest's sha256
+just kernel-lock --check    # exits 1 when a lock, a test lock or a manifest's sha256 has drifted
+```
+
+## Environments and tests
+
+```sh
+just kernel-env build123d                                    # build kernel-build123d's environment, print its folder
+just kernel-test build123d                                   # its suite, tests/kernel
+just kernel-test cadquery -- providers/kernel/tests/kernel   # named paths
+just kernel-test standalone                                  # tests/standalone
+```
+
+`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. The pull request CI job stays kernel-free (`docs/testing.md`), and the `kernels` job runs both kernel suites and the standalone suite.
+
+## Not built yet
+
+- The hooks, the header parser, the worker pool, the quiet OCCT logs and the stdout capture: the next K3 tasks.
+- The host's launch of these manifests through spec 010's `ProviderHost` (`bhn-5lyd`). The host finds a manifest as `benchhand-provider.toml` and reads its lock relative to the manifest's folder, while these manifests name their lock relative to this package, as the manifest contract says.
