@@ -292,6 +292,14 @@ def _index_joints(assembly: Any) -> dict[str, list[JsonMap]]:
     return dict(found)
 
 
+def _interface_ends_of(interface: JsonMap | None) -> Any:
+    """The `from`, `to` and `pair` of an interface entry, which is all the order rule reads of it (FR-016); None
+    for an id no entry has."""
+    if interface is None:
+        return None
+    return {key: interface.get(key) for key in ("from", "to", "pair")}
+
+
 def _without(data: Any, *keys: str) -> Any:
     return {k: v for k, v in data.items() if k not in keys} if isinstance(data, Mapping) else data
 
@@ -1120,7 +1128,8 @@ class _Values:
         """Every step entry in record order, which holds each step's id, kind, position, part, receiver, `closes`,
         `retained_by`, `predecessors` and sub-build; what the rule resolves references and builds from
         (`_order_inventory`); every joint a step verifies, with its driver chain (FR-024); and every interface a place
-        step cites (FR-016), as the rule reads it: the first entry of a repeated id (`record.first_interfaces`)."""
+        step cites (FR-016), as the rule reads it: the `from`, `to` and `pair` of the first entry of a repeated id
+        (`record.first_interfaces`), and nothing else of the entry."""
         joints = sorted({n for op in self.operations if isinstance(n := op.get("verify_joint"), str)})
         places = (op.get("interface") for op in self.operations if op.get("kind") == "place")
         cited = sorted({i for i in places if isinstance(i, str)})
@@ -1129,7 +1138,7 @@ class _Values:
             "operations": self.assembly.get("operations"),
             "inventory": self._order_inventory(),
             "joints": {name: self._joint_of(f"{JOINT}{name}") for name in joints},
-            "interfaces": {i: first.get(i) for i in cited},
+            "interfaces": {i: _interface_ends_of(first.get(i)) for i in cited},
         }
 
     def _order_inventory(self) -> Any:

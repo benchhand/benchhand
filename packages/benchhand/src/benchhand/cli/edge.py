@@ -223,12 +223,19 @@ class EdgeInputs:
     """Each registered limit's value in force, ``--limit`` values included (``config.list`` and ``config.get``)."""
     home: Path | None
     """The home folder the user's file is shown below as ``~`` (FR-065)."""
+    config_findings: tuple[Finding, ...]
+    """Each finding the loader made about a configuration file, which ``doctor`` reports as its ``config`` check."""
+    environ: Mapping[str, str]
+    """The process environment the host gave, which ``doctor`` looks programs up in."""
     _config: BenchhandConfig
     session: ProjectSession
     jobs: JobServicePort = field(default_factory=NoJobService)
     providers: ProviderHost | None = None
     """The run's provider host, whose inspection the CLI mounts the providers' subcommands from and whose lease
     each of them takes (spec 010, FR-051, FR-052). None outside a project: no provider subcommand is mounted."""
+    reserved_names: frozenset[str] = frozenset()
+    """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
+    manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -289,23 +296,25 @@ class Edge:
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     """One id for every call of this run."""
 
-    def context(self) -> CallContext:
-        """The context of one call from this run, with its own call id."""
+    def context(self, surface: Surface = Surface.cli) -> CallContext:
+        """The context of one call from this run, with its own call id, on ``surface``: ``cli`` for a command, and
+        ``debug`` for ``debug call``, which calls as an MCP client does."""
         return CallContext(
             project_root=self.project_root,
             session_id=self.session_id,
             call_id=uuid.uuid4().hex,
             benchhand_version=self.benchhand_version,
-            surface=Surface.cli,
+            surface=surface,
             user_config_root=self.user_config_root,
             package_root=self.package_root,
             provider_root=self.provider_root,
             state_dir=self.state_dir,
         )
 
-    def call(self, tool_name: str, raw_arguments: bytes) -> Envelope:
-        """Run ``tool_name`` on the JSON bytes ``raw_arguments`` through the chain (spec 011, FR-022)."""
-        return self.chain.call(tool_name, raw_arguments, self.context())
+    def call(self, tool_name: str, raw_arguments: bytes, *, surface: Surface = Surface.cli) -> Envelope:
+        """Run ``tool_name`` on the JSON bytes ``raw_arguments`` through the chain on ``surface`` (spec 011,
+        FR-022)."""
+        return self.chain.call(tool_name, raw_arguments, self.context(surface))
 
     def check_project_given(self, given: Path | None) -> None:
         """A usage error when ``given`` isn't the ``--project`` value ``main()`` read, so a command never runs on a
@@ -491,9 +500,12 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         yaml_max_bytes=limits.values["record.yaml_max_bytes"].value,
         limits=limits,
         home=paths.home,
+        config_findings=tuple(loaded.findings),
+        environ=host.environ,
         _config=loaded.config,
         session=_one_shot_session(project, given),
         providers=providers,
+        reserved_names=_core_commands(),
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
     return Edge(
@@ -512,6 +524,13 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         benchhand_version=version(APP_NAME),
         providers=providers,
     )
+
+
+def _core_commands() -> frozenset[str]:
+    """The CLI's core command names. Read here, not at the top: the app imports this module."""
+    from benchhand.cli.app import CORE_COMMANDS  # noqa: PLC0415
+
+    return CORE_COMMANDS
 
 
 def _provider_host(

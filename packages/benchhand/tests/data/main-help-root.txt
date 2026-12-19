@@ -12,9 +12,10 @@
 │ --help                      <bool>  Show this message and exit.              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
-│ doctor   Check the host and each provider.                                   │
 │ version  Print the benchhand version.                                        │
+│ doctor   Check this machine and say how to fix what isn't met.               │
 │ record   Work on a project's design/ record.                                 │
 │ config   Read and write the limits in benchhand.toml.                        │
+│ debug    Call a tool through the chain, as an MCP client would.              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 

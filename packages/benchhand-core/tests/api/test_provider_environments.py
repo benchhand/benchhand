@@ -48,6 +48,7 @@ import pytest
 from benchhand_contracts import ProviderManifest
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
 from benchhand_core.config import ConfigPaths, load_config
+from benchhand_core.freecad.host import Host as FreeCADHost
 from benchhand_core.providers import (
     Connection,
     HookOutcome,
@@ -3511,9 +3512,19 @@ def test_freecad_provider_that_lists_pinned_files_on_a_host_with_no_builder_is_r
     assert files_server.requests == []
 
 
-def test_freecad_provider_with_the_stub_locator_gives_unknown_hooks_naming_freecad_and_a_fix(
-    tmp_path: Path, files_server: PinnedServer
+def test_freecad_provider_under_the_default_locator_on_a_machine_without_freecad_gives_unknown_hooks_with_the_lookups_reason(
+    tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    home = tmp_path / "home"
+    (tmp_path / "bin").mkdir()
+    bare = FreeCADHost(
+        system="linux",
+        machine="x86_64",
+        home=home,
+        environ={"PATH": str(tmp_path / "bin"), "HOME": str(home)},
+        data_dir=home / ".local" / "share" / "benchhand",
+    )
+    monkeypatch.setattr(FreeCADHost, "current", classmethod(lambda cls: bare))
     host = kind_host(tmp_path, "freecad", BUILT_COMMAND, files=(files_server.pin("ccx.bin", UPSTREAM),))
     outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
     assert outcome.coverage == "unknown"
@@ -3524,10 +3535,11 @@ def test_freecad_provider_with_the_stub_locator_gives_unknown_hooks_naming_freec
         "provider.external_missing",
         False,
     )
-    assert failure.message == "FreeCAD can't be located: this build has no FreeCAD runtime yet"
-    assert failure.fix == (
-        "use a provider of kind 'uv' or 'system', or install a build of benchhand with the FreeCAD runtime"
+    assert failure.message == (
+        "No FreeCAD was found: FREECADCMD is not set, and neither benchhand's managed install, PATH nor "
+        "the usual install places have one."
     )
+    assert failure.fix == "run `benchhand setup` to install FreeCAD, or set FREECADCMD to a supported FreeCAD"
     assert outcome.reason == failure.message
     assert files_server.requests == []  # nothing is downloaded for a provider that can't run
 

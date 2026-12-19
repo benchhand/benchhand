@@ -207,6 +207,16 @@ def _cited_approvals(product: Product) -> Iterator[tuple[Where, str, object]]:
         yield ("flow", "commitments", index), COMMITMENT_RULE, commitment.decision
 
 
+def profile_citation(ref: str, read: RecordRead) -> Finding | None:
+    """The finding for `ref`, the decision `flow.profile` cites, by the rules validate judges it with: no readable
+    record is `decision.reference`, and one that doesn't approve is `decision.not_approving`, with the approvals
+    reason. A decision past a work bound gives none here: its one finding is its `record.too_large`."""
+    where = ("flow", "profile")
+    if ref not in read.decisions:
+        return _reference(documents.PRODUCT.path, (*where, "decision"), ref, read)
+    return _anchor_finding(where, APPROVALS["profile"], ref, read.decisions)
+
+
 def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Finding]:
     """A citation of a decision that exists must approve; one of no decision is `decision.reference`, found with
     every other reference."""

@@ -404,7 +404,7 @@ capabilities:
       uses the same rules and is not behind the flag.'
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
-      - packages/benchhand/src/benchhand/cli/app.py:76
+      - packages/benchhand/src/benchhand/cli/app.py:80
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
       - packages/benchhand-core
@@ -1278,9 +1278,9 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:19
-    note: Only version, record migrate and config are on main; the plan's
-      other subcommands arrive in Phases 3 to 6.
+      - packages/benchhand/src/benchhand/cli/app.py:21
+    note: Only version, doctor, record migrate, config and debug call are on
+      main; the plan's other subcommands arrive in Phases 3 to 6.
     owner:
       - packages/benchhand
     depends_on:
@@ -4980,24 +4980,24 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:63
+      - packages/benchhand/src/benchhand/cli/app.py:64
     phase: 1
     access: read
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:63
+      ref: packages/benchhand/src/benchhand/cli/app.py:64
   - name: record migrate
     capability: record-migrate
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:76
+      - packages/benchhand/src/benchhand/cli/app.py:80
     phase: 1
     access: write
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:75
+      ref: packages/benchhand/src/benchhand/cli/app.py:79
     note: Behind the record-migration feature flag, off by default; with
       it off the command refuses with feature.disabled.
   - name: mcp
@@ -5058,18 +5058,17 @@ cli:
       ref: docs/design-plan.md:602
   - name: doctor
     capability: env-doctor
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/doctor.py:29
     phase: 3
-    note: A first body exists (cli/doctor.py, the check table and --json
-      over one DoctorService with the provider checks); the chain call,
-      the envelope and --allow-unsupported are bhn-wh1k.
     mcp:
       - env.doctor
     access: read
     role: admin
     source:
-      kind: plan
-      ref: docs/design-plan.md:249
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/doctor.py:29
   - name: doctor --clean
     capability: distribution
     status: planned
@@ -5175,14 +5174,17 @@ cli:
       - user-bundle-location
   - name: debug call
     capability: mcp-server
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/debug.py:56
     phase: 3
     access: write
     role: dev
     source:
-      kind: plan
-      ref: docs/design-plan.md:252
-    note: Calls any tool through the same code path as MCP.
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/debug.py:56
+    note: Calls any tool of the debug surface through the same code path as
+      MCP. A job tool's wait for its final result is bhn-mol-rk7c.2.
   - name: <provider> <cmd>
     capability: provider-cli
     status: planned

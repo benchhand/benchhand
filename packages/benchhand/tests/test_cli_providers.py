@@ -120,7 +120,7 @@ def test_doctor_shows_the_refusal_in_the_providers_manifest_check(
     assert code in (0, 1)  # doctor ran and reported; a usage error would exit 2
     report = json.loads(capsys.readouterr().out)
 
-    checks = {check["id"]: check for check in report["checks"]}
+    checks = {check["id"]: check for check in report["payload"]["checks"]}
     refused = checks["provider.manifest.doctor"]
     assert refused["status"] == "warn"
     facts = {fact["name"]: fact["value"] for fact in refused["facts"]}
@@ -143,7 +143,9 @@ def test_other_providers_still_mounted(tmp_path: Path, edge_of: Any) -> None:
     assert not hasattr(group.commands["doctor"], "commands")
     assert group.commands["probe-prov"].commands["probe"].help == "Checks the provider"  # type: ignore[attr-defined]
 
+    # the refusal is the reserved provider's alone: the other one's manifest check passes with no fix
     checks = manifest_checks(edge)
+    assert checks["provider.manifest.doctor"].status is CheckStatus.warn
     assert checks["provider.manifest.probe_prov"].status is CheckStatus.pass_
     assert checks["provider.manifest.probe_prov"].fix is None
 
@@ -155,6 +157,12 @@ def test_a_provider_with_no_cli_entry_named_like_a_core_command_has_nothing_refu
         '[[cli]]\nname = "probe"\nsummary = "Checks the provider"\naccess = "read"\n', ""
     )
     assert "[[cli]]" not in text
-    edge = edge_of(world(tmp_path, {"config": text}))
+    edge = edge_of(world(tmp_path, {"config": text, "version": manifest_text("version")}))
 
-    assert manifest_checks(edge)["provider.manifest.config"].status is CheckStatus.pass_
+    # only a provider with cli entries has something to mount, so only that one is refused
+    checks = manifest_checks(edge)
+    assert checks["provider.manifest.config"].status is CheckStatus.pass_
+    assert checks["provider.manifest.version"].status is CheckStatus.warn
+    assert [
+        fact.value for fact in checks["provider.manifest.version"].facts or [] if fact.name == "code"
+    ] == [NAME_RESERVED]

@@ -27,7 +27,7 @@ namespace Jobs.Job;
 @summary("benchhand job")
 @id("https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json")
 @oneOf
-@extension("x-version", "4.0.0")
+@extension("x-version", "4.1.0")
 union Job {
   JobJournalEntry,
   JobHandle,
@@ -57,10 +57,13 @@ union JobStatus {
 @maxLength(128)
 scalar IdempotencyKey extends string;
 
-/** A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package. */
+/** A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal, release.package and model.build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). */
 union OwnToolJobKind {
   "version/seal",
   "release/package",
+  "model/build",
+  "kernel/build_parts",
+  "kernel/build_assemble",
 }
 
 /** The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling. A start's argument size is the chain's bound, and a worker's output and a finalised result have a fixed cap of 8 MiB, so neither is a field: jobs.max_arguments_bytes and jobs.result_max_bytes are retired keys, which the loader ignores with a warning. */

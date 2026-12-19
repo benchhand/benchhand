@@ -170,8 +170,6 @@ OK = 0
 SWEEP = [
     # (command, extra arguments, exit code, text the output must hold). A usage error holds Click's message;
     # the migrate rows with a message from app.py reach record_migrate's own argument checks, past the flag.
-    (["doctor"], ["--no-such-option"], USAGE, "No such option"),
-    (["doctor"], ["not/a/path"], USAGE, "unexpected extra argument"),
     (["version"], [], OK, "0."),
     (["version"], ["--no-such-option"], USAGE, "No such option"),
     (["version"], ["\x00", "not/a/path"], USAGE, "unexpected extra argument"),
@@ -185,6 +183,19 @@ SWEEP = [
     (["record", "migrate"], ["--resume", "hw"], REFUSED, "error migrate.deprecated hw"),
     (["record", "migrate"], ["--undo", "x", "hw"], USAGE, "takes no HW, --apply or --resume"),
     (["record", "migrate"], ["not-hw"], USAGE, "expected the project's hw/ directory"),
+    (["doctor"], [], REFUSED, "chromium (required)"),
+    (["debug", "call"], [], USAGE, "Missing argument"),
+    (["debug", "call"], ["no.such.tool", "{}"], USAGE, "It offers:"),
+    (["debug", "call"], ["env.setup", "{}"], USAGE, "It offers:"),
+    (["debug", "call"], ["env.doctor", "{"], REFUSED, "error cli.debug.json_invalid"),
+    (
+        ["debug", "call"],
+        ["env.doctor", '{"allow_unsupported": 1}'],
+        REFUSED,
+        "chain.validation.argument_invalid",
+    ),
+    (["doctor"], ["--no-such-option"], USAGE, "No such option"),
+    (["doctor"], ["\x00"], USAGE, "unexpected extra argument"),
     (["config", "list"], [], OK, "chain.max_arguments_bytes = 1048576 (default)"),
     (["config", "list"], ["--no-such-option"], USAGE, "No such option"),
     (["config", "get"], [], USAGE, "Missing argument"),

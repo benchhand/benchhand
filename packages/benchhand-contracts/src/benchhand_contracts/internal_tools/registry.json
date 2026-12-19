@@ -1,0 +1,60 @@
+{
+  "tools": [
+    {
+      "descriptor": {
+        "name": "kernel.build_assemble",
+        "title": "Assemble the built parts",
+        "description": "Internal: the last child job of a model.build, which writes each exported model's product and scene files through one kernel provider's kernel/build hook at the assemble stage, from the trees and the verified geometry of every part. Only the build coordinator of a running parent build starts it, through its own chain; no surface lists or dispatches it. Its payload names each verified artifact by model, role, sha256 and size, never by a path.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "job",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json#/$defs/AssembleJobInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "kernel.build_assemble.input.schema.json",
+      "output_schema": "kernel.build_assemble.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "kernel.build_parts",
+        "title": "Build one provider's parts",
+        "description": "Internal: one child job of a model.build, which builds the parts one kernel provider owns through its kernel/build hook at the parts stage. Only the build coordinator of a running parent build starts it, through its own chain; no surface lists or dispatches it. Its payload names each verified artifact by part, role, sha256 and size, never by a path.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "job",
+        "phase": 4,
+        "flag": "kernel-tools",
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json#/$defs/PartsJobInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "kernel.build_parts.input.schema.json",
+      "output_schema": "kernel.build_parts.output.schema.json"
+    }
+  ]
+}

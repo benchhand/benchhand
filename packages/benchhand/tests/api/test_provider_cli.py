@@ -1039,22 +1039,24 @@ def test_mount_a_provider_named_like_any_core_command_is_never_mounted(
         edge.providers.close()  # type: ignore[union-attr]
 
 
-def test_mount_a_provider_named_doctor_never_runs_through_the_core_command(
+def test_mount_a_provider_named_doctor_is_never_mounted_so_doctor_probe_is_a_usage_error_before_dispatch(
     tmp_path: Path,
     at: Any,
     capsys: pytest.CaptureFixture[str],
     chain_calls: list[tuple[str, Surface]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # spec 009 reserves doctor (FR-001) and registers it (FR-053): the word is the core command, which takes no
-    # subcommand, so the provider's `probe` is a usage error and nothing starts or reaches the chain.
+    # doctor is a core command (spec 009, FR-001), exempt from the settings checks; a provider of that name is never
+    # mounted, so ``doctor probe`` is the doctor command's own usage error, before any call or start.
     where = world(tmp_path, {"doctor": manifest_text("doctor")})
     at(where)
     (where.project / "benchhand.toml").write_text("[chain]\nmax_arguments_bytes = 987654321\n")
     attempts = spawns(monkeypatch)
     code, out, err = cli(["doctor", "probe", "--json"], capsys)
     assert code == 2
+    assert err.startswith("Usage: benchhand doctor"), err
     assert "unexpected extra argument" in err.lower(), err
+    assert out == ""
     assert attempts == []
     assert chain_calls == []
 
