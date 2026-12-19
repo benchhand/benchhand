@@ -45,10 +45,21 @@ class LayoutError(ValueError):
         self.fix = fix
 
 
+class BlockScalarError(LayoutError):
+    """An edit that would change, replace or remove a YAML block scalar (`|` or `>`): its header holds the comment
+    and the line break the next entry needs, so it is never spliced."""
+
+
+BLOCK_SCALAR_STYLES = ("|", ">")
+
+
 SHARED_FIX = "Write the shared node out in full in place of its anchor (&) and its aliases (*), then migrate."
 PLAIN_FIX = "Remove the YAML tag (!!) or anchor (&) from it, writing the value in full, then migrate again."
 BLOCK_FIX = "Write the mapping in block style, one entry per line, then migrate again."
 EXPLICIT_FIX = "Write the entry as `key: value` on one line, without the ? explicit-key marker, then migrate."
+BLOCK_SCALAR_FIX = (
+    "Write the value on the line of its key, quoted, in place of the | or > block, then try again."
+)
 
 
 @dataclass(frozen=True, order=True)
@@ -78,6 +89,21 @@ def _compose(text: str) -> tuple[Node | None, tuple[int, ...]]:
 
 def _is_key(node: Node, name: str) -> bool:
     return isinstance(node, ScalarNode) and node.value == name
+
+
+def _holds_block_scalar(node: Node) -> bool:
+    """Whether `node` is, or holds anywhere below it, a YAML block scalar."""
+    if isinstance(node, ScalarNode):
+        return node.style in BLOCK_SCALAR_STYLES
+    if isinstance(node, MappingNode):
+        return any(_holds_block_scalar(key) or _holds_block_scalar(item) for key, item in node.value)
+    return isinstance(node, SequenceNode) and any(_holds_block_scalar(item) for item in node.value)
+
+
+def _refuse_block_scalar(steps: Steps, key: str, node: Node | None) -> None:
+    if node is not None and _holds_block_scalar(node):
+        message = f"{key} is, or holds, a YAML block scalar (| or >) that this edit would change"
+        raise BlockScalarError((*steps, key), message, BLOCK_SCALAR_FIX)
 
 
 def entry(mapping: MappingNode, key: str) -> int | None:
@@ -320,16 +346,25 @@ class Document:
         whether there was one to make. A mapping that replaces a mapping is edited entry by entry, its new entries
         added last and its stale ones removed after, and a scalar that replaces a scalar is spliced over its own
         text alone, so the text around each value that changes, comments included, stays. Any other value replaces
-        the entry whole (`set_entry`). Each edit is made on the text the edit before it left (`merge_entry`)."""
+        the entry whole (`set_entry`). A block scalar (`|` or `>`) that keeps its value stays as written; one that
+        would change, be replaced or be removed refuses the edit (`BlockScalarError`). Each edit is made on the text
+        the edit before it left (`merge_entry`)."""
         index = self._locate(target, key)
         old = None if index is None else target.mapping.value[index][1]
+        if isinstance(old, ScalarNode) and old.style in BLOCK_SCALAR_STYLES and old.value == value:
+            return False
         if isinstance(old, MappingNode) and isinstance(value, Mapping):
             if value:
                 return self._merge_mapping(self._child(target, key, old), value)
             if not old.value:
                 return False  # {} stays {}
-        elif isinstance(old, ScalarNode) and not isinstance(value, Mapping) and old.style not in ("|", ">"):
+        elif (
+            isinstance(old, ScalarNode)
+            and not isinstance(value, Mapping)
+            and old.style not in BLOCK_SCALAR_STYLES
+        ):
             return self._splice_scalar(target, key, old, value)
+        _refuse_block_scalar(target.steps, key, old)
         self.set_entry(target, key, value)
         return True
 
@@ -343,15 +378,16 @@ class Document:
                 return True
         stale = next(
             (
-                str(key.value)
-                for key, _ in target.mapping.value
+                (str(key.value), item)
+                for key, item in target.mapping.value
                 if isinstance(key, ScalarNode) and key.value not in value
             ),
             None,
         )
         if stale is None:
             return False
-        self.remove_entries(target, (stale,))
+        _refuse_block_scalar(target.steps, *stale)
+        self.remove_entries(target, (stale[0],))
         return True
 
     def _splice_scalar(self, target: Target, key: str, old: ScalarNode, value: Any) -> bool:

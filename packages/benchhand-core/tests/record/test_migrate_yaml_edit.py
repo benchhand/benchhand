@@ -166,3 +166,22 @@ def test_merge_entry_makes_a_missing_mapping_at_the_root_only_when_asked() -> No
 def test_comments_are_found_outside_scalars_only() -> None:
     text = '# head\na: "x # not one"  # one\nb: c#d\nc: |\n  # not one either\nd: 1 #tail\n'
     assert yaml_edit.comments(text) == ["# head", "# one", "#tail"]
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("a:\n  k:\n    s: >- # why\n      x\n    n: 1\n", {"s": "y", "n": 1}),  # changed
+        ("a:\n  k:\n    s: |+\n      x\n    n: 1\n", {"n": 1}),  # removed
+        ("a:\n  k:\n    m:\n      s: >2\n        x\n", {"m": 1}),  # inside a mapping a scalar replaces
+        ("a:\n  k:\n    s: |\n      x\n", {"s": {"t": 1}}),  # replaced by a mapping
+    ],
+)
+def test_merge_entry_refuses_to_change_a_block_scalar(text: str, value: dict[str, object]) -> None:
+    with pytest.raises(yaml_edit.BlockScalarError):
+        yaml_edit.merge_entry(text, A, "k", value)
+
+
+def test_merge_entry_keeps_a_block_scalar_whose_value_stays() -> None:
+    text = "a:\n  k:\n    s: >- # why\n      x\n    n: 1\n"
+    assert yaml_edit.merge_entry(text, A, "k", {"s": "x", "n": 2}) == text.replace("n: 1", "n: 2")

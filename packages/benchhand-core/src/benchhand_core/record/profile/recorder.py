@@ -14,7 +14,9 @@ write leaves both as they were. The recorder never writes `flow.profile.storage_
 `storage.results_in_git` (FR-087). A second recording replaces `flow.profile` under its new decision (FR-005), field by
 field (`yaml_edit.merge_entry`): only the values that change are spliced and a stale field is removed, so the
 comments around them stay. A recording that would still drop a comment, such as one inside a stale field or inside a
-mapping that a scalar replaces, is refused (`profile.layout_unsupported`), and nothing changes. The
+mapping that a scalar replaces, is refused (`profile.layout_unsupported`), and nothing changes. So is one that would
+change, replace or remove a YAML block scalar (`|` or `>`) inside the profile, and one whose edit would leave text
+that doesn't parse; a block scalar that keeps its value stays as written. The
 transaction replaces product.yaml only while it holds the bytes the new text was built from, so an editor's save
 in between refuses the recording with `record.changed_on_disk` (`RecordTransaction.write`, `expect`).
 
@@ -38,12 +40,14 @@ from pathlib import Path
 from typing import Any
 
 import benchhand_contracts
+import yaml
 from benchhand_contracts.models.record.decision_schema import DesignDecision, Status1
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
-from benchhand_core.record.migrate.yaml_edit import LayoutError, comments, merge_entry
+from benchhand_core.record.formats import FormatError
+from benchhand_core.record.migrate.yaml_edit import BlockScalarError, LayoutError, comments, merge_entry
 from benchhand_core.record.model import Decision, as_json
 from benchhand_core.record.profile.questions import (
     PRODUCT_SCHEMA_ID,
@@ -68,6 +72,7 @@ ANSWER_MISSING = "profile.answer_missing"
 ANSWER_CONFLICT = "profile.answer_conflict"
 SCHEMA = "record.schema"
 LAYOUT = "profile.layout_unsupported"
+PARSE_FIX = "Write flow.profile in plain block style, one `key: value` per line, then record again."
 
 USER = "user"
 ACCEPTED = "asked-accepted-default"
@@ -322,22 +327,25 @@ def _put(tree: dict[str, Any], path: str, value: Any) -> None:
 
 def _product_text(source: str, profile: Mapping[str, Any], sealed_binaries: Any) -> str:
     """The text `source` of product.yaml with `flow.profile` and `storage.sealed_binaries` set, field by field,
-    keeping every comment, and checked against its contract."""
+    keeping every comment, and checked against its contract. A block scalar that would change, and a text that
+    no longer parses, refuse the recording at the profile."""
     try:
         text = merge_entry(source, ("flow",), "profile", profile)
         text = merge_entry(text, ("storage",), "sealed_binaries", sealed_binaries, create=True)
         _keeps_comments(source, text)
     except LayoutError as layout:
-        message = f"product.yaml can't be edited as text: {layout.message}"
-        raise _RefusedError(
-            [
-                error(
-                    LAYOUT, documents.PRODUCT.path, message, pointer=layout.pointer or None, action=layout.fix
-                )
-            ]
-        ) from None
+        pointer = PROFILE if isinstance(layout, BlockScalarError) else layout.pointer or None
+        raise _layout_refusal(layout.message, pointer, layout.fix) from None
+    except (FormatError, yaml.YAMLError):
+        message = "the edit of flow.profile would leave text that isn't valid YAML"
+        raise _layout_refusal(message, PROFILE, PARSE_FIX) from None
     document_from_text(documents.PRODUCT, text)
     return text
+
+
+def _layout_refusal(reason: str, pointer: str | None, fix: str) -> _RefusedError:
+    message = f"product.yaml can't be edited as text: {reason}"
+    return _RefusedError([error(LAYOUT, documents.PRODUCT.path, message, pointer=pointer, action=fix)])
 
 
 def _keeps_comments(source: str, text: str) -> None:

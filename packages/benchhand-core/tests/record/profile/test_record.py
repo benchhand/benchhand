@@ -31,6 +31,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record import documents, store
+from benchhand_core.record.formats import FormatError
 from benchhand_core.record.profile import recorder
 from benchhand_core.record.profile.questions import QUESTIONS
 from benchhand_core.record.profile.recorder import Recorded, Recording, record_profile
@@ -490,6 +491,63 @@ def test_a_second_recording_keeps_the_comments_of_a_flow_style_profile(flow_styl
     after = product_text(flow_style)
     assert ',  # the FEA answer\n    stack_up: "auto", critique: "light",' in after
     assert (profile(flow_style)["decision"], profile(flow_style)["critique"]) == ("DR-002", "light")
+
+
+def _block_scalar(root: Path, old: str, new: str) -> dict[str, bytes]:
+    """Record once, then write the profile's text `old` as `new`, a YAML block scalar; design/ as it then is."""
+    record(root, accept=COMMON)
+    text = product_text(root)
+    assert old in text
+    (root / PRODUCT).write_text(text.replace(old, new), encoding="utf-8")
+    return design(root)
+
+
+def test_a_recording_that_removes_a_block_scalar_with_a_header_comment_is_refused_and_changes_nothing(
+    template: Path,
+) -> None:
+    """FEA disabled removes `fea.mode`; its comment sits on the block scalar's `>-` header, inside the scalar's token,
+    so it is never spliced: the recording is refused and product.yaml stays byte-identical (FR-007)."""
+    before = _block_scalar(
+        template,
+        '      mode: "accurate"\n',
+        "      mode: >- # fast is enough for this bracket\n        accurate\n",
+    )
+    result = record(template, {"/flow/profile/fea": {"enabled": False}}, accept=COMMON)
+    assert (result.decision, codes(result)) == (None, [("profile.layout_unsupported", "/flow/profile")])
+    assert design(template) == before
+
+
+def test_a_recording_that_replaces_a_block_scalar_is_refused_and_changes_nothing(template: Path) -> None:
+    """A changed `decision` written as a folded block scalar is refused as a finding, not an exception."""
+    before = _block_scalar(template, '    decision: "DR-001"\n', "    decision: >-\n      DR-001\n")
+    result = record(template, accept=COMMON)
+    assert (result.decision, codes(result)) == (None, [("profile.layout_unsupported", "/flow/profile")])
+    assert design(template) == before
+
+
+def test_a_block_scalar_the_recording_leaves_unchanged_is_kept(template: Path) -> None:
+    block = "      mode: |-  # the owner's choice\n        accurate\n"
+    _block_scalar(template, '      mode: "accurate"\n', block)
+    result = record(template, {"/flow/profile/stack_up": "on"}, accept=COMMON)
+    assert (result.decision, result.findings) == ("DR-002", [])
+    assert block in product_text(template)
+    assert (profile(template)["fea"]["mode"], profile(template)["stack_up"]) == ("accurate", "on")
+
+
+def test_an_edit_that_no_longer_parses_is_refused_and_changes_nothing(
+    template: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A re-parse of the edited text that fails is a finding, never an exception that escapes the recorder."""
+    record(template, accept=COMMON)
+    before = design(template)
+
+    def broken(*_: Any, **__: Any) -> str:
+        raise FormatError("line 13: is not valid YAML, at column 27", line=13, column=27)
+
+    monkeypatch.setattr(recorder, "merge_entry", broken)
+    result = record(template, accept=COMMON)
+    assert (result.decision, codes(result)) == (None, [("profile.layout_unsupported", "/flow/profile")])
+    assert design(template) == before
 
 
 def test_a_second_recording_that_would_drop_a_comment_in_a_stale_field_is_refused_and_changes_nothing(
