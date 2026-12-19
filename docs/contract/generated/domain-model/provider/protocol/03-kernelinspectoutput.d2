@@ -1,0 +1,135 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelInspectOutput": {
+  class: aggregate
+  label: "KernelInspectOutput"
+  "provider_protocol__KernelInspectOutput": {
+    class: union
+    label: "KernelInspectOutput  «union»"
+    shape: sql_table
+  }
+  "provider_protocol__KernelMeasureOutput": {
+    class: owned
+    label: "KernelMeasureOutput  «type»"
+    shape: sql_table
+    "operation": "const measure" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelMeasureOutput__values": {
+    class: owned
+    label: "KernelMeasureOutput.values  «type»"
+    shape: sql_table
+    "distance_mm": "number" { constraint: "req" }
+    "method": "const exact" { constraint: "req" }
+  }
+  "provider_protocol__KernelSectionOutput": {
+    class: owned
+    label: "KernelSectionOutput  «type»"
+    shape: sql_table
+    "operation": "const section" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelSectionOutput__values": {
+    class: owned
+    label: "KernelSectionOutput.values  «type»"
+    shape: sql_table
+    "area_mm2": "number" { constraint: "req" }
+    "perimeter_mm": "number" { constraint: "req" }
+    "svg": "KernelAbsPath"
+  }
+  "provider_protocol__KernelInterferenceOutput": {
+    class: owned
+    label: "KernelInterferenceOutput  «type»"
+    shape: sql_table
+    "operation": "const interference" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelInterferenceOutput__values": {
+    class: owned
+    label: "KernelInterferenceOutput.values  «type»"
+    shape: sql_table
+    "pairs": "object[0..10000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelInterferenceOutput__values__pairs": {
+    class: owned
+    label: "KernelInterferenceOutput.values.pairs  «type»"
+    shape: sql_table
+    "a": "KernelSlug" { constraint: "req" }
+    "b": "KernelSlug" { constraint: "req" }
+    "overlap_mm3": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelDiffOutput": {
+    class: owned
+    label: "KernelDiffOutput  «type»"
+    shape: sql_table
+    "operation": "const diff" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "rows": "DiffRow[1..10000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelQueryInvalidOutput": {
+    class: owned
+    label: "KernelQueryInvalidOutput  «type»"
+    shape: sql_table
+    "operation": "enum" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "invalid": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelQueryInvalidOutput__invalid": {
+    class: owned
+    label: "KernelQueryInvalidOutput.invalid  «type»"
+    shape: sql_table
+    "code": "KernelRefusalCode = kernel.query_invalid|kernel.input_missi…" { constraint: "req" }
+    "message": "KernelText" { constraint: "req" }
+  }
+}
+"provider_protocol__KernelIdentity": {
+  class: owned
+  label: "KernelIdentity  «type»"
+  shape: sql_table
+  "name": "KernelName = cadquery|build123d" { constraint: "req" }
+  "version": "string" { constraint: "req" }
+}
+"stub__model_diff__DiffRow": {
+  class: stub
+  label: "DiffRow\n(model/diff)"
+  link: "../../model/diff/01-diff.svg"
+}
+"stub__provider_protocol__KernelInspectPartsOutput": {
+  class: stub
+  label: "KernelInspectPartsOutput"
+  link: "./09-kernelinspectpartsoutput.svg"
+}
+"stub__provider_protocol__KernelMassPropsOutput": {
+  class: stub
+  label: "KernelMassPropsOutput"
+  link: "./12-kernelmasspropsoutput.svg"
+}
+"stub__provider_protocol__KernelStepQueryOutput": {
+  class: stub
+  label: "KernelStepQueryOutput"
+  link: "./07-kernelstepqueryoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"stub__provider_protocol__KernelMassPropsOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"stub__provider_protocol__KernelInspectPartsOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"stub__provider_protocol__KernelStepQueryOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput__values": "values [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput__values": "values [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput__values"."pairs" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput__values__pairs": "pairs [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInterferenceOutput__values": "values [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."rows" -> "stub__model_diff__DiffRow": "rows [1..10000]" { class: association }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput"."invalid" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput__invalid": "invalid [1]" { class: composition }

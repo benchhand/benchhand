@@ -625,6 +625,22 @@ UNIT_SUFFIXED_FIELDS: dict[str, Any] = {
 }
 """SC-013: every unit-suffixed field of the record contracts, by location, with its validation keywords."""
 
+PART_BUILD_UNIT_SUFFIXED_FIELDS: dict[str, Any] = {
+    "part-build.schema.json#/$defs/PartBuildMetrics/properties/volume_mm3": {"type": "number", "minimum": 0},
+    "part-build.schema.json#/$defs/PartBuildMetrics/properties/bounds_mm": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["min", "max"],
+        "properties": {
+            "min": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+            "max": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+        },
+    },
+}
+"""The two kernel measurements of spec 016's build record, a contract outside the ten spec 005 changes, so FR-058's
+quantity rule doesn't reach it: its data model names them `volume_mm3` and `bounds_mm`, as the kernel measures them.
+They are pinned here so the sweep still fails on any other new unit-suffixed field."""
+
 
 def _validation_keywords(node: Any) -> Any:
     """`node` without its annotations: a field's shape."""
@@ -649,8 +665,8 @@ def test_x_dimension_sweep_finds_no_new_or_changed_unit_suffixed_field() -> None
         for pointer, schema in _swept(document, "", file)
         if UNIT_SUFFIX.search(pointer.rsplit("/", 1)[1])
     }
-    assert found == UNIT_SUFFIXED_FIELDS
-    assert len({pointer.rsplit("/", 1)[1] for pointer in found}) == 34
+    assert found == UNIT_SUFFIXED_FIELDS | PART_BUILD_UNIT_SUFFIXED_FIELDS
+    assert len({pointer.rsplit("/", 1)[1] for pointer in UNIT_SUFFIXED_FIELDS}) == 34
     declared = {
         f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
     }
