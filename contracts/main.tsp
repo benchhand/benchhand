@@ -64,6 +64,7 @@ import "./flow/rules.tsp";
 import "./flow/view.tsp";
 import "./jobs/job.tsp";
 import "./jobs/tools.tsp";
+import "./kernel/build-jobs.tsp";
 import "./kernel/settings.tsp";
 import "./model/build.tsp";
 import "./model/diff.tsp";

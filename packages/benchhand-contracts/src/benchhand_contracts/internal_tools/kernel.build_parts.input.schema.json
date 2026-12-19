@@ -1,0 +1,311 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/kernel.build_parts.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json#/$defs/PartsJobInput",
+    "version": "0.1.0"
+  },
+  "description": "A parts child's arguments: its parent build job, its provider and the parts stage's params, which name the parts that provider builds (FR-057, FR-061). The coordinator checks before the start that the parent is running and this server's, and that the provider is a kernel provider, and refuses a mismatch with kernel.build_job_mismatch",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "parent_job_id",
+    "provider",
+    "params"
+  ],
+  "properties": {
+    "parent_job_id": {
+      "$ref": "#/$defs/jobs.job.JobId"
+    },
+    "provider": {
+      "$ref": "#/$defs/kernel.build-jobs.KernelProvider"
+    },
+    "params": {
+      "$ref": "#/$defs/provider.protocol.KernelBuildPartsInput"
+    }
+  },
+  "examples": [
+    {
+      "parent_job_id": "build-01JDQ4",
+      "provider": "kernel-build123d",
+      "params": {
+        "stage": "parts",
+        "parts": [
+          {
+            "pn": "LMP-0003",
+            "model": "/work/lamp/design/parts/LMP-0003/model.py",
+            "kernel": "build123d",
+            "outputs": {
+              "step": "/work/lamp/out/parts/LMP-0003/part.step",
+              "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+              "record": "/work/lamp/out/parts/LMP-0003/build.json"
+            },
+            "expectedSolids": 1
+          }
+        ],
+        "workers": 1
+      }
+    }
+  ],
+  "$defs": {
+    "jobs.job.JobId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "kernel.build-jobs.KernelProvider": {
+      "description": "One of the two kernel providers, by its manifest's name",
+      "enum": [
+        "kernel-cadquery",
+        "kernel-build123d"
+      ]
+    },
+    "provider.protocol.KernelAbsPath": {
+      "description": "An absolute POSIX path of at most 4,096 characters: AbsPath, bounded",
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 4096,
+      "minLength": 2
+    },
+    "provider.protocol.KernelBuildPartsInput": {
+      "description": "The `parts` stage: the parts this provider builds, at most 5,000. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)",
+      "type": "object",
+      "properties": {
+        "stage": {
+          "const": "parts"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/provider.protocol.KernelPartRequest"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "workers": {
+          "description": "The workers the host granted at dispatch: kernel.build_workers, capped by the parts and by the server-wide bound (FR-018, FR-067)",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "font": {
+          "description": "The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070)",
+          "$ref": "#/$defs/provider.protocol.KernelFileRef"
+        }
+      },
+      "required": [
+        "stage",
+        "parts",
+        "workers"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "stage": "parts",
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "name": "arm link",
+              "model": "/work/lamp/design/parts/LMP-0003/model.py",
+              "modelFrame": "part_local",
+              "kernel": "build123d",
+              "outputs": {
+                "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                "record": "/work/lamp/out/parts/LMP-0003/build.json"
+              },
+              "expectedSolids": 1
+            },
+            {
+              "pn": "LMP-0007",
+              "model": "/work/lamp/design/parts/LMP-0007/model.py",
+              "kernel": "build123d",
+              "outputs": {
+                "step": "/work/lamp/out/parts/LMP-0007/part.step",
+                "glb": "/work/lamp/out/parts/LMP-0007/part.glb",
+                "manufactureStep": "/work/lamp/out/parts/LMP-0007/manufacture.step",
+                "record": "/work/lamp/out/parts/LMP-0007/build.json"
+              },
+              "manufacture": {
+                "state": "flat",
+                "tolerance": {
+                  "rel": 0.005
+                }
+              },
+              "expectedSolids": 1
+            }
+          ],
+          "workers": 2,
+          "font": {
+            "path": "/work/lamp/fonts/osifont.ttf",
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+          }
+        }
+      ]
+    },
+    "provider.protocol.KernelFileRef": {
+      "description": "A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)",
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/provider.protocol.Sha256"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "path": "/work/lamp/out/parts/LMP-0003/part.step",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ]
+    },
+    "provider.protocol.KernelLabel": {
+      "description": "A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "provider.protocol.KernelName": {
+      "description": "The kernel a part's model.py declares in its inline header (FR-008)",
+      "enum": [
+        "cadquery",
+        "build123d"
+      ]
+    },
+    "provider.protocol.KernelPartNumber": {
+      "description": "A part number, as `KernelBuildPart` has it",
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9-]{1,31}$"
+    },
+    "provider.protocol.KernelPartRequest": {
+      "description": "One part to build (FR-002, FR-008, FR-025, FR-026)",
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/provider.protocol.KernelPartNumber"
+        },
+        "name": {
+          "description": "Written as the STEP product name, encoded as data (FR-022, FR-029)",
+          "$ref": "#/$defs/provider.protocol.KernelLabel"
+        },
+        "model": {
+          "description": "The part's model.py",
+          "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+        },
+        "modelFrame": {
+          "description": "From the part record's model_frame",
+          "enum": [
+            "assembly_zero",
+            "part_local"
+          ]
+        },
+        "kernel": {
+          "description": "From the model.py inline header; a different value fails the part (FR-008)",
+          "$ref": "#/$defs/provider.protocol.KernelName"
+        },
+        "outputs": {
+          "description": "Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066)",
+          "type": "object",
+          "properties": {
+            "step": {
+              "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+            },
+            "glb": {
+              "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+            },
+            "manufactureStep": {
+              "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+            },
+            "record": {
+              "description": "The part's PartBuildRecord",
+              "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+            }
+          },
+          "required": [
+            "step",
+            "glb",
+            "record"
+          ],
+          "additionalProperties": false
+        },
+        "manufacture": {
+          "description": "The part record's different manufacturing state and its volume tolerance (FR-026)",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "tolerance": {
+              "type": "object",
+              "properties": {
+                "rel": {
+                  "description": "allowed |V_manufactured - V_installed| / V_installed",
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 0.1
+                },
+                "absMm3": {
+                  "description": "the absolute floor of the allowed volume difference, in mm³",
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000
+                }
+              },
+              "minProperties": 1,
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "state",
+            "tolerance"
+          ],
+          "additionalProperties": false
+        },
+        "expectedSolids": {
+          "description": "The solid count the record declares, for the read-back (FR-025): an integer of 1 or more",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "pn",
+        "model",
+        "kernel",
+        "outputs",
+        "expectedSolids"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0004",
+          "model": "/work/lamp/design/parts/LMP-0004/model.py",
+          "kernel": "cadquery",
+          "outputs": {
+            "step": "/work/lamp/out/parts/LMP-0004/part.step",
+            "glb": "/work/lamp/out/parts/LMP-0004/part.glb",
+            "record": "/work/lamp/out/parts/LMP-0004/build.json"
+          },
+          "expectedSolids": 2
+        }
+      ]
+    },
+    "provider.protocol.Sha256": {
+      "description": "A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    }
+  }
+}

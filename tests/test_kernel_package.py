@@ -43,9 +43,9 @@ def test_the_workspace_installs_benchhand_kernel_without_a_kernel() -> None:
     locked = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
     package = next(entry for entry in locked["package"] if entry["name"] == "benchhand-kernel")
     assert package["source"] == {"editable": "providers/kernel"}
-    assert package["dependencies"] == [{"name": "benchhand-provider"}]
+    assert package["dependencies"] == [{"name": "benchhand-provider"}, {"name": "benchhand-sdk"}]
     project = tomllib.loads((KERNEL_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["benchhand-provider"]
+    assert project["dependencies"] == ["benchhand-provider", "benchhand-sdk"]
     assert importlib.util.find_spec("benchhand_kernel") is not None
     for kernel in ("OCP", "build123d", "cadquery", "vtk"):
         assert importlib.util.find_spec(kernel) is None, kernel
@@ -127,7 +127,8 @@ def test_the_wheel_of_benchhand_kernel_says_mpl_2_0_and_names_no_kernel(tmp_path
     assert "License-Expression: MPL-2.0" in headers
     assert "License-File: LICENSE" in headers
     assert [line for line in headers if line.startswith("Requires-Dist:")] == [
-        "Requires-Dist: benchhand-provider"
+        "Requires-Dist: benchhand-provider",
+        "Requires-Dist: benchhand-sdk",
     ]
     assert "benchhand_kernel-0.0.0.dist-info/licenses/LICENSE" in names
     assert "benchhand_kernel/__init__.py" in names
@@ -316,3 +317,46 @@ def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_w
     assert resolved["benchhand-kernel"].source == DirectSource(wheel.path.as_uri())
     assert resolved["build123d"].version == "0.13.0"
     assert resolved["cadquery-ocp-novtk"].version == "8.0.1.1.0"
+
+
+def test_kernel_conformance_runs_the_kits_smoke_cases_from_the_manifest_in_its_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real run builds the environment from the lock, so CI's kernel job runs it: `just kernel-conformance`."""
+    built: list[tuple[str, bool]] = []
+    ran: list[tuple[list[str], dict[str, str]]] = []
+
+    def build(suite: object, *, test: bool) -> Path:
+        built.append((getattr(suite, "name", ""), test))
+        return tmp_path / "env"
+
+    def run(command: list[str], **options: object) -> subprocess.CompletedProcess[bytes]:
+        environ = options["env"]
+        assert isinstance(environ, dict)
+        ran.append((command, environ))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(cli, "build_environment", build)
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    monkeypatch.setenv("VIRTUAL_ENV", "/somewhere/.venv")
+
+    assert cli.main(["conformance", "build123d"]) == 0
+
+    assert built == [("build123d", False)]
+    ((command, environ),) = ran
+    assert command == [
+        str(tmp_path / "env" / "bin" / "python"),
+        "-m",
+        "provider_conformance",
+        "--manifest",
+        str(MANIFESTS / "kernel-build123d.toml"),
+        "--case",
+        "initialize",
+        "--case",
+        "coverage",
+    ]
+    assert environ["PYTHONPATH"] == str(REPO_ROOT / "tools" / "provider_conformance")
+    assert "VIRTUAL_ENV" not in environ
+    assert (MANIFESTS / "conformance-inputs.json").is_file()
+    with pytest.raises(SystemExit):
+        cli.main(["conformance", "standalone"])

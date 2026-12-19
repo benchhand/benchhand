@@ -228,11 +228,14 @@ jobs:
       - name: Built wheels run outside the checkout
         run: just test-wheel
 
-  # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001).
+  # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001). The
+  # providers with a real kernel run their own suites here too, each in its own environment: sheet-flatmat, and the
+  # CadQuery, build123d and standalone suites of providers/kernel (spec 016, FR-006). The pull request jobs stay
+  # kernel-free (docs/testing.md).
   provider-conformance:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -243,6 +246,15 @@ jobs:
         run: just provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: just provider-sheet-flatmat
+      - name: CPython 3.12, which the kernel environments' locks name
+        run: uv python install 3.12
+      - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
+        run: just kernel-lock --check
+      - name: The kernel suites, each in its environment built from its lock
+        run: |
+          just kernel-test cadquery
+          just kernel-test build123d
+          just kernel-test standalone
 
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). A pull
   # request runs the fixed cases only: the seeds, the matrices and the harness checks, not the generated or random

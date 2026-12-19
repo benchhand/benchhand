@@ -1,0 +1,48 @@
+...@../../classes
+direction: right
+
+"aggregate__kernel_build_jobs": {
+  class: aggregate
+  label: "build-jobs"
+  "kernel_build_jobs": {
+    class: document
+    label: "build-jobs  «document»"
+    shape: sql_table
+    "provider": "KernelProvider = kernel-cadquery|kernel-build123d" { constraint: "req" }
+    "output": "KernelBuildOutput" { constraint: "req" }
+    "artifacts": "BuildJobArtifact[0..32000]" { constraint: "req" }
+  }
+  "kernel_build_jobs__BuildJobArtifact": {
+    class: union
+    label: "BuildJobArtifact  «union»"
+    shape: sql_table
+  }
+  "kernel_build_jobs__BuildJobPartArtifact": {
+    class: owned
+    label: "BuildJobPartArtifact  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "role": "BuildJobArtifactRole" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "bytes": "integer" { constraint: "req" }
+  }
+  "kernel_build_jobs__BuildJobModelArtifact": {
+    class: owned
+    label: "BuildJobModelArtifact  «type»"
+    shape: sql_table
+    "model": "BuildJobModelName" { constraint: "req" }
+    "role": "BuildJobArtifactRole" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "bytes": "integer" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelBuildOutput": {
+  class: stub
+  label: "KernelBuildOutput\n(provider/protocol)"
+  link: "../../provider/protocol/06-kernelbuildoutput.svg"
+}
+
+"aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobPartArtifact" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobArtifact": { class: inheritance }
+"aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobModelArtifact" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobArtifact": { class: inheritance }
+"aggregate__kernel_build_jobs"."kernel_build_jobs"."output" -> "stub__provider_protocol__KernelBuildOutput": "output [1]" { class: association }
+"aggregate__kernel_build_jobs"."kernel_build_jobs"."artifacts" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobArtifact": "artifacts [0..32000]" { class: composition }
