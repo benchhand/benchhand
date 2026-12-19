@@ -5,10 +5,11 @@
 """One named local probe of a doctor check, run under a time limit and an output cap (spec 009, FR-066;
 security S6; CWE-400, CWE-426).
 
-A probe is a program looked up on the absolute entries of ``PATH`` and run with fixed arguments, no input, a
-minimal environment and a session of its own. It ends within its time limit, and its stdout and stderr are read
-as they fill, up to one output cap they share; past either limit, its whole process group is killed. Only
-stdout reaches the result, and the runner never interprets it: the check does. Stderr is counted and dropped."""
+A probe is a program looked up on the absolute entries of ``PATH`` and run with fixed arguments, no input but
+the bytes its caller gives up front, a minimal environment and a session of its own. It ends within its time
+limit, and its stdout and stderr are read as they fill, up to one output cap they share; past either limit, its
+whole process group is killed. Only stdout reaches the result, and the runner never interprets it: the check
+does. Stderr is counted and dropped."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import selectors
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -129,18 +131,35 @@ def probe_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return minimal
 
 
-def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[str, str]) -> ProbeResult:
-    """Run ``command`` and give its outcome. ``OSError`` from starting it propagates; the doctor service turns it
-    into the check's ``unknown`` with the errno name."""
-    process = subprocess.Popen(  # noqa: S603 - a fixed, resolved argv, never a shell.
-        list(command),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=dict(environment),
-        start_new_session=True,
-        close_fds=True,
-    )
+def _start(command: Sequence[str], environment: Mapping[str, str], stdin: bytes) -> subprocess.Popen[bytes]:
+    """Start ``command`` in a session of its own. Its stdin is ``/dev/null``, or a temporary file that holds
+    ``stdin`` when that is non-empty: the child reads it at its own pace, so no writer can block on a full pipe."""
+    feed = None
+    if stdin:
+        feed = tempfile.TemporaryFile()  # noqa: SIM115 - closed below, once the child holds its own descriptor
+        feed.write(stdin)
+        feed.seek(0)
+    try:
+        return subprocess.Popen(  # noqa: S603 - a fixed, resolved argv, never a shell.
+            list(command),
+            stdin=subprocess.DEVNULL if feed is None else feed,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=dict(environment),
+            start_new_session=True,
+            close_fds=True,
+        )
+    finally:
+        if feed is not None:
+            feed.close()
+
+
+def run_probe(
+    command: Sequence[str], limits: ProbeLimits, environment: Mapping[str, str], *, stdin: bytes = b""
+) -> ProbeResult:
+    """Run ``command`` and give its outcome; ``stdin``, when given, is its whole input. ``OSError`` from starting
+    it propagates; the doctor service turns it into the check's ``unknown`` with the errno name."""
+    process = _start(command, environment, stdin)
     assert process.stdout is not None and process.stderr is not None
     deadline = time.monotonic() + limits.timeout_s
     output = _Output(max_entries=limits.max_stdout_entries)

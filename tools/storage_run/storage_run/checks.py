@@ -26,6 +26,7 @@ from benchhand_core.middleware.findings import RESULT_OVER_BOUND
 from benchhand_core.record import documents
 from benchhand_core.record.store import document_from_text
 from benchhand_core.storage.hashing import snapshot
+from benchhand_core.storage.ignores import record_ignored
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.verify import BYTES_ABSENT
 from benchhand_core.storage.version_verify import verify_version_bundles
@@ -67,7 +68,8 @@ def file_digests(folder: Path, *, leave_out: Iterable[str] = ()) -> dict[str, st
 @dataclass(frozen=True)
 class StagedInventory:
     """What the seal must publish, read before it runs: the version bundle's files by their key in its manifest
-    (the record files, the build outputs and `build.json`), and each staged result's files and inputs by subject."""
+    (the record files but those the record's own `.gitignore` excludes, the build outputs and `build.json`), and
+    each staged result's files and inputs by subject."""
 
     version_files: dict[str, str]
     result_files: dict[str, dict[str, str]]
@@ -77,7 +79,12 @@ class StagedInventory:
 def staged_inventory(layout: ProjectLayout, job_id: str, subjects: Iterable[str]) -> StagedInventory:
     """The staged build `job_id`'s inventory, with each of `subjects` that has a staged result."""
     staged = layout.staged_build(job_id)
-    version_files = {f"record/{path}": sha256 for path, sha256 in snapshot(layout.root).items()}
+    record = snapshot(layout.root)
+    ignored = record_ignored(layout, tuple(record))
+    left_out = (
+        ignored if isinstance(ignored, frozenset) else frozenset()
+    )  # a git that can't answer refuses the seal
+    version_files = {f"record/{path}": sha256 for path, sha256 in record.items() if path not in left_out}
     version_files |= {f"build/{path}": sha256 for path, sha256 in file_digests(staged / "build").items()}
     version_files["build.json"] = _sha256(staged / "build.json")
     results = {subject: staged / "results" / "checks" / subject for subject in subjects}

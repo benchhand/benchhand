@@ -758,30 +758,83 @@ def test_a_sealed_file_git_ignores_despite_the_managed_exceptions_refuses_the_se
     assert _tree(layout.root / ".benchhand") == before
 
 
-def test_a_record_gitignore_that_ignores_snapshot_files_refuses_the_seal_naming_each_path(
+def _sealed_record(layout: ProjectLayout) -> list[str]:
+    """The record files the manifest of v1 lists, by their path below `record/`."""
+    manifest = json.loads((layout.sealed_version("v1") / "manifest.json").read_bytes())
+    return sorted(key.removeprefix("record/") for key in manifest["files"] if key.startswith("record/"))
+
+
+def test_a_record_gitignore_leaves_the_files_it_excludes_out_of_the_seal_at_any_depth(
     layout: ProjectLayout,
 ) -> None:
-    """FR-071 (bhn-hbkqa): the record's own `.gitignore`, at any depth in `design/`, is copied into the snapshot,
-    where it outranks the managed un-ignore rule; the seal places it there before it asks git, and refuses."""
+    """FR-071 and option A (bhn-nsrm): a file that the record's own `.gitignore`, at any depth in `design/`, excludes
+    isn't part of the record. The seal leaves it out of the snapshot and its inputs, and seals the rest, rule files
+    included."""
     _git_project(layout)
     (layout.design / ".gitignore").write_text("*.pdf\n")
     (layout.design / "parts/.gitignore").write_text("part.yaml\n")
+    _build(layout)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert _sealed_record(layout) == [".gitignore", "parts/.gitignore", "product.yaml"]
+    assert outcome.inputs == ("design/.gitignore", "design/parts/.gitignore", "design/product.yaml")
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+
+
+def test_a_rule_outside_the_record_that_hides_benchhand_still_refuses_the_seal(
+    layout: ProjectLayout,
+) -> None:
+    """FR-071 still applies to a rule from outside the record: a project-level `/.benchhand/` hides every sealed copy
+    and refuses the seal, naming the snapshot files, while the file the record's own rule excludes isn't named."""
+    _git_project(layout)
+    (layout.root / ".gitignore").write_text("/.benchhand/\n")
+    (layout.design / ".gitignore").write_text("/drawings/\n")
+    (layout.design / "drawings").mkdir()
+    (layout.design / "drawings/bracket.dwg").write_bytes(b"AC1032\n")
     _build(layout)
     before = _tree(layout.root / ".benchhand")
 
     refused = _refused(seal.seal(layout))
 
-    assert [(f.code, f.severity.value, f.message) for f in refused.findings] == [
+    v1 = ".benchhand/sealed/versions/v1"
+    assert [(f.code, f.message) for f in refused.findings] == [
         (
             "ignores.shadowed",
-            "error",
             "Git ignores files the version would track, despite the managed exceptions: "
-            ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml, "
-            ".benchhand/sealed/versions/v1/record/sources/datasheet.pdf. Nothing was written.",
+            f"{v1}/manifest.json, {v1}/build.json, {v1}/record/.gitignore, {v1}/record/parts/LMP-0001/part.yaml, "
+            f"{v1}/record/product.yaml and 2 more. Nothing was written.",
         )
     ]
     assert _tree(layout.root / ".benchhand") == before
-    assert _versions(layout) == []
+
+
+def test_an_edit_of_a_record_ignored_file_after_the_build_is_no_record_change_but_a_record_edit_is(
+    layout: ProjectLayout,
+) -> None:
+    """The build's inputs may list a record-ignored file; the seal leaves it out of every comparison. An edit, a
+    removal or an addition below an ignored folder seals; an edit of a record file still refuses."""
+    _git_project(layout)
+    (layout.design / ".gitignore").write_text("/drawings/\n")
+    (layout.design / "drawings").mkdir()
+    (layout.design / "drawings/bracket.dwg").write_bytes(b"AC1032\n")
+    (layout.design / "drawings/plate.dwg").write_bytes(b"AC1032\n")
+    _build(layout)
+    (layout.design / "drawings/bracket.dwg").write_bytes(b"AC1032 edited\n")
+    (layout.design / "drawings/plate.dwg").unlink()
+    (layout.design / "drawings/frame.dwg").write_bytes(b"AC1032\n")
+
+    assert _sealed(seal.seal(layout)).version == "v1"
+
+    _build(layout, "job-2", minute=1)
+    (layout.design / "drawings/bracket.dwg").write_bytes(b"AC1032 edited again\n")
+    (layout.design / "parts/LMP-0001/part.yaml").write_bytes(b"pn: LMP-0001\nmake_buy: buy\n")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.subject) for f in refused.findings] == [("version.record_changed", "design/")]
+    assert "changed: parts/LMP-0001/part.yaml" in refused.findings[0].message
+    assert "drawings" not in refused.findings[0].message
 
 
 def test_a_record_gitattributes_that_converts_snapshot_files_refuses_the_seal(layout: ProjectLayout) -> None:
@@ -802,51 +855,87 @@ def test_a_record_gitattributes_that_converts_snapshot_files_refuses_the_seal(la
     assert _versions(layout) == []
 
 
-def test_a_record_gitignore_that_excludes_a_folder_refuses_the_seal_naming_each_file_below_it(
+def test_a_record_gitignore_folder_rule_leaves_every_file_below_it_out_of_the_seal(
     layout: ProjectLayout,
 ) -> None:
-    """A directory rule in the record's `.gitignore` hides every snapshot file below that folder."""
+    """The Phase 2 gate's case: `design/.gitignore` names `/drawings/`, so nothing below `design/drawings/` is
+    sealed, hashed or checked, and the seal goes on."""
     _git_project(layout)
-    (layout.design / ".gitignore").write_text("parts/\n")
+    (layout.design / ".gitignore").write_text("/drawings/\n")
+    (layout.design / "drawings/sub").mkdir(parents=True)
+    (layout.design / "drawings/sub/bracket.dwg").write_bytes(b"AC1032\n")
     _build(layout)
 
-    refused = _refused(seal.seal(layout))
+    _sealed(seal.seal(layout))
 
-    assert [(f.code, f.message) for f in refused.findings] == [
-        (
-            "ignores.shadowed",
-            "Git ignores files the version would track, despite the managed exceptions: "
-            ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml. Nothing was written.",
-        )
+    assert _sealed_record(layout) == [
+        ".gitignore",
+        "parts/LMP-0001/part.yaml",
+        "product.yaml",
+        "sources/datasheet.pdf",
     ]
-    assert _versions(layout) == []
+    assert not (layout.sealed_version("v1") / "record/drawings").exists()
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+
+
+def test_a_record_gitignore_gives_the_same_sealed_snapshot_in_and_outside_git(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    """FR-017: outside git, git judges the record's own `.gitignore` alone, so a record whose `/drawings/` rule
+    excludes a folder seals the same files, byte for byte, as the same record in git."""
+    (layout.design / "product.yaml").write_bytes(_product({"main_line": "trunk"}))
+    (layout.design / ".gitignore").write_text("/drawings/\n")
+    (layout.design / "drawings").mkdir()
+    (layout.design / "drawings/bracket.dwg").write_bytes(b"AC1032\n")
+    in_git = ProjectLayout((tmp_path / "in-git").resolve())
+    shutil.copytree(layout.root, in_git.root)
+    _git_project(in_git)
+    sealed: list[dict[str, str]] = []
+    for each in (layout, in_git):
+        _build(each)
+        _sealed(seal.seal(each))
+        manifest = json.loads((each.sealed_version("v1") / "manifest.json").read_bytes())
+        sealed.append({key: sha for key, sha in manifest["files"].items() if key.startswith("record/")})
+
+    assert sealed[0] == sealed[1]
+    assert "record/drawings/bracket.dwg" not in sealed[0]
+
+
+def test_a_negated_record_rule_keeps_its_file_in_the_seal(layout: ProjectLayout) -> None:
+    """`!keep.step` reopens the file a `*.step` line excluded: it stays part of the record and is sealed."""
+    _git_project(layout)
+    (layout.design / "sources/.gitignore").write_text("*.step\n!keep.step\n")
+    (layout.design / "sources/keep.step").write_text("ISO-10303-21;\n")
+    (layout.design / "sources/drop.step").write_text("ISO-10303-21;\n")
+    _build(layout)
+
+    _sealed(seal.seal(layout))
+
+    record = _sealed_record(layout)
+    assert "sources/keep.step" in record
+    assert "sources/drop.step" not in record
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
 
 
 @pytest.mark.parametrize(
-    ("rules", "shadowed"),
+    ("rules", "sealed"),
     [
-        ("*.yaml\n!product.yaml\n", ["parts/LMP-0001/part.yaml"]),  # the later negation reopens product.yaml
-        ("!product.yaml\n*.yaml\n", ["parts/LMP-0001/part.yaml", "product.yaml"]),  # the later rule wins
+        ("*.yaml\n!product.yaml\n", [".gitignore", "product.yaml", "sources/datasheet.pdf"]),  # reopened
+        ("!product.yaml\n*.yaml\n", [".gitignore", "sources/datasheet.pdf"]),  # the later rule wins
     ],
 )
 def test_a_record_gitignore_s_negation_reopens_a_file_only_after_the_rule_it_undoes(
-    layout: ProjectLayout, rules: str, shadowed: list[str]
+    layout: ProjectLayout, rules: str, sealed: list[str]
 ) -> None:
     """Git reads the record's rules in their order, the last match winning: a `!` line reopens only what an earlier
-    line ignored."""
+    line excluded, and only a reopened file is sealed."""
     _git_project(layout)
     (layout.design / ".gitignore").write_text(rules)
     _build(layout)
 
-    refused = _refused(seal.seal(layout))
+    _sealed(seal.seal(layout))
 
-    named = ", ".join(f".benchhand/sealed/versions/v1/record/{path}" for path in shadowed)
-    assert [(f.code, f.message) for f in refused.findings] == [
-        (
-            "ignores.shadowed",
-            f"Git ignores files the version would track, despite the managed exceptions: {named}. Nothing was written.",
-        )
-    ]
+    assert _sealed_record(layout) == sealed
 
 
 def _case_insensitive(folder: Path) -> bool:
@@ -867,26 +956,24 @@ def _case_variant_gitignore(layout: ProjectLayout) -> None:
     _build(layout)
 
 
-def test_a_case_variant_gitignore_on_a_case_insensitive_volume_refuses_the_seal(
+def test_a_case_variant_gitignore_on_a_case_insensitive_volume_leaves_its_files_out_of_the_seal(
     layout: ProjectLayout,
 ) -> None:
     """P1 (hbkqab r1): on a case-insensitive volume git finds `sources/.GitIgnore` as `sources/.gitignore`, so its
-    rule hides the snapshot's STEP. The check looks the canonical name up on the project's file system and places
-    the file under that name, whatever the case rules of the scratch folder's file system."""
+    rule is the record's own and the STEP it excludes isn't sealed; the rule file itself is."""
     if not _case_insensitive(layout.root):
         pytest.skip("the project's file system is case-sensitive")
     _case_variant_gitignore(layout)
 
-    refused = _refused(seal.seal(layout))
+    _sealed(seal.seal(layout))
 
-    assert [(f.code, f.message) for f in refused.findings] == [
-        (
-            "ignores.shadowed",
-            "Git ignores files the version would track, despite the managed exceptions: "
-            ".benchhand/sealed/versions/v1/record/sources/bracket.step. Nothing was written.",
-        )
+    assert _sealed_record(layout) == [
+        "parts/LMP-0001/part.yaml",
+        "product.yaml",
+        "sources/.GitIgnore",
+        "sources/datasheet.pdf",
     ]
-    assert _versions(layout) == []
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
 
 
 def test_a_case_variant_gitignore_on_a_case_sensitive_volume_is_no_rule_file_and_the_seal_goes_on(

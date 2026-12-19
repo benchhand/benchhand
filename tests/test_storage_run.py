@@ -122,9 +122,11 @@ def test_a_verify_that_does_not_pass_stops_the_run(tmp_path: Path) -> None:
     assert "verdict fail" in result.steps[-1].outcome
 
 
-def test_a_record_whose_own_gitignore_hides_snapshot_files_stops_the_run_at_the_commit(
+def test_a_record_whose_own_gitignore_excludes_a_folder_runs_through_leaving_it_out_of_the_seal(
     tmp_path: Path,
 ) -> None:
+    """Option A (bhn-nsrm): a file the record's own `.gitignore` excludes isn't part of the record, so the seal
+    leaves it out and every step passes, the commit tracking each snapshot file it sealed."""
     record = make_record(tmp_path)
     (record / "drawings").mkdir()
     (record / "drawings" / "sheet.svg").write_text("<svg/>\n", encoding="utf-8")
@@ -132,9 +134,9 @@ def test_a_record_whose_own_gitignore_hides_snapshot_files_stops_the_run_at_the_
 
     result = run(record, tmp_path / "work", convert_record=False)
 
-    assert result.stopped_at == "commit"
-    assert ": 3 of 4 record snapshot files, " in result.steps[-1].outcome
-    assert result.steps[-1].outcome.endswith("; 1 record snapshot files untracked")
+    assert result.stopped_at is None
+    commit = next(step for step in result.steps if step.name == "commit")
+    assert ": 3 of 3 record snapshot files, " in commit.outcome
 
 
 def _git(folder: Path, *args: str) -> None:

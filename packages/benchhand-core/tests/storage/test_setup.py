@@ -330,30 +330,20 @@ def test_setup_refuses_a_record_with_a_journal_before_it_restores_anything(tmp_p
     assert _stored(project).get("storage") is None
 
 
-def test_a_record_gitignore_that_ignores_a_record_file_refuses_setup_naming_its_snapshot_path(
+def test_a_record_gitignore_that_ignores_a_record_file_lets_setup_run_leaving_the_file_out(
     tmp_path: Path,
 ) -> None:
-    """FR-071 (bhn-hbkqa): the record's own `.gitignore`, deep in `design/`, lands in the snapshot and outranks the
-    managed un-ignore rule there, so setup refuses before it writes anything."""
+    """FR-071 and option A (bhn-nsrm): a file that the record's own `.gitignore`, deep in `design/`, excludes isn't
+    part of the record, so setup's tracking check doesn't plan it and setup runs."""
     project = _project(tmp_path / "project", branch="trunk")
     (project / "design/sources/cad").mkdir(parents=True)
     (project / "design/sources/.gitignore").write_text("*.step\n")
     (project / "design/sources/cad/bracket.step").write_text("ISO-10303-21;\n")
-    product_before = (project / "design/product.yaml").read_bytes()
 
-    refused = _refusal(storage.setup(ProjectLayout(project)))
+    outcome = _result(storage.setup(ProjectLayout(project)))
 
-    assert [(f.code, f.severity.value, f.message) for f in refused.findings] == [
-        (
-            "ignores.shadowed",
-            "error",
-            "Git ignores files the version would track, despite the managed exceptions: "
-            ".benchhand/sealed/versions/v1/record/sources/cad/bracket.step. Nothing was written.",
-        )
-    ]
-    assert (project / "design/product.yaml").read_bytes() == product_before
-    assert not (project / ".benchhand/.gitignore").exists()
-    assert not (project / ".benchhand/.gitattributes").exists()
+    assert outcome.main_line == "trunk"
+    assert (project / ".benchhand/.gitignore").is_file()
 
 
 def test_a_record_gitignore_that_ignores_no_record_file_lets_setup_run(tmp_path: Path) -> None:

@@ -28,7 +28,17 @@ from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
-from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, build_chain
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
+    Surface,
+    build_chain,
+)
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.formats import parse_yaml
@@ -136,6 +146,8 @@ class _RunInputs:
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
     home: Path | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
 
     @property
     def limits(self) -> ResolvedLimits:

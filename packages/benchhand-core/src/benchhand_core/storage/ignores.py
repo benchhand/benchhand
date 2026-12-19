@@ -43,7 +43,9 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
   snapshot will put it (`record_rule_files`), under its canonical name: the project's file system looks each name
   up, so on a case-insensitive volume a `.GitIgnore` counts, as it does for git there. The rule files above the
   version are read by the same lookup; git reads `$GIT_DIR/info/exclude` itself. A rule file in a build output or
-  a carried result isn't placed.
+  a carried result isn't placed. A record file that the record's own `.gitignore` excludes isn't part of the
+  record (`record_ignored`): the snapshot leaves it out before the check, so only a rule from outside the record
+  can shadow a snapshot file.
 - The storage choice is the caller's: this module doesn't read `design/product.yaml`. `None` is the spec
   default for a record with no choice (data-model.md, FR-028); callers must propagate read and validation
   failures and never pass `None` for them.
@@ -91,6 +93,7 @@ __all__ = [
     "contained_machine",
     "managed_contents",
     "read_managed",
+    "record_ignored",
     "record_rule_files",
     "render_gitattributes",
     "render_gitignore",
@@ -290,12 +293,18 @@ _RULE_FILE_CAP = 16 << 20  # bytes; a .gitignore or .gitattributes copied into t
 
 
 def _git_answer(
-    root: Path, arguments: Sequence[str], environ: Mapping[str, str], codes: frozenset[int]
+    root: Path,
+    arguments: Sequence[str],
+    environ: Mapping[str, str],
+    codes: frozenset[int],
+    *,
+    stdin: bytes = b"",
 ) -> bytes:
-    """Git's stdout for `arguments` in `root`, through the probe runner; `GitUnavailable` when it can't answer."""
+    """Git's stdout for `arguments` in `root`, fed `stdin`, through the probe runner; `GitUnavailable` when it
+    can't answer."""
     limits = ProbeLimits(_TRACKING_TIMEOUT_SECONDS, _TRACKING_OUTPUT_BYTES)
     try:
-        result = run_probe(["git", "-C", str(root), *arguments], limits, dict(environ))
+        result = run_probe(["git", "-C", str(root), *arguments], limits, dict(environ), stdin=stdin)
     except FileNotFoundError:
         raise GitUnavailable("git is not installed") from None
     except (OSError, RuntimeError):
@@ -362,6 +371,74 @@ def record_rule_files(layout: ProjectLayout, record: str, paths: Iterable[str]) 
             if source.is_file():
                 found[(PurePosixPath(record) / folder / name).as_posix()] = source
     return found
+
+
+_CHECK_IGNORE_VERBOSE = ("check-ignore", "--no-index", "--verbose", "--stdin", "-z")
+_VERBOSE_FIELDS = 4  # `-z --verbose`: the rule's source, its line, its pattern and the path, each NUL-ended
+
+
+def _left_out(
+    cwd: Path, top: Path, tree: str, paths: Sequence[str], environ: Mapping[str, str]
+) -> frozenset[str]:
+    """The record files among `paths`, asked of git in `cwd` as `<tree>/<path>`, whose deciding rule isn't negated
+    and stands in a `.gitignore` below `cwd`/`tree`; git names a rule's source relative to the work tree's `top`."""
+    asked = b"".join(os.fsencode(f"{tree}/{path}") + b"\0" for path in paths)
+    codes = frozenset({_IGNORED, _NONE_IGNORED})
+    fields = _git_answer(cwd, _CHECK_IGNORE_VERBOSE, environ, codes, stdin=asked).split(b"\0")
+    design = cwd / tree
+    left_out: set[str] = set()
+    for at in range(0, len(fields) - _VERBOSE_FIELDS + 1, _VERBOSE_FIELDS):
+        source, _, pattern, path = fields[at : at + _VERBOSE_FIELDS]
+        rule_file = top / os.fsdecode(source)
+        if (
+            not pattern.startswith(b"!")
+            and rule_file.name == GITIGNORE
+            and rule_file.parent.is_relative_to(design)
+        ):
+            left_out.add(os.fsdecode(path).removeprefix(f"{tree}/"))
+    return frozenset(left_out)
+
+
+def _copy_record_gitignores(layout: ProjectLayout, target: Path, paths: Sequence[str]) -> None:
+    """Copy to `target` each `.gitignore` that the project's file system finds in `design/` or a folder of it that
+    holds one of `paths`, under its canonical name and at its path below `design/`."""
+    folders = {PurePosixPath()} | {folder for path in paths for folder in PurePosixPath(path).parents}
+    for folder in sorted(folders):
+        data = _rule_file(layout.design / folder / GITIGNORE)
+        if data is not None:
+            (target / folder).mkdir(parents=True, exist_ok=True)
+            (target / folder / GITIGNORE).write_bytes(data)
+
+
+def _record_ignored(
+    layout: ProjectLayout, paths: Sequence[str], environ: Mapping[str, str]
+) -> frozenset[str]:
+    tree = layout.design.relative_to(layout.root).as_posix()
+    if current_branch(layout.root, environ=environ) is not NOT_A_REPOSITORY:
+        root = layout.root.resolve(strict=True)
+        top, _ = _repository(root, environ)
+        return _left_out(root, top, tree, paths, environ)
+    with tempfile.TemporaryDirectory(prefix="benchhand-record-ignored-") as folder:
+        scratch = Path(folder).resolve()
+        _git_answer(scratch, ("init", "-q"), environ, frozenset({0}))
+        _copy_record_gitignores(layout, scratch / tree, paths)
+        return _left_out(scratch, scratch, tree, paths, environ)
+
+
+def record_ignored(
+    layout: ProjectLayout, paths: Sequence[str], *, environ: Mapping[str, str] = os.environ
+) -> frozenset[str] | Finding:
+    """The record files among `paths`, POSIX paths below `design/`, that the record's own ignore rules exclude:
+    those whose deciding rule, as `git check-ignore --no-index --verbose` names it, is a pattern that isn't
+    negated, in a `.gitignore` inside `design/`. Such a file isn't part of the record: the seal's snapshot, its
+    record-changed comparisons and setup's tracking check leave it out. A file that a rule from outside the record
+    ignores stays, for `check_tracking` to refuse (FR-071). Outside git, git judges the record's own `.gitignore`
+    files alone, copied into a scratch repository, so the same record gives the same snapshot in and outside git
+    (FR-017). A git that can't answer is the `version.git_unavailable` finding."""
+    try:
+        return _record_ignored(layout, paths, environ) if paths else frozenset()
+    except GitUnavailable as unavailable:
+        return _git_unavailable_finding(unavailable.reason)
 
 
 def _rule_folders(layout: ProjectLayout, root: Path, top: Path) -> tuple[Path, list[Path]]:
@@ -492,7 +569,9 @@ def check_tracking(  # noqa: PLR0913 - the planned files and their rules; `place
     rendered for `choice` and a copy of every other `.gitignore` and `.gitattributes` from the repository's top down
     to `sealed/versions/`. `placed` maps each rule file the version will hold, by its project-relative path, to the
     file it is copied from, such as the record's own `.gitignore` (`record_rule_files`); each is placed there in the
-    scratch tree, so a record rule that ignores a snapshot file is `ignores.shadowed`. The repository's `info/exclude`, `info/attributes` and the user's git settings apply as
+    scratch tree. A record file that a record rule excludes isn't part of the record, so callers leave it out of
+    `paths` first (`record_ignored`). The repository's `info/exclude`, `info/attributes` and the user's git
+    settings apply as
     they are, a relative `core.excludesFile` resolved against the real work tree. Nothing is written to the
     project."""
     try:
@@ -519,7 +598,7 @@ def check_tracking(  # noqa: PLR0913 - the planned files and their rules; `place
                 IGNORES_SHADOWED,
                 "Git ignores files the version would track, despite the managed exceptions",
                 shadowed,
-                "Remove the rule that ignores them (a .gitignore in design/ or above .benchhand/, "
+                "Remove the rule that ignores them (a .gitignore above .benchhand/, "
                 ".git/info/exclude or core.excludesFile), run setup to restore the managed files, then try again.",
             )
         )

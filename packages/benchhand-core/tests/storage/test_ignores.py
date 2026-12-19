@@ -25,6 +25,7 @@ from benchhand_core.storage.ignores import (
     PATH_REFUSED,
     IgnoresRefused,
     IgnoresResult,
+    record_ignored,
     render_gitattributes,
     render_gitignore,
     restore_managed_files,
@@ -442,3 +443,59 @@ def test_a_missing_project_folder_is_not_created(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         restore_managed_files(ProjectLayout(missing), None)
     assert not missing.exists()
+
+
+def test_record_ignored_names_only_the_files_the_record_s_own_gitignore_excludes(project: Path) -> None:
+    """Option A (bhn-nsrm): a file is left out only when git's deciding rule is one that isn't negated, in a
+    `.gitignore` inside `design/`. The project's `*.step` rule is outside the record, so `bracket.step` stays for
+    FR-071 to judge; `!keep.pdf` keeps its file; a rule file is never left out by another record's rule."""
+    (project / ".gitignore").write_bytes(b"*.step\ndrawings/\n")
+    _plant(project, "design/.gitignore", b"/drawings/\n*.pdf\n!keep.pdf\n")
+    _plant(project, "design/sources/.gitignore", b"*.bak\n")
+    planted = [
+        "drawings/sub/a.dwg",
+        "sources/bracket.step",
+        "sources/old.bak",
+        "sources/drop.pdf",
+        "keep.pdf",
+    ]
+    for path in planted:
+        _plant(project, f"design/{path}")
+    paths = sorted([*planted, ".gitignore", "sources/.gitignore"])
+
+    left_out = record_ignored(ProjectLayout(project), paths, environ=_GIT_ENV)
+
+    assert left_out == frozenset({"drawings/sub/a.dwg", "sources/old.bak", "sources/drop.pdf"})
+
+
+def test_record_ignored_keeps_a_file_that_only_a_rule_outside_the_record_excludes(project: Path) -> None:
+    """The project's own `drawings/` rule excludes `design/drawings/a.dwg`, but it isn't the record's: the file stays in
+    the snapshot, and the managed rules track its sealed copy."""
+    (project / ".gitignore").write_bytes(b"drawings/\n")
+    _plant(project, "design/drawings/a.dwg")
+
+    assert record_ignored(ProjectLayout(project), ["drawings/a.dwg"], environ=_GIT_ENV) == frozenset()
+
+
+def test_record_ignored_outside_git_judges_the_record_s_own_gitignore_alone(tmp_path: Path) -> None:
+    """FR-017: outside git the record's own `.gitignore` files are judged in a scratch repository, so the same
+    files are left out as in git, a negation and a rule in a subfolder included."""
+    outside = tmp_path / "outside"
+    _plant(outside, "design/.gitignore", b"/drawings/\n*.pdf\n!keep.pdf\n")
+    _plant(outside, "design/sources/.gitignore", b"*.bak\n")
+    planted = ["drawings/sub/a.dwg", "sources/old.bak", "sources/drop.pdf", "keep.pdf", "product.yaml"]
+    for path in planted:
+        _plant(outside, f"design/{path}")
+    paths = sorted([*planted, ".gitignore", "sources/.gitignore"])
+
+    left_out = record_ignored(ProjectLayout(outside), paths, environ=_GIT_ENV)
+
+    assert left_out == frozenset({"drawings/sub/a.dwg", "sources/old.bak", "sources/drop.pdf"})
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["outside"]  # nothing written beside it
+
+
+def test_record_ignored_with_a_git_that_can_t_run_is_git_unavailable(project: Path) -> None:
+    unavailable = record_ignored(ProjectLayout(project), ["a.pdf"], environ={"PATH": ""})
+
+    assert not isinstance(unavailable, frozenset)
+    assert unavailable.code == "version.git_unavailable"

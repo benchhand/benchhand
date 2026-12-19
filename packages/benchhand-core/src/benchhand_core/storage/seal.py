@@ -21,6 +21,8 @@ between (FR-060, FR-061). The steps follow research R6:
    Then, still before any write, `ignores.check_tracking` asks git about every file the version plans to hold:
    one git ignores is `ignores.shadowed`, one git would convert at checkout is `ignores.converted` (FR-071), and
    the managed files that differ from their content are found, for step 12 (`ignores.stale_managed_files`).
+   A record file that the record's own `.gitignore` excludes isn't part of the record (`ignores.record_ignored`):
+   the snapshot leaves it out, and so does every record-changed comparison below, on the build's inputs too.
 3. `take_results` renames the build's `results/` to `results.taken/`, the cutoff for late check writers.
 4. The record is read from `design/`, junk skipped as `storage.hashing.snapshot` skips it (`record_paths`), and
    the sha256 of the bytes read, the one hash of this step, is compared with the build's recorded inputs: a
@@ -105,6 +107,7 @@ from benchhand_core.storage.hashing import TreeRefusedError, record_paths, snaps
 from benchhand_core.storage.ignores import (
     IgnoresRefused,
     check_tracking,
+    record_ignored,
     record_rule_files,
     restore_managed_files,
     stale_managed_files,
@@ -358,19 +361,29 @@ def _rolled_back(held: _Held, build: CompletedBuild, attempt: _Attempt) -> Itera
         raise
 
 
-def _read_record(layout: ProjectLayout, build: CompletedBuild) -> tuple[dict[str, bytes], dict[str, str]]:
+def _without(hashes: Mapping[str, str], left_out: frozenset[str]) -> dict[str, str]:
+    """`hashes`, record paths below `design/` and their sha256, without the record-ignored files `left_out`."""
+    return {path: sha256 for path, sha256 in hashes.items() if path not in left_out}
+
+
+def _read_record(
+    layout: ProjectLayout, build: CompletedBuild, left_out: frozenset[str]
+) -> tuple[dict[str, bytes], dict[str, str]]:
     """Step 4: each record file's bytes, by its key `record/<path>`, and its sha256 by its project-relative path,
-    once the sha256 match the build's inputs. A file gone since the walk counts as removed."""
+    once the sha256 match the build's inputs; the record-ignored files `left_out` are read and compared on neither
+    side. A file gone since the walk counts as removed."""
     files: dict[str, bytes] = {}
     hashes: dict[str, str] = {}
     for path in record_paths(layout.root):  # each file is hashed as read, once
+        if path in left_out:
+            continue
         try:
             data = read_regular(layout.design / path, FILE_CAP)
         except FileNotFoundError:
             continue
         files[_RECORD + path] = data
         hashes[path] = hashlib.sha256(data).hexdigest()
-    check_record_unchanged(build.manifest.inputs, hashes)
+    check_record_unchanged(_without(build.manifest.inputs, left_out), hashes)
     return files, {RECORD_ROOT + path: sha256 for path, sha256 in hashes.items()}
 
 
@@ -430,12 +443,17 @@ def _version_fields(build: CompletedBuild, label: str, carried: tuple[Carried, .
 
 def _check_tracking(
     layout: ProjectLayout, build: CompletedBuild, label: str, choice: Any, environ: Mapping[str, str]
-) -> None:
+) -> frozenset[str]:
     """Before any write: git tracks every file the version plans to hold as written, under the record's own rule
-    files where the snapshot will put them (FR-071)."""
+    files where the snapshot will put them (FR-071). Returns the record-ignored files, found among the record's
+    files and the build's inputs, which the snapshot leaves out."""
     version = layout.sealed_version(label).relative_to(layout.root).as_posix()
     binaries = set(build.manifest.binaries)
-    record = record_paths(layout.root)  # the names alone: step 4 hashes the bytes it reads
+    walked = record_paths(layout.root)  # the names alone: step 4 hashes the bytes it reads
+    left_out = record_ignored(layout, sorted({*walked, *build.manifest.inputs}), environ=environ)
+    if isinstance(left_out, Finding):
+        raise _Refused(left_out)
+    record = [path for path in walked if path not in left_out]
     texts = [f"{version}/{MANIFEST}", f"{version}/{BUILD_JSON}"]
     texts += [f"{version}/{_RECORD}{path}" for path in record]
     texts += [f"{version}/{_BUILD}{path}" for path in sorted(build.manifest.outputs) if path not in binaries]
@@ -443,6 +461,7 @@ def _check_tracking(
     placed = record_rule_files(layout, f"{version}/{_RECORD.rstrip('/')}", record)
     if findings := check_tracking(layout, texts, planned, choice, placed=placed, environ=environ):
         raise _Refused(*findings)
+    return left_out
 
 
 @dataclass(frozen=True)
@@ -512,14 +531,14 @@ def _judged(
         raise _Refused(*indeterminate(layout, error, judged).findings) from None
 
 
-def _assemble(
-    held: _Held, build: CompletedBuild, label: str, choice: Any, attempt: _Attempt
+def _assemble(  # noqa: PLR0913 - the seal's held state, its plan and the record-ignored files step 2 found
+    held: _Held, build: CompletedBuild, label: str, choice: Any, attempt: _Attempt, left_out: frozenset[str]
 ) -> tuple[StagedBundle, tuple[str, ...], CarryJudgement]:
     """Steps 3 to 8: the version assembled in staging, the record files it read and the carry-forward judgement,
     with the intent written. `_rolled_back` undoes them on any failure."""
     layout, cancelled = held.layout, held.cancelled
     take_results(build, held.lock)
-    record, record_hashes = _read_record(layout, build)
+    record, record_hashes = _read_record(layout, build, left_out)
     texts, binaries = _read_outputs(build)
     judgement = _judged(layout, build, label, record_hashes, held)  # step 6
     _check_carried_tracking(held, judgement.carried, choice)
@@ -534,7 +553,8 @@ def _assemble(
         cancelled=cancelled,
         prefix=SEAL_ASSEMBLY_PREFIX,
     )
-    check_record_unchanged(build.manifest.inputs, snapshot(layout.root))  # step 7
+    current = _without(snapshot(layout.root), left_out)  # step 7
+    check_record_unchanged(_without(build.manifest.inputs, left_out), current)
     _write_intent(layout, build, label, judgement.carried, attempt)  # step 8
     return staged, tuple(sorted(RECORD_ROOT + key.removeprefix(_RECORD) for key in record)), judgement
 
@@ -691,11 +711,11 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
                 return _recovered_only(held, recovery)
             raise _no_staged_build(recovery.findings)
         label = next_label(layout)
-        _check_tracking(layout, build, label, choice, environ)
+        left_out = _check_tracking(layout, build, label, choice, environ)
         stale = _stale(layout, choice)
     attempt = _Attempt()
     with _rolled_back(held, build, attempt):
-        staged, inputs, judgement = _assemble(held, build, label, choice, attempt)
+        staged, inputs, judgement = _assemble(held, build, label, choice, attempt, left_out)
         warnings = _commit(layout, staged, attempt, held.cancelled)
     completed = _complete(held, _Planned(build, label, choice, judgement.carried, attempt.manifest, stale))
     return SealOutcome(
