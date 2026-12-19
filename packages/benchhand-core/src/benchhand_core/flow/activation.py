@@ -79,6 +79,7 @@ from benchhand_core.record.evidence.built import FULL_CHECK_BUNDLE, BuiltVersion
 from benchhand_core.record.evidence.reader import (
     BuiltVersionChangedError,
     BuiltVersionError,
+    BuiltVersionManifestError,
     VersionRef,
     label_of,
     read_built_version,
@@ -297,10 +298,13 @@ def sealed_version(
 
 def refused_sealed_version(label: str, refused: BuiltVersionError) -> SealedVersion | None:
     """What built `label`, whose read refused as `refused`, gives the gates: a folder that doesn't match its manifest
-    is no packet read and every kind of its check bundles stale, never not built (ADR-0026, amendment of
-    2026-12-16); any other refusal is not built (None)."""
+    (ADR-0026, amendment of 2026-12-16), or a manifest that is there but doesn't read or breaks its contract, such
+    as a malformed `carried` list (review delta1 of bhn-nshgn), is no packet read and every kind of its check
+    bundles stale, never not built; any other refusal is not built (None)."""
     if isinstance(refused, BuiltVersionChangedError):
         return sealed_version(label, refused.manifest_sha256, (), frozenset(BundleKind))
+    if isinstance(refused, BuiltVersionManifestError):
+        return sealed_version(label, None, (), frozenset(BundleKind))
     return None
 
 

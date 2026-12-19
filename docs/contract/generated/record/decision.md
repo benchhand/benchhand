@@ -415,7 +415,7 @@ Type: object
 | `gate` | [`gate_id`](common.md#gate_id) | yes |  |
 | `stage` | [`stage`](common.md#stage) | yes | The flow stage the gate belongs to |
 | `version` | [`version`](common.md#version) | no | The built version the gate decided on |
-| `evidence` | array of [`project_path`](common.md#project_path) | no | The result files the gate decided on `minItems: 1`, `uniqueItems: true` |
+| `evidence` | array of [`sealed_bundle_path`](bundle-manifest.md#sealed_bundle_path) or [`project_path`](common.md#project_path) | no | The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths `minItems: 1`, `uniqueItems: true` |
 | `supersedes` | [`decisions`](#decisions) | no |  |
 | `approval` | [`approval`](#approval) | no |  |
 | `commits` | [`commitment_scope`](#commitment_scope) | no | The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment |

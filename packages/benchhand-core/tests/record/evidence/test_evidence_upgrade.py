@@ -8,12 +8,15 @@ A converted project has its authored record under design/ and its prototype hist
 (FR-005): a future migrate apply copies the authored files and leaves hw/ untouched
 (docs/contract/record-migration.md), so the project keeps its built versions at record_version 2. The reader
 checks the seal on the bytes on disk, then upgrades what it reads with migrate's own rules, never writes, and
-the digests keep covering the bytes on disk.
+the digests keep covering the bytes on disk. No seal carried the prototype's packets under hw/, so the reader never
+credits one (audit G2, bhn-nshgn): a packet's upgrade is read off a version sealed under .benchhand/sealed/ that
+carries a record_version 2 packet.
 """
 
 from __future__ import annotations
 
 import builtins
+import hashlib
 import json
 import re
 import shutil
@@ -27,6 +30,7 @@ from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed
 from benchhand_core.record.evidence.reader import read_built_version, read_snapshot
+from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.migrate.sealed import upgrade_snapshot_document
 from benchhand_core.record.model import Record
@@ -37,22 +41,25 @@ from benchhand_core.storage.legacy import legacy_tree
 from record_support import convert
 
 from ..conftest import LAMP_ARM_HW
-from .conftest import seal, sha256
-from .digest_case import build_version, write_case
+from .conftest import seal, seal_check, sha256
+from .digest_case import SEALED, build_version, write_case
 
 TODAY = date(2026, 6, 1)
 REPLAY_HW = Path(__file__).resolve().parents[5] / "tests/fixtures/replay/hw"
 PACKET = "hw/checks/v1/cad"
 VERSION = "hw/versions/v1"
+SEALED_PACKET = f"{SEALED}/checks/v1/cad"
+SEALED_VERSION = f"{SEALED}/versions/v1"
 
-# The acceptance inventory of `migrated_v2` and its evidence_sha256, derived once (bhn-aef fix round 1) without
-# the production helpers: the files were listed by the inventory's definition (digest.py, evidence.py:1283-1317)
-# read off the fixture (the ledger files that exist, the ledger entry's artifact, bundle manifest and source and
-# criterion-source artifacts, the version's packet manifests, every file under design/manufacturing/sources/ and
-# each part's specification artifact), each hashed with hashlib, and the digest computed by hand as the sha256 of
-# the canonical JSON {"schema": "cad-acceptance-inventory/1", "files": sorted [path, sha256] pairs}. The
-# reader gave the same set and digest. Authored files are under design/, sealed history under hw/ (bhn-9rr9).
-V2_INVENTORY = [
+# The acceptance inventory of `migrated_v2` rebuilt with its record_version 2 packet carried (`rebuilt` at 2),
+# listed by hand without the production helpers: by the inventory's definition (digest.py, evidence.py:1283-1317)
+# read off the fixture, the ledger files that exist, the ledger entry's artifact, bundle manifest and source and
+# criterion-source artifacts, the version's carried packet manifest, every file under design/manufacturing/sources/
+# and each part's specification artifact. Authored files are under design/, the bench capture under hw/ and the
+# carried packet under .benchhand/sealed/ (bhn-nshgn, review r1 P2). The prototype's hw/ packet manifest is no
+# entry: no seal carried it.
+V2_CARRIED_INVENTORY = [
+    ".benchhand/sealed/checks/v1/cad/manifest.json",
     "design/docs/readback.txt",
     "design/manufacturing/evidence.yaml",
     "design/manufacturing/sources/curves/creep.csv",
@@ -61,9 +68,7 @@ V2_INVENTORY = [
     "design/parts/LMP-0010/sources/lampholder-insert-requirement.md",
     "design/verification.csv",
     "hw/captures/v1/bench/manifest.json",
-    "hw/checks/v1/cad/manifest.json",
 ]
-V2_EVIDENCE_SHA256 = "b4b5af2adcf6e5c0db7d95461aacbb60b9563b428d12c2074b654814a498f835"
 
 
 def hashes(directory: Path) -> dict[str, str]:
@@ -76,7 +81,7 @@ def hashes(directory: Path) -> dict[str, str]:
 
 
 def _version_sha(root: Path) -> str:
-    return sha256(root / VERSION / "manifest.json")
+    return sha256(root / SEALED_VERSION / "manifest.json")
 
 
 @pytest.fixture
@@ -112,15 +117,30 @@ def codes(result: dict[str, Any]) -> set[str]:
     return {finding["code"] for finding in result["findings"]}
 
 
-def test_a_v2_packet_upgrades_in_memory_and_counts(migrated_v2: Path) -> None:
+def test_a_v2_packet_under_hw_is_refused_as_no_seal_carried_it(migrated_v2: Path) -> None:
     on_disk = (migrated_v2 / PACKET / "result.json").read_bytes()
-    assert json.loads(on_disk)["record_version"] == 2
     _, built = read(migrated_v2)
+    assert built.packets == ()
+    assert [(finding.code, finding.path, finding.message) for finding in built.packet_findings] == [
+        (
+            "packet.invalid",
+            f"{PACKET}/result.json",
+            f"{PACKET}: the version's manifest doesn't list it as carried, so no seal carried it",
+        )
+    ]
+    assert (migrated_v2 / PACKET / "result.json").read_bytes() == on_disk  # nothing is written back
+
+
+def test_a_v2_packet_upgrades_in_memory_and_counts(migrated_v2: Path, tmp_path: Path) -> None:
+    root = rebuilt(migrated_v2, tmp_path, 2)
+    on_disk = (root / SEALED_PACKET / "result.json").read_bytes()
+    assert json.loads(on_disk)["record_version"] == 2
+    _, built = read(root)
     assert built.packet_findings == ()
     [packet] = built.packets
     assert packet.data["record_version"] == 3
-    assert packet.bundle == PACKET
-    assert (migrated_v2 / PACKET / "result.json").read_bytes() == on_disk  # nothing is written back
+    assert packet.bundle == SEALED_PACKET
+    assert (root / SEALED_PACKET / "result.json").read_bytes() == on_disk  # nothing is written back
 
 
 def test_a_v2_snapshot_upgrades_in_memory_and_staleness_is_computed(migrated_v2: Path) -> None:
@@ -159,25 +179,28 @@ def test_a_v2_snapshot_with_a_bare_carriage_return_after_record_version_leaves_s
     assert "bare carriage return" in built.staleness.reason
 
 
-def test_a_v2_packet_that_cannot_be_upgraded_is_a_finding_and_counts_as_nothing(migrated_v2: Path) -> None:
-    result_json = migrated_v2 / PACKET / "result.json"
+def test_a_v2_packet_that_cannot_be_upgraded_is_a_finding_and_counts_as_nothing(
+    migrated_v2: Path, tmp_path: Path
+) -> None:
+    root = rebuilt(migrated_v2, tmp_path, 2)
+    result_json = root / SEALED_PACKET / "result.json"
     data = json.loads(result_json.read_text(encoding="utf-8"))
     data["producer"] = 7  # a v2 form that breaks the v3 contract, which upgrading cannot repair
     result_json.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-    seal(migrated_v2 / PACKET, version_manifest_sha256=_version_sha(migrated_v2))
-    _, built = read(migrated_v2)
+    seal_check(root / SEALED_PACKET, version_manifest_sha256=_version_sha(root))
+    _, built = read(root)
     assert built.packets == ()
     [finding] = built.packet_findings
     assert finding.code == "packet.unupgradable"
-    assert finding.path == f"{PACKET}/result.json"
+    assert finding.path == f"{SEALED_PACKET}/result.json"
     assert "record_version 2" in finding.message
     assert "/producer" in finding.message
-    assert PACKET in built.bound_bundles  # sealed and bound, so the inventory holds it
+    assert SEALED_PACKET in built.bound_bundles  # sealed and bound, so the inventory holds it
 
 
 def test_a_v3_packet_is_unchanged(migrated_v2: Path, tmp_path: Path) -> None:
-    twin = rebuilt_in_v3(migrated_v2, tmp_path)
-    on_disk = json.loads((twin / PACKET / "result.json").read_text(encoding="utf-8"))
+    twin = rebuilt(migrated_v2, tmp_path)
+    on_disk = json.loads((twin / SEALED_PACKET / "result.json").read_text(encoding="utf-8"))
     assert on_disk["record_version"] == 3
     _, built = read(twin)
     [packet] = built.packets
@@ -186,12 +209,12 @@ def test_a_v3_packet_is_unchanged(migrated_v2: Path, tmp_path: Path) -> None:
 
 
 def test_a_v3_packet_that_breaks_its_contract_stays_packet_invalid(migrated_v2: Path, tmp_path: Path) -> None:
-    twin = rebuilt_in_v3(migrated_v2, tmp_path)
-    result_json = twin / PACKET / "result.json"
+    twin = rebuilt(migrated_v2, tmp_path)
+    result_json = twin / SEALED_PACKET / "result.json"
     data = json.loads(result_json.read_text(encoding="utf-8"))
     data["producer"] = 7
     result_json.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-    seal(twin / PACKET, version_manifest_sha256=_version_sha(twin))
+    seal_check(twin / SEALED_PACKET, version_manifest_sha256=_version_sha(twin))
     _, built = read(twin)
     assert [finding.code for finding in built.packet_findings] == ["packet.invalid"]
 
@@ -217,35 +240,39 @@ def test_a_snapshot_document_past_the_record_yaml_limit_is_refused_naming_it(mig
     assert (caught.value.limit.name, caught.value.limit.value) == ("record.yaml_max_bytes", 1_048_576)
 
 
-def rebuilt_in_v3(migrated_v2: Path, tmp_path: Path) -> Path:
-    """The twin: the migrated project with v1 built again in v3 forms, from its migrated documents."""
-    twin = tmp_path / "twin"
+def rebuilt(migrated_v2: Path, tmp_path: Path, packet_version: int = 3) -> Path:
+    """The twin: the migrated project with v1 built again under .benchhand/sealed/ from its migrated documents, its
+    packet at `packet_version` and carried, so the reader credits it."""
+    twin = tmp_path / f"twin-{packet_version}"
     shutil.copytree(migrated_v2, twin)
     shutil.rmtree(twin / "hw/versions")
     shutil.rmtree(twin / "hw/checks")
-    build_version(twin, "design", 3)
+    build_version(twin, "design", packet_version)
     return twin
 
 
 def test_a_v2_built_version_and_its_v3_twin_agree(migrated_v2: Path, tmp_path: Path) -> None:
-    """Everything the upgrade feeds agrees with a version built in v3 forms from the same record: the
-    packet's data, the built snapshot's fingerprints, staleness and the expected digest. The inventory agrees
-    on every key but the packet's manifest, which states the sealed bytes and so differs."""
-    twin = rebuilt_in_v3(migrated_v2, tmp_path)
+    """Everything the upgrade feeds agrees with a version built in v3 forms from the same record: the built
+    snapshot's fingerprints, staleness and the expected digest, and, for a carried packet at record_version 2 and
+    its v3 twin, the packet's data, the statuses and the findings. The inventory agrees on every key but the
+    packet's manifest, which states the sealed bytes and so differs."""
+    twin = rebuilt(migrated_v2, tmp_path)
+    v2_packet = rebuilt(migrated_v2, tmp_path, 2)
     record, built = read(migrated_v2)
     twin_record, twin_built = read(twin)
-    assert [dict(p.data) for p in built.packets] == [dict(p.data) for p in twin_built.packets]
+    assert [dict(p.data) for p in read(v2_packet)[1].packets] == [dict(p.data) for p in twin_built.packets]
     assert built.staleness == twin_built.staleness == ChangedSinceBuild({})
     snapshot = _snapshot(migrated_v2, record)
-    twin_snapshot = _snapshot(twin, twin_record)
+    twin_snapshot = read_snapshot(WorkingTree(twin), f"{SEALED_VERSION}/record", twin_record)
     placed = inventory(snapshot.assembly, snapshot.parts)[0]
     twin_placed = inventory(twin_snapshot.assembly, twin_snapshot.parts)[0]
     assert fp.subject_fingerprints(view(snapshot), placed, built.current_geometry) == fp.subject_fingerprints(
         view(twin_snapshot), twin_placed, twin_built.current_geometry
     )
-    result, twin_result = dumped(migrated_v2), dumped(twin)
+    result, twin_result = dumped(v2_packet), dumped(twin)
+    assert dumped(migrated_v2)["expected_sha256"] == twin_result["expected_sha256"]
     assert result["expected_sha256"] == twin_result["expected_sha256"]
-    manifest = f"{PACKET}/manifest.json"
+    manifest = f"{SEALED_PACKET}/manifest.json"
     ours, theirs = result["acceptance"]["inventory"], twin_result["acceptance"]["inventory"]
     assert ours[manifest] != theirs[manifest]
     assert {k: v for k, v in ours.items() if k != manifest} == {
@@ -255,17 +282,46 @@ def test_a_v2_built_version_and_its_v3_twin_agree(migrated_v2: Path, tmp_path: P
     assert codes(result) == codes(twin_result)
 
 
-def test_a_v2_built_versions_evidence_digest_is_the_one_of_its_bytes(migrated_v2: Path) -> None:
-    """Pin: the inventory and digest of a v2 built version, both fixed literals, so a dropped or added entry, or
-    a digest of upgraded forms instead of the bytes on disk, fails. A digest already recorded for one stays
-    valid."""
+def test_a_v2_built_version_with_a_packet_under_hw_forms_no_evidence_digest(migrated_v2: Path) -> None:
+    """The prototype's v2 built version holds a packet under hw/ that no seal carried, so its acceptance is refused
+    and no evidence digest forms: a digest recorded for one by the prototype is not formed again (audit G2,
+    bhn-nshgn; owner decision of 2026-12-16, no legacy concession)."""
     acceptance = dumped(migrated_v2)["acceptance"]
-    assert sorted(acceptance["inventory"]) == V2_INVENTORY
-    assert acceptance["evidence_sha256"] == V2_EVIDENCE_SHA256
+    assert acceptance == {
+        "status": "refused",
+        "reason": (
+            f"{PACKET}/result.json: {PACKET}: the version's manifest doesn't list it as carried, so no seal "
+            "carried it"
+        ),
+    }
     assert (
         json.loads((migrated_v2 / PACKET / "result.json").read_text(encoding="utf-8"))["record_version"] == 2
     )
-    assert acceptance["inventory"] == {path: sha256(migrated_v2 / path) for path in V2_INVENTORY}
+
+
+def test_a_carried_v2_packets_evidence_digest_is_the_one_of_its_bytes(
+    migrated_v2: Path, tmp_path: Path
+) -> None:
+    """The inventory and digest of a version carrying a record_version 2 packet, against an oracle the production
+    code doesn't form: the hand-listed inventory, each file hashed with hashlib, and the digest computed here as the
+    sha256 of the canonical JSON {"schema": "cad-acceptance-inventory/1", "files": sorted [path, sha256] pairs}
+    (evidence.py:1320). A dropped or added entry, or a digest of upgraded forms instead of the bytes on disk,
+    fails."""
+    root = rebuilt(migrated_v2, tmp_path, 2)
+    assert (
+        json.loads((root / SEALED_PACKET / "result.json").read_text(encoding="utf-8"))["record_version"] == 2
+    )
+    files = {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in V2_CARRIED_INVENTORY}
+    framed = {
+        "schema": "cad-acceptance-inventory/1",
+        "files": sorted([path, sha] for path, sha in files.items()),
+    }
+    canonical = json.dumps(framed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+    acceptance = dumped(root)["acceptance"]
+
+    assert acceptance["inventory"] == files
+    assert acceptance["evidence_sha256"] == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 @pytest.mark.parametrize("form", [2, 3])
@@ -273,21 +329,21 @@ def test_a_consistent_packet_earns_its_obligation_status_in_both_forms(
     form: int, migrated_v2: Path, tmp_path: Path
 ) -> None:
     """The pinned fixture's packet contradicts itself (a fail outcome under a pass result), so assessment
-    refuses it in both forms. With the outcome and the aggregate agreeing, the v2 packet, upgraded in
+    refuses it in both forms. With the outcome and the aggregate agreeing, the carried v2 packet, upgraded in
     memory, and its v3 twin each supply the obligation's status."""
-    root = migrated_v2 if form == 2 else rebuilt_in_v3(migrated_v2, tmp_path)
-    result_json = root / PACKET / "result.json"
+    root = rebuilt(migrated_v2, tmp_path, form)
+    result_json = root / SEALED_PACKET / "result.json"
     data = json.loads(result_json.read_text(encoding="utf-8"))
     assert data["record_version"] == form
     data["outcomes"][0]["outcome"] = "pass"
     result_json.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-    seal(root / PACKET, version_manifest_sha256=_version_sha(root))
+    seal_check(root / SEALED_PACKET, version_manifest_sha256=_version_sha(root))
     result = dumped(root)
     assert "packet.invalid" not in codes(result)
     assert "packet.unupgradable" not in codes(result)
     [status] = [s for s in result["statuses"] if s["obligation"]["id"] == "cad.readback@LMP-0001"]
     assert status["result"] == "pass"
-    assert status["sources"] == [PACKET]
+    assert status["sources"] == [SEALED_PACKET]
 
 
 # --- Sealed history reads unchanged after the 006 contract bumps (006 FR-033, FR-019) -------------------------
