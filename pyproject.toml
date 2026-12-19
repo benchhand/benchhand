@@ -60,7 +60,13 @@ ignore = ["E501"]
 max-complexity = 10
 
 [tool.pytest.ini_options]
-testpaths = ["packages", "providers/freecad/tests", "providers/kernel/tests/unit", "tests", "tools/eval/tests"]
+testpaths = [
+  "packages",
+  "providers/freecad/tests",
+  "providers/kernel/tests/unit",
+  "tests",
+  "tools/eval/tests",
+]
 pythonpath = [
   "tools/gen",
   "tools/equiv",
