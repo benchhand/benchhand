@@ -10,6 +10,7 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 | Contract | Schemas are valid, their examples validate, generated code matches `contracts/` | `tests/` | Every PR, and nightly on `main` |
 | API | One public surface end to end in-process: an MCP tool call through the server, or a provider through the protocol host with a fake provider | `packages/*/tests/api/` | Every PR, and nightly on `main` |
 | Wheel | A built wheel installs in a fresh venv and runs outside the checkout | `packages/*/tests/`, marked `wheel` | Every PR, and nightly on `main`, as its own step (`just test-wheel`); the default `pytest` run skips them |
+| Kernel | A kernel provider's own suite, with its real kernel: `providers/kernel/tests/kernel/` for CadQuery and build123d, `providers/kernel/tests/standalone/` for build123d and benchhand-sdk alone | `providers/kernel/tests/` | Outside pull requests, in CI's `provider-conformance` job, each in its environment built from its lock (`just kernel-test cadquery\|build123d\|standalone`) |
 | End to end | The lamp-arm project from GROUND to RELEASE through MCP, with real kernels and FreeCAD | `tests/e2e/` | Planned, not yet built: nightly on `main`, and on PRs labelled `e2e` |
 
 ## Rules

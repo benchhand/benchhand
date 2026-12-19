@@ -4,6 +4,7 @@
 
 import "@typespec/json-schema";
 import "../record/common.tsp";
+import "../tool/descriptor.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -11,10 +12,27 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/model/diff/")
 namespace Models.Diff;
 
+const ModelDiffTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "model.diff",
+  title: "Compare two versions",
+  description: "Compares two versions part by part, each a sealed version or a staged build by its job id, and returns one row per part in either version. A part whose STEP data sections hash equal is unchanged without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition under the time budget. A part the budget doesn't reach is approximate, with its voxel pitch, or unknown, never unchanged; a part whose comparison fails is an error row, and the diff goes on. Measures only and gives no verdict.",
+  access: "read",
+  stage_gate_class: "none",
+  execution_mode: "sync-or-job",
+  phase: 4,
+  flag: "kernel-tools",
+  annotations: #{
+    read_only: true,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
 /** Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the payload of model.diff, which the host builds: the kernel/inspect hook's diff operation returns only the rows of the parts the host's fast path didn't settle, and the host merges them with its fast-path rows and adds the version labels, the budget in force and complete. List item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison, and one the exact partition finds equal is unchanged by exact; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part only one version has is added or removed, with no method. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201) */
 @summary("benchhand version diff result, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/model/diff.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension(
   "if",
@@ -37,11 +55,11 @@ namespace Models.Diff;
 @extension("then", #{ properties: #{ complete: #{ `const`: false } } })
 @extension("else", #{ properties: #{ complete: #{ `const`: true } } })
 model VersionDiffResult {
-  /** The earlier version */
-  a: DiffVersion;
+  /** The earlier version, as the call named it */
+  a: DiffVersionSelector;
 
-  /** The later version */
-  b: DiffVersion;
+  /** The later version, as the call named it */
+  b: DiffVersionSelector;
 
   /** One row per part in either version, ordered by part number: at most 10,000, twice spec 006's budget of 5,000 occurrences */
   @maxItems(10000)
@@ -55,6 +73,31 @@ model VersionDiffResult {
   /** false when any row is approximate, unknown or an error, and true otherwise */
   complete: boolean;
 }
+
+/** The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult */
+@extension("x-tool", ModelDiffTool)
+@extension("x-tool-payload", VersionDiffResult)
+model DiffInput {
+  a: DiffVersionSelector;
+  b: DiffVersionSelector;
+}
+
+/** A version model.diff compares: a sealed version by its label, or a staged build by its job id, as model/export's VersionSelector names it (FR-065) */
+@oneOf
+union DiffVersionSelector {
+  DiffVersion,
+  DiffStagedBuildRef,
+}
+
+/** A staged build, by the job id that names its folder under .benchhand/staging/. It is model/export's StagedBuildRef, written out because model/diff can't refer to model/export or jobs/job: each reaches model/diff through provider/protocol, and a cycle of contracts breaks the generated models. tests/test_kernel_contracts.py checks that the two accept the same values */
+model DiffStagedBuildRef {
+  staged: DiffJobId;
+}
+
+/** A job id, as jobs/job's JobId: a letter or digit, then up to 63 letters, digits, _ or - */
+@pattern("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+@maxLength(64)
+scalar DiffJobId extends string;
 
 /** A built version label of at most 16 characters: Records.Common.version, bounded */
 @maxLength(16)
@@ -218,6 +261,9 @@ alias DiffVolumes = {
     complete: false,
   }
 );
+
+@@example(DiffInput, #{ a: "v3", b: "v4" });
+@@example(DiffInput, #{ a: "v4", b: #{ staged: "build-01JDQ4" } });
 
 @@example(
   DiffUnchangedRow,

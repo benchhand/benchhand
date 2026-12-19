@@ -4,6 +4,10 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateDiffInput: ValidateFunction;
+export declare const validateDiffVersionSelector: ValidateFunction;
+export declare const validateDiffStagedBuildRef: ValidateFunction;
+export declare const validateDiffJobId: ValidateFunction;
 export declare const validateDiffVersion: ValidateFunction;
 export declare const validateDiffRow: ValidateFunction;
 export declare const validateDiffUnchangedRow: ValidateFunction;

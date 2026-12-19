@@ -41,6 +41,7 @@ Part = part_schema.Part
 Policy = policy_schema.Policy
 Trials = trial_schema.Trials
 AnnotationEdits = annotations_schema.AnnotationEdits
+AnnotationSet = annotations_schema.AnnotationSet  # derived by Phase 4 tools, never stored in the record
 DecisionFrontMatter = decision_schema.DecisionFrontMatter
 DecisionFront = decision_schema.GateDecision | decision_schema.DesignDecision
 Guideline = manufacturing_guideline_schema.ManufacturingGuideline

@@ -234,6 +234,7 @@ export interface DesignDecision {
   chosen_options?: [string, ...string[]];
   carry_forward?: CarryForward;
   policy?: PolicyScope;
+  accepts_unproved_intervals?: IntervalAcceptance;
   recheck?: RecheckScope;
 }
 /**
@@ -315,6 +316,15 @@ export interface PolicyScope {
   after: string;
 }
 /**
+ * The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051)
+ */
+export interface IntervalAcceptance {
+  /**
+   * A built version label
+   */
+  version: string;
+}
+/**
  * The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive)
  */
 export interface RecheckScope {
@@ -391,6 +401,15 @@ export interface AcceptanceScope1 {
    */
   bundle: string;
   result: string;
+}
+/**
+ * The version whose unproved between-sample intervals a decision accepts
+ */
+export interface IntervalAcceptance1 {
+  /**
+   * A built version label
+   */
+  version: string;
 }
 /**
  * The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once

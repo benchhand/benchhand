@@ -35,7 +35,13 @@ from benchhand_core.middleware import CallContext, ChainSlots, PlaceholderBody, 
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost
-from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.builder import (
+    BuildRequest,
+    BuiltEnvironment,
+    EnvironmentBuilder,
+    ResolvedBuild,
+)
+from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_core.tools.provider_cli import provider_cli_body
 
 SYNTHETIC = (
@@ -344,6 +350,125 @@ def test_body_an_admin_entry_of_an_environment_the_host_builds_is_refused_and_no
     assert attempts == []
     assert not (tmp_path / "cache").exists()
     assert stamped_providers(result) == []
+
+
+OLDER_KEY = EnvironmentKey("d" * 64)
+"""The key a resident process was launched in, as before a newer Python was installed."""
+NEWER_KEY = EnvironmentKey("e" * 64)
+"""The key a lookup of the same lock gives now, after the newer Python was installed."""
+
+
+def resident_uv_world(root: Path, log: Path, lock: str = LOCK) -> World:
+    """A resident, locked ``uv`` provider ``probe-prov`` run as ``python`` from its environment, whose ``probe`` entry
+    is ``admin`` and whose ``status`` entry is ``read``, logging its requests to ``log``."""
+    given = {"log": str(log), "reply": CLI_RUN}
+    text = manifest_text(
+        "probe-prov",
+        access="admin",
+        command=["python", str(SYNTHETIC), json.dumps(given)],
+        environment=locked(lock),
+    ).replace("resident = false", "resident = true")
+    text += '\n[[cli]]\nname = "status"\nsummary = "Reads the provider"\naccess = "read"\n'
+    root.mkdir(exist_ok=True)
+    where = world(root, {"probe-prov": text})
+    (where.user / "probe-prov" / "requirements.txt").write_text(lock)
+    return where
+
+
+def fake_environment(root: Path) -> Path:
+    """A folder that passes for a built environment: its ``bin/python`` runs the tests' own interpreter."""
+    folder = root / "fake-env"
+    (folder / "bin").mkdir(parents=True)
+    python = folder / "bin" / "python"
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
+    return folder
+
+
+def launched_in_older_key(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """From now on, every launch builds ``OLDER_KEY``'s environment and every lookup gives ``NEWER_KEY``, as after a
+    newer Python is installed under a process launched before it; returns each build and lookup by provider."""
+    folder = fake_environment(root)
+    calls: list[str] = []
+
+    def build(_self: Any, request: BuildRequest, **_kwargs: Any) -> BuiltEnvironment:
+        calls.append(f"build {request.provider}")
+        return BuiltEnvironment(OLDER_KEY, folder, True)
+
+    def resolve(_self: Any, request: BuildRequest, **_kwargs: Any) -> ResolvedBuild:
+        calls.append(f"resolve {request.provider}")
+        return ResolvedBuild(request, NEWER_KEY, request.lock or "", "python", ())
+
+    monkeypatch.setattr(EnvironmentBuilder, "build", build)
+    monkeypatch.setattr(EnvironmentBuilder, "resolve", resolve)
+    return calls
+
+
+def cli_runs(log: Path) -> list[str]:
+    """The ``command`` of each ``cli/run`` the provider logging to ``log`` received."""
+    requests = [json.loads(line) for line in log.read_text().splitlines()]
+    return [each["params"]["input"]["command"] for each in requests if each.get("method") == "cli/run"]
+
+
+def run_entry(
+    chain: Any, where: World, command: str, *, tool: str = "provider.cli", call_id: str = "call-1"
+) -> Any:
+    """One call of ``probe-prov``'s entry ``command`` under ``tool`` through ``chain``."""
+    arguments = {"provider": "probe-prov", "command": command, "args": []}
+    return chain.call(tool, json.dumps(arguments).encode(), where.context(call_id))
+
+
+@pytest.mark.parametrize("resident", [False, True], ids=["cold-launch", "resident-process"])
+def test_body_an_admin_entry_is_refused_when_the_launch_builds_another_key_than_a_lookup_gives_now(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch, resident: bool
+) -> None:
+    # Delta2 P1 1: a check approved the key a lookup gave, then the lease launched the provider, or found it up, in
+    # the older key's environment, and the subcommand ran there. The admin call looks no key up and leases nothing,
+    # so no approved key can differ from the leased one and no cli/run is sent (FR-039; bhn-oc3v9).
+    log = tmp_path / "requests.log"
+    where = resident_uv_world(tmp_path, log)
+    calls = launched_in_older_key(tmp_path, monkeypatch)
+    host = where.host(builder=EnvironmentBuilder("uv", tmp_path / "cache"))
+    hosts.append(host)
+    chain = tool_chain(host, tmp_path / "cache")
+    launched = []
+    if resident:
+        read = run_entry(chain, where, "status", call_id="call-read")
+        assert read.status is EnvelopeStatus.ok, [(each.code, each.message) for each in read.findings]
+        launched = ["build probe-prov"]  # the resident process runs in the older key's environment
+    for attempt in ("call-admin-1", "call-admin-2"):
+        refused = run_entry(chain, where, "probe", tool="provider.cli_admin", call_id=attempt)
+        assert refused.status is EnvelopeStatus.error
+        assert finding_codes(refused) == ["provider.cli_admin_shared_env"]
+        assert stamped_providers(refused) == []
+    assert calls == launched  # neither admin call looked a key up or launched anything
+    assert (cli_runs(log) if resident else log.exists()) == (["status"] if resident else False)
+
+
+def test_body_an_admin_entry_is_refused_while_a_host_of_another_project_keeps_the_environment_resident(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Delta2 P1 2: project B's host keeps probe-prov resident in the older key's environment, and B's lock now
+    # resolves to the newer key. A check comparing B's current lookup with A's key found them different and admitted
+    # A's subcommand into the environment B still uses. The cache is the user's, shared by both projects (A-3), and
+    # the admin call is refused whatever B's lock resolves to now (FR-039; bhn-oc3v9).
+    cache = tmp_path / "cache"
+    peer_log, own_log = tmp_path / "peer.log", tmp_path / "own.log"
+    peer = resident_uv_world(tmp_path / "b", peer_log, lock=LOCK.replace("1.0.0", "2.0.0"))
+    own = resident_uv_world(tmp_path / "a", own_log)
+    calls = launched_in_older_key(tmp_path, monkeypatch)
+    peer_host = peer.host(builder=EnvironmentBuilder("uv", cache))
+    own_host = own.host(builder=EnvironmentBuilder("uv", cache))
+    hosts.extend([peer_host, own_host])
+    assert run_entry(tool_chain(peer_host, cache), peer, "status").status is EnvelopeStatus.ok
+    assert calls == ["build probe-prov"]  # B's resident process, in the older key's environment
+    refused = run_entry(tool_chain(own_host, cache), own, "probe", tool="provider.cli_admin")
+    assert refused.status is EnvelopeStatus.error
+    assert finding_codes(refused) == ["provider.cli_admin_shared_env"]
+    assert "another provider, session or project" in refused.findings[0].message
+    assert calls == ["build probe-prov"]  # A looked no key up and launched nothing
+    assert not own_log.exists()
+    assert cli_runs(peer_log) == ["status"]
 
 
 # ----------------------------------------------------------------------------------- start and transport failures

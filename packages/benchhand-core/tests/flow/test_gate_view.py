@@ -478,9 +478,10 @@ def test_a_decision_through_channel_auto_confirms_nothing_and_every_entry_stays_
     approved: Path, hybrid: Flow
 ) -> None:
     _change_all(approved)
-    context = _context(approved, hybrid, Stage.detail)
+    build(approved, "v4")  # an auto approval, too, needs a version that holds the values it records (FR-066)
+    context = _context(approved, hybrid, Stage.detail, version="v4")
 
-    auto = _write(approved, decision_for_request(context, _request(to="bom", version="v3")), hybrid)
+    auto = _write(approved, decision_for_request(context, _request(to="bom", version="v4")), hybrid)
 
     assert isinstance(auto.front, GateDecision) and auto.front.approval is not None
     assert auto.front.approval.channel.value == "auto"
@@ -490,6 +491,21 @@ def test_a_decision_through_channel_auto_confirms_nothing_and_every_entry_stays_
     assert [(s.id, s.status.value, s.decision) for s in listed] == [
         ("IF-001", "removed", "DR-001"),
         ("IF-002", "changed_since_approval", "DR-001"),
+    ]
+
+
+def test_a_decision_through_channel_auto_on_a_version_that_does_not_hold_its_values_is_refused(
+    approved: Path, hybrid: Flow
+) -> None:
+    """An auto approval records a scope as a person's does, so the version must hold it (FR-066)."""
+    _change_all(approved)
+
+    refusal = _refusal(_context(approved, hybrid, Stage.detail), _request(to="bom", version="v3"), approved)
+
+    assert (refusal.finding.code, refusal.finding.pointer) == ("approval.evidence_unavailable", "/version")
+    assert [(f.code, f.subject) for f in refusal.findings()[1:]] == [
+        ("approval.evidence_unavailable", "interface:IF-002"),
+        ("approval.evidence_unavailable", "interface:IF-003"),
     ]
 
 

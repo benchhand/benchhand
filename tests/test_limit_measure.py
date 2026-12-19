@@ -40,7 +40,7 @@ PAGE = Path(__file__).resolve().parents[1] / "docs" / "phases" / "limits-remeasu
 def test_the_registry_table_names_each_entry_with_its_default_minimum_and_ceiling() -> None:
     rows = registry_table().splitlines()
 
-    assert len(rows) - 2 == 44
+    assert len(rows) - 2 == 47
     assert "| jobs.writer_hold_ms | 004 | 2,000 | 1 | 32,000 | milliseconds |" in rows
     assert "| flow.max_issues | 001 | 100 | 1 | 1,600 | entries |" in rows
     assert "| flow.excerpt_max_chars | 001 | 200 | 1 | 3,200 | chars |" in rows

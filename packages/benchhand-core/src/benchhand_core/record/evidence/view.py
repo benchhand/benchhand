@@ -66,6 +66,17 @@ class RecordView:
     cited_files: Mapping[str, str] | None = None
     # decision id -> the `accepts` scope of each accepted design decision that has one (spec 001, FR-071)
     acceptances: Mapping[str, JsonMap] = field(default_factory=dict)
+    # interfaces.yaml `interfaces` in record order, repeated ids included (`interfaces` keeps the last of each)
+    interface_entries: tuple[JsonMap, ...] = ()
+
+    @property
+    def first_interfaces(self) -> Mapping[str, JsonMap]:
+        """Each interface id -> its first entry, as the order rule reads a repeated id (`assembly_steps`)."""
+        found: dict[str, JsonMap] = {}
+        for entry in self.interface_entries:
+            if isinstance(entry, Mapping) and "id" in entry:
+                found.setdefault(entry["id"], entry)
+        return found
 
     @property
     def use_case(self) -> JsonMap:
@@ -116,6 +127,7 @@ def view(record: Record) -> RecordView:
         requirements_document=requirements,
         requirements=_keyed(requirements.get("requirements")),
         interfaces=_keyed(as_json(record.interfaces).get("interfaces")),
+        interface_entries=tuple(items(as_json(record.interfaces).get("interfaces"))),
         assembly=as_json(record.assembly),
         parts={pn: as_json(part) for pn, part in sorted(record.parts.items())},
         materials=_profiles(record, "materials"),

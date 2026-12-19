@@ -1,0 +1,56 @@
+...@../../classes
+direction: right
+
+"aggregate__model_export": {
+  class: aggregate
+  label: "export"
+  "model_export": {
+    class: document
+    label: "export  «document»"
+    shape: sql_table
+    "version": "VersionSelector" { constraint: "req" }
+    "parts": "pn[1..5000]"
+    "formats": "KernelExportFormat = stl|3mf[1..2]" { constraint: "req" }
+  }
+  "model_export__StagedBuildRef": {
+    class: owned
+    label: "StagedBuildRef  «type»"
+    shape: sql_table
+    "staged": "JobId" { constraint: "req" }
+  }
+}
+"aggregate__model_export__ExportPayload": {
+  class: aggregate
+  label: "ExportPayload"
+  "model_export__ExportPayload": {
+    class: owned
+    label: "ExportPayload  «type»"
+    shape: sql_table
+    "files": "ExportFile[0..10000]" { constraint: "req" }
+    "checks": "ExportCheck[0..10000]" { constraint: "req" }
+  }
+  "model_export__ExportFile": {
+    class: owned
+    label: "ExportFile  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "format": "KernelExportFormat = stl|3mf" { constraint: "req" }
+    "path": "string" { constraint: "req" }
+    "sha256": "sha256" { constraint: "req" }
+    "bytes": "integer" { constraint: "req" }
+  }
+  "model_export__ExportCheck": {
+    class: owned
+    label: "ExportCheck  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "format": "KernelExportFormat = stl|3mf" { constraint: "req" }
+    "closed": "boolean" { constraint: "req" }
+    "outward": "boolean" { constraint: "req" }
+    "crack": "string"
+  }
+}
+
+"aggregate__model_export"."model_export"."version" -> "aggregate__model_export"."model_export__StagedBuildRef": "version [0..1]" { class: composition }
+"aggregate__model_export__ExportPayload"."model_export__ExportPayload"."files" -> "aggregate__model_export__ExportPayload"."model_export__ExportFile": "files [0..10000]" { class: composition }
+"aggregate__model_export__ExportPayload"."model_export__ExportPayload"."checks" -> "aggregate__model_export__ExportPayload"."model_export__ExportCheck": "checks [0..10000]" { class: composition }
