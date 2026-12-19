@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from .checks import (
     CHROMIUM_PLACEHOLDER,
-    FREECAD_PLACEHOLDER,
     UV_PROBE,
     VIEWER_PLACEHOLDER,
     CheckSource,
@@ -25,6 +24,7 @@ from .checks import (
     provider_id_segments,
 )
 from .doctor import PROVIDER_NAMES_CHECK_ID, DoctorService, fold_status
+from .freecad_check import FREECAD_PROBE, FreeCADCheck
 from .probe import (
     DEFAULT_PROBE_LIMITS,
     PROBE_MAX_OUTPUT_BYTES,
@@ -39,7 +39,6 @@ from .probe import (
 __all__ = [
     "CHROMIUM_PLACEHOLDER",
     "DEFAULT_PROBE_LIMITS",
-    "FREECAD_PLACEHOLDER",
     "PROBE_MAX_OUTPUT_BYTES",
     "PROBE_TIMEOUT_S",
     "PROVIDER_NAMES_CHECK_ID",
@@ -59,6 +58,8 @@ __all__ = [
     "check_from_finding",
     "check_from_findings",
     "fold_status",
+    "FREECAD_PROBE",
+    "FreeCADCheck",
     "phase3_sources",
     "provider_id_segment",
     "provider_id_segments",

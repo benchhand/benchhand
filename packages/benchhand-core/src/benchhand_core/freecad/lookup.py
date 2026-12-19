@@ -180,12 +180,7 @@ class _Judge:
 
     def supported(self) -> list[str]:
         """The versions the list marks ``supported``, newest first, for the fix text."""
-        if self.listed.versions is None:
-            return []
-        found = [
-            e.version for e in self.listed.versions.versions if e.status is FreecadVersionStatus.supported
-        ]
-        return sorted(found, key=version_key, reverse=True)
+        return self.listed.supported()
 
 
 def _explicit(judge: _Judge, override: str, allow_unsupported: bool) -> LookupResult:
