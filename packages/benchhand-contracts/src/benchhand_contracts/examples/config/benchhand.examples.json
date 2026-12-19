@@ -28,6 +28,10 @@
           "audit": {
             "retention_days": 60
           },
+          "server": {
+            "max_in_flight_calls": 4,
+            "shutdown_grace_s": 30
+          },
           "freecad": {
             "probe_timeout_s": 300
           }
@@ -77,6 +81,10 @@
             "audit": {
               "retention_days": 60
             },
+            "server": {
+              "max_in_flight_calls": 4,
+              "shutdown_grace_s": 30
+            },
             "freecad": {
               "probe_timeout_s": 300
             },
@@ -100,6 +108,10 @@
             },
             "audit": {
               "retention_days": 60
+            },
+            "server": {
+              "max_in_flight_calls": 4,
+              "shutdown_grace_s": 30
             },
             "freecad": {
               "probe_timeout_s": 300

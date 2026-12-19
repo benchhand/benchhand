@@ -282,6 +282,11 @@ class ManagedProvider:
         return str(self._manifest.name)
 
     @property
+    def closing(self) -> threading.Event:
+        """The event `begin_close()` sets, which a starter watches while it prepares a start."""
+        return self._closing
+
+    @property
     def leases(self) -> int:
         """How many leases hold the provider's process now; 0 while none is up."""
         with self._lock:
@@ -296,13 +301,15 @@ class ManagedProvider:
 
     # ---- leases
 
-    def lease(self) -> ProviderLease:
+    def lease(self, start: Starter | None = None) -> ProviderLease:
         """A lease on the provider, starting its process when none is up. Never raises: a lease that can't have the
         provider, because it is unavailable, failed to start or the host is closed, gives UNKNOWN calls. Waits
-        while another lease starts the process, and while the last one is being stopped."""
+        while another lease starts the process, and while the last one is being stopped. `start` is this lease's
+        own starter, which runs when this lease wins the start, such as one over the bytes its call opened; without
+        one the provider's starter runs."""
         with self._lock:
             ready = self._lease_or_turn()
-        return ready if ready is not None else self._start_and_adopt()
+        return ready if ready is not None else self._start_and_adopt(start or self._start)
 
     def _lease_or_turn(self) -> ProviderLease | None:
         """A lease on the process that is up, or a refusal; None when the caller is to start the process, which is
@@ -345,11 +352,11 @@ class ManagedProvider:
             self._crashes += 1
             self._unavailable = self._crashes >= 2  # noqa: PLR2004 - FR-027: the second crash
 
-    def _start_and_adopt(self) -> ProviderLease:
-        """Start the process, as the one lease whose turn it is, and hold it. A start the host's close overtook
-        is closed before the turn ends, so the close that waits for the turn finds nothing left running."""
+    def _start_and_adopt(self, start: Starter) -> ProviderLease:
+        """Start the process with `start`, as the one lease whose turn it is, and hold it. A start the host's close
+        overtook is closed before the turn ends, so the close that waits for the turn finds nothing left running."""
         try:
-            started = self._start(deadlines=self._deadlines, on_spawn=self._on_spawn)
+            started = start(deadlines=self._deadlines, on_spawn=self._on_spawn)
         except (
             Exception
         ) as error:  # the start broke after its spawn, maybe: its group mustn't outlive the turn

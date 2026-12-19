@@ -37,6 +37,7 @@ Every Phase 2 capability of the catalogue, in catalogue order.
 | [decision-manifest-hash](../architecture/capabilities.md#decision-manifest-hash) | The manifest hash of an approval | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 | [product-scene-structure](../architecture/capabilities.md#product-scene-structure) | Product and scene exports by occurrence role | proposed | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
 | [units-model](../architecture/capabilities.md#units-model) | Units model, quantities and dimensions | partial | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [design-parameters](../architecture/capabilities.md#design-parameters) | Design-parameter specs | partial | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 
 The specs also cover capabilities of other phases: `record-validate` (record-validation), `record-migrate` (record-validation), `freecad-runtime` (freecad-runtime), `mcp-server` (mcp-server), `project-session` (mcp-server).
 
