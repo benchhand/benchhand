@@ -10,6 +10,7 @@ from ..provider import settings_schema
 from ..jobs import job_schema
 from ..tool import audit_schema
 from ..envelope import envelope_schema
+from ..kernel import settings_schema as settings_schema_1
 
 
 class FlowSettings(ContractModel):
@@ -195,4 +196,8 @@ class BenchhandConfig(ContractModel):
     freecad: FreecadSettings | None = None
     """
     The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026)
+    """
+    kernel: settings_schema_1.KernelSettings | None = None
+    """
+    The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026)
     """

@@ -553,9 +553,9 @@ def _unsealed_item(kind: ApprovedItemKind, ident: str) -> Finding:
 
 
 def _sealed_agrees(context: RequestContext) -> None:
-    """Refuse a person's approval while its scope records an item whose value the sealed snapshot of its version
-    holds otherwise or not at all (`context.unsealed`): the decision would be a baseline whose version never held
-    the approved values (FR-066). A finding names each such item."""
+    """Refuse an approval, a person's or an auto one, while its scope records an item whose value the sealed
+    snapshot of its version holds otherwise or not at all (`context.unsealed`): the decision would be a baseline
+    whose version never held the approved values (FR-066). A finding names each such item."""
     if not context.unsealed:
         return
     finding = error(
@@ -648,8 +648,10 @@ def _approved(context: RequestContext, request: TransitionRequest, step: _Step) 
     }
     supplied = _human(request)  # a supplied approval is checked even on a step that needs none (fail closed)
     if not _needs_approval(context, gate):
+        found = _complete(context)
+        _sealed_agrees(context)
         approval, cited = _auto(context, gate)
-        return _front(context, **common, scope=_scope(_complete(context)), approval=approval, body=cited)
+        return _front(context, **common, scope=_scope(found), approval=approval, body=cited)
     view = _view(context, request, gate, step.transition)
     if supplied is None:
         raise _approval_missing(request, step, _APPROVAL_MISSING, view)

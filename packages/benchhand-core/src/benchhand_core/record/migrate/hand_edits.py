@@ -11,7 +11,8 @@ changed, so a rule changes nothing on its own output and a file that holds none 
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import json
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from benchhand_contracts.models.record.assembly_schema import RetainingSteps
@@ -24,6 +25,7 @@ from benchhand_core.record.formats import FormatError, compose_yaml, parse_yaml
 from benchhand_core.record.migrate.rule import Rewrite
 from benchhand_core.record.migrate.yaml_edit import value_of
 from benchhand_core.record.rules.decisions import no_record
+from benchhand_core.record.rules.interfaces import FITS
 
 FIT_LIMITS = "migrate.fit_limits_mm"
 BENCH_SUB_BUILD = "migrate.bench_sub_build"
@@ -112,11 +114,74 @@ def _mappings(value: Any) -> Iterator[tuple[int, dict[str, Any]]]:
                 yield index, entry
 
 
+def _bounds(value: Any) -> str | None:
+    """`<low>/<high>` of a [low, high] pair of numbers, else None."""
+    numbers = isinstance(value, list) and len(value) == 2
+    if not numbers or any(isinstance(n, bool) or not isinstance(n, int | float) for n in value):
+        return None
+    return f"{value[0]}/{value[1]}"
+
+
+def _limits_text(limits: Any) -> str | None:
+    """`limits_mm hole <low>/<high>, shaft <low>/<high> (<decision>)` of a limits_mm mapping, else None: a key
+    other than hole, shaft and decision, a bound that is no pair of numbers, no bound at all, or a decision that is
+    no non-empty text."""
+    if not isinstance(limits, dict) or not set(limits) <= {"hole", "shaft", "decision"}:
+        return None
+    bounds = [(side, _bounds(limits[side])) for side in ("hole", "shaft") if side in limits]
+    decision = limits.get("decision")
+    if not bounds or any(text is None for _, text in bounds):
+        return None
+    if decision is not None and (not isinstance(decision, str) or not decision):
+        return None
+    text = "limits_mm " + ", ".join(f"{side} {shown}" for side, shown in bounds)
+    return text if decision is None else f"{text} ({decision})"
+
+
+def limits_note(fit: Mapping[str, Any]) -> str | None:
+    """The note of `fit` once the hand edit has moved its limits_mm into it: the fit's own note, `; ` and the
+    limits, or the limits alone. None when its limits_mm or its note isn't a form this text can carry. A sealed
+    snapshot's fit is read with this note (`migrate.sealed`), so a hand edit that writes it keeps the sealed and
+    the current fit the same."""
+    text = _limits_text(fit.get("limits_mm"))
+    note = fit.get("note")
+    if text is None or (note is not None and (not isinstance(note, str) or not note)):
+        return None
+    return text if note is None else f"{note}; {text}"
+
+
+def _fit_action(fit: Mapping[str, Any]) -> str:
+    note = limits_note(fit)
+    if note is None:
+        return (
+            "Copy the hole and shaft limits and the decision id from limits_mm into this fit's note, then delete "
+            "the limits_mm key; the fit keeps its fit text. Then migrate again."
+        )
+    shown = json.dumps(note, ensure_ascii=False)
+    return (
+        f"Set this fit's note to {shown}, which holds its limits and decision after any note it had, then "
+        "delete the limits_mm key; the fit keeps its fit text. A sealed version that holds this fit reads it "
+        "with that note. Then migrate again."
+    )
+
+
+def fits(interface: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """The fits of an interface's `limits` that are mappings, by field name: only the fit fields the contract names
+    (press_fit, running_fit, locating_fit). Any other key of `limits` is an extension field, which the record
+    holds as it is written, so neither the rule nor a sealed read touches it."""
+    limits = interface.get("limits")
+    if not isinstance(limits, dict):
+        return
+    for name in FITS:
+        fit = limits.get(name)
+        if isinstance(fit, dict):
+            yield name, fit
+
+
 def _fit_findings(path: str, data: Any) -> Iterator[Finding]:
     for index, interface in _mappings(data.get("interfaces") if isinstance(data, dict) else None):
-        limits = interface.get("limits")
-        for name, fit in limits.items() if isinstance(limits, dict) else ():
-            if isinstance(fit, dict) and "limits_mm" in fit:
+        for name, fit in fits(interface):
+            if "limits_mm" in fit:
                 yield error(
                     FIT_LIMITS,
                     path,
@@ -124,8 +189,7 @@ def _fit_findings(path: str, data: Any) -> Iterator[Finding]:
                     "test project's patched plugin that record version 3 has no field for",
                     pointer=f"/interfaces/{index}/limits/{name}/limits_mm",
                     subject=str(interface["id"]) if isinstance(interface.get("id"), str) else None,
-                    action="Copy the hole and shaft limits and the decision id from limits_mm into this fit's "
-                    "note, then delete the limits_mm key; the fit keeps its fit text. Then migrate again.",
+                    action=_fit_action(fit),
                 )
 
 

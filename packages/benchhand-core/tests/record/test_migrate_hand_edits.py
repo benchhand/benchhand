@@ -98,8 +98,10 @@ def test_limits_mm_is_refused_by_a_finding_that_names_the_hand_edit(tmp_path: Pa
         "IF-001",
     )
     assert refusal.action == (
-        "Copy the hole and shaft limits and the decision id from limits_mm into this fit's note, then delete "
-        "the limits_mm key; the fit keeps its fit text. Then migrate again."
+        "Set this fit's note to \"pin journal 5 f7 in the SPIROL CL8000 bore 5.05/5.15 (vendor limits, not ISO 286): "
+        "diametral clearance 0.060/0.172 (cad-fits STK-101, DR-004); limits_mm hole 5.05/5.15, shaft 4.97/4.99 "
+        '(DR-004)", which holds its limits and decision after any note it had, then delete the limits_mm key; the '
+        "fit keeps its fit text. A sealed version that holds this fit reads it with that note. Then migrate again."
     )
     # the documented hand edit: the limits and the decision id go into the fit's note, limits_mm is deleted
     edited = interfaces.read_text(encoding="utf-8").replace(WITH_LIMITS, RUNNING_FIT, 1)
@@ -111,6 +113,22 @@ def test_limits_mm_is_refused_by_a_finding_that_names_the_hand_edit(tmp_path: Pa
     assert fit["fit"] == "5 f7"
     assert fit["note"].endswith(f"{NOTE_END}; {LIMITS_NOTE}")
     assert all(kept in fit["note"] for kept in ("5.05", "5.15", "4.97", "4.99", "DR-004"))
+
+
+def test_limits_mm_in_an_extension_field_of_limits_is_no_fit_and_migrates_as_it_is(tmp_path: Path) -> None:
+    """Only press_fit, running_fit and locating_fit are fits (contracts/record/interfaces.tsp): an extension field
+    of limits is held as it is written, so the rule neither refuses it nor asks for a note."""
+    root = _project(tmp_path)
+    interfaces = root / "hw" / "interfaces.yaml"
+    text = interfaces.read_text(encoding="utf-8")
+    rotation = "      rotation_deg: [-10, 80]\n"
+    assert text.count(rotation) == 1
+    interfaces.write_text(
+        text.replace(rotation, f"{rotation}      inspection: {{limits_mm: {{hole: [5.05, 5.15]}}}}\n"),
+        encoding="utf-8",
+    )
+    result = migrate(root)
+    assert (result.status, result.refusals) == (MigrationStatus.ready, ())
 
 
 def test_a_bench_step_without_sub_build_is_refused_and_one_with_it_is_not(tmp_path: Path) -> None:
