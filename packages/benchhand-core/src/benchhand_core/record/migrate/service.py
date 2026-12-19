@@ -295,7 +295,10 @@ def _validate_copy(
     """The validation findings of a real copy of the migrated record, its files under design/ as a future
     apply copies them, against `profile`'s stage outputs and declared edges, and any refusal or cleanup warning about
     the copy itself."""
-    directory = Path(tempfile.mkdtemp(prefix="benchhand-migrate-"))
+    try:
+        directory = Path(tempfile.mkdtemp(prefix="benchhand-migrate-"))
+    except OSError as failure:
+        return (), [_copy_failed(failure)]
     notes: list[Finding] = []
     try:
         copy = directory / "project"
@@ -312,12 +315,11 @@ def _validate_copy(
 
 def _copy(root: Path, inventory: Inventory, changes: tuple[FileChange, ...], copy: Path) -> list[Finding]:
     """Make the validation copy at `copy`, with `changes` written over it; the refusals that stop it: a file past
-    its byte bound, resolving outside the project or past the copy's byte budget, a read or write that failed, or a
-    copy that doesn't hold what the scan found."""
+    its byte bound, resolving outside the project, one that isn't a regular file, the copy's byte budget (the rewritten
+    bytes count), a read or write that failed, or a copy that doesn't hold what the scan found."""
     try:
-        scanning.copy_for_validation(root, inventory, copy)
-        for change in changes:
-            (copy / scanning.copied(change.path)).write_bytes(change.after.encode("utf-8"))
+        rewritten = {change.path: change.after.encode("utf-8") for change in changes}
+        scanning.copy_for_validation(root, inventory, copy, rewritten)
         incomplete = scanning.copy_complete(inventory, copy)
     except ScanError as failure:
         return [failure.finding()]
