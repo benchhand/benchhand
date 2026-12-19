@@ -20,8 +20,7 @@ What each subexpression carries:
   don't share a dimension, or the result of a function the check doesn't know, such as ``math.sqrt``.
 
 A product adds the exponents and a quotient subtracts them. A comparison (``<``, ``<=``, ``>``, ``>=``, ``==``,
-``!=``, ``in``), a sum, a difference, a remainder, the branches of ``?:``, the items of a list or a map, and the
-arguments of ``math.greatest``, ``math.least``, ``orValue`` and the rounding and sign functions must carry one
+``!=``, ``in``), a sum, a difference, a remainder, the branches of ``?:``, and the arguments of ``math.greatest``, ``math.least``, ``orValue`` and the rounding and sign functions must carry one
 dimension, or nothing. The check is conservative: ``width * height`` against an area parameter is refused, because
 the contract's dimensions aren't products of each other and their canonical units aren't always related by 1. A
 parameter the part doesn't state reads as nothing: its evaluation fails (``cel.eval.unknown``), so it can't pass.
@@ -30,17 +29,21 @@ A rule reads a parameter statically as ``part.parameters.<name>``, ``part.parame
 optional forms (``.?<name>``, ``[?"<name>"]``), and each quantity of it as ``.default``, ``.min`` or ``.max`` and
 ``.value``. Each name read is reported, so a finding can name the parameters without their values (FR-049).
 
-The check follows a parameter's dimension only from such a read. ``part`` and ``part.parameters`` themselves may
-stand only where they give no value to read from: as the receiver of a read (by a literal or a computed name), in
-``has()``, as the map of ``in`` or ``size``, or as the range of a comprehension, which binds the parameters' names.
-Anywhere else, such as an item of a list or a map, a branch of ``?:``, or a comprehension's accumulator, an alias
-of them would read parameters the check can't see, so it fails closed and the check reports the rule unresolved.
+The check follows a parameter's dimension only from such a read, and only where the rule uses the value directly:
+as an operand of a comparison or arithmetic, or as an argument of a function whose result the check types. An
+item of a list literal, a key or value of a map literal, a field of a message literal or the range of a
+comprehension that carries a dimension (an opaque one too) would carry it where the check can't follow it, such as
+through a field of a map, so the check fails closed and reports the rule unresolved. ``part`` and
+``part.parameters`` themselves may stand only where they give no value to read from: as the receiver of a read (by
+a literal or a computed name), in ``has()``, as the map of ``in`` or ``size``, or as the range of a comprehension,
+which binds the parameters' names. Anywhere else, such as a branch of ``?:`` or a comprehension's accumulator, an
+alias of them would read parameters the check can't see, so the check reports the rule unresolved too.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from benchhand_core.cel.presence import Expr, checked_tree
@@ -114,8 +117,8 @@ quantity whose unit has no dimension the table knows."""
 @dataclass(frozen=True)
 class DimensionCheck:
     """What the check found: each parameter the rule names, in name order, and, for a refused rule, the parameter
-    names of the two sides that don't share a dimension, or ``unresolved`` for a rule that uses ``part`` or
-    ``part.parameters`` where the check can't follow what it reads."""
+    names of the two sides that don't share a dimension, or ``unresolved`` for a rule that puts a parameter's value,
+    ``part`` or ``part.parameters`` where the check can't follow it."""
 
     read: tuple[str, ...]
     mismatch: tuple[tuple[str, ...], tuple[str, ...]] | None
@@ -234,7 +237,7 @@ class _Walk:
         if kind == "call_expr":
             return self._call(expr, scope)
         if kind == "list_expr":
-            return _combined([self.expr(element, scope) for element in expr.list_expr.elements])
+            return self._plain(expr.list_expr.elements, scope)
         if kind == "struct_expr":
             return self._entries(expr, scope)
         if kind == "comprehension_expr":
@@ -332,17 +335,23 @@ class _Walk:
         names = frozenset().union(*(part.names for part in parts if part is not None))
         return Dimension(None, names) if any(part is not None for part in parts) else None
 
-    def _entries(self, expr: Expr, scope: _Scope) -> Dimension | None:
-        values = []
+    def _plain(self, parts: Iterable[Expr], scope: _Scope) -> None:
+        """Walk ``parts``, the items of a literal, each of which must carry no dimension; raises ``_Unresolved``
+        at the first that does."""
+        for part in parts:
+            if self.expr(part, scope) is not None:
+                raise _Unresolved
+
+    def _entries(self, expr: Expr, scope: _Scope) -> None:
         for entry in expr.struct_expr.entries:
-            if entry.WhichOneof("key_kind") == "map_key":
-                self.expr(entry.map_key, scope)
-            values.append(self.expr(entry.value, scope))
-        return _combined(values)
+            keys = [entry.map_key] if entry.WhichOneof("key_kind") == "map_key" else []
+            self._plain([*keys, entry.value], scope)
 
     def _comprehension(self, comprehension: Expr, scope: _Scope) -> Dimension | None:
         inner: _Scope = dict(scope)
-        inner[str(comprehension.iter_var)] = self._map_use(comprehension.iter_range, scope)
+        if self._map_use(comprehension.iter_range, scope) is not None:
+            raise _Unresolved
+        inner[str(comprehension.iter_var)] = None
         if comprehension.iter_var2:
             inner[str(comprehension.iter_var2)] = Dimension(None, frozenset())
         initial = self.expr(comprehension.accu_init, scope)

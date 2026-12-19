@@ -605,8 +605,6 @@ class Test_design_parameters:  # named so that `-k design_parameters` selects th
     @pytest.mark.parametrize(
         ("expression", "sides"),
         [
-            ("[HOLE, ANGLE].size() == 2", "hole_diameter against draft_angle"),
-            ("[HOLE].exists(x, x > ANGLE)", "hole_diameter against draft_angle"),
             ("(HOLE > 1.0 ? HOLE : ANGLE) > 0.0", "hole_diameter against draft_angle"),
             ("math.greatest(HOLE, ANGLE) > 0.0", "hole_diameter against draft_angle"),
             ("HOLE * HOLE > HOLE", "hole_diameter against hole_diameter"),
@@ -635,7 +633,8 @@ class Test_design_parameters:  # named so that `-k design_parameters` selects th
             "BOSS / HOLE >= 2.0",
             "BOSS * HOLE > HOLE * HOLE",
             "math.abs(BOSS - HOLE) >= 4.0 && ANGLE <= 5.0",
-            "[BOSS, HOLE].exists(x, x > HOLE)",
+            "math.greatest(BOSS, HOLE) > HOLE && int(BOSS) > int(HOLE)",
+            'part.parameters.exists(name, name == "hole_diameter") && [1.0, 2.0].all(x, x < HOLE)',
             "part.parameters.hole_diameter.default.units == part.parameters.draft_angle.default.units || ANGLE > 0.0",
             'part.parameters.all(name, part.parameters[name].role == "editable")',
             '"hole_diameter" in part.parameters && part.parameters.size() == 3 && has(part.parameters.boss_diameter)'
@@ -669,14 +668,49 @@ class Test_design_parameters:  # named so that `-k design_parameters` selects th
             "[part].exists(q, q.parameters.hole_diameter.?default.?value.orValue(0.0)"
             " > q.parameters.draft_angle.?default.?value.orValue(0.0))",
             'part.?parameters.value()["hole_diameter"].?default.?value.orValue(0.0) > ANGLE',
+            # A parameter's value in a list, a map or a message: the check can't follow it out of one.
+            '[{"reading": HOLE}][0].reading > ANGLE',
+            "{int(HOLE): true}.exists(k, k > int(ANGLE))",
+            '{"reading": HOLE}.reading > ANGLE',
+            "[HOLE, BOSS][0] > 1.0",
+            "[HOLE].exists(x, x > ANGLE)",
+            "{int(HOLE): 1}.size() == 1",
+            "google.protobuf.DoubleValue{value: HOLE} > 1.0",
+            "part.parameters.map(name, HOLE).size() == 3",
+            'dyn(part.parameters.hole_diameter).exists(field, field == "default")',
         ],
-        ids=["exists", "all", "map", "ternary", "map-literal", "part-alias", "optional-select"],
+        ids=[
+            "exists",
+            "all",
+            "map",
+            "ternary",
+            "map-literal",
+            "part-alias",
+            "optional-select",
+            "list-of-map-field",
+            "map-key-range",
+            "map-value",
+            "list-element",
+            "list-range",
+            "map-key",
+            "message-field",
+            "map-macro",
+            "parameter-range",
+        ],
     )
-    def test_parameters_read_through_an_alias_stops_the_load(self, expression: str) -> None:
-        angle = "part.parameters.draft_angle.default.value"
-        condition = ANGLE_GUARDS + f"({expression})".replace("ANGLE", angle)
+    def test_reads_the_check_cant_follow_stop_the_load(self, expression: str) -> None:
+        hole, boss, angle = (
+            "part.parameters.hole_diameter.default.value",
+            "part.parameters.boss_diameter.default.value",
+            "part.parameters.draft_angle.default.value",
+        )
+        condition = (
+            GUARDS
+            + "has(part.parameters.draft_angle.default.value) && "
+            + f"({expression})".replace("HOLE", hole).replace("BOSS", boss).replace("ANGLE", angle)
+        )
         check = check_parameter_rules(_part({"aliased": _rule(condition), "boss_wall": _rule(BOSS_WALL)}))
-        assert check.refused is True, "an alias of part.parameters fails closed: the load stops"
+        assert check.refused is True, "a read the check can't follow fails closed: the load stops"
         (finding,) = check.findings
         assert (finding.code, finding.path, finding.pointer, finding.subject) == (
             PARAMETERS_UNRESOLVED_READ,
@@ -685,10 +719,10 @@ class Test_design_parameters:  # named so that `-k design_parameters` selects th
             PN,
         )
         assert finding.message == (
-            f"part {PN}, rule aliased: the condition uses part or part.parameters where the dimension check can't "
-            "follow the parameters it reads"
+            f"part {PN}, rule aliased: the condition puts a parameter's value, part or part.parameters where the "
+            "dimension check can't follow it"
         )
-        assert finding.action is not None and "part.parameters.<name>" in finding.action
+        assert finding.action is not None and "don't put it in a list, map or message" in finding.action
 
     def test_rule_unknown(self) -> None:
         # The rule reads a parameter the part doesn't state, so its evaluation fails: UNKNOWN, never a pass.

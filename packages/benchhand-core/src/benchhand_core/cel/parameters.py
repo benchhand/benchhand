@@ -17,8 +17,8 @@ The outcomes, each finding at the part's file and the rule's pointer, and naming
 - a condition that doesn't check gives the checker's issue, and one that compares, adds or subtracts two
   parameters of different dimensions gives ``cel.parameters.dimension_mismatch``, naming the parameters of both
   sides. Either refuses the load, like a refused standalone expression, and no rule is evaluated. So does one that
-  uses ``part`` or ``part.parameters`` where the dimension check can't follow what it reads, such as in a list it
-  then iterates, with ``cel.parameters.unresolved_read``;
+  puts a parameter's value, ``part`` or ``part.parameters`` where the dimension check can't follow it, such as in a
+  list, a map or a message, with ``cel.parameters.unresolved_read``;
 - a condition that holds gives no finding;
 - a false condition gives an error ``cel.parameters.rule_failed`` whose message is the rule's. The load goes on, so
   the author can correct the part (owner decision on analyze question 1);
@@ -66,10 +66,10 @@ _QUANTITIES = ("default", "min", "max")
 _UNREADABLE_MESSAGE = "the dimension check can't read the checked condition"
 _ACTIVATION_MESSAGE = "the part's parameters don't form the scope's activation"
 _COMPUTED_NAME = "a parameter read by a computed name"
-_UNRESOLVED_MESSAGE = "the condition uses part or part.parameters where the dimension check can't follow the parameters it reads"
+_UNRESOLVED_MESSAGE = "the condition puts a parameter's value, part or part.parameters where the dimension check can't follow it"
 _UNRESOLVED_ACTION = (
-    "Read each parameter directly as part.parameters.<name>, such as part.parameters.<name>.default.value, "
-    "not through a list, a map, a comprehension variable or a ?: branch that holds part.parameters."
+    "Use a parameter's value directly, read as part.parameters.<name>, such as part.parameters.<name>.default.value; "
+    "don't put it in a list, map or message, and don't hold part or part.parameters in one or in a ?: branch."
 )
 
 
