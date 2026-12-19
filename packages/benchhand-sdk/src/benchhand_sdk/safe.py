@@ -11,13 +11,14 @@ CadQuery workplane, a CadQuery shape for a CadQuery shape, a build123d ``Part`` 
 build123d shape for any other build123d shape. The arguments are never changed.
 
 The inputs are checked in argument order, and the first that fails is reported, by its role (``source``, ``tool 1``,
-``input 2``): it must be a shape (``TypeError``), not null, hold a solid, pass OCCT's B-rep check and have a positive
-volume. A shape's volume is the space its solids occupy, so overlapping members of one input count once, and the
-Boolean runs on that fused shape. ``safe_cut`` and ``safe_fuse`` each run one Boolean on copies of their inputs;
+``input 2``): it must be a shape (``TypeError``), not null, hold a solid, pass OCCT's B-rep check and have only solids
+of positive signed volume, each measured on its own. Every input is checked before any Boolean runs, the fusing of an
+input's own members included. A shape's volume is the space its solids occupy, so overlapping members of one input
+count once, and the Boolean runs on that fused shape. ``safe_cut`` and ``safe_fuse`` each run one Boolean on copies of their inputs;
 ``safe_intersect`` runs one per input after the first, and checks each step.
 
-The result must hold a solid, pass the B-rep check, hold no overlapping solid members, and have a volume inside the
-bounds its inputs allow, widened on each side by :func:`volume_slack` of the volumes compared:
+The result must hold a solid, pass the B-rep check, hold no overlapping solid members, have a positive volume, and
+have a volume inside the bounds its inputs allow, widened on each side by :func:`volume_slack` of the volumes compared:
 
 - a cut keeps between its source less the sum of its tools (never below zero) and its source;
 - a fuse holds between its largest input and the sum of its inputs;
@@ -69,8 +70,30 @@ class _Input:
     volume: float
 
 
-def _checked(edit: str, label: str, value: Any) -> _Input:
-    """One input, checked, or the refusal that names it as ``<edit> <label>``."""
+def _non_positive_member(shape: Any) -> tuple[int, int, float] | None:
+    """The first solid of ``shape`` whose own signed volume isn't positive, as its number from 1, the count of
+    solids and its volume, or None. Each member is measured on its own, so an inside-out solid can't hide behind a
+    larger one in the same compound."""
+    members = _occ.solids(shape)
+    for number, member in enumerate(members, start=1):
+        counted = _occ.volume(member)
+        if counted <= 0:
+            return number, len(members), counted
+    return None
+
+
+def _non_positive_input(name: str, shape: Any) -> str | None:
+    found = _non_positive_member(shape)
+    if found is None:
+        return None
+    number, count, counted = found
+    which = "has" if count == 1 else f"has a solid (number {number}) with"
+    return f"{name} {which} non-positive volume {_mm3(counted)} mm^3 (inside-out solid?)"
+
+
+def _checked(edit: str, label: str, value: Any) -> Any:
+    """One input's shape, checked, or the refusal that names it as ``<edit> <label>``. Nothing is fused here: no
+    Boolean runs until every input has passed."""
     name = f"{edit} {label}"
     shape = _occ.topods_shape(value)
     if shape is None:
@@ -82,16 +105,16 @@ def _checked(edit: str, label: str, value: Any) -> _Input:
     reason = _occ.invalid_reason(shape)
     if reason is not None:
         raise SafeEditError(f"{name} is not a valid B-rep ({reason}); repair it first")
-    counted = _occ.volume(shape)
-    if counted <= 0:
-        raise SafeEditError(f"{name} has non-positive volume {_mm3(counted)} mm^3 (inside-out solid?)")
-    occupied, volume = _occ.occupied(shape)
-    return _Input(occupied, volume)
+    if (refusal := _non_positive_input(name, shape)) is not None:
+        raise SafeEditError(refusal)
+    return shape
 
 
 def _inputs(edit: str, values: Sequence[Any], role: str) -> list[_Input]:
+    """Every input checked in argument order, and only then each one's solids fused (a Boolean of its own)."""
     labels = ["source", *(f"{role} {index}" for index in range(1, len(values)))]
-    return [_checked(edit, label, value) for label, value in zip(labels, values, strict=True)]
+    shapes = [_checked(edit, label, value) for label, value in zip(labels, values, strict=True)]
+    return [_Input(*_occ.occupied(shape)) for shape in shapes]
 
 
 def _run(edit: str, operation: str, argument: Any, tools: list[Any]) -> Any:
@@ -119,12 +142,19 @@ def _checked_result(edit: str, result: Any, bounds: _Bounds) -> float:
     reason = _occ.invalid_reason(result)
     if reason is not None:
         raise SafeEditError(f"{edit} returned an invalid B-rep ({reason}); {REFUSED}")
+    found = _non_positive_member(result)
+    if found is not None:
+        raise SafeEditError(
+            f"{edit} returned a solid with non-positive volume {_mm3(found[2])} mm^3; {REFUSED}"
+        )
     counted = _occ.volume(result)
     _, occupied = _occ.occupied(result)
     if abs(counted - occupied) > volume_slack(counted, occupied):
         raise SafeEditError(
             f"{edit} returned overlapping solid members ({_mm3(counted)} mm^3 counted, {_mm3(occupied)} occupied)"
         )
+    if occupied <= 0:
+        raise SafeEditError(f"{edit} returned a non-positive volume {_mm3(occupied)} mm^3; {REFUSED}")
     slack = volume_slack(*bounds.compared, occupied)
     if not bounds.lower - slack <= occupied <= bounds.upper + slack:
         raise SafeEditError(

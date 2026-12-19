@@ -101,6 +101,7 @@ def empty() -> Any:
 
 
 REAL = _occ.boolean
+REAL_RUN = _occ.run_boolean
 Answer = Callable[[str, Any, list[Any]], Any]
 
 
@@ -555,6 +556,54 @@ def test_an_inside_out_solid_is_refused_for_its_negative_volume(
     calls = inject(returning(A))
     assert refusal(call) == f"{label} has non-positive volume -1000 mm^3 (inside-out solid?)"
     assert calls == []
+
+
+def test_every_input_is_validated_before_any_boolean_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A compound of overlapping members is fused to count its volume once; that fuse is a Boolean, so it waits
+    until a later bad argument has been refused (FR-044)."""
+    ran: list[str] = []
+
+    def spy(operation: str, argument: Any, tools: Any) -> Any:
+        ran.append(operation)
+        return REAL_RUN(operation, argument, tools)
+
+    monkeypatch.setattr(_occ, "run_boolean", spy)
+    overlapping = _occ.compound([A, B])
+    assert refusal(lambda: safe_cut(overlapping, "text"), TypeError) == f"safe_cut tool 1 {KIND}str"
+    assert refusal(lambda: safe_fuse(overlapping, TopoDS_Shape())) == "safe_fuse input 1 is a null shape"
+    assert refusal(lambda: safe_intersect(overlapping, A.Reversed())) == (
+        "safe_intersect input 1 has non-positive volume -1000 mm^3 (inside-out solid?)"
+    )
+    assert ran == []
+    safe_fuse(overlapping, FAR)
+    assert ran[:2] == ["fuse", "fuse"]  # the spy does see a Boolean once every input passed
+
+
+def test_an_inside_out_member_of_a_compound_is_refused_though_the_compound_has_volume(
+    inject: Callable[[Answer], list[str]],
+) -> None:
+    calls = inject(returning(A))
+    mixed = _occ.compound([A, scaled(5, 10, 10).Reversed()])
+    assert _occ.volume(mixed) == pytest.approx(500.0)
+    assert refusal(lambda: safe_cut(mixed, B)) == (
+        "safe_cut source has a solid (number 2) with non-positive volume -500 mm^3 (inside-out solid?)"
+    )
+    assert refusal(lambda: safe_fuse(A, mixed)) == (
+        "safe_fuse input 1 has a solid (number 2) with non-positive volume -500 mm^3 (inside-out solid?)"
+    )
+    assert calls == []
+
+
+def test_a_result_of_non_positive_volume_is_refused_even_inside_the_slack(
+    inject: Callable[[Answer], list[str]],
+) -> None:
+    inject(returning(scaled(1e-3, 1e-3, 1e-3).Reversed()))
+    assert refusal(lambda: safe_cut(A, B)) == (
+        "safe_cut returned a solid with non-positive volume -0.000000001 mm^3; no result was accepted"
+    )
+    assert refusal(lambda: safe_fuse(A, B)) == (
+        "safe_fuse returned a solid with non-positive volume -0.000000001 mm^3; no result was accepted"
+    )
 
 
 def test_the_first_bad_input_in_argument_order_is_the_one_reported(
