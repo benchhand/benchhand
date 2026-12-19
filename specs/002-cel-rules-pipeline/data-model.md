@@ -145,6 +145,7 @@ file, and the line and column where they apply (SC-009).
 | `cel.limit.exceeded` and `cel.compile.timeout` | a source, bundle, manifest, descriptor set, nesting depth or compile output past its bound, and a compile past its time | FR-048 |
 | `cel.activation.unrepresentable` | an activation value its typed message can't hold, such as an integer outside 64 bits | FR-051 |
 | `cel.parameters.dimension_mismatch` and `cel.parameters.rule_failed` | a design-parameter rule over two dimensions, refused at load; a rule whose condition is `false`, with the rule's message | FR-044 |
+| `cel.parameters.unresolved_read` | a design-parameter rule that puts a parameter's value in a list, a map or a message, or uses `part` or `part.parameters` where the dimension check can't follow its reads, refused at load: use a parameter's value directly | FR-044 |
 | `infra.celcheck.missing` and `infra.celcheck.version` | no installed tool and no explicitly selected build, with both ways to select one named; or a version that isn't a checker of record. The codes are spec 009's (its research R9) | FR-040, FR-047; spec 009, FR-045 |
 | `cel.compile.failed` | a project list that doesn't compile | FR-040 |
 | `cel.activation.invalid` | an activation that its schema refuses | FR-027 |

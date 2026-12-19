@@ -61,6 +61,22 @@ direction: right
     "rigor": "rigor = standard|regulated" { constraint: "req" }
   }
 }
+"aggregate__flow_activation__DesignParametersActivation": {
+  class: aggregate
+  label: "DesignParametersActivation"
+  "flow_activation__DesignParametersActivation": {
+    class: owned
+    label: "DesignParametersActivation  «type»"
+    shape: sql_table
+    "part": "DesignParameterFacts" { constraint: "req" }
+  }
+  "flow_activation__DesignParameterFacts": {
+    class: owned
+    label: "DesignParameterFacts  «type»"
+    shape: sql_table
+    "parameters": "parameter_spec by key" { constraint: "req" }
+  }
+}
 "flow_activation__FidelityActivation": {
   class: owned
   label: "FidelityActivation  «type»"
@@ -98,6 +114,11 @@ direction: right
   label: "obligation\n(record/common)"
   link: "../../record/common/02-fact.svg"
 }
+"stub__record_part__parameter_spec": {
+  class: stub
+  label: "parameter_spec\n(record/part)"
+  link: "../../record/part/01-part.svg"
+}
 
 "aggregate__flow_activation__VoidScopeActivation"."flow_activation__VoidScopeActivation"."stage" -> "aggregate__flow_activation__VoidScopeActivation"."flow_activation__VoidScopeStage": "stage [1]" { class: composition }
 "aggregate__flow_activation__VoidScopeActivation"."flow_activation__VoidedFacts"."stage" -> "flow_activation__StagePosition": "stage [1]" { class: composition }
@@ -107,3 +128,5 @@ direction: right
 "flow_activation__FidelityActivation"."stage_order" -> "stub__flow_activation__StageOrderEntries": "stage_order [1]" { class: composition }
 "aggregate__flow_activation__RigorActivation"."flow_activation__RigorActivation"."policy" -> "aggregate__flow_activation__RigorActivation"."flow_activation__RigorPolicy": "policy [1]" { class: composition }
 "aggregate__flow_activation__RigorActivation"."flow_activation__RigorActivation"."record" -> "stub__flow_activation__RecordFacts": "record [1]" { class: composition }
+"aggregate__flow_activation__DesignParametersActivation"."flow_activation__DesignParameterFacts"."parameters" -> "stub__record_part__parameter_spec": "parameters [0..*]" { class: association }
+"aggregate__flow_activation__DesignParametersActivation"."flow_activation__DesignParametersActivation"."part" -> "aggregate__flow_activation__DesignParametersActivation"."flow_activation__DesignParameterFacts": "part [1]" { class: composition }

@@ -6,7 +6,7 @@ Provisional: the activations of the flow's CEL expressions, what each standalone
 
 ## Diagrams
 
-68 types in 8 diagrams.
+70 types in 8 diagrams.
 
 ### 1. `RecordFacts`
 
@@ -158,8 +158,10 @@ Relationships in diagram 8:
 | FidelityActivation | composition via `stage_order` | StageOrderEntries | 1 |
 | RigorActivation | composition via `policy` | RigorPolicy | 1 |
 | RigorActivation | composition via `record` | RecordFacts | 1 |
+| DesignParameterFacts | association via `parameters` | parameter_spec (record/part) | 0..* |
+| DesignParametersActivation | composition via `part` | DesignParameterFacts | 1 |
 
-Types of other contracts, drawn as stubs: [`record/common`](../record/common.md), [`record/manufacturing-findings`](../record/manufacturing-findings.md), [`record/product`](../record/product.md).
+Types of other contracts, drawn as stubs: [`record/common`](../record/common.md), [`record/manufacturing-findings`](../record/manufacturing-findings.md), [`record/part`](../record/part.md), [`record/product`](../record/product.md).
 
 ## Types
 
@@ -919,6 +921,26 @@ The project's rigor policy
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `rigor` | `rigor = standard\|regulated` | yes | The effective rigor: standard when the policy sets none |
+
+### `DesignParametersActivation`
+
+In diagram 8.
+
+What a rule across one part's design parameters sees (spec 002, FR-044): the part's parameters, in canonical units
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `part` | `DesignParameterFacts` | yes |  |
+
+### `DesignParameterFacts`
+
+In diagram 8.
+
+One part's design parameters by name, as its part.yaml states them (Records.Part.parameter_spec) but with each default, min and max converted to its dimension's canonical unit (spec 005, to_canonical), so that a rule never compares values in two units. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `parameters` | `parameter_spec by key` | yes |  |
 
 ### `FidelityActivation`
 

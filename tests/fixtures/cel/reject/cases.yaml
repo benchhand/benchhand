@@ -39,6 +39,9 @@ cases:
   - {name: rule_list.rigor.wrong_field, kind: wrong_field, scope: rule_list.rigor, expression: 'policy.nope', code: cel.check.failed, line: 1, column: 7}
   - {name: rule_list.rigor.wrong_operand, kind: wrong_operand, scope: rule_list.rigor, expression: 'policy == 1', code: cel.check.failed, line: 1, column: 8}
   - {name: rule_list.rigor.undeclared_variable, kind: undeclared_variable, scope: rule_list.rigor, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: part.design_parameters.wrong_field, kind: wrong_field, scope: part.design_parameters, expression: 'part.nope', code: cel.check.failed, line: 1, column: 5}
+  - {name: part.design_parameters.wrong_operand, kind: wrong_operand, scope: part.design_parameters, expression: 'part == 1', code: cel.check.failed, line: 1, column: 6}
+  - {name: part.design_parameters.undeclared_variable, kind: undeclared_variable, scope: part.design_parameters, expression: approved, code: cel.check.failed, line: 1, column: 1}
   - {name: test.part.omitted_field, kind: omitted_field, scope: test.part, expression: part.intent, code: cel.check.failed, line: 1, column: 5}
   - {name: test.verification.omitted_field, kind: omitted_field, scope: test.verification, expression: row.evidence, code: cel.check.failed, line: 1, column: 4}
   - {name: flow.gate.output_type, kind: other, scope: flow.gate, expression: '"x"', code: cel.check.output_type, line: 1, column: 1}

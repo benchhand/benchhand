@@ -30,8 +30,9 @@ PROTOTYPE = Path(__file__).parent / "fixtures" / "flow" / "prototype-412b5d9"
 ACTIVATION_ID = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
 SCOPE_FILE = REPO_ROOT / "contracts" / "cel" / "scopes.yaml"
 
-# The model each standalone slot of flow.yaml and each rule-list kind sees. The approval-scope selector's model
-# is spec 012's (FR-067); its scope in contracts/cel/scopes.yaml is spec 002's bhn-efb0.
+# The model each standalone slot of flow.yaml, each rule-list kind and a part's design-parameter rules (spec 002,
+# FR-044) see. The approval-scope selector's model is spec 012's (FR-067); its scope in contracts/cel/scopes.yaml
+# is spec 002's bhn-efb0.
 ACTIVATIONS = {
     "gate_requirement": "GateActivation",
     "edge_guard": "EdgeActivation",
@@ -42,6 +43,7 @@ ACTIVATIONS = {
     "dispatch": "DispatchActivation",
     "fidelity": "FidelityActivation",
     "rigor": "RigorActivation",
+    "design_parameters": "DesignParametersActivation",
 }
 MACROS = frozenset({"all", "exists", "exists_one", "filter", "map"})
 KEYWORDS = frozenset({"true", "false", "null", "in"})
@@ -227,12 +229,14 @@ def test_each_slot_and_kind_has_its_activation_as_one_message(scopes: dict[str, 
     }
 
 
-def test_the_fixture_has_an_expression_of_every_slot_but_the_stage_check_and_the_reapproval_scope() -> None:
-    # The prototype has no stage checks and no reapproval_scope. test_flow_contract.py covers the stage checks'
-    # shape, and the reapproval_scope tests below read the flow schema's example.
+def test_the_fixture_has_an_expression_of_every_slot_but_stage_check_reapproval_and_parameters() -> None:
+    # The prototype has no stage checks, no reapproval_scope and no design-parameter rules. test_flow_contract.py
+    # covers the stage checks' shape, the reapproval_scope tests below read the flow schema's example, and a
+    # design-parameter rule lives in part.yaml (spec 002, FR-044; tests/cel/test_check.py).
     assert {slot for slot, _, _ in FIXTURE_EXPRESSIONS} == set(ACTIVATIONS) - {
         "stage_check",
         "approval_scope_selector",
+        "design_parameters",
     }
 
 
