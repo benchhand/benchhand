@@ -45,7 +45,7 @@ just kernel-test standalone                                  # tests/standalone
 just kernel-conformance cadquery                             # the conformance kit's smoke cases, in its environment
 ```
 
-`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. `kernel-conformance` builds from the manifest's lock and runs spec 010's conformance kit with that environment's Python, through the kit's per-manifest runner (`provider_conformance --manifest`), with the `conformance-inputs.json` beside the manifest: its registration smoke cases, `initialize` and `coverage`. The typed build, export and inspect cases follow the hooks that serve them. `tests/unit/` needs no kernel and runs in the workspace environment with the other unit tests. The pull request CI job stays kernel-free (`docs/testing.md`), and the `kernels` job runs both kernel suites and the standalone suite.
+`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. `kernel-conformance` builds from the manifest's lock and runs spec 010's conformance kit with that environment's Python, through the kit's per-manifest runner (`provider_conformance --manifest`), with the `conformance-inputs.json` beside the manifest: its registration smoke cases, `initialize` and `coverage`. The typed build, export and inspect cases follow the hooks that serve them. `tests/unit/` needs no kernel and runs in the workspace environment with the other unit tests. The pull request CI job stays kernel-free (`docs/testing.md`), and the `provider-conformance` job runs both kernel suites and the standalone suite.
 
 ## Not built yet
 
