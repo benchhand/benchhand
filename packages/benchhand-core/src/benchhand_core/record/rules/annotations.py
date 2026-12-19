@@ -27,10 +27,13 @@ no finding (FR-042).
   (FR-036).
 
 Work bounds (FR-083): `design/annotations.yaml` is read within the record reader's byte, depth and alias bounds, and
-`check` resolves at most `ANNOTATION_REFERENCES` ids that the edits name. Past any of them the document's one finding is
-`record.work_limit` (error), naming the document and the bound, and no rule runs, so there is no partial pass. Within
-them the count of findings follows: each rule gives at most one finding of a code at an edit or at one reference an
-edit names, so there are at most `ANNOTATION_REFERENCES` of each code, and no finding repeats at its location.
+`check` admits a document whose work is at most `ANNOTATION_REFERENCES`. Its work is counted from the document's
+shape alone, before any record lookup or resolution (`_past_reference_bound`): one for each set's subject, and for
+each edit the ids it names (its reference slots), or one for an edit that names none, such as a note. Past any bound
+the document's one finding is `record.work_limit` (error), naming the document and the bound, and no rule runs, so
+there is no partial pass. Within them the count of findings follows: each rule gives at most one finding of a code
+at a set, at an edit or at one id an edit names, each of which counts at least one, so there are at most
+`ANNOTATION_REFERENCES` of each code, and no finding repeats at its location.
 
 `check_set(derived, edits)` is the Phase 4 entry: a replace or remove whose key matches no derived entry of the
 derived set is `annotations.orphan_edit`, a warning. `identities(edits, read)` gives each part and occurrence the
@@ -41,7 +44,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from itertools import islice
 from typing import Any, NamedTuple
 
 from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
@@ -455,11 +457,62 @@ def _edits(document: JsonMap) -> Iterator[_Edit]:
                 yield _Edit(subject, kind, position, body)
 
 
-def _past_reference_bound(record: RecordIndex, document: JsonMap) -> bool:
-    """Whether the edits of `document` name more than `ANNOTATION_REFERENCES` ids (FR-083), counted without going
-    past one more than the bound. A set's subject isn't counted: it gives at most one finding, at its set."""
-    named = (ref for edit in _edits(document) for ref in _edit_refs(record, edit))
-    return sum(1 for _ in islice(named, ANNOTATION_REFERENCES.value + 1)) > ANNOTATION_REFERENCES.value
+def _target_slots(target: JsonMap) -> int:
+    """The ids a callout's or a finish's target names (`_target`): its part, and its feature's own ids."""
+    feature = target.get("feature")
+    if feature is None:
+        return 1
+    return 2 + (feature.get("component") is not None) + ("region" in feature)
+
+
+def _body_slots(body: JsonMap) -> int:
+    return 1 + ("component" in body)
+
+
+def _one_slot(_value: Any) -> int:
+    return 1
+
+
+# The ids a key, or the same field of an entry, names per entry kind, as `_KEY_REFS` resolves them.
+_KEY_SLOTS: Mapping[str, Callable[[Any], int]] = {
+    "callouts": _target_slots,
+    "materials": _body_slots,
+    "finishes": _target_slots,
+    "welds": _one_slot,
+    "assembly_steps": _one_slot,
+}
+
+
+def _entry_slots(kind: str, entry: JsonMap) -> int:
+    """The ids `entry` names, as `_entry_refs` resolves them, counted from its shape alone."""
+    if kind == "groups":
+        return len(entry["members"])
+    if kind == "callouts":
+        return _target_slots(entry["target"]) + 1
+    if kind == "assembly_steps":
+        return 1 + len(entry["adds"]) + len(entry["fasteners"])
+    return _KEY_SLOTS[kind](entry[KEY_FIELDS[kind]]) if kind in _KEY_SLOTS else 0
+
+
+def _edit_work(edit: _Edit) -> int:
+    """The reference slots `edit` names, its key's and its entry's, by no lookup; one for an edit that names none."""
+    key, entry = edit.body.get("key"), edit.entry
+    slots = _KEY_SLOTS[edit.kind](key) if key is not None and edit.kind in _KEY_SLOTS else 0
+    if entry is not None:
+        slots += _entry_slots(edit.kind, entry)
+    return max(1, slots)
+
+
+def _past_reference_bound(document: JsonMap) -> bool:
+    """Whether the work of `document` is past `ANNOTATION_REFERENCES` (FR-083): one per set's subject, and each
+    edit's `_edit_work`, counted from the document's shape alone, before any record lookup, and stopped past the
+    bound."""
+    work = len(document["sets"])
+    for edit in _edits(document):
+        work += _edit_work(edit)
+        if work > ANNOTATION_REFERENCES.value:
+            return True
+    return work > ANNOTATION_REFERENCES.value
 
 
 def check(
@@ -471,10 +524,10 @@ def check(
     """The annotation findings on a contract-valid design/annotations.yaml, against the record `read`;
     `resolved` is its occurrences' role resolution, None where that can't run, and `placed` its assembly's
     inventory, built from `read` when not given."""
-    record = annotation_index.index(read, resolved, placed)
     document = as_json(edits)
-    if _past_reference_bound(record, document):
+    if _past_reference_bound(document):
         return RecordWorkLimitError(ANNOTATIONS, ANNOTATION_REFERENCES).findings()
+    record = annotation_index.index(read, resolved, placed)
     findings = [finding for subject in edits.sets for finding in _duplicate_ids(subject, edits)]
     for subject in document["sets"]:
         findings.extend(_subject(record, subject))
@@ -498,13 +551,14 @@ def identities(edits: AnnotationEdits, read: RecordRead) -> dict[Reference, str]
     even one a bare PN names, and the part number for a part. A reference that resolves to no identity is left
     out: its dangling reference reports it, or its document's own finding. Past `ANNOTATION_REFERENCES` it gives
     none, and `check` gives the refusal."""
+    document = as_json(edits)
+    if _past_reference_bound(document):
+        return {}
     placed = None if read.assembly is None else inventory(read.assembly, read.parts, read.refused_parts)[0]
     resolved = resolution(read, placed)
     record = annotation_index.index(read, resolved, placed)
-    if _past_reference_bound(record, as_json(edits)):
-        return {}
     found: dict[Reference, str] = {}
-    for edit in _edits(as_json(edits)):
+    for edit in _edits(document):
         for ref in _edit_refs(record, edit):
             identity = _identity(record, ref)
             if identity is not None:

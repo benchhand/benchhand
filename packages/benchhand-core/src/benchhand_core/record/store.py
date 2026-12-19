@@ -167,7 +167,7 @@ CSV_ROWS = WorkLimit("record.csv_rows", MAX_CSV_ROWS, "rows")
 ANNOTATION_REFERENCES = WorkLimit("record.max_annotation_references", 10_000, "references")
 """The most references (ids an edit names) the annotation rules resolve in one annotations document."""
 PROFILE_PART_FILES = WorkLimit("record.max_profile_part_files", 2_000, "part files")
-"""The most part files (`parts/<PN>/part.yaml`) `check_profile` reads."""
+"""The most part files (`parts/<PN>/part.yaml`) `check_profile` reads (`read_pass`, `part_files`)."""
 YAML_FILE_BYTES = ENTRIES["record.yaml_max_bytes"]
 """The registry entry of the size bound of one record YAML file: 1 MiB unless the run resolved another value."""
 
@@ -704,14 +704,8 @@ def _part_folders(root: Path, directory: Path, at: str) -> tuple[list[str], list
     return sorted(names), refused
 
 
-def part_file_count(root: Path) -> int:
-    """How many part folders of `root/design/parts` hold a part.yaml, by one listing and no read of a part; 0 when
-    the folder can't be listed, which the record read reports."""
-    try:
-        directory = project_file(root, documents.PARTS_DIR)
-    except (RecordError, OSError):
-        return 0
-    names, _refused = _part_folders(root, directory, documents.PARTS_DIR)
+def _part_file_count(directory: Path, names: list[str]) -> int:
+    """How many of the part folders `names` of `directory` hold a part.yaml, by no read of a part."""
     return sum(1 for name in names if os.path.lexists(directory / name / "part.yaml"))
 
 
@@ -719,9 +713,10 @@ class _Reader:
     """One read pass. With `from_legacy`, each document path under design/ is read at its place under hw/, the
     prototype record root, and every error still names the design/ path."""
 
-    def __init__(self, root: Path, *, from_legacy: bool = False) -> None:
+    def __init__(self, root: Path, *, from_legacy: bool = False, part_files: WorkLimit | None = None) -> None:
         self.root = root
         self.from_legacy = from_legacy
+        self.part_files = part_files
         self.read = RecordRead()
 
     def at(self, path: str) -> str:
@@ -800,6 +795,12 @@ class _Reader:
             return
         names, refused = _part_folders(self.root, directory, self.at(documents.PARTS_DIR))
         self.read.errors.extend(refused)
+        limit = self.part_files
+        if limit is not None and _part_file_count(directory, names) > limit.value:
+            self.keep(
+                RecordWorkLimitError(documents.PARTS_DIR, limit)
+            )  # counted from this listing, none read
+            return
         found: dict[str, list[str]] = {}
         for name in names:
             part = self._part(name)
@@ -807,6 +808,10 @@ class _Reader:
                 found.setdefault(part.pn, []).append(name)
                 if part.pn == name:
                     self.read.parts[name] = part
+        self._misnamed(found)
+
+    def _misnamed(self, found: dict[str, list[str]]) -> None:
+        """The error of each part folder whose part.yaml states another PN, by the folders `found` per PN."""
         for pn, names_of_pn in found.items():
             for name in names_of_pn:
                 if name != pn:
@@ -908,10 +913,12 @@ def read_decisions(root: Path) -> dict[str, Decision]:
     return reader.read.decisions
 
 
-def read_pass(root: Path, *, from_legacy: bool = False) -> RecordRead:
+def read_pass(root: Path, *, from_legacy: bool = False, part_files: WorkLimit | None = None) -> RecordRead:
     """One pass of the record reader over every document, with no check of the transaction state: only for a
-    `read_consistent` pass, which checks it around the pass."""
-    reader = _Reader(root, from_legacy=from_legacy)
+    `read_consistent` pass, which checks it around the pass. With `part_files`, a parts folder whose listing holds
+    more part files than it is one `record.work_limit` at the folder, and no part is read: the count and the reads
+    are of the one listing."""
+    reader = _Reader(root, from_legacy=from_legacy, part_files=part_files)
     read = reader.read
     read.product = reader.attempt(documents.PRODUCT)
     read.requirements = reader.attempt(documents.REQUIREMENTS)

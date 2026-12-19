@@ -44,13 +44,7 @@ from benchhand_core.record.profile.cases import authored_cases
 from benchhand_core.record.profile.conflicts import PROFILE, Record, at, conflicts
 from benchhand_core.record.profile.questions import Field, applicable
 from benchhand_core.record.rules.decisions import profile_citation
-from benchhand_core.record.store import (
-    PROFILE_PART_FILES,
-    RecordRead,
-    part_file_count,
-    read_consistent,
-    read_pass,
-)
+from benchhand_core.record.store import PROFILE_PART_FILES, RecordRead, read_consistent, read_pass
 
 TOO_LARGE = "record.too_large"
 WORK_LIMIT = "record.work_limit"
@@ -71,11 +65,21 @@ Cases = tuple[tuple[str | None, ...], list[Finding]]
 
 def check_profile(root: Path) -> list[Finding]:
     """The profile findings of the project at `root`. A work bound of FR-083 that a document or the part count is past
-    gives one `record.work_limit` for it, never a partial pass: past `PROFILE_PART_FILES`, that one finding alone,
-    before any part is read."""
-    if part_file_count(root) > PROFILE_PART_FILES.value:
-        return RecordWorkLimitError(documents.PARTS_DIR, PROFILE_PART_FILES).findings()
-    return [_work_limit(finding) for finding in _check(root)]
+    gives one `record.work_limit` for it, never a partial pass: past `PROFILE_PART_FILES`, counted from the listing
+    the pass reads its parts from, that one finding alone, and no part or case is read."""
+    read, cases = _read(root)
+    refused = _parts_refused(read)
+    if refused is not None:
+        return refused.findings()
+    return [_work_limit(finding) for finding in _check(read, cases)]
+
+
+def _parts_refused(read: RecordRead) -> RecordWorkLimitError | None:
+    """The refusal of a parts folder past `PROFILE_PART_FILES`, when the pass gave one."""
+    for failure in read.errors:
+        if isinstance(failure, RecordWorkLimitError) and failure.path == documents.PARTS_DIR:
+            return failure
+    return None
 
 
 def _work_limit(finding: Finding) -> Finding:
@@ -89,17 +93,17 @@ def _read(root: Path) -> tuple[RecordRead, Cases]:
     a whole, so a commit between them reads both again."""
 
     def once() -> tuple[RecordRead, Cases]:
-        read = read_pass(root)
+        read = read_pass(root, part_files=PROFILE_PART_FILES)
         product = None if read.product is None else as_json(read.product)
         fea_off = at(product, *PROFILE, "fea", "enabled") is False
-        return read, authored_cases(root) if fea_off else ((), [])
+        return read, authored_cases(root) if fea_off and _parts_refused(read) is None else ((), [])
 
     found = read_consistent(root, once)
     return (RecordRead(errors=[found]), ((), [])) if isinstance(found, RecordTransactionError) else found
 
 
-def _check(root: Path) -> list[Finding]:
-    read, (cases, listing) = _read(root)
+def _check(read: RecordRead, found: Cases) -> list[Finding]:
+    cases, listing = found
     product = None if read.product is None else as_json(read.product)
     cited = at(product, *PROFILE, "decision")
     findings = _read_errors(read, cited if isinstance(cited, str) else None)

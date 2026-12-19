@@ -14,7 +14,8 @@ differs from the oracle, and why:
   contents, and so does the check, by a bounded read of each case folder's `case.yaml`: a case whose `contributors`
   is a list, empty as the oracle's is or not, and that names no key of the FEA format is a stack-up case and
   conflicts with nothing, and whether or not an interface cites it is of no weight. A case that is ambiguous, or whose `case.yaml` doesn't read, stays a conflict
-  and a read that fails is a named finding (bead bhn-48zhx).
+  and a read that fails is a named finding (bead bhn-48zhx); a `case.yaml` past a work bound is its one
+  `record.work_limit`, and no conflict beside it (FR-083).
 - A conflict is one `profile.conflict` per pair: it sits at the record value the profile conflicts with, by file and
   pointer, and its message names the profile field, so no two findings of the code share a location (FR-083). The
   oracle's `refuse` flag has no counterpart: every conflict is an error, and whether it blocks at a stage is spec
@@ -299,24 +300,31 @@ def test_a_commit_between_the_requirements_read_and_the_case_read_is_read_again(
     assert committed == [True]
 
 
-@pytest.mark.parametrize(
-    ("text", "code"),
-    [
-        ("contributors: [unclosed\n", "record.unreadable"),
-        ("\ufffe: [\n", "record.unreadable"),
-        ("deep: " + "[" * 65 + "]" * 65 + "\n", "record.work_limit"),
-        ("a: &a [x]\nb: [" + ", ".join(["*a"] * 1001) + "]\n", "record.work_limit"),
-    ],
-)
-def test_a_case_yaml_that_does_not_read_is_a_named_finding_and_a_conflict(
-    printing: Path, text: str, code: str
-) -> None:
+@pytest.mark.parametrize("text", ["contributors: [unclosed\n", "\ufffe: [\n"])
+def test_a_case_yaml_that_does_not_read_is_a_named_finding_and_a_conflict(printing: Path, text: str) -> None:
     author_case(printing, "arm_stack", text)
     answer(printing, fea={"enabled": False})
     assert [(item.code, item.path) for item in check_profile(printing)] == [
-        (code, f"{CASES}/arm_stack/case.yaml"),
+        ("record.unreadable", f"{CASES}/arm_stack/case.yaml"),
         (CONFLICT, f"{CASES}/arm_stack"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "bound"),
+    [
+        ("deep: " + "[" * 65 + "]" * 65 + "\n", "record.yaml_depth"),
+        ("a: &a [x]\nb: [" + ", ".join(["*a"] * 1001) + "]\n", "record.yaml_aliases"),
+    ],
+)
+def test_a_case_yaml_past_a_parse_bound_is_its_one_work_limit_and_no_conflict(
+    printing: Path, text: str, bound: str
+) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert [
+        (item.code, item.severity.value, item.path, item.subject) for item in check_profile(printing)
+    ] == [("record.work_limit", "error", f"{CASES}/arm_stack/case.yaml", bound)]
 
 
 def test_a_case_folder_with_no_case_yaml_is_a_named_finding_and_a_conflict(printing: Path) -> None:
@@ -328,15 +336,16 @@ def test_a_case_folder_with_no_case_yaml_is_a_named_finding_and_a_conflict(print
     ]
 
 
-def test_a_case_yaml_past_the_byte_cap_is_refused_unread_and_still_conflicts(printing: Path) -> None:
+def test_a_case_yaml_past_the_byte_cap_is_refused_unread_as_its_one_finding(printing: Path) -> None:
     author_case(printing, "arm_stack", STACK_CASE)
     (printing / CASES / "arm_stack" / "case.yaml").write_text(
         STACK_CASE + "#" + "x" * MAX_DOCUMENT_BYTES.value, encoding="utf-8"
     )
     answer(printing, fea={"enabled": False})
-    assert [(item.code, item.path, item.subject) for item in check_profile(printing)] == [
-        ("record.work_limit", f"{CASES}/arm_stack/case.yaml", MAX_DOCUMENT_BYTES.name),
-        (CONFLICT, f"{CASES}/arm_stack", "arm_stack"),
+    assert [
+        (item.code, item.severity.value, item.path, item.subject) for item in check_profile(printing)
+    ] == [
+        ("record.work_limit", "error", f"{CASES}/arm_stack/case.yaml", MAX_DOCUMENT_BYTES.name),
     ]
 
 

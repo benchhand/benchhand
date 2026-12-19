@@ -16,9 +16,11 @@ a mapping whose `contributors` is a list, empty as the oracle's draft is or not,
 format (`FEA_KEYS`) is a stack-up case and isn't returned, so it conflicts with nothing. Anything else is returned as
 an FEA case, so a case that can't be told apart stays a conflict (fail closed): one with no `contributors`, or one
 that is null, a mapping or any other value but a list; one that names an FEA key beside its contributors, a mixed or
-unfinished draft; and a `case.yaml` that isn't a mapping. A `case.yaml` that is absent, can't be read, isn't YAML, or is past a byte, depth or alias bound of
-the record reader (`store.read_yaml`) is returned too, and gives its named finding at `case.yaml`, beside the conflict
-at the folder. Only a case folder is read, once, and only while FEA is off.
+unfinished draft; and a `case.yaml` that isn't a mapping. A `case.yaml` that is absent, can't be read or isn't YAML is
+returned too, and gives its named finding at `case.yaml`, beside the conflict at the folder. One past a byte, depth
+or alias bound of the record reader (`store.read_yaml`) gives its one refusal at `case.yaml`, an error, and isn't
+returned, so a case past a work bound is one finding, not two (FR-083). Only a case folder is read, once, and only
+while FEA is off.
 
 The folder is resolved inside the project before it is listed, and the listing visits at most `PROFILE_CASE_LIMIT`
 entries, junk included. Past it, the result is one refusal that names the folder and the bound, and no case. A
@@ -91,23 +93,26 @@ def _fea_cases(root: Path, listed: tuple[str | None, ...]) -> tuple[tuple[str | 
         if name is None:
             kept.append(name)
             continue
-        stack_up, found = _is_stack_up(root, f"{CASES_DIR}/{name}/case.yaml")
+        fea, found = _fea_case(root, f"{CASES_DIR}/{name}/case.yaml")
         findings += found
-        if not stack_up:
+        if fea:
             kept.append(name)
     return tuple(kept), findings
 
 
-def _is_stack_up(root: Path, path: str) -> tuple[bool, list[Finding]]:
-    """Whether the `case.yaml` at `path` is a stack-up case, and the finding of a read that failed. Only a mapping
-    whose stack-up key holds a list and that names no FEA key is one."""
+def _fea_case(root: Path, path: str) -> tuple[bool, list[Finding]]:
+    """Whether the `case.yaml` at `path` counts as an FEA case, and the finding of a read that failed. Only a
+    mapping whose stack-up key holds a list and that names no FEA key is a stack-up case; a file past a work bound
+    is its refusal alone."""
     try:
         case = read_yaml(root, path)
+    except RecordTooLargeError as refusal:
+        return False, refusal.findings()
     except RecordError as failure:
-        return False, failure.findings()
+        return True, failure.findings()
     if not isinstance(case, Mapping):
-        return False, []
-    return isinstance(case.get(STACK_UP_KEY), list) and FEA_KEYS.isdisjoint(case), []
+        return True, []
+    return not (isinstance(case.get(STACK_UP_KEY), list) and FEA_KEYS.isdisjoint(case)), []
 
 
 def _absent(root: Path) -> bool:

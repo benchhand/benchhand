@@ -8,6 +8,9 @@ task review T10), on synthetic files.
 Each bound gives one `record.work_limit` (error) that names the document and the bound, and no other finding from
 that document. Within the bounds, the count of findings is the derived one: one `annotations.dangling_reference` per
 edit that names a missing part, and one `profile.conflict` per part that plans supports under support-free printing.
+An annotations document's work is counted from its shape before any lookup: one per set's subject, and per edit the
+ids it names, or one for an edit that names none, so no code gives more findings than the bound. The part files are
+counted from the listing the parts are read from, so a part added between the count and the reads isn't read.
 The byte, depth and alias bounds are the record reader's (`store.byte_limit`, `MAX_DOCUMENT_DEPTH`, `YAML_ALIASES`);
 the reference and part-file counts are `store.ANNOTATION_REFERENCES` and `store.PROFILE_PART_FILES`.
 
@@ -23,9 +26,13 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_core.record import documents
+from benchhand_core.record import documents, store
+from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.finding import Finding
+from benchhand_core.record.profile import check
 from benchhand_core.record.profile.check import check_profile
+from benchhand_core.record.rules import annotation_index, annotations
+from benchhand_core.record.rules.assembly import Inventory
 from benchhand_core.record.store import (
     ANNOTATION_REFERENCES,
     MAX_DOCUMENT_DEPTH,
@@ -69,6 +76,15 @@ def _removals(count: int) -> dict[str, Any]:
         for index in range(count)
     ]
     return {"record_version": 3, "sets": {"arm_sub": {"materials": edits}}}
+
+
+def _notes(count: int) -> dict[str, Any]:
+    """An annotations document with `count` notes under one id, in one set: each names no record id."""
+    notes = [
+        {"id": "press_support", "op": "add", "entry": {"scope": "set", "text": "Support the hub."}}
+        for _ in range(count)
+    ]
+    return {"record_version": 3, "sets": {"arm_sub": {"notes": notes}}}
 
 
 def _write(root: Path, document: dict[str, Any]) -> None:
@@ -189,21 +205,104 @@ def test_an_annotations_file_with_one_reference_past_the_bound_gives_one_work_li
 def test_an_annotations_file_at_the_reference_bound_gives_one_dangling_reference_per_edit(
     lamp_arm: Path,
 ) -> None:
-    _write(lamp_arm, _removals(ANNOTATION_REFERENCES.value))
+    _write(lamp_arm, _removals(ANNOTATION_REFERENCES.value - 1))  # and its set's subject
     findings = [item for item in validate(lamp_arm) if item.path == ANNOTATIONS]
-    assert Counter(item.code for item in findings) == {DANGLING: 10_000}
-    assert len({(item.code, item.pointer) for item in findings}) == 10_000
+    assert Counter(item.code for item in findings) == {DANGLING: 9_999}
+    assert len({(item.code, item.pointer) for item in findings}) == 9_999
     assert {item.severity.value for item in findings} == {"error"}
+
+
+def test_a_set_subject_counts_against_the_reference_bound(lamp_arm: Path) -> None:
+    _write(lamp_arm, _removals(ANNOTATION_REFERENCES.value))
+    assert _at(validate(lamp_arm), ANNOTATIONS) == [(WORK_LIMIT, "error", "record.max_annotation_references")]
+
+
+def test_an_over_bound_annotations_file_is_refused_before_any_reference_is_resolved(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resolved: list[str] = []
+
+    def spy(name: str, original: Any) -> Any:
+        def called(*args: Any, **kwargs: Any) -> Any:
+            resolved.append(name)
+            return original(*args, **kwargs)
+
+        return called
+
+    monkeypatch.setattr(annotations, "_edit_refs", spy("_edit_refs", annotations._edit_refs))
+    monkeypatch.setattr(annotation_index, "index", spy("index", annotation_index.index))
+    monkeypatch.setattr(Inventory, "resolve", spy("resolve", Inventory.resolve))
+    _write(lamp_arm, _removals(ANNOTATION_REFERENCES.value + 1))
+    assert _at(validate(lamp_arm), ANNOTATIONS) == [(WORK_LIMIT, "error", "record.max_annotation_references")]
+    assert "_edit_refs" not in resolved
+    assert "index" not in resolved
+
+
+def test_notes_that_name_no_reference_count_against_the_bound_so_no_code_passes_it(lamp_arm: Path) -> None:
+    _write(lamp_arm, _notes(ANNOTATION_REFERENCES.value))
+    assert _at(validate(lamp_arm), ANNOTATIONS) == [(WORK_LIMIT, "error", "record.max_annotation_references")]
+    _write(lamp_arm, _notes(ANNOTATION_REFERENCES.value + 2))
+    assert _at(validate(lamp_arm), ANNOTATIONS) == [(WORK_LIMIT, "error", "record.max_annotation_references")]
+
+
+def test_notes_within_the_bound_give_one_duplicate_id_per_repeat(lamp_arm: Path) -> None:
+    _write(lamp_arm, _notes(ANNOTATION_REFERENCES.value - 1))
+    findings = [item for item in validate(lamp_arm) if item.path == ANNOTATIONS]
+    assert Counter(item.code for item in findings) == {"annotations.duplicate_id": 9_998}
+    assert len({item.pointer for item in findings}) == 9_998
 
 
 # --- the part-file bound of the profile check ------------------------------------------------------------
 
 
-def test_a_record_past_the_part_file_bound_gives_one_work_limit_and_nothing_else(printing: Path) -> None:
+def _opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Each part folder whose part.yaml the record reader opens, from now on."""
+    opened: list[str] = []
+    original = store._Reader._part
+
+    def spy(reader: Any, name: str) -> Any:
+        opened.append(name)
+        return original(reader, name)
+
+    monkeypatch.setattr(store._Reader, "_part", spy)
+    return opened
+
+
+def test_a_record_past_the_part_file_bound_gives_one_work_limit_and_nothing_else(
+    printing: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _printing_parts(printing, PROFILE_PART_FILES.value + 1)
+    opened = _opened(monkeypatch)
     assert [
         (item.code, item.severity.value, item.path, item.subject) for item in check_profile(printing)
     ] == [(WORK_LIMIT, "error", PARTS, "record.max_profile_part_files")]
+    assert opened == []
+
+
+def test_a_part_added_after_the_parts_are_counted_is_never_read(
+    printing: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A normal edit adds a part past the bound once the parts folder is listed: the check reads no more parts than
+    the bound, since it counts and reads them from one listing."""
+    bound = WorkLimit(PROFILE_PART_FILES.name, 3, PROFILE_PART_FILES.counted)
+    monkeypatch.setattr(check, "PROFILE_PART_FILES", bound)
+    _printing_parts(printing, bound.value)
+    source = (printing / PARTS / "LMP-0001" / "part.yaml").read_text(encoding="utf-8")
+    listed = store._part_folders
+
+    def list_then_add(*args: Any) -> Any:
+        found = listed(*args)
+        added = printing / PARTS / "LMP-0004"
+        if not added.exists():
+            added.mkdir()
+            (added / "part.yaml").write_text(source.replace("LMP-0001", "LMP-0004"), encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(store, "_part_folders", list_then_add)
+    opened = _opened(monkeypatch)
+    findings = check_profile(printing)
+    assert len(opened) <= bound.value
+    assert Counter(item.code for item in findings) == {"profile.conflict": len(opened)}
 
 
 def test_a_record_at_the_part_file_bound_gives_one_conflict_per_part(printing: Path) -> None:

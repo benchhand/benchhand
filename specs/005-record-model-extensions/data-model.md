@@ -393,8 +393,9 @@ writes it through a temporary file and a rename.
   constants: 4 MiB per file, nesting depth 64, 1,000 alias expansions (FR-083, ADR-0024 amendment). `check_profile` reads at most `PROFILE_PART_FILE_LIMIT`
   (2 000) part files. Past a bound: one `record.work_limit` (error), naming the document and the bound, and no pass.
 - **Finding count** (FR-083): bounded by the work bounds, with no limit of its own. No check gives two findings of
-  one code at one location. Each annotation finding sits at one edit or one resolved reference, so there are at most
-  `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
+  one code at one location. Each annotation finding sits at one set, one edit or one reference an edit names, and the
+  reference bound counts each of them (a set's subject, and each edit's references or one for an edit with none, by
+  the document's shape before any lookup), so there are at most `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
   file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
 - **Journal size** (FR-081): a transaction's journal has one fixed cap, `MAX_JOURNAL_BYTES` (64 MiB), the size a
   recovery reads. A save whose serialized journal would pass it is refused with `record.transaction_too_large`
