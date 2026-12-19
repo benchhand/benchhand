@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.jobs.identity import Unsupported, require_posix
-from benchhand_core.providers import sinks, unfold
+from benchhand_core.providers import kernel_reply, sinks, unfold
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.connection import (
     Connection,
@@ -110,12 +110,15 @@ def platform_refusal() -> ProviderFailure | None:
 def outcome_of(result: dict[str, Any], request: HookRequest) -> HookOutcome:
     """The outcome of a validated result: its coverage, and its artifacts verified. An artifact that fails the
     host's checks fails the whole call (FR-014); a `pass` that isn't verified isn't one. A hook whose bodies the
-    host checks (`unfold.py`) has its output checked too. `request` is the one sent: its params are the snapshot
-    `send_hook` took, so a change the caller makes after the call changes nothing that is verified."""
+    host checks (`unfold.py`) has its output checked too, and a `kernel` reply whose advertised sizes pass FR-069's
+    caps is refused before any of it is copied (`kernel_reply.py`). `request` is the one sent: its params are the
+    snapshot `send_hook` took, so a change the caller makes after the call changes nothing that is verified."""
     out_dir = request.params.get("outDir")
     try:
         if not isinstance(out_dir, str):
             raise host_failure(PROVIDER_OUTPUT_INVALID, "the request has no outDir to verify artifacts under")
+        if (refusal := kernel_reply.size_refusal(request, result["artifacts"])) is not None:
+            raise refusal  # FR-069: before a byte is copied
         artifacts = verify_artifacts(out_dir, result["artifacts"])
         result = unfold.checked_result(request, result, artifacts)
     except ProviderFailure as failure:

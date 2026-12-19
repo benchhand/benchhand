@@ -400,12 +400,16 @@ MOVED_LIMITS = {
     "freecad.version_read_timeout_s": (15, 1, 240, LimitUnit.seconds),
     "freecad.probe_timeout_s": (120, 1, 1_920, LimitUnit.seconds),
     "freecad.addon_fetch_timeout_s": (600, 1, 9_600, LimitUnit.seconds),
+    # spec 016, FR-051
+    "kernel.build_workers": (4, 1, 64, LimitUnit.entries),
+    "kernel.diff_time_budget_s": (30, 1, 480, LimitUnit.seconds),
+    "kernel.diff_reply_headroom_s": (5, 1, 80, LimitUnit.seconds),
 }
 """The limits moved into the registry from the constants marked before it existed (bead bhn-ektj): each one's
 default, minimum, ceiling and unit, from its owner's limits table, spec 010's other host limits (bead
-bhn-mol-psm3.7, research R9), spec 014's server table (bead bhn-mjk9u) and spec 015's freecad table (bead
-bhn-pcv2o). The minimum is 1 for each but the stderr ring's, 64 KiB, the server request bound's, 1 MiB, and
-the waiting calls', 0, each held by its contract field."""
+bhn-mol-psm3.7, research R9), spec 014's server table (bead bhn-mjk9u), spec 015's freecad table (bead
+bhn-pcv2o) and spec 016's kernel table (bead bhn-gykz4). The minimum is 1 for each but the stderr ring's,
+64 KiB, the server request bound's, 1 MiB, and the waiting calls', 0, each held by its contract field."""
 
 
 def test_each_moved_limit_has_the_values_of_its_owners_table() -> None:
