@@ -74,6 +74,7 @@ MERGE_FIX = (
     "Write the keys of the merge key (<<) out in full in each step that uses it, then delete the merge key, "
     "then migrate again."
 )
+MERGE_TAG = "tag:yaml.org,2002:merge"
 BARE_CR = re.compile(r"\r(?!\n)")
 BARE_CR_FIX = "Write the file's line breaks as \\n or \\r\\n, then migrate again."
 ALIAS_FIX = (
@@ -505,24 +506,38 @@ def _hand_keyed(steps: list[_Step]) -> bool:
     return keyed == {True, False}
 
 
-def _has_bench(data: Any) -> bool:
-    """Whether the record, read with its merge keys resolved, has a bench step."""
+def _has_unkeyed_bench(data: Any) -> bool:
+    """Whether the record, read with its merge keys resolved, has a bench step without a `sub_build`: the only
+    case the row would edit."""
     operations = data.get("operations") if isinstance(data, dict) else None
     return isinstance(operations, list) and any(
-        isinstance(step, dict) and step.get("kind") == "bench" for step in operations
+        isinstance(step, dict) and step.get("kind") == "bench" and "sub_build" not in step for step in operations
+    )
+
+
+def _merge_entry(mapping: Any) -> int | None:
+    """The index of a merge entry in `mapping`: a key spelled `<<`, or any key tagged as a YAML merge."""
+    return next(
+        (
+            index
+            for index, (key, _value) in enumerate(mapping.value)
+            if getattr(key, "tag", None) == MERGE_TAG or getattr(key, "value", None) == MERGE_KEY
+        ),
+        None,
     )
 
 
 def _refuse_merge_keys(document: Document, data: Any) -> None:
     """Refuse a file with a bench step whose root or step mapping has a merge key (<<): the walk reads each
     step's own keys, and a kind, part or sub_build that comes in through a merge key would be missed."""
-    if not _has_bench(data):
+    if not _has_unkeyed_bench(data):
         return
     targets = (document.root_target(), *document.mappings_at(("operations", ANY)))
     for target in targets:
-        if target is not None and entry(target.mapping, MERGE_KEY) is not None:
+        index = None if target is None else _merge_entry(target.mapping)
+        if target is not None and index is not None:
             raise LayoutError(
-                (*target.steps, MERGE_KEY),
+                (*target.steps, str(target.mapping.value[index][0].value)),
                 "this mapping has a YAML merge key (<<), and the row converts no file whose steps use one",
                 MERGE_FIX,
             )

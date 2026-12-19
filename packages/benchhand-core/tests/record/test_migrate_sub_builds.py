@@ -471,13 +471,15 @@ UNIT_FIXTURE = (
 )
 
 
-def test_a_step_with_a_merge_key_refuses_the_whole_conversion_unchanged() -> None:
-    """The two-unit fixture with the handle unit keyed by hand, its bench kind written through a merge key."""
+@pytest.mark.parametrize(("merge", "key"), [("<<", "<<"), ("!!merge defaults", "defaults")])
+def test_a_step_with_a_merge_key_refuses_the_whole_conversion_unchanged(merge: str, key: str) -> None:
+    """The two-unit fixture with the handle unit keyed by hand, its bench kind written through a merge key, spelled
+    `<<` or tagged `!!merge`."""
     text = UNIT_FIXTURE.read_text(encoding="utf-8")
     for old, new in (
         (
             "- id: s-handle-bench\n  kind: bench\n",
-            "- id: s-handle-bench\n  <<: {kind: bench}\n  sub_build: grip-set\n",
+            f"- id: s-handle-bench\n  {merge}: {{kind: bench}}\n  sub_build: grip-set\n",
         ),
         ("  kind: press_fit\n", "  kind: press_fit\n  sub_build: grip-set\n"),
         ("  part: '@handle'\n  into: PN-0002\n", "  part: grip-set\n  into: PN-0002\n"),
@@ -490,9 +492,28 @@ def test_a_step_with_a_merge_key_refuses_the_whole_conversion_unchanged() -> Non
     assert (refusal.code, refusal.path, refusal.pointer) == (
         "migrate.unsupported_layout",
         PATH,
-        "/operations/3/<<",
+        f"/operations/3/{key}",
     )
     assert refusal.action
+
+
+def test_a_file_whose_bench_steps_are_all_keyed_reads_unchanged_with_a_merge_key() -> None:
+    """A merge key in a file the row has nothing to convert in isn't refused: the row edits nothing."""
+    text = UNIT_FIXTURE.read_text(encoding="utf-8")
+    for old, new in (
+        (
+            "- id: s-body-bench\n  kind: bench   # opens the body unit\n",
+            "- id: s-body-bench\n  <<: {kind: bench}\n  sub_build: nut-body\n",
+        ),
+        (
+            "- id: s-handle-bench\n  kind: bench\n",
+            "- id: s-handle-bench\n  kind: bench\n  sub_build: grip-set\n",
+        ),
+    ):
+        assert old in text
+        text = text.replace(old, new, 1)
+    rewritten = sub_builds.bench_sub_build(PATH, text)
+    assert (rewritten.text, rewritten.findings) == (text, ())
 
 
 def test_a_file_with_bare_carriage_return_line_breaks_is_refused_unchanged() -> None:
