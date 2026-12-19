@@ -33,7 +33,9 @@ from benchhand_core.freecad.environment import (
     JobFolders,
     build_freecad_environment,
     job_folders,
+    resolve_freecad_environment,
 )
+from benchhand_core.freecad.site_packages import LockAbiMismatch
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.environments.builder import (
@@ -44,7 +46,7 @@ from benchhand_core.providers.environments.builder import (
     ResolvedBuild,
 )
 from benchhand_core.providers.environments.freecad import FreeCADInterpreter, FreeCADNotFound
-from benchhand_core.providers.environments.store import MARKER_FILE, environments_folder
+from benchhand_core.providers.environments.store import MARKER_FILE, environments_folder, locate_environment
 from benchhand_core.providers.manifests import MANIFEST_FILE
 from pydantic import JsonValue
 
@@ -219,7 +221,7 @@ def test_the_key_is_spec_010s_canonical_key_with_the_freecad_inputs_added(world:
 
     payload: JsonValue = {
         "interpreter": "1.1.4",
-        "platform": "linux-x86_64",
+        "platform": "manylinux_2_35_x86_64",
         "resolved": [
             distribution("fastcore", "1.0", world.fastcore),
             distribution("purepkg", "2.0", world.purepkg),
@@ -320,6 +322,76 @@ def test_a_failed_package_install_is_environment_failed_and_leaves_no_marker(wor
     assert refused.value.diagnostic == "provider-environment-failed"
     assert list(environments_folder(world.builder.cache).rglob(MARKER_FILE)) == []
     assert [entry for entry in world.entries() if not entry.endswith(".lock")] == []
+
+
+@pytest.mark.parametrize("removed", ["user", "Mod/FreeCAD_Assembly4"])
+def test_a_ready_environment_without_a_folder_of_its_layout_is_rebuilt_and_never_reused(
+    world: World, removed: str
+) -> None:
+    """A folder whose marker still matches, but that lost ``user/`` or an addon's ``Mod/<addon>``, is refused by
+    the builder's cache hit and by the store's lookup, and the next build rebuilds it cold."""
+    environment = world.environment(world.serve(SHEETMETAL, ASSEMBLY4))
+    first = world.build(environment)
+    shutil.rmtree(first.path / removed)
+    requests = len(world.server.requests)
+    resolved = resolve_freecad_environment(world.builder, environment)
+
+    assert world.builder.found(resolved) is None
+    lookup = locate_environment(first.key, (), cache=world.builder.cache, layout=resolved.layout)
+    assert lookup.found is None
+    assert [refused.reason for refused in lookup.refused] == [f"the environment has no folder {removed}"]
+
+    again = world.build(environment)
+
+    assert (again.key, again.path, again.built) == (first.key, first.path, True)
+    assert (again.path / removed).is_dir()
+    assert len(world.server.requests) == requests + 2, "both addons fetched again: a cold build"
+    assert world.build(environment).built is False
+
+
+def test_another_glibc_with_the_same_lock_and_cache_misses_and_its_cold_build_refuses_the_newer_wheel(
+    world: World, tmp_path: Path
+) -> None:
+    """The key's platform is the wheel platform the installer targets: a cache built for glibc 2.35 with a lock
+    that pins a ``manylinux_2_35`` wheel isn't reused by a FreeCAD on glibc 2.17, whose cold build refuses it."""
+    newer = make_wheel(world.wheels, "newcore", "1.0", "cp311-cp311-manylinux_2_35_x86_64")
+    environment = world.environment(world.serve(SHEETMETAL), comment=f"newcore==1.0 --hash=sha256:{newer}\n")
+    first = world.build(environment)
+    older = tmp_path / "glibc-2.17"
+    older.mkdir()
+    on_older = replace(environment, interpreter=stand_in(older, {**LINUX, "libc": "glibc 2.17"}))
+
+    resolved = resolve_freecad_environment(world.builder, on_older)
+
+    assert resolved.key != first.key
+    assert world.builder.found(resolved) is None
+    with pytest.raises(LockAbiMismatch) as refused:
+        world.build(on_older)
+    assert "newcore" in refused.value.message
+    assert world.build(environment).built is False, "the glibc 2.35 build stays as it was"
+
+
+def test_two_addons_with_one_mod_folder_are_refused_cold_and_warm(world: World) -> None:
+    """Two manifest entries for one addon's commit, one url with a trailing ``/``, name one ``Mod/`` folder and
+    one key entry. They are refused before the key is looked up, so a ready environment of that key can't skip the
+    check: the cold call and the warm one are both refused, and neither fetches anything."""
+    data = world.serve(SHEETMETAL)
+    plain = world.environment(data)
+    twice = FreecadAddon(url=f"{plain.addons[0].url}/", commit=plain.addons[0].commit)
+    colliding = replace(plain, addons=(*plain.addons, twice))
+
+    with pytest.raises(EnvironmentBuildFailure) as cold:
+        world.build(colliding)
+    assert world.server.requests == []
+    world.build(plain)
+    requests = list(world.server.requests)
+    with pytest.raises(EnvironmentBuildFailure) as warm:
+        world.build(colliding)
+
+    for refused in (cold.value, warm.value):
+        assert refused.diagnostic == "provider-environment-failed"
+        assert "would share the folder Mod/FreeCAD_SheetMetal" in refused.message
+    assert world.server.requests == requests
 
 
 def test_two_concurrent_jobs_with_one_key_get_their_own_folders_and_leave_the_ready_tree_unchanged(

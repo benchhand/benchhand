@@ -9,7 +9,8 @@ environment).
 ``resolve_freecad_environment`` reads the Python tags of the FreeCAD in use, checks the lock's bytes against the
 manifest's sha256 and makes spec 010's canonical key with the FreeCAD inputs added: the FreeCAD version, the platform
 and ABI tag, each addon's url and commit, the lock's sha256, and (through spec 010) each pinned file's name and
-sha256. A changed input gives another key, so the environment is rebuilt. ``build_freecad_environment`` then hands the
+sha256. The platform is the wheel platform the installer targets, with FreeCAD's glibc or running macOS version in
+it. A changed input gives another key, so the environment is rebuilt. ``build_freecad_environment`` then hands the
 builder that key and the steps below, and the builder owns the lock, the deadline and cancel, staging, publication
 and the marker. Any failure leaves no marker and is ``provider-environment-failed`` for the provider (FR-025).
 
@@ -20,7 +21,9 @@ The steps fill the builder's partial folder:
 - ``user/``: the template of the FreeCAD user folder, empty.
 
 The built folder is never written again, and nothing here touches the FreeCAD install or the user's own FreeCAD
-folders: the tag read only runs the interpreter. Equal keys share the folder, so each job gets its own user, data and
+folders: the tag read only runs the interpreter, with a whole environment of its own and FreeCAD's user folders
+in a scratch folder (FR-067). A found folder is reused only when it still holds ``site/``, ``user/``, ``Mod/`` and
+each addon's folder. Equal keys share the folder, so each job gets its own user, data and
 temp folders made by ``job_folders`` in the call's scratch folder, with ``Mod`` in the data folder linked to the
 environment's ``Mod/`` (FR-069). The host calls these from its ``freecad`` branch (spec 010, ``bhn-5lyd``); the
 build runs when the environment is warmed or first needed, never as a ``setup`` step (FR-041).
@@ -36,10 +39,16 @@ from pathlib import Path
 
 from benchhand_contracts.models.provider.manifest_schema import FreecadAddon, PinnedFile
 
-from benchhand_core.freecad.addons import MOD_FOLDER, install_addons
+from benchhand_core.freecad.addons import MOD_FOLDER, addon_folders, install_addons
 from benchhand_core.freecad.limits import LIMITS
 from benchhand_core.freecad.lock import FreecadLock, read_lock
-from benchhand_core.freecad.python_tags import PythonTags, read_python_tags
+from benchhand_core.freecad.python_tags import (
+    USER_DATA_VARIABLE,
+    USER_HOME_VARIABLE,
+    USER_TEMP_VARIABLE,
+    PythonTags,
+    read_python_tags,
+)
 from benchhand_core.freecad.site_packages import install_packages
 from benchhand_core.providers.environments.builder import (
     BuildRequest,
@@ -59,9 +68,6 @@ DEFAULT_ADDON_FETCH_TIMEOUT_S = float(
 )
 """The default of ``freecad.addon_fetch_timeout_s``; a caller passes the resolved value."""
 PYTHONPATH_VARIABLE = "PYTHONPATH"
-USER_HOME_VARIABLE = "FREECAD_USER_HOME"
-USER_DATA_VARIABLE = "FREECAD_USER_DATA"
-USER_TEMP_VARIABLE = "FREECAD_USER_TEMP"
 
 
 @dataclass(frozen=True)
@@ -120,13 +126,14 @@ def resolve_freecad_environment(
     builder: EnvironmentBuilder, environment: FreecadEnvironment, *, cancel: threading.Event | None = None
 ) -> ResolvedBuild:
     """The key and steps of ``environment``: it reads FreeCAD's tags and the lock and builds nothing. A lock that
-    doesn't match its sha256, or doesn't pin an addon, is refused here, before any fetch. Raises
+    doesn't match its sha256, or doesn't pin an addon, and two addons with one folder under ``Mod/``, are refused
+    here, before any fetch and before the key is looked up, so a ready environment can't skip the check. The key's
+    platform is the wheel platform the installer targets (``PythonTags.wheel_platform``). Raises
     ``EnvironmentBuildFailure``."""
     lock = read_lock(
         environment.lock, expected_sha256=environment.lock_sha256, default_index=builder.default_index
     )
-    for addon in environment.addons:
-        lock.addon(addon.url, addon.commit)
+    folders = addon_folders([lock.addon(addon.url, addon.commit) for addon in environment.addons])
     builder.cache.mkdir(parents=True, exist_ok=True)
     bounds = Bounds(time.monotonic() + builder.build_timeout_s, cancel or threading.Event())
     try:
@@ -140,11 +147,18 @@ def resolve_freecad_environment(
     return builder.resolve_freecad(
         request,
         freecad_version=environment.freecad_version,
-        platform=tags.platform,
+        platform=tags.wheel_platform,
         packages=lock.packages,
         inputs=inputs,
         steps=steps,
+        layout=freecad_layout(folders),
     )
+
+
+def freecad_layout(addons: tuple[str, ...]) -> tuple[str, ...]:
+    """The folders a built ``freecad`` environment holds, relative to it: ``site/``, ``user/``, ``Mod/`` and
+    ``Mod/<addon>`` of each addon. A found folder that lacks one is rebuilt, never reused."""
+    return (SITE_FOLDER, USER_FOLDER, MOD_FOLDER, *(f"{MOD_FOLDER}/{name}" for name in addons))
 
 
 def build_freecad_environment(

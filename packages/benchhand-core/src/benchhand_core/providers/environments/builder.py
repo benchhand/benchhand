@@ -43,7 +43,8 @@ or the time limit, or cancelled, leaves the state ``stopped`` (FR-075).
 Build steps (spec 015, FR-059): a ``freecad`` environment's key is made by spec 015, and its build adds steps of
 its own, a ``BuildSteps`` the resolved build carries. They run inside the partial folder after the files are
 downloaded and before the marker, under the build's lock, deadline and cancel (``StepContext``). A step that raises
-fails the build, which removes its partial folder and writes no marker.
+fails the build, which removes its partial folder and writes no marker. The resolved build names the folders the
+steps make (``ResolvedBuild.layout``), and a found folder that lacks one is rebuilt, never reused.
 
 Not here: the checks of a lock's path and sha256 (T022). The caller reads the lock
 once, checks it and gives its text.
@@ -209,6 +210,8 @@ class ResolvedBuild:
     """A ``freecad`` environment: a folder for the pinned files and the marker, with no uv environment in it."""
     steps: BuildSteps | None = None
     """The steps of spec 015's build, run in the folder after the files."""
+    layout: tuple[str, ...] = ()
+    """The folders the steps make, relative to the environment: a folder without one of them isn't reused."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -324,10 +327,12 @@ class EnvironmentBuilder:
         packages: tuple[ResolvedDistribution, ...],
         inputs: FreecadKeyInputs,
         steps: BuildSteps,
+        layout: tuple[str, ...] = (),
     ) -> ResolvedBuild:
         """The key and steps of a ``freecad`` environment of spec 015: spec 010's key over FreeCAD's version and
-        platform, the lock's packages and the pinned files, with ``inputs`` added (FR-024, FR-059). It runs no
-        process. Raises ``EnvironmentBuildFailure``."""
+        platform, the lock's packages and the pinned files, with ``inputs`` added (FR-024, FR-059). ``layout``
+        names the folders the steps make, which a found folder must hold to be reused. It runs no process. Raises
+        ``EnvironmentBuildFailure``."""
         _refuse_aliases(request.files)
         try:
             key = environment_key(freecad_version, platform, packages, request.file_refs(), freecad=inputs)
@@ -335,12 +340,16 @@ class EnvironmentBuilder:
             raise EnvironmentBuildFailure(
                 f"the environment can't be keyed: {error}", state="finished"
             ) from None
-        return ResolvedBuild(request, key, "", "", packages, request.files, files_only=True, steps=steps)
+        return ResolvedBuild(
+            request, key, "", "", packages, request.files, files_only=True, steps=steps, layout=layout
+        )
 
     def found(self, resolved: ResolvedBuild) -> BuiltEnvironment | None:
         """The finished folder of ``resolved`` when the cache holds one, found without its lock, or None. Builds
         nothing."""
-        ready = locate_environment(resolved.key, resolved.file_refs(), cache=self.cache).found
+        ready = locate_environment(
+            resolved.key, resolved.file_refs(), cache=self.cache, layout=resolved.layout
+        ).found
         if ready is None:
             return None
         return BuiltEnvironment(
@@ -461,7 +470,8 @@ class EnvironmentBuilder:
         call.begin()
         call.check()  # a cancelled build never answers, not even with a finished folder
         key = plan.key
-        if (found := locate_environment(key, plan.file_refs(), cache=self.cache).found) is not None:
+        lookup = locate_environment(key, plan.file_refs(), cache=self.cache, layout=plan.layout)
+        if (found := lookup.found) is not None:
             return found.path, False
         for leftover in envs.glob(f"{key}.partial-*"):  # the lock is ours: no other build of the key is live
             _remove(leftover)
@@ -470,7 +480,7 @@ class EnvironmentBuilder:
             self._install(plan, partial, call, envs)
             call.check()  # a sync that ended after a bound passed doesn't publish
             final = envs / key.digest
-            _remove(final)  # a folder the marker check refused
+            _remove(final)  # a folder the marker, layout or file check refused
             partial.rename(final)
         except BaseException:
             _remove(partial)

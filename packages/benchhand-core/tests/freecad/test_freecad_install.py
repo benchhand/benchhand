@@ -23,6 +23,7 @@ import hashlib
 import io
 import json
 import os
+import signal
 import ssl
 import stat
 import subprocess
@@ -1494,6 +1495,7 @@ if args["kill"] == "during":
         partial = Path(staging) / "squashfs-root" / "usr" / "bin" / "partial"
         while not partial.exists():
             time.sleep(0.05)
+        Path(args["extractor"]).write_text(str(process.pid))  # its group, for the test's teardown
         os.kill(os.getpid(), signal.SIGKILL)
 
     unpack._monitor = monitor
@@ -1523,6 +1525,7 @@ class Installer:
         listing.write_text(_entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(image_bytes))))
         self.started = tmp_path / f"{name}.started"
         self.opened = tmp_path / f"{name}.opened"
+        self.extractor = tmp_path / f"{name}.extractor"
         arguments = {
             "home": str(tmp_path / "home"),
             "data": str(tmp_path / "data"),
@@ -1530,6 +1533,7 @@ class Installer:
             "image": str(image),
             "started": str(self.started),
             "opened": str(self.opened),
+            "extractor": str(self.extractor),
             "pause": pause,
             "kill": kill,
         }
@@ -1641,6 +1645,24 @@ def test_an_interrupt_during_the_extraction_removes_its_staging_and_leaves_the_i
         os.killpg(seen["pid"], 0)
 
 
+def _end_extractor(killed: Installer) -> None:
+    """Kill the group of the AppImage a killed installer left running, in a session of its own, and wait a bounded
+    time for it to go: the installer's own cleanup died with it."""
+    if not killed.extractor.exists():
+        return
+    group = int(killed.extractor.read_text())
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(group, signal.SIGKILL)
+    give_up = time.monotonic() + 10
+    while time.monotonic() < give_up:
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"the extractor's group {group} outlived its kill")
+
+
 def test_a_kill_during_the_extraction_leaves_the_install_and_the_next_run_removes_the_partial_staging(
     tmp_path: Path,
 ) -> None:
@@ -1651,7 +1673,11 @@ def test_a_kill_during_the_extraction_leaves_the_install_and_the_next_run_remove
     before = _state(earlier)
 
     killed = Installer(tmp_path, "killed", kill="during", image_bytes=PARTIAL_IMAGE)
-    assert killed.finish() == (-9, "")
+    try:
+        assert killed.finish() == (-9, "")
+        assert killed.extractor.is_file(), "the installer died while the AppImage was extracting"
+    finally:
+        _end_extractor(killed)
 
     root = host.managed_root
     abandoned = [name for name in _names(root) if name.startswith(".staging-1.1.4-")]
