@@ -2785,7 +2785,9 @@ def test_the_replacement_of_a_void_on_an_old_version_binds_to_the_active_version
         request=_approval_request(decision="void"),
     )
 
-    assert [a.arguments for a in stale.next_actions] == [{"to": "detail", "version": "v2", "decision": "void"}]
+    assert [a.arguments for a in stale.next_actions] == [
+        {"to": "detail", "version": "v2", "decision": "void"}
+    ]
     assert stale.bindings == ("v2",)
 
 
