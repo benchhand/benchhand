@@ -4,7 +4,9 @@
 
 """The SDK's signature listing, which ``sdk.describe`` reads (spec 016, FR-049; research R15).
 
-The listing is ``describe.json`` beside this module, package data the wheel ships. It names each public function
+The listing is ``describe.json`` beside this module. The wheel ships one generated when it is built, by the
+package's hatch build hook (``hatch_build.py``), in place of the committed file, which an editable install reads. It
+names each public function
 of each public module, one whose name has no leading ``_``: every function its ``__all__`` exports, with its
 signature, its docstring's first line and the kernels that support it. A module states those kernels in
 ``__kernels__``, and one that doesn't supports both. A class, such as an exception, isn't a function, so it isn't
@@ -30,7 +32,7 @@ from typing import Any
 __all__ = ["KERNELS", "LISTING", "listing", "main", "render"]
 
 LISTING = Path(__file__).with_name("describe.json")
-"""The committed listing, package data of the wheel."""
+"""The listing beside this module: in a checkout the committed one, in a wheel the one generated at its build."""
 
 KERNELS = ("cadquery", "build123d")
 """The kernels a public module's functions support when it names none in ``__kernels__``."""

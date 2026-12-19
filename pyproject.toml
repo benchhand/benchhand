@@ -105,6 +105,9 @@ exclude = [
   "**/.venv",
   # A PEP 723 script with its own pinned dependencies (mcp), run by hand; the workspace environment lacks them.
   "tools/probe",
+  # benchhand-sdk's hatch build hook runs in the wheel's isolated build environment, which has hatchling; the
+  # workspace environment doesn't.
+  "packages/benchhand-sdk/hatch_build.py",
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
@@ -142,6 +145,8 @@ exclude = [
   "*/benchhand_contracts/models/*",
   # A PEP 723 script: its tools are registered by decorator and it is run by hand.
   "*/tools/probe/*",
+  # benchhand-sdk's hatch build hook: hatchling finds its class and calls its methods.
+  "*/benchhand-sdk/hatch_build.py",
 ]
 ignore_decorators = [
   "@pytest.fixture",  # called by pytest
