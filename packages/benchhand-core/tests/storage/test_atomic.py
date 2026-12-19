@@ -235,3 +235,14 @@ def test_a_failed_folder_sync_after_the_rename_raises_the_published_sync_error(
     assert isinstance(caught.value, OSError)
     assert caught.value.errno == errno.EIO
     assert target.read_bytes() == b"new\n"
+
+
+def test_sync_files_syncs_each_file_and_raises_the_first_failure(tmp_path: Path) -> None:
+    """bhn-ze7o9: the assembly syncs its files several at once; a file that can't be synced still fails it."""
+    present = [tmp_path / f"f{index}" for index in range(20)]
+    for path in present:
+        path.write_bytes(b"x")
+    atomic.sync_files(present)
+
+    with pytest.raises(FileNotFoundError):
+        atomic.sync_files([*present, tmp_path / "gone"])

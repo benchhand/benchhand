@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_core.storage import bundles
+from benchhand_core.storage import atomic, bundles
 from benchhand_core.storage.bundles import (
     BundleRefusedError,
     PublishUnsupportedError,
@@ -351,11 +351,29 @@ def test_a_destination_linked_to_a_folder_outside_the_project_is_refused_and_not
 def test_assembly_writes_the_manifest_last(
     layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Each file is written, then each is synced, then its folder, and the manifest comes last (bhn-ze7o9)."""
     order: list[str] = []
-    real = bundles.write_new
-    monkeypatch.setattr(bundles, "write_new", lambda p, d: (order.append(p.name), real(p, d))[1])
+    real_new, real_create, real_sync = bundles.write_new, bundles.create_unsynced, atomic.sync_file
+    real_folder = bundles.sync_folder
+    monkeypatch.setattr(bundles, "write_new", lambda p, d: (order.append(p.name), real_new(p, d))[1])
+    monkeypatch.setattr(bundles, "create_unsynced", lambda p, d: (order.append(p.name), real_create(p, d))[1])
+    monkeypatch.setattr(atomic, "sync_file", lambda p: (order.append(f"sync {p.name}"), real_sync(p))[1])
+    monkeypatch.setattr(
+        bundles, "sync_folder", lambda p: (order.append(f"sync {p.name}/"), real_folder(p))[1]
+    )
     stage(layout, store, files={"a.png": b"a", "b.png": b"b"})
-    assert order == ["a.png", "b.png", "manifest.json"]
+    [folder] = [path.name for path in layout.staging.iterdir()]
+    synced = sorted(order[3:5])  # the files are synced several at once, in any order
+    assert [*order[:3], *synced, *order[5:]] == [
+        "sync staging/",
+        "a.png",
+        "b.png",
+        "sync a.png",
+        "sync b.png",
+        f"sync {folder}/",
+        f"sync {folder}/",
+        "manifest.json",
+    ]
 
 
 def test_a_full_disk_during_assembly_publishes_nothing(
@@ -365,7 +383,7 @@ def test_a_full_disk_during_assembly_publishes_nothing(
     sealed.mkdir(parents=True)
     (sealed / "manifest.json").write_bytes(b"{}")
     before = tree(layout.sealed_root)
-    real = bundles.write_new
+    real = bundles.create_unsynced
     written: list[str] = []
 
     def full(path: Path, data: bytes) -> None:
@@ -374,7 +392,7 @@ def test_a_full_disk_during_assembly_publishes_nothing(
             raise OSError(errno.ENOSPC, "No space left on device")
         real(path, data)
 
-    monkeypatch.setattr(bundles, "write_new", full)
+    monkeypatch.setattr(bundles, "create_unsynced", full)
     assert refusal(lambda: stage(layout, store, files={"a.png": b"a", "b.png": b"b"})) == "storage.disk_full"
     assert list(layout.staging.iterdir()) == []
     assert not (layout.root / RENDER_PATH).exists()

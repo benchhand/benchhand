@@ -21,12 +21,15 @@ import fcntl
 import os
 import secrets
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 _NEW_FILE_MODE = 0o666  # narrowed by the umask, as any file the user's tools create
+# Syncs at once; measured on NVMe, 1,290 files of 1.1 GB: 9.2 s one by one, 3.7 s eight at once (bhn-ze7o9).
+_SYNC_WORKERS = 8
 
 
 def _sync(fd: int) -> None:
@@ -60,6 +63,14 @@ def sync_file(path: Path) -> None:
         _sync(fd)
     finally:
         os.close(fd)
+
+
+def sync_files(paths: Iterable[Path]) -> None:
+    """Flush the data of each file of `paths` to the disk, `_SYNC_WORKERS` at a time: a drive flushes several
+    files at once faster than one after another. The first failure raises, once every started sync has ended."""
+    with ThreadPoolExecutor(max_workers=_SYNC_WORKERS) as pool:
+        for _ in pool.map(sync_file, paths):
+            pass
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -128,13 +139,26 @@ def write_new(path: Path, data: bytes) -> None:
     """Create `path` holding `data` whole, never replacing anything there: a temporary file in the same folder,
     synced, hard-linked to `path`, then removed, and the folder synced. A name that anything holds already,
     a link included, raises `FileExistsError` and leaves it as it was; the temporary file is removed either
-    way. A failure of the folder sync after the link raises `PublishedSyncError`."""
+    way. A failure of the folder sync after the link raises `PublishedSyncError`. `create_unsynced` creates a
+    file in a folder nobody reads yet, leaving the syncs to its caller."""
     temporary = _synced_temporary(path, data, keep_mode=False)
     try:
         os.link(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
     _sync_published(path.parent)
+
+
+def create_unsynced(path: Path, data: bytes) -> None:
+    """Create `path` holding `data`, never replacing anything there, and don't sync it: for a file in a folder that
+    nothing reads before its writer syncs the file and the folder, such as a bundle assembly under staging. A name
+    that anything holds already raises `FileExistsError`. A failure leaves what was written; the caller removes
+    the folder."""
+    fd = os.open(path, _TEMPORARY, _NEW_FILE_MODE)
+    try:
+        _write_all(fd, data)
+    finally:
+        os.close(fd)
 
 
 def make_dirs(path: Path) -> None:
