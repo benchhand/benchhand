@@ -67,7 +67,10 @@ def read_with_lib3mf(path: Path) -> dict:
     model = wrapper.CreateModel()
     reader = model.QueryReader("3mf")
     reader.SetStrictModeActive(True)
-    reader.ReadFromFile(str(path))
+    try:
+        reader.ReadFromFile(str(path))
+    except lib3mf.ELib3MFException as error:
+        return {"refused": str(error)}
     meshes = model.GetMeshObjects()
     count = triangles = vertices = 0
     while meshes.MoveNext():

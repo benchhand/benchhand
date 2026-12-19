@@ -461,3 +461,4 @@ def test_the_schemas_refuse_a_package_this_writer_does_not_write(tmp_path: Path)
     report = _probe(with_model(cube(), "millimeter", "furlong"), tmp_path)
 
     assert report["schema"]["3D/3dmodel.model"] != []
+    assert report["lib3mf"].get("skipped") or report["lib3mf"].get("refused")
