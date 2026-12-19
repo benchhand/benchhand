@@ -100,14 +100,14 @@ def shipped_flow(pin: FlowDefinition | None = None) -> Flow:
     for any other pin (`known_profile`).
 
     The packaged file is parsed and checked against the published flow schema, then built into the generated
-    flow model; it isn't run through `load_flow`, which needs the CEL host and the rule lists of spec 002
-    (`bhn-fl87`, `bhn-6dy`). A test shows the loader gives the same map. FlowUnreadableError when it is missing,
+    flow model; it isn't run through `load_flow`, which needs the flow's CEL host adapter of spec 002
+    (`bhn-fl87`). A test shows the loader gives the same map. FlowUnreadableError when it is missing,
     isn't YAML (`flow.load.not_yaml`), uses an alias to a collection or nests too deep (the loader's
     `flow.load.alias_not_allowed` or `flow.load.limit_exceeded`), or breaks the schema or the model (`flow.load.contract`)."""
     name = _PROFILE_FILES.get(_profile_key(pin))
     if name is None:
         raise ValueError("no packaged flow for this profile pin")
-    # STUB(bhn-vcmi): direct read of the packaged flow; moves to load_flow once bhn-fl87 and bhn-6dy land.
+    # STUB(bhn-vcmi): direct read of the packaged flow; moves to load_flow once bhn-fl87 lands.
     try:
         raw = _packaged_flow_bytes(name)
     except OSError as failure:
