@@ -6,7 +6,10 @@
 
 The interpreter runs a short script, which writes its implementation, version, ABI flags, platform, C library
 version and running macOS version to a file named in the script: ``freecadcmd`` opens every argument after the script as a document, and its
-console output carries FreeCAD's own lines. Spec 010's ``run_tool`` runs it under the build's bounds.
+console output carries FreeCAD's own lines. Spec 010's ``run_tool`` runs it under the build's bounds, with a whole
+environment of its own (FR-067): spec 010's allowlisted provider environment without any ``PYTHON*`` or FreeCAD
+variable of the server, and FreeCAD's user, data and temp folders pointed at a scratch folder of the read, so no
+setting or addon of the user's own FreeCAD reaches its start.
 
 The tags pick the installer's target (``uv pip install --python-version --python-platform``), so the installer
 chooses, for each pinned distribution, a wheel FreeCAD's Python accepts: an exact ``cp311`` wheel, an ``abi3`` one or
@@ -14,7 +17,8 @@ a universal ``py3-none-any`` one (FR-061). The target keeps the interpreter's ow
 default: on macOS the running macOS version goes to the installer as ``MACOSX_DEPLOYMENT_TARGET``, and on Linux the
 target names the interpreter's glibc. A glibc newer than uv's newest named target is the host's own, since FreeCAD's
 Python on Linux runs on the host's C library, so the installer then reads the platform from benchhand's interpreter
-(``--python``), which runs on the same one.
+(``--python``), which runs on the same one. ``PythonTags.wheel_platform`` names that range as the newest wheel
+platform tag it accepts, such as ``manylinux_2_35_x86_64`` or ``macosx_15_0_arm64``, and the environment key holds it.
 """
 
 from __future__ import annotations
@@ -24,10 +28,12 @@ import os
 import sys
 import sysconfig
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from benchhand_core.freecad.lookup import version_read_environment
 from benchhand_core.providers.environments.builder import EnvironmentBuildFailure
 from benchhand_core.providers.environments.runner import Bounds, run_tool
 
@@ -55,6 +61,9 @@ with open({out!r}, "w", encoding="utf-8") as handle:
     json.dump(tags, handle)
 """
 _ARCHES = {"x86_64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
+USER_HOME_VARIABLE = "FREECAD_USER_HOME"
+USER_DATA_VARIABLE = "FREECAD_USER_DATA"
+USER_TEMP_VARIABLE = "FREECAD_USER_TEMP"
 
 
 @dataclass(frozen=True)
@@ -88,17 +97,28 @@ class PythonTags:
     def installer_target(self) -> InstallerTarget:
         """The installer's target for this interpreter, such as ``--python-platform x86_64-manylinux_2_35``, with
         the interpreter's whole platform range: its running macOS version or its glibc, never a narrower default."""
+        return self._target()[0]
+
+    @property
+    def wheel_platform(self) -> str:
+        """The newest wheel platform tag the installer's target accepts, such as ``manylinux_2_35_x86_64`` or
+        ``macosx_15_0_arm64``: the platform range that decides which wheels the build installs, so the key holds
+        it. Raises ``EnvironmentBuildFailure`` for an interpreter with no installer target."""
+        return self._target()[1]
+
+    def _target(self) -> tuple[InstallerTarget, str]:
         system, _, rest = self.platform.partition("-")
         arch = _ARCHES.get(rest.rpartition("-")[2] if system == "macosx" else rest)
         if system == "macosx" and arch == "aarch64" and self.macos is not None and self.macos[0] >= MACOS_MIN:
-            return InstallerTarget(
+            target = InstallerTarget(
                 ("--python-platform", "aarch64-apple-darwin"),
                 {"MACOSX_DEPLOYMENT_TARGET": f"{self.macos[0]}.0"},
             )
+            return target, f"macosx_{self.macos[0]}_0_arm64"
         if system == "linux" and arch is not None and self.glibc is not None:
-            target = self._linux_target(arch, self.glibc)
-            if target is not None:
-                return target
+            linux = self._linux_target(arch, self.glibc)
+            if linux is not None:
+                return linux, f"manylinux_{self.glibc[0]}_{self.glibc[1]}_{arch}"
         raise EnvironmentBuildFailure(
             f"FreeCAD's Python runs on {self.platform}{_libc_text(self.glibc)}{_macos_text(self.macos)}, which has "
             "no installer target: only macOS 11 or later on arm64, and Linux on x86_64 or aarch64 with glibc 2.17 "
@@ -128,14 +148,36 @@ def host_glibc() -> tuple[int, int] | None:
     return _glibc(os.confstr("CS_GNU_LIBC_VERSION") if known else None)
 
 
+def tag_read_environment(scratch: Path, environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The whole environment of the tag read (FR-067): the version read's, which is spec 010's allowlisted provider
+    environment of ``environ`` without any ``PYTHON*`` or FreeCAD variable, with FreeCAD's user, data and temp
+    folders made in ``scratch``, the read's own folder."""
+    folders = {}
+    for variable, name in (
+        (USER_HOME_VARIABLE, "user"),
+        (USER_DATA_VARIABLE, "data"),
+        (USER_TEMP_VARIABLE, "temp"),
+    ):
+        (scratch / name).mkdir(parents=True)
+        folders[variable] = str(scratch / name)
+    return {**version_read_environment(os.environ if environ is None else environ), **folders}
+
+
 def read_python_tags(interpreter: Path, *, bounds: Bounds, cwd: Path) -> PythonTags:
-    """Run ``interpreter``, FreeCAD's ``freecadcmd`` or its Python, on the tag script, and read what it wrote."""
+    """Run ``interpreter``, FreeCAD's ``freecadcmd`` or its Python, on the tag script, and read what it wrote. The
+    interpreter gets only ``tag_read_environment``: nothing of the server's environment is inherited."""
     with tempfile.TemporaryDirectory(prefix="benchhand-freecad-tags-") as scratch:
         out, script = Path(scratch, "tags.json"), Path(scratch, "tags.py")
         script.write_text(_SCRIPT.format(out=str(out)), encoding="utf-8")
         try:
+            environment = tag_read_environment(Path(scratch, "freecad"))
             code, output = run_tool(
-                [str(interpreter), str(script)], cwd=cwd, bounds=bounds, tail_bytes=OUTPUT_TAIL_BYTES
+                [str(interpreter), str(script)],
+                cwd=cwd,
+                bounds=bounds,
+                tail_bytes=OUTPUT_TAIL_BYTES,
+                env=environment,
+                inherit=False,
             )
         except OSError as error:
             raise EnvironmentBuildFailure(
