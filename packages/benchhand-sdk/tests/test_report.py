@@ -50,6 +50,22 @@ def test_a_later_call_replaces_a_name_and_keeps_the_others() -> None:
     assert collected() == {"width": 4.0, "depth": 1.0}
 
 
+def test_a_list_the_model_changes_after_reporting_it_keeps_the_reported_values() -> None:
+    holes = [12.0, 24.0]
+    report(holes=holes)
+    holes.clear()
+    holes.append(-1.0)
+
+    assert collected() == {"holes": [12.0, 24.0]}
+
+
+def test_a_list_collected_gives_is_a_copy_of_the_kept_one() -> None:
+    report(holes=[12.0, 24.0])
+    collected()["holes"].append(36.0)
+
+    assert collected() == {"holes": [12.0, 24.0]}
+
+
 def test_reset_forgets_every_value_and_collected_gives_a_copy() -> None:
     report(width=3.0)
     copy = collected()

@@ -380,6 +380,51 @@ def test_a_name_whose_step_escape_would_change_it_fails_the_part_instead_of_pass
     assert not (out / "parts/TST-0001/build.json").exists()
 
 
+INVALID_READBACK = (
+    "    import dataclasses\n"
+    "    from benchhand_kernel import step\n"
+    "    read = step.read_step\n"
+    "    step.read_step = lambda path: dataclasses.replace(read(path), valid=False)\n"
+)
+"""Statements that make this worker's read-back say the shape is invalid: OCCT's reader heals each invalid solid
+the kernels let a model build, so an invalid read-back can't be made from geometry. The worker is this build's
+own, so no other test sees it."""
+
+
+def _assert_step_invalid(out: Path, built: Result, message: str) -> None:
+    failed = built.parts[0]
+    assert failed["status"] == "fail"
+    assert failed["error"]["code"] == "kernel.step_invalid"
+    assert failed["error"]["file"] == "parts/TST-0001/model.py"
+    assert failed["error"]["message"] == f"StepInvalid: {message}"
+    assert "record" not in failed
+    assert built.result["artifacts"] == []
+    assert sorted(path.name for path in (out / "parts" / "TST-0001").iterdir()) == []
+
+
+def test_a_part_whose_step_reads_back_invalid_fails_with_kernel_step_invalid_and_leaves_no_output(
+    tmp_path: Path,
+) -> None:
+    source = _box().replace("    return", INVALID_READBACK + "    return")
+
+    out, built = _build(tmp_path, {"TST-0001": source})
+
+    _assert_step_invalid(out, built, "the STEP file reads back as an invalid shape (BRepCheck)")
+
+
+def test_a_part_whose_step_reads_back_with_other_solids_than_expected_fails_and_leaves_no_output(
+    tmp_path: Path,
+) -> None:
+    base = tmp_path / "run"
+    project, out, scratch = base / "project", base / "out", base / "tmp"
+    for folder in (project, scratch):
+        folder.mkdir(parents=True)
+    with provider(project, scratch) as host:
+        built = host.build(out, [_part(project, out, "TST-0001", _box(), expectedSolids=2)])
+
+    _assert_step_invalid(out, built, "the STEP file reads back with 1 solid, not the 2 the request expects")
+
+
 def test_no_file_appears_outside_out_dir_and_no_scratch_is_left(tmp_path: Path) -> None:
     writes = _box().replace("    return", "    open('stray.txt', 'w').write('x')\n    return")
     base = tmp_path / "run"

@@ -11,7 +11,8 @@ reads them with :func:`collected` when ``build`` returns and writes them to the 
 A value is a number, a boolean, a string of at most 1,000 characters or a list of at most 64 numbers, under a
 lower-case name of at most 64 characters, and a part reports at most 64 names and 102,400 bytes of JSON in all.
 A value outside that raises ``ValueError`` at the call, so the part fails with the model's file and line. Calling
-``report`` again with a name replaces its value.
+``report`` again with a name replaces its value. A list is copied at the call and again by :func:`collected`, so a
+model that changes or reuses its list afterwards changes nothing that was reported.
 
 Printing is not reporting: what a model prints goes to the build job's log under its part number, and only a
 reported value reaches the record. This module loads no kernel."""
@@ -65,6 +66,11 @@ def _check(name: str, value: Any) -> None:
     )
 
 
+def _copy(value: Any) -> Any:
+    """``value``, with a list or a tuple as a new list, so the caller's list can't change what is kept."""
+    return list(value) if isinstance(value, (list, tuple)) else value
+
+
 def _size(values: dict[str, Any]) -> int:
     return len(json.dumps(values, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
@@ -72,9 +78,10 @@ def _size(values: dict[str, Any]) -> int:
 def report(**values: Any) -> None:
     """Keep ``values`` for the part being built. ``ValueError`` for a name or value the record can't hold, or when
     the report would pass its bounds; nothing of that call is kept then."""
+    values = {name: _copy(value) for name, value in values.items()}
     for name, value in values.items():
         _check(name, value)
-    merged = {**_values, **{name: list(v) if isinstance(v, tuple) else v for name, v in values.items()}}
+    merged = {**_values, **values}
     if len(merged) > MAX_NAMES:
         raise ValueError(f"a part reports at most {MAX_NAMES} names")
     if _size(merged) > MAX_BYTES:
@@ -83,8 +90,8 @@ def report(**values: Any) -> None:
 
 
 def collected() -> dict[str, Any]:
-    """The values reported since the last :func:`reset`, as a new dict."""
-    return dict(_values)
+    """The values reported since the last :func:`reset`, as a new dict whose lists are new lists too."""
+    return {name: _copy(value) for name, value in _values.items()}
 
 
 def reset() -> None:

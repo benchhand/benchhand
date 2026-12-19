@@ -11,7 +11,9 @@ runs inside a worker, in the part's scratch folder, and for one request:
 2. loads the part's ``model.py`` and calls its ``build``;
 3. writes the shape as STEP AP242 to the request's ``step`` path (``benchhand_kernel.step``), and reads that file
    back: the product name must read back as the request names it, and the shape's validity and measurements are
-   the record's;
+   the record's. A shape that reads back invalid, or with another number of solids than the request expects,
+   fails the part with ``kernel.step_invalid``: the record never holds a read-back that is ``valid: false`` or
+   ``solids_match: false``;
 4. writes the part's ``PartBuildRecord`` to the request's ``record`` path: its STEP output with the file's sha256 and
    its data-section sha256, its metrics and read-back, the SDK report hook's values and the kernel warnings. The
    record holds nothing that changes from run to run, so the same inputs give the same bytes whatever the worker
@@ -40,8 +42,17 @@ from benchhand_kernel import adapters, quiet, step
 
 CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
+CODE_STEP_INVALID = "kernel.step_invalid"
+"""The code of a part whose STEP file reads back as an invalid shape, or with another number of solids than the
+request expects."""
 MAX_WARNINGS = 64
 MAX_TEXT = 4000
+
+
+class StepInvalid(Exception):
+    """The STEP file a part wrote reads back as a shape the record can't credit."""
+
+    code = CODE_STEP_INVALID
 
 
 def _relative(model: Path, project_root: str) -> str:
@@ -66,7 +77,7 @@ def failure(error: BaseException, model: Path, project_root: str) -> dict[str, A
     the error came through that file, the line."""
     text = f"{type(error).__name__}: {error}"[:MAX_TEXT]
     found: dict[str, Any] = {
-        "code": CODE_MODEL_FAILED,
+        "code": CODE_STEP_INVALID if isinstance(error, StepInvalid) else CODE_MODEL_FAILED,
         "message": text,
         "file": _relative(model, project_root),
     }
@@ -116,6 +127,15 @@ def _record(request: dict[str, Any], read: step.ReadBack, step_path: Path) -> di
     return record
 
 
+def _check_readback(read: step.ReadBack, expected: int) -> None:
+    """``StepInvalid`` when the read-back shape isn't valid or hasn't ``expected`` solids."""
+    if not read.valid:
+        raise StepInvalid("the STEP file reads back as an invalid shape (BRepCheck)")
+    if read.solids != expected:
+        solids = f"{read.solids} solid" + ("" if read.solids == 1 else "s")
+        raise StepInvalid(f"the STEP file reads back with {solids}, not the {expected} the request expects")
+
+
 def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any]:
     """Build the part and write its files. ``logs`` takes the OCCT messages of the model's own run, and then those
     of a warning or an error level from the STEP write and read: the writer's own banners are no news."""
@@ -135,6 +155,7 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
         quiet.drain()
     if read.name != name:
         raise step.StepError(f"the product name reads back as {read.name!r}, not {name!r}")
+    _check_readback(read, request["expected_solids"])
     record = _record(request, read, step_path)
     Path(request["record"]).write_bytes(
         (json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")

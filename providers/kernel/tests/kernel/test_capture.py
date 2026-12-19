@@ -29,13 +29,14 @@ SYNC = (
 """A rendezvous: each part waits until both are running, so their output is written at the same time."""
 
 
+def _messages(result_logs: list[dict[str, object]], pn: str) -> list[str]:
+    """The ``$/log`` messages of the lines the model of ``pn`` printed, ``[PN] `` and all."""
+    return [str(each["message"]) for each in result_logs if each["data"] == {"pn": pn, "source": "model"}]
+
+
 def _lines(result_logs: list[dict[str, object]], pn: str) -> list[str]:
     """The text of the lines the model of ``pn`` printed, as the log carries them."""
-    return [
-        str(each["message"]).removeprefix(f"[{pn}] ")
-        for each in result_logs
-        if each["data"] == {"pn": pn, "source": "model"}
-    ]
+    return [each.removeprefix(f"[{pn}] ") for each in _messages(result_logs, pn)]
 
 
 def test_two_parts_printing_in_parallel_workers_each_appear_under_their_own_part_number(
@@ -85,6 +86,60 @@ def test_a_report_call_appears_in_that_parts_metrics_and_not_in_the_next_parts(t
     second = json.loads((out / "parts/TST-0002/build.json").read_text(encoding="utf-8"))
     assert first["report"] == {"width": 3.0, "holes": [12.0, 24.0], "finish": "anodised", "ok": True}
     assert "report" not in second
+
+
+def test_a_list_the_model_changes_after_reporting_it_reaches_the_record_as_reported(tmp_path: Path) -> None:
+    source = model_source(
+        "holes = [12.0, 24.0]\nreport(holes=holes)\nholes.clear()\nholes.append(-1.0)", REPORT
+    )
+
+    out, result, _ = build(tmp_path, {"TST-0001": source})
+
+    assert result.parts[0]["status"] == "pass"
+    record = json.loads((out / "parts/TST-0001/build.json").read_text(encoding="utf-8"))
+    assert record["report"] == {"holes": [12.0, 24.0]}
+
+
+def test_what_two_parts_on_one_worker_write_through_c_stdio_appears_under_each_part_alone(
+    tmp_path: Path,
+) -> None:
+    """C stdio buffers a write to a pipe whatever its newlines, so only a flush before descriptors 1 and 2 are
+    given back keeps a part's native output with the part."""
+    sources = {
+        pn: model_source(f"import ctypes\nctypes.CDLL(None).printf(b'{word} through C stdio\\n')")
+        for pn, word in (("TST-0001", "alpha"), ("TST-0002", "beta"))
+    }
+
+    _, result, _ = build(tmp_path, sources, workers=1)
+
+    assert [each["status"] for each in result.parts] == ["pass", "pass"]
+    assert _lines(result.logs, "TST-0001") == ["alpha through C stdio"]
+    assert _lines(result.logs, "TST-0002") == ["beta through C stdio"]
+
+
+def test_a_long_multibyte_line_is_sent_as_at_most_4_kib_with_its_prefix_cut_on_a_character(
+    tmp_path: Path,
+) -> None:
+    source = model_source("print('é' * 3000)")
+
+    _, result, _ = build(tmp_path, {"TST-0001": source})
+
+    assert result.parts[0]["status"] == "pass"
+    [message] = _messages(result.logs, "TST-0001")
+    assert len(message.encode("utf-8")) <= 4096
+    assert message == "[TST-0001] " + "é" * ((4096 - len("[TST-0001] ")) // 2)
+
+
+def test_many_short_lines_are_sent_as_at_most_64_kib_of_messages_with_their_prefixes(tmp_path: Path) -> None:
+    source = model_source("for index in range(10000):\n    print(f'{index:09d}')")
+
+    _, result, _ = build(tmp_path, {"TST-0001": source})
+
+    assert result.parts[0]["status"] == "pass"
+    messages = _messages(result.logs, "TST-0001")
+    assert sum(len(each.encode("utf-8")) for each in messages) <= 64 * 1024
+    assert messages == [f"[TST-0001] {index:09d}" for index in range(len(messages))]
+    assert len(messages) == 64 * 1024 // len("[TST-0001] 000000000")
 
 
 def test_a_report_call_the_record_cannot_hold_fails_the_part_at_the_models_line(tmp_path: Path) -> None:
@@ -140,8 +195,8 @@ def test_a_model_that_prints_10_mib_finishes_and_the_log_keeps_64_kib_with_no_li
 
     assert result.parts[0]["status"] == "pass"
     assert time.monotonic() - started < 120
-    kept = _lines(result.logs, "TST-0001")
-    assert sum(len(line.encode()) + 1 for line in kept) <= 64 * 1024
-    assert 0 < max(len(line.encode()) for line in kept) <= 4096
-    assert kept[0] == "y" * (4000 - len("[TST-0001] "))
+    messages = _messages(result.logs, "TST-0001")
+    assert sum(len(each.encode()) for each in messages) <= 64 * 1024
+    assert 0 < max(len(each.encode()) for each in messages) <= 4096
+    assert messages[0] == "[TST-0001] " + "y" * (4000 - len("[TST-0001] "))
     assert b"yyyy" not in stderr
