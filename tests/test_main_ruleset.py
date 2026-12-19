@@ -29,12 +29,34 @@ def test_the_ruleset_targets_only_main_and_is_enforced() -> None:
     assert ruleset["bypass_actors"] == []
 
 
-def test_the_merge_queue_squashes_and_builds_four_at_a_time() -> None:
+def test_the_merge_queue_squashes_and_batches_up_to_five() -> None:
     queue = rule("merge_queue")
 
-    assert queue["merge_method"] == "SQUASH"
-    assert queue["max_entries_to_build"] == 4
-    assert queue["max_entries_to_merge"] == 5
+    assert queue == {
+        "merge_method": "SQUASH",
+        "grouping_strategy": "ALLGREEN",
+        "max_entries_to_build": 4,
+        "max_entries_to_merge": 5,
+        "min_entries_to_merge": 1,
+        "min_entries_to_merge_wait_minutes": 2,
+        "check_response_timeout_minutes": 75,
+    }
+
+
+def test_main_takes_squashed_pull_requests_only_and_keeps_its_history() -> None:
+    ruleset = json.loads((ROOT / ".github" / "rulesets" / "main.json").read_text(encoding="utf-8"))
+    pull_request = rule("pull_request")
+
+    assert sorted(r["type"] for r in ruleset["rules"]) == [
+        "deletion",
+        "merge_queue",
+        "non_fast_forward",
+        "pull_request",
+        "required_linear_history",
+        "required_status_checks",
+    ]
+    assert pull_request["required_approving_review_count"] == 0
+    assert pull_request["allowed_merge_methods"] == ["squash"]
 
 
 def test_the_required_checks_are_the_ci_gate_and_the_cla() -> None:
