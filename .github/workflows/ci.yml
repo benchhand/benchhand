@@ -129,7 +129,7 @@ jobs:
             chrome=${chrome#* }
             # Until the pool image with Chrome and its libraries is deployed, install the
             # libraries the downloaded Chrome links (noble names); the pool runner has sudo.
-            if ldd "$chrome" | grep -q 'not found'; then
+            if grep -q 'not found' <<<"$(ldd "$chrome")"; then
               sudo apt-get update -qq
               sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
                 fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
