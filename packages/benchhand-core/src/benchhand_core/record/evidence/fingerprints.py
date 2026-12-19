@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Any
 
 from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind
@@ -158,14 +160,102 @@ def subject_key(subject: Mapping[str, Any]) -> str:
     return "product"
 
 
+class Canonical:
+    """A value already written as canonical JSON (`canonical_json`), to stand where the value would in one that
+    `digest` forms. The text is the same as the value's own, so a digest does not change: a large value that many
+    digests share is serialized once, and hashed once for each text that leads up to it (`hashed_after`)."""
+
+    __slots__ = ("_states", "text")
+
+    def __init__(self, value: Any) -> None:
+        self.text = canonical_json(value)
+        self._states: dict[str, Any] = {}
+
+    def hashed_after(self, prefix: str) -> Any:
+        """A sha256 that has hashed `prefix` and then this text, as UTF-8. The state after a prefix is kept, for a
+        bounded number of prefixes, and each call is given a copy of it, so the text is hashed once per prefix."""
+        state = self._states.get(prefix)
+        if state is None:
+            state = hashlib.sha256((prefix + self.text).encode("utf-8"))
+            if len(self._states) < _KEPT_STATES:
+                self._states[prefix] = state
+        return state.copy()
+
+
+_KEPT_STATES = 16  # the texts a Canonical keeps a hash state after; the fingerprints write it after one
+_JSON: dict[str, Any] = {
+    "sort_keys": True,
+    "separators": (",", ":"),
+    "ensure_ascii": False,
+    "allow_nan": False,
+}
+
+
+class _HoldsCanonical(Exception):
+    """A value being written holds a Canonical, so it is written around it (`_chunks`)."""
+
+
+def _plain(other: Any) -> str:
+    if isinstance(other, Canonical):
+        raise _HoldsCanonical
+    return str(other)
+
+
+def _key(key: Any) -> str:
+    """A mapping key as `json.dumps` writes it, by its own encoder, so a key it would refuse is refused."""
+    return json.dumps({key: None}, **_JSON)[1 : -len(":null}")]
+
+
+def _chunks(value: Any) -> list[str | Canonical]:
+    """`value` as canonical JSON, in pieces: each Canonical stands as itself, each other piece is written by
+    `json.dumps`. A value that holds no Canonical is one piece. One that does is a dict, list or tuple (`json.dumps`
+    reaches a Canonical only through those), written as `json.dumps` writes it: the items of a dict sorted, then
+    each key and value with no whitespace. No data value can stand for a Canonical: none is spliced in by text."""
+    if isinstance(value, Canonical):
+        return [value]
+    try:
+        return [json.dumps(value, default=_plain, **_JSON)]
+    except _HoldsCanonical:
+        pass
+    if isinstance(value, dict):
+        pairs = [(f"{_key(key)}:", child) for key, child in sorted(value.items())]
+        return _joined("{", pairs, "}")
+    return _joined("[", [("", child) for child in value], "]")
+
+
+def _joined(opening: str, pairs: list[tuple[str, Any]], closing: str) -> list[str | Canonical]:
+    found: list[str | Canonical] = [opening]
+    for index, (label, child) in enumerate(pairs):
+        found.append(("," if index else "") + label)
+        found.extend(_chunks(child))
+    found.append(closing)
+    return found
+
+
+def _text(chunk: str | Canonical) -> str:
+    return chunk.text if isinstance(chunk, Canonical) else chunk
+
+
+def canonical_json(value: Any) -> str:
+    """`value` as canonical JSON: sorted keys, no whitespace, not ASCII-escaped. A `Canonical` inside it is
+    written as its own text; any other value JSON can't hold is written as its `str`."""
+    return "".join(_text(chunk) for chunk in _chunks(value))
+
+
 def digest(value: Any) -> str:
     """sha256 of `value` as canonical JSON: sorted keys, no whitespace, UTF-8 (impact.py:172). The one canonical
     JSON of record evidence: the acceptance digest and every fingerprint go through it. NaN and Infinity raise
-    ValueError (layout.py:767); any other value JSON can't hold is written as its `str`."""
-    text = json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str
-    )
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    ValueError (layout.py:767); any other value JSON can't hold is written as its `str`. The first `Canonical` in
+    the text starts from the hash state it keeps after the text before it, so its own text is not hashed again."""
+    chunks = _chunks(value)
+    first = next((index for index, chunk in enumerate(chunks) if isinstance(chunk, Canonical)), None)
+    if first is None:
+        return hashlib.sha256("".join(map(_text, chunks)).encode("utf-8")).hexdigest()
+    shared = chunks[first]
+    assert isinstance(shared, Canonical)
+    hashed = shared.hashed_after("".join(map(_text, chunks[:first])))
+    hashed.update("".join(map(_text, chunks[first + 1 :])).encode("utf-8"))
+    return str(hashed.hexdigest())
 
 
 def _without(data: Any, *keys: str) -> Any:
@@ -300,6 +390,67 @@ class _Values:
             op for op in items(without_instructions(record.operations)) if isinstance(op, Mapping)
         ]
         self.artifacts = record_artifacts(record)
+        self._parts: dict[str, dict[str, Any]] = {}
+        self._requirements: dict[str, list[Any]] = {}
+
+    # --- indexes: each built once from the record, so no subject rescans the whole record ---------------
+
+    @cached_property
+    def canonical_assembly(self) -> Canonical:
+        """The projected assembly as canonical JSON, written once for every subject whose values hold it, and
+        hashed once for each text that leads up to it in a digest (every subject's begins `{"assembly":`)."""
+        return Canonical(self.assembly)
+
+    @cached_property
+    def _steps_by_id(self) -> dict[str, JsonMap]:
+        """Each step by its id, the first of a repeated one (`_step_named`)."""
+        found: dict[str, JsonMap] = {}
+        for op in self.operations:
+            if isinstance(op.get("id"), str):
+                found.setdefault(op["id"], op)
+        return found
+
+    @cached_property
+    def _steps_by_end(self) -> dict[str, list[JsonMap]]:
+        """The steps whose `part` or `into` is a given PN or `@occurrence`, in record order."""
+        found: dict[str, list[JsonMap]] = defaultdict(list)
+        for op in self.operations:
+            part, into = op.get("part"), op.get("into")
+            if isinstance(part, str):
+                found[part].append(op)
+            if isinstance(into, str) and into != part:
+                found[into].append(op)
+        return found
+
+    @cached_property
+    def _steps_by_interface(self) -> dict[str, list[JsonMap]]:
+        found: dict[str, list[JsonMap]] = defaultdict(list)
+        for op in self.operations:
+            if isinstance(op.get("interface"), str):
+                found[op["interface"]].append(op)
+        return found
+
+    @cached_property
+    def _interfaces_by_part(self) -> dict[str, set[str]]:
+        found: dict[str, set[str]] = defaultdict(set)
+        for if_id, interface in self.record.interfaces.items():
+            members = self._interface_ends(interface)
+            members |= {mapping(s).get("PN") for s in items(_get(interface, "functional", "surfaces"))}
+            for pn in members:
+                if isinstance(pn, str):
+                    found[pn].add(if_id)
+        return found
+
+    @cached_property
+    def _requirements_by_part(self) -> dict[str, set[str]]:
+        """The requirements whose `subjects` name each PN."""
+        found: dict[str, set[str]] = defaultdict(set)
+        for req_id, requirement in self.record.requirements.items():
+            for subject in items(requirement.get("subjects")):
+                pn = mapping(subject).get("PN")
+                if isinstance(pn, str):
+                    found[pn].add(req_id)
+        return found
 
     def intent(self, pn: str) -> JsonMap:
         return mapping((self.record.parts.get(pn) or {}).get("intent"))
@@ -317,6 +468,12 @@ class _Values:
         return table[name] if name in table else {"missing": name}
 
     def part_values(self, pn: str) -> dict[str, Any]:
+        """A part's values, formed once and read by every subject that has it as a member."""
+        if pn not in self._parts:
+            self._parts[pn] = self._part_values(pn)
+        return self._parts[pn]
+
+    def _part_values(self, pn: str) -> dict[str, Any]:
         part = self.record.parts.get(pn)
         if part is None:
             return {}
@@ -455,7 +612,7 @@ class _Values:
             "appearance": {"color": intent.get("color")},
             "interface": {
                 "interfaces": [self.record.interfaces[i] for i in sorted(self.interfaces_of(pn))],
-                "operations": [op for op in self.operations if pn in (op.get("part"), op.get("into"))],
+                "operations": self._steps_by_end.get(pn, []),
                 "datums": _get(part, "drawing", "datum_features"),
             },
             "criterion": {
@@ -486,9 +643,7 @@ class _Values:
                     "ref": occurrence.ref,
                     "occurrence": explicit.get(occurrence.id),
                     "operations": sorted(
-                        str(op.get("id"))
-                        for op in self.operations
-                        if occurrence.ref in (op.get("part"), op.get("into"))
+                        str(op.get("id")) for op in self._steps_by_end.get(occurrence.ref, ())
                     ),
                 }
                 for occurrence in mine
@@ -497,7 +652,7 @@ class _Values:
         if not self.record.made(pn):
             return None
         return {
-            "assembly": self.assembly,
+            "assembly": self.canonical_assembly,
             "model_frame": (self.record.parts.get(pn) or {}).get("model_frame"),
         }
 
@@ -507,7 +662,7 @@ class _Values:
             return None
         return {
             "interfaces": [self.record.interfaces[i] for i in sorted(self.record.interfaces)],
-            "assembly": self.assembly,
+            "assembly": self.canonical_assembly,
             "geometry": {pn: self.part_values(pn).get("geometry") for pn in sorted(self.record.parts)},
         }
 
@@ -531,24 +686,21 @@ class _Values:
         return {pn for pn in map(self._end_part, ends) if pn is not None}
 
     def interfaces_of(self, pn: str) -> set[str]:
-        found = set()
-        for if_id, interface in self.record.interfaces.items():
-            members = self._interface_ends(interface)
-            members |= {mapping(s).get("PN") for s in items(_get(interface, "functional", "surfaces"))}
-            if pn in members:
-                found.add(if_id)
-        return found
+        return set(self._interfaces_by_part.get(pn, ()))
 
     def requirements_for(self, pn: str) -> list[Any]:
-        """impact.py:397."""
+        """impact.py:397, formed once per part."""
+        if pn not in self._requirements:
+            self._requirements[pn] = self._requirements_for(pn)
+        return self._requirements[pn]
+
+    def _requirements_for(self, pn: str) -> list[Any]:
         intent = self.intent(pn)
         ids: set[str] = set()
         for entry in items(intent.get("functions")) + items(intent.get("critical_surfaces")) + self.route(pn):
             ids.update(items(mapping(entry).get("requirements")))
         ids.update(items(_get(intent, "service", "requirements")))
-        for req_id, requirement in self.record.requirements.items():
-            if any(mapping(subject).get("PN") == pn for subject in items(requirement.get("subjects"))):
-                ids.add(req_id)
+        ids |= self._requirements_by_part.get(pn, set())
         return [self.record.requirements[i] for i in sorted(ids) if i in self.record.requirements]
 
     def members(self, key: str) -> list[str]:
@@ -567,7 +719,7 @@ class _Values:
         return sorted(parts)
 
     def _step_named(self, ident: str) -> JsonMap | None:
-        return next((o for o in self.operations if o.get("id") == ident), None)
+        return self._steps_by_id.get(ident)
 
     def _retaining(self, step: JsonMap) -> list[JsonMap]:
         """The steps a `place` step's `retained_by` names, in the order it names them. An open fact, and an id
@@ -633,7 +785,7 @@ class _Values:
         # too; role-aware narrowing is later work. That fails toward stale.
         if key == "product":
             combined["occurrences"] = {
-                "assembly": self.assembly,
+                "assembly": self.canonical_assembly,
                 "sourcing": {
                     pn: (part or {}).get("make_buy") for pn, part in sorted(self.record.parts.items())
                 },
@@ -648,7 +800,7 @@ class _Values:
             return {
                 "interface": {
                     "interface": interface,
-                    "operations": [o for o in self.operations if o.get("interface") == key],
+                    "operations": self._steps_by_interface.get(key, []),
                 },
                 "criterion": {
                     "acceptance": _get(interface, "functional", "acceptance"),
@@ -797,6 +949,20 @@ class _Values:
         ]
 
 
+FingerprintView = _Values
+"""The values of one record, with the indexes and per-part values every subject shares. A caller that takes the
+fingerprints of many subjects of one record forms one and passes it as `view`, so the work is done once."""
+
+
+def _viewed(
+    view: FingerprintView | None,
+    record: RecordView,
+    inventory: Inventory | None,
+    geometry: Mapping[str, str | None],
+) -> FingerprintView:
+    return _Values(record, inventory, geometry) if view is None else view
+
+
 def fingerprints(
     record: RecordView,
     inventory: Inventory | None,
@@ -807,7 +973,14 @@ def fingerprints(
     """sha256 per dependency domain of `subject` (impact.py:463). `geometry` maps a PN to the sha256 of
     its model source; the lot is a property of physical evidence, never fingerprinted here. For evidence of the
     family `assembly.access`, a step's fingerprints are those of its access projection (`access_fingerprints`)."""
-    values = _Values(record, inventory, geometry).values(subject_key(subject), access=is_access(family))
+    return viewed_fingerprints(_Values(record, inventory, geometry), subject, family)
+
+
+def viewed_fingerprints(
+    view: FingerprintView, subject: Mapping[str, Any], family: str | None = None
+) -> dict[str, str]:
+    """`fingerprints` of one subject through a view shared with the other subjects of the same record."""
+    values = view.values(subject_key(subject), access=is_access(family))
     return {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
 
 
@@ -848,11 +1021,14 @@ def profile_subjects(
 
 
 def subject_fingerprints(
-    record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
+    record: RecordView,
+    inventory: Inventory | None,
+    geometry: Mapping[str, str | None],
+    view: FingerprintView | None = None,
 ) -> dict[str, dict[str, str]]:
     """The fingerprints of every subject: product, parts, interfaces, operations and requirements
     (impact.py:472)."""
-    view = _Values(record, inventory, geometry)
+    view = _viewed(view, record, inventory, geometry)
     found = {}
     for key in _subject_keys(record, view):
         values = view.values(key)
@@ -861,13 +1037,16 @@ def subject_fingerprints(
 
 
 def access_fingerprints(
-    record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
+    record: RecordView,
+    inventory: Inventory | None,
+    geometry: Mapping[str, str | None],
+    view: FingerprintView | None = None,
 ) -> dict[str, dict[str, str]]:
     """The fingerprints of each step that cites an envelope part, as its access evidence reads them (FR-053): the
     step's own, with each cited part's geometry (and a bought part's STEP) joining it. Kept apart from
     `subject_fingerprints`, so no change-impact report or other family's staleness rule reads them; a step that cites
     none has no entry, and its access evidence reads the step's own fingerprints."""
-    view = _Values(record, inventory, geometry)
+    view = _viewed(view, record, inventory, geometry)
     found = {}
     for key in _subject_keys(record, view):
         if view.envelope_parts(key):
@@ -891,12 +1070,15 @@ def item_subject_key(kind: ApprovedItemKind, ident: str) -> str | None:
 
 
 def item_subject_fingerprints(
-    record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
+    record: RecordView,
+    inventory: Inventory | None,
+    geometry: Mapping[str, str | None],
+    view: FingerprintView | None = None,
 ) -> dict[str, dict[str, str]]:
     """The fingerprints of the concept, the envelope and each joint, per domain through `digest` (spec 012 FR-048).
     They are kept apart from `subject_fingerprints`, so no existing subject, change-impact report or staleness rule
     reads them."""
-    view = _Values(record, inventory, geometry)
+    view = _viewed(view, record, inventory, geometry)
     found = {}
     for key in view.item_keys():
         values = view.item_values(key)

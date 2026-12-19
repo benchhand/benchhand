@@ -3575,15 +3575,15 @@ tools:
   - name: record.read
     capability: record-store
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: record/read.schema.json
+    output: record/read.schema.json#/$defs/RecordReadPayload
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: ADR-0018 readable content
+      kind: contract
+      ref: contracts/record/read.tsp:18
     implied_by:
       - docs/adr/0018-baseline-and-no-forms.md:28
       - docs/design-plan.md:574
