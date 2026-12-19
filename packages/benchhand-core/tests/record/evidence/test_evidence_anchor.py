@@ -34,6 +34,7 @@ from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 from benchhand_core.storage.legacy import LegacyTree
 
+from ..test_assembly_budget import nest_a_deep_chain
 from .conftest import seal, sha256, write_yaml
 from .digest_case import write_case
 
@@ -486,3 +487,32 @@ def test_a_frozen_version_whose_snapshot_was_edited_is_reported_as_a_changed_sea
         ("version.file_changed", "hw/versions/v1/record/requirements.yaml", "error")
     ]
     assert found[0].message.startswith("flow/frozen/evidence_sha256 cannot be checked: ")
+
+
+def _manifest_as_folder(root: Path) -> None:
+    """v1's manifest.json becomes a folder: the sealed folder doesn't read."""
+    manifest = root / "hw" / "versions" / "v1" / "manifest.json"
+    manifest.unlink()
+    manifest.mkdir()
+
+
+def _manifest_removed(root: Path) -> None:
+    """v1's manifest.json is gone: the version is not built."""
+    (root / "hw" / "versions" / "v1" / "manifest.json").unlink()
+
+
+@pytest.mark.parametrize("unread", [_manifest_as_folder, _manifest_removed], ids=["unreadable", "not_built"])
+def test_an_oversized_assembly_is_unassessed_even_when_the_sealed_folder_does_not_read(
+    lamp_arm: Path, unread: Callable[[Path], None]
+) -> None:
+    """bhn-tfwoa: FR-055's work bound is checked before the sealed folder is read, so the record past it is
+    unassessed, never an anchor error about the folder."""
+    root = _frozen(lamp_arm)
+    nest_a_deep_chain(root)
+    unread(root)
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value, finding.pointer) == (
+        EVIDENCE_ANCHOR_UNASSESSED,
+        "info",
+        "/flow/frozen/evidence_sha256",
+    )

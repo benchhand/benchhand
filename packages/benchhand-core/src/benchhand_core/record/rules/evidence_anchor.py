@@ -41,8 +41,8 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
 from benchhand_core.record.finding import Finding, error, info, pointer
-from benchhand_core.record.model import Record
-from benchhand_core.record.rules.assembly import AssemblyTooLargeError
+from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.rules.assembly import AssemblyTooLargeError, refuse_too_large
 from benchhand_core.record.rules.frozen_folder import FrozenFolder
 from benchhand_core.record.store import RecordRead
 
@@ -124,9 +124,11 @@ def _digest(
     root: Path, record: Record, version: str | FrozenFolder, *, legacy_record: bool, from_legacy: bool
 ) -> VersionDigest:
     """The acceptance digest of `version`: a label, or the folder `validate()` hashed once for every rule. A
-    folder that doesn't read is refused as `version_digest` refuses a read that fails."""
+    folder that doesn't read is refused as `version_digest` refuses a read that fails. AssemblyTooLargeError past
+    FR-055's work bound, before the folder is read, so such a record is unassessed whatever the folder holds."""
     from benchhand_core.record.evidence.reader import version_digest
 
+    refuse_too_large(as_json(record.assembly))
     try:
         checked = version.get() if isinstance(version, FrozenFolder) else version
     except OSError:
