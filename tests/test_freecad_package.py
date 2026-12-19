@@ -18,15 +18,25 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import tomllib
 import zipfile
 from pathlib import Path
 
 import benchhand_core.providers.builtin as builtin_package
 import pytest
+from benchhand_contracts.models.provider.protocol_schema import CliRunParams, Status
 from benchhand_core.config import ConfigPaths, load_config
-from benchhand_core.freecad.lock import read_lock
+from benchhand_core.freecad.environment import (
+    FreecadEnvironment,
+    FreecadSteps,
+    build_freecad_environment,
+    resolve_freecad_environment,
+)
+from benchhand_core.freecad.lock import WorkspaceWheel, read_lock
 from benchhand_core.providers.discovery import discover
+from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
+from benchhand_core.providers.environments.key import DirectSource
 from benchhand_core.providers.manifests import load_manifest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -37,6 +47,24 @@ LOCK = BUILTIN / "freecad" / "requirements.lock"
 LOCK_PROJECT = PACKAGE / "lock"
 UV = shutil.which("uv")
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts"
+WORKSPACE = {
+    "benchhand-contracts": REPO / "packages" / "benchhand-contracts",
+    "benchhand-freecad": PACKAGE,
+    "benchhand-provider": REPO / "packages" / "benchhand-provider",
+}
+"""The workspace packages that run under FreeCAD, which the lock pins at benchhand's version (FR-060)."""
+UNPUBLISHED = hashlib.sha256(b"").hexdigest()
+STAND_IN = """\
+#!{python}
+import json, re, sys
+source = open(sys.argv[1], encoding="utf-8").read()
+exec(compile(source, sys.argv[1], "exec"), {{"__name__": "__main__"}})
+out = re.search(r"with open\\((.+?), \\"w\\"", source).group(1).strip("'")
+tags = json.load(open(out, encoding="utf-8"))
+tags.update(implementation="cpython", version=[3, 11], abiflags="")
+json.dump(tags, open(out, "w", encoding="utf-8"))
+"""
+"""A stand-in for ``freecadcmd``: it runs the tag script and reports CPython 3.11 on this host's platform."""
 
 
 def _toml(path: Path) -> dict[str, object]:
@@ -203,10 +231,76 @@ def test_the_lock_matches_the_manifests_sha256_and_pins_every_package_by_hash() 
     assert pinned["pydantic-core"] == "2.50.5"
     assert pinned["jsonschema-rs"] == "0.66.1"
     assert pinned["msgspec"] == "0.23.0"
-    assert len(pinned) == 13
+    assert len(pinned) == 16
     assert all(package.sha256 for package in lock.packages)
     assert lock.addons == ()
-    assert not {"benchhand-freecad", "benchhand-provider", "benchhand-contracts"} & set(pinned)
+
+
+def test_the_lock_pins_each_workspace_package_at_the_workspace_version_with_no_wheels_hash() -> None:
+    """FR-060: the lock pins benchhand's own distributions at its exact version. Until a release stamps their wheels'
+    sha256, the hash is the empty file's, so the lock as committed installs none of them by mistake."""
+    data = LOCK.read_bytes()
+    lock = read_lock(data, expected_sha256=hashlib.sha256(data).hexdigest())
+    workspace = [package for package in lock.packages if package.name in WORKSPACE]
+    versions = {_toml(folder / "pyproject.toml")["project"]["version"] for folder in WORKSPACE.values()}  # type: ignore[index]
+    assert versions == {"0.0.0"}
+    assert [(package.name, package.version, package.sha256) for package in workspace] == [
+        (name, "0.0.0", (UNPUBLISHED,)) for name in sorted(WORKSPACE)
+    ]
+
+
+def _stand_in(tmp_path: Path) -> Path:
+    path = tmp_path / "freecadcmd"
+    path.write_text(STAND_IN.format(python=sys.executable), encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _fake_wheels(folder: Path, version: str = "0.0.0") -> tuple[WorkspaceWheel, ...]:
+    folder.mkdir()
+    paths = []
+    for name in sorted(WORKSPACE):
+        path = folder / f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+        path.write_bytes(f"a wheel of {name}".encode())
+        paths.append(path)
+    return tuple(WorkspaceWheel.read(path) for path in paths)
+
+
+def _shipped(tmp_path: Path, wheels: tuple[WorkspaceWheel, ...]) -> FreecadEnvironment:
+    sha256 = _toml(MANIFEST)["environment"]["lock"]["sha256"]  # type: ignore[index]
+    return FreecadEnvironment(
+        "freecad", _stand_in(tmp_path), "1.1.4", LOCK.read_bytes(), sha256, workspace_wheels=wheels
+    )
+
+
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_builders_install_plan_for_the_shipped_lock_installs_each_workspace_wheel(tmp_path: Path) -> None:
+    """FR-060: the real FreeCAD builder, given the lock the exporter ships and the workspace wheels, installs
+    benchhand-contracts, benchhand-provider and benchhand-freecad from those wheels, by their sha256."""
+    assert UV is not None
+    wheels = _fake_wheels(tmp_path / "wheels")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    resolved = resolve_freecad_environment(builder, _shipped(tmp_path, wheels))
+    assert isinstance(resolved.steps, FreecadSteps)
+    requirements = resolved.steps.lock.installer_requirements().splitlines()
+    for wheel in wheels:
+        assert f"{wheel.name} @ {wheel.path.as_uri()} --hash=sha256:{wheel.sha256}" in requirements
+    contracts = next(d for d in resolved.distributions if d.name == "benchhand-contracts")
+    assert (contracts.version, contracts.sha256) == ("0.0.0", (wheels[0].sha256,))
+    assert contracts.source == DirectSource(wheels[0].path.as_uri())
+    assert not [line for line in requirements if UNPUBLISHED in line]
+    assert len([line for line in requirements if "--hash=" in line]) == 16
+
+
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_a_workspace_wheel_of_another_version_than_the_lock_pins_is_refused(tmp_path: Path) -> None:
+    assert UV is not None
+    wheels = _fake_wheels(tmp_path / "wheels", "0.1.0")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    with pytest.raises(
+        EnvironmentBuildFailure, match="pins benchhand-contracts 0.0.0, but the workspace wheel"
+    ):
+        resolve_freecad_environment(builder, _shipped(tmp_path, wheels))
 
 
 def test_the_lock_has_a_cp311_wheel_of_each_compiled_package_for_the_three_platforms() -> None:
@@ -250,6 +344,30 @@ def test_the_provider_registers_exactly_the_probe_entry_and_declares_freecad_as_
     assert sorted(provider._hooks) == ["cli/run"]  # noqa: SLF001 - the registration is the thing under test
     assert provider.options.needs.freecad is True
     assert provider.options.max_in_flight == 1
+
+
+def _cli_run(command: str, tmp_path: Path) -> object:
+    """Dispatch ``cli/run`` with ``command`` through the provider's registered hook, as the runtime does."""
+    from benchhand_provider.context import Context, Request
+
+    _, run = _provider_module().make_provider()._hooks["cli/run"]  # noqa: SLF001 - the registration is under test
+    params = CliRunParams.model_validate(
+        {"projectRoot": str(tmp_path), "outDir": str(tmp_path), "input": {"command": command, "args": []}}
+    )
+    context = Context(Request(2, tmp_path, frozenset(), threading.Event()), lambda method, params: None)
+    return run(params, context)
+
+
+def test_the_manifests_probe_entry_dispatches_to_the_stub_which_answers_unknown(tmp_path: Path) -> None:
+    (entry,) = load_manifest(MANIFEST).cli or []
+    result = _cli_run(entry.name, tmp_path)
+    assert result.coverage.status == Status.unknown  # type: ignore[attr-defined]
+    assert result.coverage.reason == "the FreeCAD probe isn't built yet, so nothing was checked"  # type: ignore[attr-defined]
+    assert result.artifacts == []  # type: ignore[attr-defined]
+    from benchhand_provider.errors import ProtocolError
+
+    with pytest.raises(ProtocolError, match=f"no cli command {entry.name}x"):
+        _cli_run(f"{entry.name}x", tmp_path)
 
 
 def test_the_entry_point_is_main_in_the_package_and_dunder_main_calls_it() -> None:
@@ -299,45 +417,24 @@ def test_uv_build_of_benchhand_freecad_gives_a_wheel_with_license_mpl_2_0(tmp_pa
 @pytest.mark.wheel
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_locked_contracts_wheel_imports_under_freecad_python(tmp_path: Path) -> None:
-    """The exact locked packages go into an environment's ``site/`` with ``uv pip install --require-hashes``, the
-    workspace's own benchhand-contracts as a wheel with its sha256 in the lock text, as the environment build adds it
-    until it's published. CPython 3.11 then imports the ``provider/freecad-job`` bindings (``bhn-vmsq``)."""
+    """The real FreeCAD environment build installs the lock the exporter ships into ``site/``, with the workspace's
+    benchhand-contracts, benchhand-provider and benchhand-freecad as wheels built from the checkout in place of their
+    pinned entries (FR-060). CPython 3.11 then imports the ``provider/freecad-job`` bindings (``bhn-vmsq``) and the
+    provider, from ``site/``."""
     assert UV is not None
     env = _clean_env()
-    dist, site = tmp_path / "dist", tmp_path / "site"
-    _run(
-        UV,
-        "build",
-        "--wheel",
-        "--quiet",
-        "--out-dir",
-        dist,
-        REPO / "packages" / "benchhand-contracts",
-        cwd=tmp_path,
-        env=env,
+    dist = tmp_path / "dist"
+    for folder in WORKSPACE.values():
+        _run(UV, "build", "--wheel", "--quiet", "--out-dir", dist, folder, cwd=tmp_path, env=env)
+    wheels = tuple(WorkspaceWheel.read(path) for path in sorted(dist.glob("*.whl")))
+    assert [wheel.name for wheel in wheels] == sorted(WORKSPACE)
+    python = Path(_run(UV, "python", "find", "3.11", cwd=tmp_path, env=env).strip())
+    sha256 = _toml(MANIFEST)["environment"]["lock"]["sha256"]  # type: ignore[index]
+    environment = FreecadEnvironment(
+        "freecad", python, "1.1.4", LOCK.read_bytes(), sha256, workspace_wheels=wheels
     )
-    (wheel,) = dist.glob("*.whl")
-    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
-    requirements = tmp_path / "requirements.txt"
-    requirements.write_text(
-        f"{LOCK.read_text(encoding='utf-8')}benchhand-contracts @ {wheel.as_uri()} --hash=sha256:{digest}\n"
-    )
-    _run(
-        UV,
-        "pip",
-        "install",
-        "--quiet",
-        "--python",
-        "3.11",
-        "--target",
-        site,
-        "--require-hashes",
-        "--no-deps",
-        "-r",
-        requirements,
-        cwd=tmp_path,
-        env=env,
-    )
+    built = build_freecad_environment(EnvironmentBuilder(UV, tmp_path / "cache"), environment)
+    site = built.path / "site"
     script = (
         "import json, sys\n"
         "from importlib.resources import files\n"
@@ -351,23 +448,12 @@ def test_locked_contracts_wheel_imports_under_freecad_python(tmp_path: Path) -> 
         f"validate('{CONTRACTS}/provider/freecad-job.schema.json', example)\n"
         "result = FreecadJob.model_validate(example).root\n"
         "assert isinstance(result, JobResult), result\n"
-        "print(result.status.value)\n"
+        "import benchhand_cad_app_freecad.provider as freecad\n"
+        "assert freecad.__file__.startswith(sys.argv[1]), freecad.__file__\n"
+        "print(result.status.value, freecad.make_provider().version)\n"
     )
-    out = _run(
-        UV,
-        "run",
-        "--python",
-        "3.11",
-        "--no-project",
-        "--no-sync",
-        "python",
-        "-c",
-        script,
-        site,
-        cwd=tmp_path,
-        env={**env, "PYTHONPATH": str(site)},
-    )
-    assert out.strip() == "failed"
+    out = _run(python, "-c", script, site, cwd=tmp_path, env={**env, "PYTHONPATH": str(site)})
+    assert out.strip() == "failed 0.0.0"
 
 
 @pytest.mark.wheel

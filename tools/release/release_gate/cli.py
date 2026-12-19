@@ -62,6 +62,8 @@ def _stamp(args: argparse.Namespace) -> int:
 def _check_dist(args: argparse.Namespace) -> int:
     packages = set(dist.workspace_packages(args.root))
     problems = dist.check_dist(args.dist, args.version, packages)
+    if (args.root / dist.CORE_SOURCE / dist.FREECAD_BUILTIN / dist.MANIFEST_FILE).is_file():
+        problems += dist.check_freecad_dist(args.dist, args.version)
     for problem in problems:
         print(f"release-gate: {problem}", file=sys.stderr)
     if not problems:

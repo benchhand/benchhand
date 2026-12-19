@@ -6,8 +6,9 @@
 # discovery reads as package data without starting anything. Its code is the distribution benchhand-freecad, at
 # providers/freecad, whose version this file's `version` is (tests/test_freecad_package.py checks that). It declares
 # only the kind `cli` and its `probe` entry until a hook spec adds the first `cad-app` hook. Not resident (FR-043).
-# requirements.lock, beside this file, is the provider's lock for FreeCAD 1.1.4's CPython 3.11; `just freecad-lock`
-# writes it and sets the sha256 below.
+# requirements.lock, beside this file, is the provider's lock for FreeCAD 1.1.4's CPython 3.11, with benchhand-freecad,
+# benchhand-provider and benchhand-contracts pinned at this version; `just freecad-lock` writes it and sets the sha256
+# below. A release stamps this version, the pins and the sha256 (tools/release/release_gate/dist.py).
 name = "freecad"
 version = "0.0.0"
 summary = "Runs FreeCAD headless under its own Python and reports what the FreeCAD in use can do."
@@ -28,7 +29,7 @@ kind = "freecad"
 
 [environment.lock]
 path = "requirements.lock"
-sha256 = "9a1ef682c5510c70ce17cb0ab717c2f9f479d149064e2263bab0b475a0b5195d"
+sha256 = "dd59f4edeb01c4af7342a533156abc287b0a66ea926501f5d71cfc03d750aeb3"
 
 [needs]
 freecad = true

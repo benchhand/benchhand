@@ -12,7 +12,7 @@ The FreeCAD provider of benchhand (spec 015, FR-026, FR-060): the built-in `cad-
 
 The manifest has one source: `packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml`. Spec 010's built-in discovery reads it as package data from an installed `benchhand-core` wheel, so no copy lives here. It declares the kind `cli` with the entry `probe`, the environment `freecad` and `needs.freecad`, and it isn't resident (FR-043, FR-056). Its `version` is this distribution's version (FR-060).
 
-`requirements.lock` beside the manifest is the export of `lock/uv.lock`. The workspace packages aren't on PyPI yet, so the lock leaves out `benchhand-freecad`, `benchhand-provider` and `benchhand-contracts`: the environment build adds each as a wheel built from the checkout, with its sha256, until they're published.
+`requirements.lock` beside the manifest is the export of `lock/uv.lock`, followed by `benchhand-freecad`, `benchhand-provider` and `benchhand-contracts`, each pinned at benchhand's exact version (FR-060). The committed version is the placeholder `0.0.0`, with the empty file's sha256, which no wheel has. A release stamps the manifest's version, and each pin's version and release wheel's sha256, beside the provider project (`tools/release/release_gate/dist.py`), and `check-dist` checks them against the built wheels. In development and CI the environment build takes wheels built from the workspace members (`FreecadEnvironment.workspace_wheels`) and puts each in place of its pinned entry, after the lock's sha256 is checked; a wheel at another version than the pin is refused.
 
 ```sh
 just freecad-lock           # uv lock, export requirements.lock and set the manifest's sha256

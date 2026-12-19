@@ -15,6 +15,12 @@ holds two kinds of entry:
   ``freecad-sheetmetal @ https://codeload.github.com/shaise/FreeCAD_SheetMetal/tar.gz/<commit> --hash=sha256:<hex>``.
   The addon fetch reads these itself (T009), and the installer never sees them.
 
+The lock also pins benchhand's own distributions that run under FreeCAD (``benchhand-freecad``,
+``benchhand-provider``, ``benchhand-contracts``) at benchhand's exact version (FR-060). In development and CI,
+``FreecadLock.with_workspace_wheels`` replaces each of those entries with a wheel built from the workspace member
+and its sha256, after the lock's bytes were checked, so the install and the key go through the same builder path.
+A wheel of another version, or of a distribution the lock doesn't pin, is refused.
+
 ``read_lock`` refuses the lock unless its bytes match the manifest's ``lock.sha256``, before it parses anything, so
 no install starts from a changed lock. A refusal is spec 010's ``provider-environment-failed`` (FR-025).
 """
@@ -23,7 +29,8 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 from benchhand_core.providers.environments.builder import DEFAULT_INDEX, EnvironmentBuildFailure
 from benchhand_core.providers.environments.key import DirectSource, IndexSource, ResolvedDistribution
@@ -34,6 +41,43 @@ _CODELOAD = re.compile(
     r"(?P<commit>[0-9a-f]{40})$"
 )
 """GitHub's commit archive of a full commit id (research R7). Another host serves no archive F4 can pin."""
+_WHEEL_NAME = re.compile(r"^(?P<name>[A-Za-z0-9_.]+)-(?P<version>[^-]+)(?:-[^-]+)?-[^-]+-[^-]+-[^-]+\.whl$")
+"""A wheel's file name: ``<name>-<version>[-<build>]-<python>-<abi>-<platform>.whl``."""
+
+
+def _normalised(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+@dataclass(frozen=True)
+class WorkspaceWheel:
+    """A wheel built from a workspace member, which takes the place of the lock's entry of its distribution in
+    development and CI (FR-060): its normalised name and version, from the file name, its path and its sha256."""
+
+    name: str
+    version: str
+    path: Path
+    sha256: str
+
+    @classmethod
+    def read(cls, path: Path) -> WorkspaceWheel:
+        """The wheel at ``path``, hashed. Refuses a file whose name isn't a wheel's."""
+        found = _WHEEL_NAME.match(path.name)
+        if found is None:
+            raise EnvironmentBuildFailure(f"{path.name} isn't a wheel's file name", state="finished")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        return cls(_normalised(found["name"]), found["version"], path.resolve(), digest)
+
+    def entry(self, pinned: ResolvedDistribution) -> ResolvedDistribution:
+        """The lock's ``pinned`` entry with this wheel as its source and hash. Refuses a version other than the
+        pinned one: the workspace member and the lock must be at one version."""
+        if self.version != pinned.version:
+            raise EnvironmentBuildFailure(
+                f"the lock pins {pinned.name} {pinned.version}, but the workspace wheel {self.path.name} is "
+                f"{self.version}",
+                state="finished",
+            )
+        return replace(pinned, sha256=(self.sha256,), source=DirectSource(self.path.as_uri()))
 
 
 @dataclass(frozen=True)
@@ -69,6 +113,25 @@ class FreecadLock:
         lines = _index_lines(self.packages)
         lines += [_requirement_line(distribution) for distribution in self.packages]
         return "".join(f"{line}\n" for line in lines)
+
+    def with_workspace_wheels(self, wheels: tuple[WorkspaceWheel, ...]) -> FreecadLock:
+        """This lock with each of ``wheels`` in place of the entry of its distribution (FR-060). A wheel of a
+        distribution the lock doesn't pin, or two wheels of one, are refused."""
+        by_name: dict[str, WorkspaceWheel] = {}
+        for wheel in wheels:
+            if wheel.name in by_name:
+                raise EnvironmentBuildFailure(f"two workspace wheels of {wheel.name}", state="finished")
+            by_name[wheel.name] = wheel
+        unpinned = sorted(set(by_name) - {package.name for package in self.packages})
+        if unpinned:
+            raise EnvironmentBuildFailure(
+                f"the lock pins no {', '.join(unpinned)} for a workspace wheel to replace", state="finished"
+            )
+        packages = tuple(
+            by_name[package.name].entry(package) if package.name in by_name else package
+            for package in self.packages
+        )
+        return FreecadLock(packages, self.addons)
 
 
 def read_lock(data: bytes, *, expected_sha256: str, default_index: str = DEFAULT_INDEX) -> FreecadLock:
