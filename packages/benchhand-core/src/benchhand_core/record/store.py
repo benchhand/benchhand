@@ -704,9 +704,21 @@ def _part_folders(root: Path, directory: Path, at: str) -> tuple[list[str], list
     return sorted(names), refused
 
 
-def _part_file_count(directory: Path, names: list[str]) -> int:
-    """How many of the part folders `names` of `directory` hold a part.yaml, by no read of a part."""
-    return sum(1 for name in names if os.path.lexists(directory / name / "part.yaml"))
+def _part_files(directory: Path, names: list[str]) -> list[str]:
+    """The part folders `names` of `directory` that hold a part.yaml, by no read of a part: the one set a pass
+    counts and reads. A folder whose part.yaml can't be probed is kept, so its read gives its named finding."""
+    return [name for name in names if _may_hold_part(directory / name / "part.yaml")]
+
+
+def _may_hold_part(path: Path) -> bool:
+    """Whether `path` is present, or can't be probed; False only when it is plainly absent."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
 
 
 class _Reader:
@@ -796,10 +808,9 @@ class _Reader:
         names, refused = _part_folders(self.root, directory, self.at(documents.PARTS_DIR))
         self.read.errors.extend(refused)
         limit = self.part_files
-        if limit is not None and _part_file_count(directory, names) > limit.value:
-            self.keep(
-                RecordWorkLimitError(documents.PARTS_DIR, limit)
-            )  # counted from this listing, none read
+        names = _part_files(directory, names)  # one snapshot, counted and read, per pass
+        if limit is not None and len(names) > limit.value:
+            self.keep(RecordWorkLimitError(documents.PARTS_DIR, limit))  # none read
             return
         found: dict[str, list[str]] = {}
         for name in names:

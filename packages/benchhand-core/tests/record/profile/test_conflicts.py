@@ -12,7 +12,7 @@ differs from the oracle, and why:
   authored case is an entry of `design/analysis/cases/`. The oracle's
   `test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case` told the case types apart by `case.yaml`'s
   contents, and so does the check, by a bounded read of each case folder's `case.yaml`: a case whose `contributors`
-  is a list, empty as the oracle's is or not, and that names no key of the FEA format is a stack-up case and
+  is a list, empty as the oracle's is or not, and that names no key but the stack-up format's is a stack-up case and
   conflicts with nothing, and whether or not an interface cites it is of no weight. A case that is ambiguous, or whose `case.yaml` doesn't read, stays a conflict
   and a read that fails is a named finding (bead bhn-48zhx); a `case.yaml` past a work bound is its one
   `record.work_limit`, and no conflict beside it (FR-083).
@@ -31,6 +31,7 @@ differs from the oracle, and why:
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -203,6 +204,7 @@ def test_a_case_an_interface_cites_as_its_stack_up_case_still_conflicts_and_os_j
         "contributors: []\nstep: bracket.step\n",  # both kinds of key
         "contributors: []\nloads: []\n",
         "name: unknown\n",  # neither
+        "contributors: []\nnotes: draft\n",  # a key of neither format beside the contributors
         "{}\n",
         "- contributors\n",  # not a mapping
         "",
@@ -248,6 +250,40 @@ def test_a_draft_that_mixes_stack_up_contributors_with_an_fea_field_conflicts(
     printing: Path, contributors: str, fea: str
 ) -> None:
     author_case(printing, "arm_stack", contributors + fea)
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+
+
+ORACLE = Path(__file__).parents[5] / "reference/skills"
+FEA_SCHEMA = ORACLE / "cad-record/schemas/fea-case.schema.json"
+STACK_UP_SCHEMA = ORACLE / "cad-record/schemas/stackup.schema.json"
+STACK_UP_FIXTURES = ORACLE / "cad-fits/tests/fixtures"
+STACK_UP_TESTS = ORACLE / "cad-fits/tests/test_stackup.py"
+
+
+def _properties(schema: Path) -> set[str]:
+    return set(json.loads(schema.read_text(encoding="utf-8"))["properties"])
+
+
+ORACLE_FEA_KEYS = sorted(_properties(FEA_SCHEMA) - {"contributors"})
+
+
+def test_the_fea_keys_are_the_oracle_fea_schema_properties() -> None:
+    assert cases.FEA_KEYS == set(ORACLE_FEA_KEYS)
+
+
+def test_the_stack_up_keys_are_the_oracle_stack_up_format_and_no_fea_key() -> None:
+    """The stack-up schema declares only its bounded keys, so the oracle's stack files and the keys its stack-up
+    tests set on a stack complete the format."""
+    fixtures = [yaml.safe_load(path.read_text(encoding="utf-8")) for path in STACK_UP_FIXTURES.glob("*.yaml")]
+    set_by_tests = set(re.findall(r'stack\["(\w+)"\]', STACK_UP_TESTS.read_text(encoding="utf-8")))
+    assert cases.STACK_UP_KEYS == _properties(STACK_UP_SCHEMA).union(*fixtures, set_by_tests)
+    assert cases.STACK_UP_KEYS.isdisjoint(cases.FEA_KEYS)
+
+
+@pytest.mark.parametrize("key", ORACLE_FEA_KEYS)
+def test_each_fea_key_beside_an_empty_contributor_list_conflicts(printing: Path, key: str) -> None:
+    author_case(printing, "arm_stack", f"contributors: []\n{key}: 1\n")
     answer(printing, fea={"enabled": False})
     assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
 

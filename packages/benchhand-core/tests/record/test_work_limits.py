@@ -10,7 +10,8 @@ that document. Within the bounds, the count of findings is the derived one: one 
 edit that names a missing part, and one `profile.conflict` per part that plans supports under support-free printing.
 An annotations document's work is counted from its shape before any lookup: one per set's subject, and per edit the
 ids it names, or one for an edit that names none, so no code gives more findings than the bound. The part files are
-counted from the listing the parts are read from, so a part added between the count and the reads isn't read.
+counted from one snapshot of the folders that hold a part.yaml, and only those are read, so a part added or saved
+between the count and the reads isn't read.
 The byte, depth and alias bounds are the record reader's (`store.byte_limit`, `MAX_DOCUMENT_DEPTH`, `YAML_ALIASES`);
 the reference and part-file counts are `store.ANNOTATION_REFERENCES` and `store.PROFILE_PART_FILES`.
 
@@ -303,6 +304,32 @@ def test_a_part_added_after_the_parts_are_counted_is_never_read(
     findings = check_profile(printing)
     assert len(opened) <= bound.value
     assert Counter(item.code for item in findings) == {"profile.conflict": len(opened)}
+
+
+def test_a_part_file_saved_into_a_listed_empty_folder_after_the_count_is_never_opened(
+    printing: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the bound, an empty part folder is listed with the parts, and an editor saves a part.yaml into it once
+    they are counted: the pass reads the part files it counted and no other, so that file is never opened."""
+    bound = WorkLimit(PROFILE_PART_FILES.name, 3, PROFILE_PART_FILES.counted)
+    monkeypatch.setattr(check, "PROFILE_PART_FILES", bound)
+    _printing_parts(printing, bound.value)
+    empty = printing / PARTS / "LMP-0004"
+    empty.mkdir()
+    source = (printing / PARTS / "LMP-0001" / "part.yaml").read_text(encoding="utf-8")
+    original = store._Reader._part
+    opened: list[str] = []
+
+    def save_then_read(reader: Any, name: str) -> Any:
+        if not (empty / "part.yaml").exists():  # the first read comes after the count
+            (empty / "part.yaml").write_text(source.replace("LMP-0001", "LMP-0004"), encoding="utf-8")
+        opened.append(name)
+        return original(reader, name)
+
+    monkeypatch.setattr(store._Reader, "_part", save_then_read)
+    findings = check_profile(printing)
+    assert "LMP-0004" not in opened
+    assert Counter(item.code for item in findings) == {"profile.conflict": bound.value}
 
 
 def test_a_record_at_the_part_file_bound_gives_one_conflict_per_part(printing: Path) -> None:

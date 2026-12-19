@@ -265,7 +265,9 @@ The `key` per entry kind is the `group`'s `id`, the `callout`'s `target`, the `m
 record entity gives `annotations.dangling_reference`. When an `AnnotationSet` is passed (the Phase 4 entry), one whose
 key matches no derived entry gives `annotations.orphan_edit` (warning). Either way the edit stays in the file.
 
-**Work bound** (FR-083): the rules resolve at most `ANNOTATION_REFERENCE_LIMIT` (10 000) references per document.
+**Work bound** (FR-083): the rules do at most `ANNOTATION_REFERENCE_LIMIT` (10 000) units of work per document,
+counted from its shape before any lookup: one per set's subject, and per edit the references it names or one for an
+edit that names none.
 Past it they give one `record.work_limit` and no other finding from that document.
 
 ### FDM print settings
@@ -391,7 +393,7 @@ writes it through a temporary file and a rename.
 - **Work bounds** (FR-083): the bytes, depth and alias limits of each file read are the shared reader's, from
   spec 003 (`bhn-fn9s`) or spec 007 (`bhn-zbq2`). Whichever of them and this spec lands first adds them as named
   constants: 4 MiB per file, nesting depth 64, 1,000 alias expansions (FR-083, ADR-0024 amendment). `check_profile` reads at most `PROFILE_PART_FILE_LIMIT`
-  (2 000) part files. Past a bound: one `record.work_limit` (error), naming the document and the bound, and no pass.
+  (2 000) part files, counted once per read pass from the one set of part files that pass reads. Past a bound: one `record.work_limit` (error), naming the document and the bound, and no pass.
 - **Finding count** (FR-083): bounded by the work bounds, with no limit of its own. No check gives two findings of
   one code at one location. Each annotation finding sits at one set, one edit or one reference an edit names, and the
   reference bound counts each of them (a set's subject, and each edit's references or one for an edit with none, by

@@ -9456,8 +9456,8 @@
         "file": "specs/005-record-model-extensions/spec.md",
         "line": 849,
         "ref": "FR-083",
-        "text_sha256": "fd9b197d43b96a26494b6b485a820765a3778ad2439763a85e5c019b7eaca130",
-        "text": "**FR-083**: The profile check and the annotation rules MUST bound their work with fixed constants, not settings. Each file is read as a regular file up to the fixed text cap of 4 MiB and parsed by the bounded YAML loader, at depth 64 and 1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8). The number of references resolved (`ANNOTATION_REFERENCE_LIMIT`, 10,000) and of part files read (`PROFILE_PART_FILE_LIMIT`, 2,000) are constants in the code. Exhausting a bound MUST give one named refusal finding, of severity error. It names the document and the bound, and the check gives no partial pass. Within the bounds, the number of findings MUST follow from them. No check gives two findings of one code at one location, and each location is a resolved reference, a question, or a part file read. None of these bounds is an entry in a limit registry, a field of `benchhand.toml` or a `--limit` value. (Source: security review S6; specs 003 and 007, work bounds; ADR-0026.)",
+        "text_sha256": "fde370d7c81a48d99482edec3e1dd7a81e4b3d39b947e1e052cdb48439622b2b",
+        "text": "**FR-083**: The profile check and the annotation rules MUST bound their work with fixed constants, not settings. Each file is read as a regular file up to the fixed text cap of 4 MiB and parsed by the bounded YAML loader, at depth 64 and 1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8). The annotation work (`ANNOTATION_REFERENCE_LIMIT`, 10,000), counted from a document's shape before any lookup as one per set's subject and, per edit, the references it names or one for an edit that names none, and the part files read (`PROFILE_PART_FILE_LIMIT`, 2,000), counted once per read pass from the one set of part files that pass reads, are constants in the code. Exhausting a bound MUST give one named refusal finding, of severity error. It names the document and the bound, and the check gives no partial pass. Within the bounds, the number of findings MUST follow from them. No check gives two findings of one code at one location, and each location is a set, an edit or a reference an edit names, a question, or a part file read. None of these bounds is an entry in a limit registry, a field of `benchhand.toml` or a `--limit` value. (Source: security review S6; specs 003 and 007, work bounds; ADR-0026.)",
         "spec": "005"
       },
       "report_only": false
@@ -9467,7 +9467,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 861,
+        "line": 863,
         "ref": "FR-084",
         "text_sha256": "cd2d4e2ea92e1f0831f146df5446a6ac9656ab8b00b770702e2f557049328270",
         "text": "**FR-084**: Each annotation edit MUST carry an id unique in its set and an operation: `add`, `replace` or `remove`. A replace or remove MUST name the derived entry it acts on by that entry kind's key: a group's id, a callout's target, a material's body, a finish's target, a weld's joint or a step's id. Notes are added only. An edit whose key or target no longer resolves MUST stay in the file and MUST give one located finding. (Source: critique C7; FR-041.)",
@@ -9480,7 +9480,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 866,
+        "line": 868,
         "ref": "FR-085",
         "text_sha256": "81c0128144e23231c11a1123f0171358ed5697c316fbd71da99251adf0cc6c80",
         "text": "**FR-085**: A bought part's envelope MUST be its authored geometry, the `model.py` in its part folder, which the core sees as a file and never runs. A STEP MUST count only when it names no artifact, or when its artifact is in the record and matches its sha256. A named artifact that is missing, or whose bytes differ, MUST give a finding of severity error, and the basis MUST be read as if no STEP were recorded. A consumer MUST read the findings with the basis: a part counts as a pass only when its basis is cleared and it has no error finding (the decision table after FR-017). (Source: critique C2; FR-015; constitution III.)",
@@ -9493,7 +9493,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 872,
+        "line": 874,
         "ref": "FR-086",
         "text_sha256": "a5370536511c246a0219a3bc98643e51e937364c583b45249319fca0f3e4753c",
         "text": "**FR-086**: The record service's validator MUST be the authority for the dimension rule. The generated TypeScript validators MUST treat `x-dimension` as an annotation and accept the value. One prior-valid fixture with a wrong-dimension unit MUST record both verdicts. A TypeScript keyword for the rule belongs to spec 38, the preview host of Phase 5, which first puts `ui/` in front of record documents. It runs the same fixture. (Source: critique C1; ADR-0017; design plan, Phase 5.)",
@@ -9506,7 +9506,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 877,
+        "line": 879,
         "ref": "FR-087",
         "text_sha256": "4b30dea346b20834bd6735d01077599580bd459909b962b20dbf5f36fbd786f9",
         "text": "**FR-087**: The storage question MUST ask spec 003's three-value storage choice, `storage.sealed_binaries` (`ignored`, `lfs` or `git`), and recording MUST write it. The boolean `flow.profile.storage_results_in_git` MUST leave `required`, and recording MUST write neither boolean. The check MUST report a product that holds a boolean and no `sealed_binaries` with a warning that names both fields. A future migrate maps `true` to `git` and `false` to `ignored`. This spec builds no migrate apply and removes no field. (Source: spec 003, FR-028; owner 003-Q4; ledger 003-M4.)",
@@ -9519,7 +9519,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 919,
+        "line": 921,
         "ref": "SC-001",
         "text_sha256": "e9ee4c3d03d5bd69278dc5ceeddaeef4884047363e048bbfa53bdc5afd52fb58",
         "text": "**SC-001**: Every case of the two profile oracle files (`reference/skills/cad-flow/tests/test_flow_profile.py` and `reference/skills/cad-record/tests/test_flow_profile_gate.py`) has a ported test or a recorded reason it does not apply, and all ported tests pass.",
@@ -9532,7 +9532,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 922,
+        "line": 924,
         "ref": "SC-002",
         "text_sha256": "d5e2c6b118df4cd6662bf15acb403dc6f6ee63531f4d8d6699de7a2aed36993a",
         "text": "**SC-002**: A machining-only product records its profile with 0 printing questions asked or required, and a printing product with 1 unanswered printing question is refused with that question named.",
@@ -9545,7 +9545,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 924,
+        "line": 926,
         "ref": "SC-003",
         "text_sha256": "80a8607c9fea9df783221b87780e356cf6f5fb986390b491d302ee416e475976",
         "text": "**SC-003**: Of four bought parts (envelope with a source, supplier STEP, envelope with no source, source with no envelope), the first reads as `F3-envelope` with exactly 1 warning, the second as `F3-as-bought` with 0 warnings, and the third and fourth as not cleared with 1 finding each.",
@@ -9558,7 +9558,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 927,
+        "line": 929,
         "ref": "SC-004",
         "text_sha256": "8fbde91150b5f7cdd4033f502ba41608d32cc5efb04235d9ff0f8c66078c2499",
         "text": "**SC-004**: A check that reports UNKNOWN with no calibration reports pass or fail with a supplier calibration, and its result names supplier data in 100% of such cases.",
@@ -9571,7 +9571,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 929,
+        "line": 931,
         "ref": "SC-005",
         "text_sha256": "0c12ea810fe0fa1817a99d78a1e175f1708021771f5d7bea2c372abc3e18b5de",
         "text": "**SC-005**: A product with identity fields and one without both validate, and a reader returns 4 values for the first and 4 unknowns for the second.",
@@ -9584,7 +9584,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 931,
+        "line": 933,
         "ref": "SC-006",
         "text_sha256": "837f140d163ca06832d02cb1c437c6228a014ff602539e096c7a5ed0f7779cca",
         "text": "**SC-006**: A decision whose manifest hash differs from the sealed one in a single hex digit gives 1 blocking finding. A matching hash gives 0.",
@@ -9597,7 +9597,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 933,
+        "line": 935,
         "ref": "SC-007",
         "text_sha256": "202bddc7a8d4352ae0bdc4302c2fb3f884735b09c111534913656e64ab1dcc9c",
         "text": "**SC-007**: A FreeCAD manifest with 2 addons and a lock validates. The same manifest with 1 commit replaced by a branch name is refused with that addon located.",
@@ -9610,7 +9610,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 935,
+        "line": 937,
         "ref": "SC-008",
         "text_sha256": "29efa0ba4bde7a3b8c8ed56ac21a336d798dc13b74d5f0b2d8377d333acb7dff",
         "text": "**SC-008**: In a fixture assembly, removing 1 part makes the check report one dangling-reference finding for every annotation entry that named it, and for none other.",
@@ -9623,7 +9623,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 937,
+        "line": 939,
         "ref": "SC-009",
         "text_sha256": "840be81a42f56c07fd4bb3008a65da0c9e083238d8a2234e1e092ec4b3af3be8",
         "text": "**SC-009**: 100% of the records, examples and fixtures that validate before the change validate after it, with 0 migrations. The one exception is a quantity with a listed unit of the wrong dimension, which gives exactly 1 `record.unit_dimension_mismatch` (FR-060).",
@@ -9636,7 +9636,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 940,
+        "line": 942,
         "ref": "SC-010",
         "text_sha256": "59a6320bd28500aab2cc48fcc74cba5d356e613e142d248649b059f854a81f49",
         "text": "**SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, apart from the rules that the 2.0.0 majors of `record/manufacturing-capabilities`, `record/decision` and `record/part` announce (FR-044). Every other changed contract shows one minor version bump.",
@@ -9649,7 +9649,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 943,
+        "line": 945,
         "ref": "SC-011",
         "text_sha256": "da0cc3ffbd85b4bb6621372dad9107dfd5fdf67970e1cfd866b09374ebfbb44d",
         "text": "**SC-011**: All 40 listed units have a dimension and a conversion in the table, and the contract's unit list and the table differ in 0 units. For a fixed vector of finite values per unit, including 0 and a near-zero `deg_C` value, converting to the canonical unit and back gives the value within `1e-12 + 1e-12 × |value|`, in the unit stated.",
@@ -9662,7 +9662,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 946,
+        "line": 948,
         "ref": "SC-012",
         "text_sha256": "beb0b9af47ea49b8ea73cfa80c6ee5644f18609c966db2ef290806586402b7a2",
         "text": "**SC-012**: A field given a unit of the wrong dimension, and a field given an unlisted unit, each give 1 finding with its own code and its location, and 0 crashes. A comparison across dimensions gives UNKNOWN in 100% of cases.",
@@ -9675,7 +9675,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 948,
+        "line": 950,
         "ref": "SC-013",
         "text_sha256": "e82db8e8a6afea9d9d0985ffddaca6d3cb36d0a9450f65a10c9d06a34ae75871",
         "text": "**SC-013**: 0 fields of the contracts this spec changes carry a new unit suffix, and 0 existing unit-suffixed fields change shape.",
@@ -9688,7 +9688,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 950,
+        "line": 952,
         "ref": "SC-014",
         "text_sha256": "acb3ca4d347591fe5e68b030f5ac262ef3a0982e0fc2f55df43fcebab71b8461",
         "text": "**SC-014**: `common/quantity` defines the quantity and the unit list, `record/common` holds only aliases to them, and 0 definitions of either exist elsewhere. The records, examples and fixtures that validate before the move validate after it.",
@@ -9701,7 +9701,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 953,
+        "line": 955,
         "ref": "SC-015",
         "text_sha256": "20ec671c036c6f0966f603e0a76530c9377e97b9c511dc78d38022d7b37f5bbd",
         "text": "**SC-015**: A part with 3 parameter specs validates. A default 1 unit outside its range, a reversed range and a non-integer default of an integer parameter each give 1 error finding that names the parameter. A default in `m` against a range in `mm` is compared in mm.",
@@ -9714,7 +9714,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 956,
+        "line": 958,
         "ref": "SC-016",
         "text_sha256": "40b502d5902ee9507cd4a7ecf952ff4de28d88ba6db861798093278e1316f87f",
         "text": "**SC-016**: An FDM part with print settings, 1 modifier region and 1 cosmetic face validates. An approved pose whose support contact touches the cosmetic face gives exactly 1 error finding, and 0 once a trade-off names that region. With 2 contact regions on that face and a trade-off for 1, exactly 1 error names the other region. An infill of 120 percent gives exactly 1 error finding.",
@@ -9727,7 +9727,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/005-record-model-extensions/spec.md",
-        "line": 960,
+        "line": 962,
         "ref": "SC-017",
         "text_sha256": "6d2adadce531b854fb6e1cdde221559580b9ba79bb276b93429b707ad846c97b",
         "text": "**SC-017**: Of 2 overlapping recordings, 1 is refused. A recording interrupted after its first write leaves every file byte-identical to before once the store next opens. A multi-file read during which a recording commits returns one committed state, or a named finding and no validity, never a mix. This includes a read during which a writer has replaced one target and paused: the open journal at the closing check makes the read retry or report a named finding. It also includes a read during which a recording replaces one target and rolls back entirely, with no journal at either check: the generation bump of the rollback makes the read retry or report a named finding. Neither returns the one new target beside an old one.",
