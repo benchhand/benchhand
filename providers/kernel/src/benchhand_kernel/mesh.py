@@ -12,8 +12,10 @@ area and no edge worth counting, as the poles of a tessellated sphere give, so i
   has the edges of the triangle that is missing, and a non-manifold edge has more than two.
 - **winding_consistent** is false when two triangles that share an edge run along it the same way, as one triangle
   that was turned over does.
-- **outward** is true when the winding is consistent and the signed volume is positive. A mesh wound inward has the
-  same triangles and a negative volume.
+- **outward** is true when the winding is consistent and every shell, a set of triangles joined edge to edge, has a
+  positive signed volume. A shell wound inward has the same triangles and a negative volume, so a mesh with one is
+  refused even when another shell's volume outweighs it. A sealed cavity's walls face into the cavity and so give a
+  negative shell too: this check refuses them as well.
 
 ``broken_conditions`` names what a report breaks, in that order, and ``crack`` of the report describes the first open
 edge, for the finding. ``read_stl`` reads a binary STL as indexed triangles, merging the vertices whose coordinates
@@ -48,6 +50,7 @@ class MeshReport:
     """What ``measure`` finds. ``crack`` describes the first edge that isn't shared by two triangles, or is None."""
 
     triangles: int
+    shells: int
     closed: bool
     winding_consistent: bool
     outward: bool
@@ -95,6 +98,27 @@ def _volume_and_area(
     return volume, area
 
 
+def _shells(triangles: Sequence[Triangle]) -> list[list[Triangle]]:
+    """The triangles in groups joined edge to edge, in the order each group's first triangle comes."""
+    parent = list(range(len(triangles)))
+
+    def root(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    first: dict[tuple[int, int], int] = {}
+    for position, (a, b, c) in enumerate(triangles):
+        for edge in ((a, b), (b, c), (c, a)):
+            other = first.setdefault((min(edge), max(edge)), position)
+            parent[root(position)] = root(other)
+    groups: dict[int, list[Triangle]] = {}
+    for position, triangle in enumerate(triangles):
+        groups.setdefault(root(position), []).append(triangle)
+    return list(groups.values())
+
+
 def measure(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequence[int]]) -> MeshReport:
     """The report of an indexed mesh. An index past ``vertices`` is a ``MeshError``."""
     solid = _solid(triangles)
@@ -106,6 +130,8 @@ def measure(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequence[in
     open_edges = _open_edges(directed)
     consistent = all(count == 1 for count in directed.values())
     volume, area = _volume_and_area(vertices, solid)
+    shells = _shells(solid)
+    every_shell_outward = all(_volume_and_area(vertices, shell)[0] > 0.0 for shell in shells)
     used = [vertices[index] for index in sorted({index for triangle in solid for index in triangle})]
     box = (
         (min(v[0] for v in used), min(v[1] for v in used), min(v[2] for v in used)),
@@ -113,9 +139,10 @@ def measure(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequence[in
     )
     return MeshReport(
         triangles=len(solid),
+        shells=len(shells),
         closed=not open_edges,
         winding_consistent=consistent,
-        outward=consistent and volume > 0.0,
+        outward=consistent and every_shell_outward,
         volume_mm3=volume,
         area_mm2=area,
         bbox_mm=box,
@@ -125,7 +152,7 @@ def measure(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequence[in
 
 def broken_conditions(report: MeshReport) -> tuple[str, ...]:
     """The conditions a mesh breaks, by name: ``closed`` for an open or cracked mesh, ``winding_consistent`` for a
-    triangle turned over, and ``outward`` for a mesh wound inward. A mesh whose winding isn't consistent has no
+    triangle turned over, and ``outward`` for a mesh with a shell wound inward. A mesh whose winding isn't consistent has no
     outward side to judge, so it never breaks ``outward`` as well."""
     broken = []
     if not report.closed:

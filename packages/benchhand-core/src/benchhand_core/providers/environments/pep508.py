@@ -112,3 +112,9 @@ def check_marker(marker: str) -> None:
     reader.expression()
     if reader.peek() is not None:
         raise MarkerError("the marker has more after its expression")
+
+
+def marker_variables(marker: str) -> frozenset[str]:
+    """The PEP 508 variables ``marker`` reads. A marker ``check_marker`` refuses is a ``MarkerError``."""
+    check_marker(marker)
+    return frozenset(text for kind, text in _tokens(marker) if kind == "word" and text in VARIABLES)

@@ -10,8 +10,11 @@ one part as a 3MF package:
 - three entries in a fixed order, ``[Content_Types].xml``, ``_rels/.rels`` and ``3D/3dmodel.model``, stored, dated
   1 January 1980 and written with fixed attributes, so two writes of one mesh are byte-identical (SC-005);
 - the 3MF core specification in millimetres, with one object and one build item and no extension;
-- every float with six decimals and no negative zero, which the schema's ``ST_Number`` takes;
-- the part's name and material as data: escaped as XML, and refused when they hold a character XML 1.0 can't carry;
+- every float with six decimals and no negative zero, which the schema's ``ST_Number`` takes, and no triangle that
+  those six decimals flatten: a triangle whose written corners coincide or lie on one line is refused, so the mesh the
+  export check reads back is the mesh that was checked;
+- the part's name and material as data: escaped as XML, a carriage return as a character reference so it reads back
+  as itself, and refused when they hold a character XML 1.0 can't carry;
 - a colour as a ``basematerials`` group the object points at (``pid``, ``pindex``), as ``#RRGGBBAA``, and a material
   as the model's ``benchhand:material`` metadata.
 
@@ -48,8 +51,11 @@ MAX_RESOURCE_ID = 2147483647
 """The largest resource id the schema's ``ST_ResourceID`` allows."""
 _DATE = (1980, 1, 1, 0, 0, 0)
 _UNIX_FILE_MODE = 0o644 << 16
-_COLOUR = re.compile(r"^#[0-9A-Fa-f]{6}$")
-_DISPLAY_COLOUR = re.compile(r"^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
+_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}\Z")
+_DISPLAY_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?\Z")
+"""Matched from the start; ``\\Z`` and not ``$``, which also matches before a final newline."""
+_TEXT_ENTITIES = {"\r": "&#13;"}
+"""XML reads a raw carriage return back as a newline, so text writes it as a character reference."""
 _XML_FORBIDDEN = re.compile("[^\t\n\r -\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 """What XML 1.0 can't carry in text: a control character, a lone surrogate, U+FFFE and U+FFFF."""
 _PREAMBLE = '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -113,6 +119,28 @@ def _display_colour(color: str) -> str:
     return f"{color.upper()}FF"
 
 
+def _flat(points: Sequence[tuple[int, int, int]], triangle: Sequence[int]) -> bool:
+    """Whether the triangle's corners, in units of the last written decimal, coincide or lie on one line: exactly,
+    as integers."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = (points[index] for index in triangle)
+    ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+    return (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) == (0, 0, 0)
+
+
+def _written(
+    vertices: Sequence[Sequence[float]], triangles: Sequence[Sequence[int]]
+) -> list[tuple[str, ...]]:
+    """Each vertex's coordinates as they are written, after refusing a triangle the writing flattens."""
+    written = [tuple(_number(value) for value in vertex) for vertex in vertices]
+    points = [tuple(int(text.replace(".", "")) for text in vertex) for vertex in written]
+    for triangle in triangles:
+        if _flat(points, triangle):  # type: ignore[arg-type]
+            raise ThreeMFError(
+                f"the triangle {tuple(triangle)} has no area once its corners are written with six decimals"
+            )
+    return written
+
+
 def _checked_mesh(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequence[int]]) -> None:
     if len(vertices) < 3 or not triangles:
         raise ThreeMFError("a mesh needs at least 3 vertices and 1 triangle")
@@ -128,7 +156,7 @@ def _checked_mesh(vertices: Sequence[Sequence[float]], triangles: Sequence[Seque
 
 
 def _model_xml(
-    vertices: Sequence[Sequence[float]],
+    vertices: Sequence[Sequence[str]],
     triangles: Sequence[Sequence[int]],
     name: str,
     material: str | None,
@@ -138,7 +166,8 @@ def _model_xml(
     namespaces = f'xmlns="{CORE_NS}"' + (f' xmlns:benchhand="{BENCHHAND_NS}"' if material is not None else "")
     parts = [f'{_PREAMBLE}<model unit="millimeter" xml:lang="en-US" {namespaces}>']
     if material is not None:
-        parts.append(f'<metadata name="{METADATA_MATERIAL}">{escape(_text(material, "material"))}</metadata>')
+        text = escape(_text(material, "material"), _TEXT_ENTITIES)
+        parts.append(f'<metadata name="{METADATA_MATERIAL}">{text}</metadata>')
     parts.append("<resources>")
     pid = ""
     if color is not None:
@@ -148,7 +177,7 @@ def _model_xml(
         )
         pid = ' pid="1" pindex="0"'
     parts.append(f'<object id="{object_id}" name={quoteattr(name)} type="model"{pid}><mesh><vertices>')
-    parts.extend(f'<vertex x="{_number(x)}" y="{_number(y)}" z="{_number(z)}"/>' for x, y, z in vertices)
+    parts.extend(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in vertices)
     parts.append("</vertices><triangles>")
     parts.extend(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in triangles)
     parts.append(
@@ -182,9 +211,10 @@ def dumps(
 ) -> bytes:
     """The 3MF package of one part's mesh. ``name`` names its object, ``material`` goes into the model's metadata
     when given, and ``color`` (``#RRGGBB``) makes the object point at a ``basematerials`` entry named for the
-    material, or for the part when there is none. A mesh or text it can't write is a ``ThreeMFError``."""
+    material, or for the part when there is none. A mesh or text it can't write is a ``ThreeMFError``, and so is a
+    triangle that six decimals flatten: its written corners coincide or lie on one line."""
     _checked_mesh(vertices, triangles)
-    model = _model_xml(vertices, triangles, _text(name, "name"), material, color)
+    model = _model_xml(_written(vertices, triangles), triangles, _text(name, "name"), material, color)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         for entry, text in zip(ENTRIES, (_content_types(), _relationships(), model), strict=True):

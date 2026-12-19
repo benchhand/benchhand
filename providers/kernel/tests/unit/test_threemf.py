@@ -136,6 +136,15 @@ def test_a_name_and_material_with_markup_are_escaped() -> None:
     assert "<1>" not in model_text(data)
 
 
+@pytest.mark.parametrize("material", ["PLA\r\nCF", "PLA\rCF", "PLA\n\rCF\r"])
+def test_a_carriage_return_in_a_material_reads_back_as_itself(material: str) -> None:
+    """XML reads a raw carriage return back as a newline; the contract's material allows one (protocol.tsp)."""
+    data = threemf.dumps(CUBE_VERTICES, CUBE_TRIANGLES, name="P", material=material)
+
+    assert threemf.read(data).metadata == {"benchhand:material": material}
+    assert "\r" not in model_text(data)
+
+
 def test_a_name_or_material_that_xml_cannot_carry_is_refused() -> None:
     for name, material in (("A\x00B", "PETG"), ("", "PETG"), ("P", "PE\x1fTG"), ("P", ""), ("P", "\ud800")):
         with pytest.raises(threemf.ThreeMFError):
@@ -192,10 +201,38 @@ def test_a_different_colour_changes_the_bytes_and_two_writes_are_identical() -> 
     assert cube("PETG", "#FF0000") != cube("PETG", "#00FF00")
 
 
-@pytest.mark.parametrize("bad", ["red", "FF0000", "#FF00", "#FF000000", "#GG0000", ""])
+@pytest.mark.parametrize("bad", ["red", "FF0000", "#FF00", "#FF000000", "#GG0000", "", "#FF0000\n"])
 def test_a_colour_that_is_not_rrggbb_is_refused(bad: str) -> None:
     with pytest.raises(threemf.ThreeMFError):
         cube("PETG", bad)
+
+
+def test_a_displaycolor_with_a_trailing_newline_is_refused_on_read() -> None:
+    """An attribute keeps a newline written as a character reference, and ``$`` matches before a final one."""
+    package = with_model(cube("PETG", "#FF0000"), 'displaycolor="#FF0000FF"', 'displaycolor="#FF0000&#10;"')
+
+    with pytest.raises(
+        threemf.ThreeMFError, match="the displaycolor '#FF0000\\\\n' isn't #RRGGBB or #RRGGBBAA"
+    ):
+        threemf.read(package)
+
+
+@pytest.mark.parametrize(
+    ("vertices", "triangle"),
+    [
+        ([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (4e-7, 0.0, 0.0)], (0, 1, 2)),
+        ([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (5.0, 0.0, 4e-7)], (0, 1, 2)),
+        ([(0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (2.0, 2.0 + 4e-7, 2.0 - 4e-7)], (0, 1, 2)),
+    ],
+    ids=["corners coincide", "on an axis", "on a diagonal"],
+)
+def test_a_triangle_that_six_decimals_flatten_is_not_written(
+    vertices: list[tuple[float, float, float]], triangle: tuple[int, int, int]
+) -> None:
+    with pytest.raises(
+        threemf.ThreeMFError, match=r"the triangle \(0, 1, 2\) has no area once its corners are written"
+    ):
+        threemf.dumps(vertices, [triangle], name="P")
 
 
 @pytest.mark.parametrize(

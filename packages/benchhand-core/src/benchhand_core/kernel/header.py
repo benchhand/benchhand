@@ -12,18 +12,22 @@ reads each header once, before it chooses a provider, so this module stands in t
 own, so no second parser exists.
 
 - ``parse_header`` and ``read_header`` give a ``Header``, or raise ``HeaderRefused`` with a ``kernel.header_invalid``
-  finding that names the file: no block, two blocks, TOML that doesn't parse, or dependencies that name neither
-  kernel or both.
+  finding that names the file: no block, two blocks, TOML that doesn't parse, no ``requires-python``, a dependency
+  that isn't a PEP 508 requirement, or dependencies that name neither kernel or both.
 - ``kernel_mismatches`` refuses a kernel that the call names explicitly where a part's header names another one
   (``kernel.kernel_mismatch``, one finding per part), before any kernel runs.
 - ``group_by_kernel`` splits a record's parts by the kernel each header names, as a record may mix kernels (FR-010).
-- ``incompatibilities`` checks a header against the environment the chosen manifest's lock selects, an interpreter
-  and the locked distributions, and gives one ``kernel.header_incompatible`` finding for each Python or pin the lock
-  doesn't satisfy. The lock selects what runs, and the header declares what the part needs.
+- ``incompatibilities`` checks a header against the environment the chosen manifest's lock selects: the
+  interpreter and platform it runs on (``TargetEnvironment``) and the locked distributions whose markers apply
+  there. It gives one ``kernel.header_incompatible`` finding for the Python and for each dependency that
+  environment doesn't satisfy, and for each one it can't check: a direct URL, an extra the lock doesn't name, or a
+  marker that reads what the environment doesn't give. The lock selects what runs, and the header declares what the
+  part needs.
 - ``default_header`` is the build123d header that a part a benchhand tool scaffolds gets (FR-010).
 
-A header with no ``requires-python`` asks nothing of the interpreter. A version or specifier that this module can't
-read as a release number is never satisfied: the check fails closed.
+A header must declare a nonempty ``requires-python``, and every dependency must be a PEP 508 requirement whose
+marker the lock's marker check reads; anything else is ``kernel.header_invalid``. Versions, specifiers and markers
+are read by ``packaging``, and one this module can't read is never satisfied: the check fails closed.
 """
 
 from __future__ import annotations
@@ -38,8 +42,14 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.provider.protocol_schema import KernelName
+from packaging.markers import InvalidMarker, Marker, UndefinedComparison, UndefinedEnvironmentName
+from packaging.requirements import InvalidRequirement
+from packaging.requirements import Requirement as Pep508Requirement
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import InvalidVersion, Version
 
 from benchhand_core.providers.environments.key import ResolvedDistribution
+from benchhand_core.providers.environments.pep508 import MarkerError, check_marker, marker_variables
 
 HEADER_INVALID = "kernel.header_invalid"
 HEADER_INCOMPATIBLE = "kernel.header_incompatible"
@@ -55,12 +65,10 @@ them when K8 gives the standalone script (FR-050)."""
 
 _BLOCK = re.compile(r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(?:^#(?:| .*)$\s)+)^# ///$")
 """PEP 723's reference expression for an inline metadata block."""
-_NAME = re.compile(
-    r"^\s*(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*(?P<rest>.*)$"
-)
-_RELEASE = re.compile(r"^(?P<release>[0-9]+(?:\.[0-9]+)*)$")
-_CLAUSE = re.compile(r"^(?P<op>===|==|!=|~=|<=|>=|<|>)\s*(?P<version>[0-9A-Za-z.*+!_-]+)$")
 _KERNEL_OF = {"cadquery": KernelName.cadquery, "build123d": KernelName.build123d}
+_WINDOWS_MACHINES = {"win32": "x86", "win-amd64": "AMD64", "win-arm64": "ARM64"}
+_MACOS_MACHINES = frozenset({"arm64", "x86_64"})
+_UNREADABLE = (InvalidMarker, UndefinedComparison, UndefinedEnvironmentName)
 
 
 def normalised(name: str) -> str:
@@ -78,17 +86,21 @@ class HeaderRefused(ValueError):
 
 @dataclass(frozen=True)
 class Requirement:
-    """One dependency of a header: its normalised name and its specifier as written, ``""`` for none."""
+    """One dependency of a header, as ``packaging`` reads it: its normalised name, its specifier (``""`` for none),
+    its extras, normalised and sorted, its marker (``""`` for none) and its direct URL (``""`` for none)."""
 
     name: str
     specifier: str
+    extras: tuple[str, ...] = ()
+    marker: str = ""
+    url: str = ""
 
     @property
     def pin(self) -> str | None:
         """The version of an exact ``==`` pin with no wildcard, or None."""
-        clause = _CLAUSE.match(self.specifier)
-        if clause and clause["op"] == "==" and "*" not in clause["version"] and "," not in self.specifier:
-            return clause["version"]
+        clauses = list(SpecifierSet(self.specifier))
+        if len(clauses) == 1 and clauses[0].operator == "==" and "*" not in clauses[0].version:
+            return clauses[0].version
         return None
 
 
@@ -96,7 +108,7 @@ class Requirement:
 class Header:
     """A part's inline script header: its Python, its dependencies and the kernel they name."""
 
-    requires_python: str | None
+    requires_python: str
     requirements: tuple[Requirement, ...]
     kernel: KernelName
 
@@ -149,22 +161,41 @@ def _table(text: str, path: str) -> dict[str, object]:
         raise _refused(path, f"its script block isn't TOML: {error}") from None
 
 
-def _requirement(text: str) -> Requirement | None:
-    found = _NAME.match(text.split(";", 1)[0])
-    if found is None:
-        return None
-    rest = found["rest"].strip()
-    return Requirement(normalised(found["name"]), "" if rest.startswith("@") else re.sub(r"\s+", "", rest))
+def _requirement(text: str, path: str) -> Requirement:
+    try:
+        parsed = Pep508Requirement(text)
+    except InvalidRequirement as error:
+        raise _refused(path, f"its dependency {text!r} isn't a PEP 508 requirement: {error}") from None
+    marker = str(parsed.marker) if parsed.marker is not None else ""
+    if marker:
+        try:
+            check_marker(marker)
+        except MarkerError as error:
+            raise _refused(path, f"the marker of its dependency {text!r} can't be read: {error}") from None
+    extras = tuple(sorted({normalised(each) for each in parsed.extras}))
+    return Requirement(normalised(parsed.name), str(parsed.specifier), extras, marker, parsed.url or "")
 
 
 def _requirements(table: Mapping[str, object], path: str) -> tuple[Requirement, ...]:
     declared = table.get("dependencies", [])
     if not isinstance(declared, list) or not all(isinstance(each, str) for each in declared):
         raise _refused(path, "its `dependencies` isn't a list of requirement strings")
-    parsed = [_requirement(each) for each in declared]
-    if None in parsed:
-        raise _refused(path, "one of its dependencies isn't a requirement")
-    return tuple(each for each in parsed if each is not None)
+    return tuple(_requirement(each, path) for each in declared)
+
+
+def _requires_python(table: Mapping[str, object], path: str) -> str:
+    python = table.get("requires-python")
+    if python is None:
+        raise _refused(path, "it declares no `requires-python`, and a part pins one Python")
+    if not isinstance(python, str):
+        raise _refused(path, "its `requires-python` isn't a string")
+    try:
+        clauses = SpecifierSet(python)
+    except InvalidSpecifier:
+        raise _refused(path, f"its `requires-python` {python!r} isn't a PEP 440 specifier") from None
+    if not len(clauses):
+        raise _refused(path, "its `requires-python` is empty, and a part pins one Python")
+    return python
 
 
 def _kernel(requirements: Sequence[Requirement], path: str) -> KernelName:
@@ -179,11 +210,10 @@ def _kernel(requirements: Sequence[Requirement], path: str) -> KernelName:
 
 def parse_header(text: str, path: str) -> Header:
     """The header of the ``model.py`` whose text is ``text``, at ``path`` relative to the project root. Raises
-    ``HeaderRefused`` for no block, two, a block that isn't TOML, or dependencies that don't name one kernel."""
+    ``HeaderRefused`` for no block, two, a block that isn't TOML, a missing or empty ``requires-python``, a
+    dependency that isn't a PEP 508 requirement, or dependencies that don't name one kernel."""
     table = _table(text, path)
-    python = table.get("requires-python")
-    if python is not None and not isinstance(python, str):
-        raise _refused(path, "its `requires-python` isn't a string")
+    python = _requires_python(table, path)
     requirements = _requirements(table, path)
     return Header(python, requirements, _kernel(requirements, path))
 
@@ -241,63 +271,88 @@ def group_by_kernel(parts: Iterable[PartHeader]) -> dict[KernelName, tuple[PartH
     return {kernel: tuple(found) for kernel, found in grouped.items()}
 
 
-def _release(version: str) -> tuple[int, ...] | None:
-    found = _RELEASE.match(version)
-    return tuple(int(each) for each in found["release"].split(".")) if found else None
-
-
-def _padded(left: tuple[int, ...], right: tuple[int, ...]) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    size = max(len(left), len(right))
-    return left + (0,) * (size - len(left)), right + (0,) * (size - len(right))
-
-
-def _compare(op: str, have: tuple[int, ...], want: tuple[int, ...]) -> bool:
-    left, right = _padded(have, want)
-    return {"==": left == right, "!=": left != right, ">=": left >= right, "<=": left <= right, ">": left > right,
-            "<": left < right}[op]  # fmt: skip
-
-
-def _wildcard(op: str, have: tuple[int, ...], want: str) -> bool:
-    prefix = _release(want.removesuffix(".*"))
-    if prefix is None:
-        return False
-    matches = have[: len(prefix)] == prefix
-    return matches if op == "==" else not matches
-
-
-def _compatible(have: tuple[int, ...], want: tuple[int, ...]) -> bool:
-    return len(want) > 1 and _compare(">=", have, want) and have[: len(want) - 1] == want[:-1]
-
-
-def _clause_holds(version: str, clause: str) -> bool:
-    parts = _CLAUSE.match(clause)
-    if parts is None:
-        return False
-    op, want = parts["op"], parts["version"]
-    if op == "===":
-        return version == want
-    have = _release(version)
-    if have is None:
-        return False
-    if want.endswith(".*"):
-        return op in {"==", "!="} and _wildcard(op, have, want)
-    target = _release(want)
-    if target is None:
-        return False
-    return _compatible(have, target) if op == "~=" else _compare(op, have, target)
-
-
 def satisfies(version: str, specifier: str) -> bool:
-    """Whether ``version``, a release such as ``3.12.7``, meets ``specifier``, comma-separated PEP 440 clauses. No
-    specifier is met by any version. A version or clause this can't read as a release number is not met."""
-    clauses = [each for each in specifier.split(",") if each.strip()]
-    return all(_clause_holds(version, each.strip()) for each in clauses)
+    """Whether ``version``, such as ``3.12.7``, meets ``specifier``, comma-separated PEP 440 clauses, as ``packaging``
+    reads them. No specifier is met by any version. A version or specifier ``packaging`` can't read is not met."""
+    try:
+        return SpecifierSet(specifier).contains(Version(version), prereleases=True)
+    except (InvalidSpecifier, InvalidVersion):
+        return False
 
 
-def locked_versions(distributions: Iterable[ResolvedDistribution]) -> dict[str, str]:
-    """The version of each locked distribution by its normalised name, from the resolved set that spec 010's
-    accessor or ``parse_resolved_set`` gives."""
-    return {normalised(each.name): each.version for each in distributions}
+def _platform_markers(platform: str) -> dict[str, str]:
+    """The PEP 508 variables a sysconfig platform tag fixes; none for a platform this module doesn't know."""
+    if platform in _WINDOWS_MACHINES:
+        return {"sys_platform": "win32", "platform_system": "Windows", "os_name": "nt",
+                "platform_machine": _WINDOWS_MACHINES[platform]}  # fmt: skip
+    system, _, machine = platform.partition("-")
+    if system == "linux" and machine:
+        return {
+            "sys_platform": "linux",
+            "platform_system": "Linux",
+            "os_name": "posix",
+            "platform_machine": machine,
+        }
+    if system == "macosx":
+        found = {"sys_platform": "darwin", "platform_system": "Darwin", "os_name": "posix"}
+        machine = platform.rsplit("-", 1)[-1]
+        return found | ({"platform_machine": machine} if machine in _MACOS_MACHINES else {})
+    return {}
+
+
+@dataclass(frozen=True)
+class TargetEnvironment:
+    """The environment a chosen manifest selects: its interpreter's exact version (``3.12.7``) and its platform as
+    the environment builder's probe reports it, ``sysconfig.get_platform()`` (``linux-x86_64``)."""
+
+    python: str
+    platform: str
+
+    def markers(self) -> dict[str, str]:
+        """The PEP 508 variables this environment fixes. A marker that reads any other can't be decided here."""
+        short = ".".join(self.python.split(".")[:2])
+        found = {"python_full_version": self.python, "python_version": short, "extra": ""}
+        return found | _platform_markers(self.platform)
+
+    def __str__(self) -> str:
+        return f"Python {self.python} on {self.platform}"
+
+
+def _applies(marker: str, known: Mapping[str, str]) -> bool | None:
+    """Whether ``marker`` holds where ``known`` gives the variables, or None when it reads one ``known`` lacks."""
+    if not marker:
+        return True
+    try:
+        if not marker_variables(marker) <= known.keys():
+            return None
+        return Marker(marker).evaluate(dict(known))
+    except (MarkerError, *_UNREADABLE):
+        return None
+
+
+@dataclass(frozen=True)
+class AppliedLock:
+    """The lock entries that apply to one environment, by normalised name, and the names of entries it can't
+    decide: a marker that reads a variable the environment doesn't give, or two entries of one name that apply."""
+
+    entries: dict[str, ResolvedDistribution]
+    undecided: frozenset[str]
+
+
+def applied_lock(distributions: Iterable[ResolvedDistribution], target: TargetEnvironment) -> AppliedLock:
+    """The entries of a resolved set, from spec 010's accessor or ``parse_resolved_set``, whose markers hold in
+    ``target``. An entry whose marker is false there is left out, as the installer leaves it out."""
+    known = target.markers()
+    entries: dict[str, ResolvedDistribution] = {}
+    undecided: set[str] = set()
+    for each in distributions:
+        name = normalised(each.name)
+        applies = _applies(each.marker, known)
+        if applies is None or (applies and name in entries):
+            undecided.add(name)
+        elif applies:
+            entries[name] = each
+    return AppliedLock(entries, frozenset(undecided))
 
 
 def _incompatible(path: str, pn: str | None, message: str) -> Finding:
@@ -312,32 +367,44 @@ def _incompatible(path: str, pn: str | None, message: str) -> Finding:
     )
 
 
-def incompatibilities(part: PartHeader, python: str, locked: Mapping[str, str]) -> tuple[Finding, ...]:
-    """One finding for the header's Python if the selected interpreter ``python`` (``3.12.7``) doesn't meet it, and
-    one for each dependency the lock doesn't hold or holds at a version the header's specifier doesn't allow. The
-    lock is ``locked_versions`` of the chosen manifest's resolved set (FR-072)."""
+def _problem(requirement: Requirement, target: TargetEnvironment, lock: AppliedLock) -> str | None:
+    """Why ``lock`` in ``target`` doesn't satisfy ``requirement``, or can't be shown to; None when it does."""
+    name = requirement.name
+    applies = _applies(requirement.marker, target.markers())
+    if applies is None:
+        return f"the marker of {name}, {requirement.marker}, reads what {target} doesn't fix"
+    if not applies:
+        return None
+    if requirement.url:
+        return f"the header gives {name} as a direct URL, which can't be checked against the lock"
+    if name in lock.undecided:
+        return f"the lock's entries for {name} can't be decided for {target}"
+    entry = lock.entries.get(name)
+    if entry is None:
+        return f"the header needs {name} and the lock holds none for {target}"
+    missing = sorted(set(requirement.extras) - set(entry.extras))
+    if missing:
+        return f"the header asks for {name}[{','.join(missing)}] and the lock names no such extra"
+    if not satisfies(entry.version, requirement.specifier):
+        return f"the header pins {name}{requirement.specifier} and the lock holds {entry.version or 'a direct URL'}"
+    return None
+
+
+def incompatibilities(
+    part: PartHeader, target: TargetEnvironment, distributions: Iterable[ResolvedDistribution]
+) -> tuple[Finding, ...]:
+    """One finding for the header's Python if the selected interpreter doesn't meet it, and one for each dependency
+    that applies in ``target`` and that the lock entries applying there don't satisfy or can't be shown to
+    (FR-072). ``distributions`` is the chosen manifest's resolved set. A dependency whose marker is false in
+    ``target`` doesn't apply there, as the installer would leave it out."""
     header = part.header
     found: list[Finding] = []
-    if header.requires_python is not None and not satisfies(python, header.requires_python):
-        found.append(
-            _incompatible(
-                part.path,
-                part.pn,
-                f"the header requires Python {header.requires_python} and the lock selects {python}",
-            )
-        )
+    if not satisfies(target.python, header.requires_python):
+        message = f"the header requires Python {header.requires_python} and the lock selects {target.python}"
+        found.append(_incompatible(part.path, part.pn, message))
+    lock = applied_lock(distributions, target)
     for each in header.requirements:
-        have = locked.get(each.name)
-        if have is None:
-            found.append(
-                _incompatible(part.path, part.pn, f"the header needs {each.name} and the lock holds none")
-            )
-        elif not satisfies(have, each.specifier):
-            found.append(
-                _incompatible(
-                    part.path,
-                    part.pn,
-                    f"the header pins {each.name}{each.specifier} and the lock holds {have}",
-                )
-            )
+        problem = _problem(each, target, lock)
+        if problem is not None:
+            found.append(_incompatible(part.path, part.pn, problem))
     return tuple(found)

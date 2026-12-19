@@ -9,6 +9,7 @@ No kernel is installed in this environment, so every case here also shows the pa
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ import pytest
 from benchhand_contracts.models.provider.protocol_schema import KernelName
 from benchhand_core.kernel import header
 from benchhand_core.kernel.header import HeaderRefused, PartHeader
+from benchhand_core.providers.environments.key import ResolvedDistribution
 from benchhand_core.providers.environments.lock import parse_resolved_set
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -42,9 +44,20 @@ BUILD123D_HEADER = """# /// script
 """
 
 
-def _locked(lock: Path) -> dict[str, str]:
-    resolved = parse_resolved_set(lock.read_text(encoding="utf-8"), default_index="https://pypi.org/simple")
-    return header.locked_versions(resolved)
+LINUX = header.TargetEnvironment("3.12.7", "linux-x86_64")
+WINDOWS = header.TargetEnvironment("3.12.7", "win-amd64")
+
+
+def _locked(lock: Path) -> tuple[ResolvedDistribution, ...]:
+    return parse_resolved_set(lock.read_text(encoding="utf-8"), default_index="https://pypi.org/simple")
+
+
+def _messages(part: PartHeader, target: header.TargetEnvironment, lock: Path = BUILD123D_LOCK) -> list[str]:
+    found = header.incompatibilities(part, target, _locked(lock))
+    assert {(each.code, each.severity.value, each.path, each.subject) for each in found} <= {
+        ("kernel.header_incompatible", "error", part.path, part.pn)
+    }
+    return [each.message.removeprefix(f"{part.path}: ") for each in found]
 
 
 def _part(text: str, pn: str = "TST-0001") -> PartHeader:
@@ -79,21 +92,45 @@ def test_pins_and_dependency_names_come_from_the_header() -> None:
         parsed.pinned("numpy")
 
 
+def _block(*lines: str) -> str:
+    return "# /// script\n" + "".join(f"# {line}\n" for line in lines) + "# ///\n"
+
+
+PYTHON = 'requires-python = ">=3.12,<3.13"'
+
+
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ('# /// script\n# dependencies = ["pyyaml>=6.0"]\n# ///\n', "its dependencies name neither kernel"),
+        (_block(PYTHON, 'dependencies = ["pyyaml>=6.0"]'), "its dependencies name neither kernel"),
         (
-            '# /// script\n# dependencies = ["cadquery==2.8.0", "build123d==0.13.0"]\n# ///\n',
+            _block(PYTHON, 'dependencies = ["cadquery==2.8.0", "build123d==0.13.0"]'),
             "its dependencies name both kernels",
         ),
         ("# /// script\n# dependencies = [\n# ///\n", "its script block isn't TOML"),
-        ('# /// script\n# dependencies = "build123d"\n# ///\n', "its `dependencies` isn't a list"),
+        (_block(PYTHON, 'dependencies = "build123d"'), "its `dependencies` isn't a list"),
         (
-            '# /// script\n# dependencies = ["build123d"]\n# requires-python = 3\n# ///\n',
-            "its `requires-python`",
+            _block('dependencies = ["build123d"]', "requires-python = 3"),
+            "its `requires-python` isn't a string",
         ),
-        ('# /// script\n# dependencies = ["==1.0"]\n# ///\n', "one of its dependencies isn't a requirement"),
+        # FR-008: a part pins one Python, so a header that declares none, or an empty one, names no interpreter
+        (
+            _block('dependencies = ["build123d==0.13.0"]'),
+            "it declares no `requires-python`, and a part pins one Python",
+        ),
+        (
+            _block('requires-python = ""', 'dependencies = ["build123d==0.13.0"]'),
+            "its `requires-python` is empty, and a part pins one Python",
+        ),
+        (
+            _block('requires-python = "3.12"', 'dependencies = ["build123d==0.13.0"]'),
+            "its `requires-python` '3.12' isn't a PEP 440 specifier",
+        ),
+        (_block(PYTHON, 'dependencies = ["==1.0"]'), "its dependency '==1.0' isn't a PEP 508 requirement"),
+        (
+            _block(PYTHON, 'dependencies = ["build123d==0.13.0", "numpy>=2 ; python_flavour == \'posix\'"]'),
+            "its dependency \"numpy>=2 ; python_flavour == 'posix'\" isn't a PEP 508 requirement",
+        ),
     ],
 )
 def test_a_header_that_names_no_single_kernel_or_isnt_well_formed_is_rejected_with_the_file(
@@ -129,67 +166,104 @@ def test_the_header_is_read_from_the_file_once_and_a_file_it_cant_read_names_the
         )
 
 
+def _with(*extra: str) -> PartHeader:
+    """The build123d header with ``extra`` dependencies after its two pins."""
+    listed = "".join(f", {json.dumps(each)}" for each in extra)  # a JSON string is a TOML basic string
+    pins = '"cadquery-ocp-novtk==8.0.1.1.0"'
+    return _part(BUILD123D_HEADER.replace(pins, pins + listed))
+
+
 def test_a_header_the_manifest_lock_does_not_satisfy_is_refused() -> None:
-    locked = _locked(BUILD123D_LOCK)
-    assert (locked["build123d"], locked["cadquery-ocp-novtk"]) == ("0.13.0", "8.0.1.1.0")
+    locked = header.applied_lock(_locked(BUILD123D_LOCK), LINUX).entries
+    assert (locked["build123d"].version, locked["cadquery-ocp-novtk"].version) == ("0.13.0", "8.0.1.1.0")
     wrong_pin = _part(BUILD123D_HEADER.replace("build123d==0.13.0", "build123d==0.12.0"))
     wrong_python = _part(BUILD123D_HEADER.replace(">=3.12,<3.13", ">=3.13"))
     other_kernel = _part(HEADER.replace('#     "PyYAML>=6.0",\n', ""))
-    absent = _part(
-        BUILD123D_HEADER.replace('"build123d==0.13.0"', '"build123d==0.13.0", "no-such-dist==1.0"')
+    absent = _with("no-such-dist==1.0")
+
+    assert [_messages(each, LINUX) for each in (wrong_pin, wrong_python, other_kernel, absent)] == [
+        ["the header pins build123d==0.12.0 and the lock holds 0.13.0"],
+        ["the header requires Python >=3.13 and the lock selects 3.12.7"],
+        [
+            "the header needs cadquery and the lock holds none for Python 3.12.7 on linux-x86_64",
+            "the header needs cadquery-ocp and the lock holds none for Python 3.12.7 on linux-x86_64",
+        ],
+        ["the header needs no-such-dist and the lock holds none for Python 3.12.7 on linux-x86_64"],
+    ]
+    finding = header.incompatibilities(wrong_pin, LINUX, _locked(BUILD123D_LOCK))[0]
+    assert (finding.code, finding.severity.value, finding.path, finding.subject) == (
+        "kernel.header_incompatible",
+        "error",
+        "parts/TST-0001/model.py",
+        "TST-0001",
     )
 
-    findings = [
-        header.incompatibilities(each, "3.12.7", locked)
-        for each in (wrong_pin, wrong_python, other_kernel, absent)
+
+def test_a_pin_the_lock_holds_only_for_another_platform_is_refused_on_this_one() -> None:
+    """FR-072: the build123d lock holds ``colorama==0.4.6 ; sys_platform == 'win32'``, so on Linux no colorama is
+    installed and a header that needs it is refused; on Windows the same entry applies and satisfies it."""
+    part = _with("colorama==0.4.6")
+
+    assert _messages(part, LINUX) == [
+        "the header needs colorama and the lock holds none for Python 3.12.7 on linux-x86_64"
+    ]
+    assert _messages(part, header.TargetEnvironment("3.12.7", "macosx-14.0-arm64")) == [
+        "the header needs colorama and the lock holds none for Python 3.12.7 on macosx-14.0-arm64"
+    ]
+    assert _messages(part, WINDOWS) == []
+
+
+def test_a_requirement_whose_marker_is_false_in_the_environment_does_not_apply_and_a_true_one_is_checked() -> (
+    None
+):
+    windows_only = _with("colorama==0.4.6 ; sys_platform == 'win32'")
+    wrong_on_windows = _with("colorama==0.4.5 ; sys_platform == 'win32'")
+    old_python = _with("no-such-dist==1.0 ; python_version < '3.12'")
+
+    assert _messages(windows_only, LINUX) == []
+    assert _messages(windows_only, WINDOWS) == []
+    assert _messages(wrong_on_windows, LINUX) == []
+    assert _messages(wrong_on_windows, WINDOWS) == [
+        "the header pins colorama==0.4.5 and the lock holds 0.4.6"
+    ]
+    assert _messages(old_python, LINUX) == []
+
+
+def test_a_requirement_the_checker_cannot_verify_is_refused_not_dropped() -> None:
+    url = _part(
+        BUILD123D_HEADER.replace('"build123d==0.13.0"', '"build123d @ https://example.invalid/b.whl"')
+    )
+    extra = _part(BUILD123D_HEADER.replace('"build123d==0.13.0"', '"build123d[docs]==0.13.0"'))
+    unknown_variable = _with("numpy>=1 ; platform_release >= '6'")
+    unknown_platform = _with("numpy>=1 ; sys_platform == 'linux'")
+
+    assert _messages(url, LINUX) == [
+        "the header gives build123d as a direct URL, which can't be checked against the lock"
+    ]
+    assert _messages(extra, LINUX) == ["the header asks for build123d[docs] and the lock names no such extra"]
+    assert _messages(unknown_variable, LINUX) == [
+        'the marker of numpy, platform_release >= "6", reads what Python 3.12.7 on linux-x86_64 doesn\'t fix'
+    ]
+    assert _messages(unknown_platform, header.TargetEnvironment("3.12.7", "freebsd-14.1-amd64")) == [
+        'the marker of numpy, sys_platform == "linux", reads what Python 3.12.7 on freebsd-14.1-amd64 doesn\'t fix'
     ]
 
-    assert [
-        [(f.code, f.severity.value, f.path, f.subject, f.message) for f in each] for each in findings
-    ] == [
-        [
-            (
-                "kernel.header_incompatible",
-                "error",
-                "parts/TST-0001/model.py",
-                "TST-0001",
-                "parts/TST-0001/model.py: the header pins build123d==0.12.0 and the lock holds 0.13.0",
-            )
-        ],
-        [
-            (
-                "kernel.header_incompatible",
-                "error",
-                "parts/TST-0001/model.py",
-                "TST-0001",
-                "parts/TST-0001/model.py: the header requires Python >=3.13 and the lock selects 3.12.7",
-            )
-        ],
-        [
-            (
-                "kernel.header_incompatible",
-                "error",
-                "parts/TST-0001/model.py",
-                "TST-0001",
-                "parts/TST-0001/model.py: the header needs cadquery and the lock holds none",
-            ),
-            (
-                "kernel.header_incompatible",
-                "error",
-                "parts/TST-0001/model.py",
-                "TST-0001",
-                "parts/TST-0001/model.py: the header needs cadquery-ocp and the lock holds none",
-            ),
-        ],
-        [
-            (
-                "kernel.header_incompatible",
-                "error",
-                "parts/TST-0001/model.py",
-                "TST-0001",
-                "parts/TST-0001/model.py: the header needs no-such-dist and the lock holds none",
-            )
-        ],
+
+def test_a_lock_entry_whose_marker_cannot_be_decided_or_that_applies_twice_is_not_credited() -> None:
+    source = _locked(BUILD123D_LOCK)[0].source
+    lock = (
+        ResolvedDistribution("build123d", "0.13.0", ("0" * 64,), source),
+        ResolvedDistribution(
+            "cadquery-ocp-novtk", "8.0.1.1.0", ("1" * 64,), source, "platform_release >= '6'"
+        ),
+        ResolvedDistribution("numpy", "2.0.0", ("2" * 64,), source, "sys_platform == 'linux'"),
+        ResolvedDistribution("numpy", "2.1.0", ("3" * 64,), source, "platform_machine == 'x86_64'"),
+    )
+    part = _with("numpy>=2")
+
+    assert [each.message.split(": ", 1)[1] for each in header.incompatibilities(part, LINUX, lock)] == [
+        "the lock's entries for cadquery-ocp-novtk can't be decided for Python 3.12.7 on linux-x86_64",
+        "the lock's entries for numpy can't be decided for Python 3.12.7 on linux-x86_64",
     ]
 
 
@@ -197,8 +271,8 @@ def test_a_header_the_lock_satisfies_gives_no_finding_and_the_cadquery_lock_take
     build123d = _part(BUILD123D_HEADER.replace('"build123d==0.13.0"', '"build123d>=0.13,<0.14"'))
     cadquery = _part(HEADER.replace('#     "PyYAML>=6.0",\n', ""))
 
-    assert header.incompatibilities(build123d, "3.12.7", _locked(BUILD123D_LOCK)) == ()
-    assert header.incompatibilities(cadquery, "3.12.7", _locked(CADQUERY_LOCK)) == ()
+    assert _messages(build123d, LINUX) == []
+    assert _messages(cadquery, LINUX, CADQUERY_LOCK) == []
 
 
 def test_the_default_header_is_build123d() -> None:
@@ -217,8 +291,7 @@ def test_the_default_header_is_build123d() -> None:
     )
     # the pins are the kernel-build123d lock's, so the lock moving without the default header fails here
     assert (
-        header.incompatibilities(PartHeader("TST-0001", PATH, parsed), "3.12.7", _locked(BUILD123D_LOCK))
-        == ()
+        header.incompatibilities(PartHeader("TST-0001", PATH, parsed), LINUX, _locked(BUILD123D_LOCK)) == ()
     )
 
 
@@ -268,11 +341,14 @@ def test_a_record_that_mixes_kernels_is_split_by_what_each_header_names() -> Non
         ("6.0.3", "", True),
         ("1.0rc1", "==1.0", False),
         ("1.0", "==1.0rc1", False),
+        ("1.0rc1", ">=0.9", True),
+        ("3.12.7", "", True),
+        ("not a version", ">=1", False),
         ("1.0", "~=1", False),
         ("1.0", ">>1", False),
     ],
 )
-def test_a_specifier_is_met_by_the_releases_it_allows_and_never_by_one_it_cant_read(
+def test_a_specifier_is_met_by_the_versions_it_allows_and_never_by_one_it_cant_read(
     version: str, specifier: str, met: bool
 ) -> None:
     assert header.satisfies(version, specifier) is met

@@ -62,7 +62,7 @@ def test_the_cube_is_closed_wound_outward_and_measured() -> None:
         True,
         None,
     )
-    assert report.triangles == 12
+    assert (report.triangles, report.shells) == (12, 1)
     assert report.volume_mm3 == pytest.approx(1000.0)
     assert report.area_mm2 == pytest.approx(600.0)
     assert report.bbox_mm == ((0.0, 0.0, 0.0), (10.0, 10.0, 10.0))
@@ -91,6 +91,32 @@ def test_a_mesh_wound_inward_has_negative_volume_and_breaks_only_outward() -> No
     assert (report.closed, report.winding_consistent, report.outward) == (True, True, False)
     assert report.volume_mm3 == pytest.approx(-1000.0)
     assert mesh.broken_conditions(report) == ("outward",)
+
+
+def _two_cubes(inward: bool) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
+    """The 10 mm cube and, apart from it at x = 20 mm, a 1 mm cube, wound inward when ``inward``."""
+    small = [(20.0 + x / 10.0, y / 10.0, z / 10.0) for x, y, z in CUBE_VERTICES]
+    second = [(a + 8, b + 8, c + 8) for a, b, c in CUBE_TRIANGLES]
+    if inward:
+        second = [triangle[::-1] for triangle in second]
+    return [*CUBE_VERTICES, *small], [*CUBE_TRIANGLES, *second]
+
+
+def test_an_inward_shell_beside_a_larger_outward_one_breaks_outward() -> None:
+    """Both cubes are closed and consistently wound, and the whole mesh's volume, 1000 - 1 mm^3, is positive: only
+    the volume of each shell shows the small one is turned inside out."""
+    report = mesh.measure(*_two_cubes(inward=True))
+
+    assert (report.shells, report.closed, report.winding_consistent, report.outward) == (2, True, True, False)
+    assert report.volume_mm3 == pytest.approx(999.0)
+    assert mesh.broken_conditions(report) == ("outward",)
+
+
+def test_two_shells_both_wound_outward_pass() -> None:
+    report = mesh.measure(*_two_cubes(inward=False))
+
+    assert (report.shells, report.outward, report.volume_mm3) == (2, True, pytest.approx(1001.0))
+    assert mesh.broken_conditions(report) == ()
 
 
 def test_a_vertex_duplicated_in_place_leaves_the_mesh_open() -> None:
@@ -200,3 +226,23 @@ def test_a_3mf_and_an_stl_that_differ_by_a_triangle_a_winding_or_a_corner_do_not
     assert difference is not None
     assert difference.startswith("triangle 2 of the first mesh")
     assert mesh.same_triangles(package, (moved, triangles), tolerance_mm=0.1) is None
+
+
+def test_a_cube_edge_split_closer_to_a_corner_than_six_decimals_hold_is_not_written_as_a_3mf() -> None:
+    """The bottom-front edge, from the origin to (10, 0, 0), split in both faces at 0.0000004 mm. The mesh is
+    closed and outward, and its STL keeps the new corner, since float32 holds it. Six decimals write it at the
+    origin, so two faces would keep distinct indices and lose their area: the writer refuses the mesh rather than
+    write one the check did not measure."""
+    vertices = [*CUBE_VERTICES, (0.0000004, 0.0, 0.0)]
+    split = {(0, 2, 1): [(0, 2, 8), (8, 2, 1)], (0, 1, 5): [(0, 8, 5), (8, 1, 5)]}
+    triangles = [each for triangle in CUBE_TRIANGLES for each in split.get(triangle, [triangle])]
+
+    report = mesh.measure(vertices, triangles)
+    from_stl = mesh.read_stl(stl(vertices, triangles))
+
+    assert (report.triangles, mesh.broken_conditions(report)) == (14, ())
+    assert (len(from_stl[0]), mesh.broken_conditions(mesh.measure(*from_stl))) == (9, ())
+    with pytest.raises(
+        threemf.ThreeMFError, match=r"the triangle \(0, 2, 8\) has no area once its corners are"
+    ):
+        threemf.dumps(vertices, triangles, name="TST-0001")
