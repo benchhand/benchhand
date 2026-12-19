@@ -67,6 +67,7 @@ FIXED: tuple[Fixed, ...] = (
     Fixed("env.DOWNLOAD_MAX_BYTES", "env.limits:DOWNLOAD_MAX_BYTES", "009", "bytes"),
     Fixed("env.EXTRACT_MAX_BYTES", "env.limits:EXTRACT_MAX_BYTES", "009", "bytes"),
     Fixed("env.EXTRACT_MAX_ENTRIES", "env.limits:EXTRACT_MAX_ENTRIES", "009", "entries"),
+    Fixed("freecad.ADDON_FETCH_MAX_BYTES", "freecad.limits:ADDON_FETCH_MAX_BYTES", "015", "bytes"),
 )
 
 

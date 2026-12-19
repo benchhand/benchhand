@@ -674,6 +674,47 @@ def test_connection_negotiated_message_limit_refuses_a_larger_request_before_it_
     assert each.wait_for_methods(3) == ["initialize", "initialized", "kernel/build"]
 
 
+def test_connection_the_message_limit_binds_the_frame_sent_with_its_send_budget_not_one_made_before_it(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On a clock that moves only when told, a request with a reply headroom of 1 s is made at the call, with a
+    # send budget of 58.999999999999886 s, and made again at its write, once the clock reads 59 s left: 58.0 s.
+    # Its body at the write is 2 bytes under the limit; the one made first would be 12 over.
+    limit = 65536
+    clock = Clock()
+    clock.now = 1000.1
+    due = clock.now + 60
+    each = session(
+        release.config(reply={"limits": {"maxMessageBytes": limit, "maxInFlight": 1}}),
+        manifest(timeouts={"kernel/build": 60}),
+        deadlines=clock.deadlines,
+    )
+    each.connection.start()
+
+    def body(pad: str, budget: float) -> bytes:
+        given = {"hold": "never", "pad": pad, connection_module.BUDGET_FIELD: budget}
+        params = {"projectRoot": "/project", "outDir": "/project/out", "input": given}
+        return framing.dumps({"jsonrpc": "2.0", "id": 2, "method": "kernel/build", "params": params})
+
+    pad = "a" * (limit - 2 - len(body("", 58.0)))
+    assert len(body(pad, due - clock.now - 1.0)) == limit + 12
+    write_all = connection_module._write_all
+
+    def moving_the_clock(
+        stream: Any, data: bytes, start: Callable[[memoryview], memoryview] | None = None
+    ) -> None:
+        if start is not None and b'"pad"' in bytes(data):
+            clock.now = due - 59.0  # after the frame made at the call, before the one made at the write
+        write_all(stream, data, start)
+
+    monkeypatch.setattr(connection_module, "_write_all", moving_the_clock)
+    pending = each.connection.call(build_request(hold="never", pad=pad), reply_headroom=1.0)
+    assert wait_until(lambda: "kernel/build" in each.methods())
+    sent = next(body for body in each.bodies() if body.get("method") == "kernel/build")
+    assert sent["params"]["input"][connection_module.BUDGET_FIELD] == 58.0
+    assert not pending.done()
+
+
 def test_connection_negotiated_message_limit_kills_the_group_on_a_larger_reply(
     session: Callable[..., Session],
 ) -> None:
@@ -1434,7 +1475,7 @@ class WireLog:
         self.on_frame: Callable[[bytes], None] = lambda frame: None
         write_all = connection_module._write_all
 
-        def traced(stream: Any, data: bytes, start: Callable[[memoryview], int] | None = None) -> None:
+        def traced(stream: Any, data: bytes, start: Callable[[memoryview], memoryview] | None = None) -> None:
             frame = bytes(data)
             self.on_frame(frame)
             if start is None:  # a notification or an answer: nothing gates it
@@ -1442,10 +1483,10 @@ class WireLog:
                 write_all(stream, data)
                 return
 
-            def logged(view: memoryview) -> int:
-                written = start(view)
+            def logged(view: memoryview) -> memoryview:
+                rest = start(view)
                 self.frames.append(frame)
-                return written
+                return rest
 
             write_all(stream, data, logged)
 
@@ -1722,7 +1763,7 @@ def test_a_queued_write_that_fails_as_the_provider_exits_has_one_completer_and_t
     write_all = connection_module._write_all
 
     def broken_pipe_once_the_end_runs(
-        stream: Any, data: bytes, start: Callable[[memoryview], int] | None = None
+        stream: Any, data: bytes, start: Callable[[memoryview], memoryview] | None = None
     ) -> None:
         if start is None or b'"/project/out/1"' not in data:
             write_all(stream, data, start)
@@ -1744,6 +1785,103 @@ def test_a_queued_write_that_fails_as_the_provider_exits_has_one_completer_and_t
         each.connection.close()
     assert [name for future, name in attempts if future is queued] == ["provider-reader"]
     assert "the host failed to read" not in caplog.text
+
+
+def cut_after_a_prefix(monkeypatch: pytest.MonkeyPatch, marker: bytes) -> threading.Event:
+    """Make the frame of the request whose bytes hold `marker` fail in a way the host didn't expect, once its
+    first 16 bytes reached the pipe. The event is set as they go out."""
+    write_all = connection_module._write_all
+    cut = threading.Event()
+
+    def cutting(stream: Any, data: bytes, start: Callable[[memoryview], memoryview] | None = None) -> None:
+        if start is None or marker not in bytes(data) or cut.is_set():
+            write_all(stream, data, start)
+            return
+        start(memoryview(data)[:16])  # a real prefix goes out, and the request is registered
+        cut.set()
+        raise RuntimeError("the host's own bug")
+
+    monkeypatch.setattr(connection_module, "_write_all", cutting)
+    return cut
+
+
+def test_a_frame_cut_short_ends_the_connection_and_a_callback_that_waits_for_the_cut_request_holds_nothing_back(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One slot. The queued request takes it as the first is answered, and its frame is cut short. The request
+    # queued after it has a done callback that waits for it: the end must not complete them in turn on one thread.
+    each = session(release.config(**limits(1), with_child=True))
+    each.connection.start()
+    cut = cut_after_a_prefix(monkeypatch, b'"/project/out/1"')
+    first = each.connection.call(request_in(0, hold="h0"))
+    cut_request = each.connection.call(request_in(1))
+    queued = each.connection.call(request_in(2))
+    waited: list[BaseException | None] = []
+    queued.add_done_callback(lambda _: waited.append(cut_request.exception(timeout=WAIT_SECONDS)))
+    release.release("h0")
+    assert first.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert cut.wait(WAIT_SECONDS)
+    failure = cut_request.exception(timeout=3.0)
+    assert isinstance(failure, ProviderFailure)
+    assert failure.message == "the host failed to send a request"
+    assert queued.exception(timeout=3.0) is failure
+    assert wait_until(lambda: len(waited) == 1, 3.0), "the callback held back the request it waits for"
+    assert waited[0] is failure
+    assert_group_killed(each)
+    assert hook_out_dirs(each) == ["/project/out/0"]  # the provider never read the cut frame whole
+
+
+class CutWindow(logging.Handler):
+    """Runs `act` once, on the thread that reports the cut frame, before the connection ends for it."""
+
+    def __init__(self, act: Callable[[], None]) -> None:
+        super().__init__()
+        self.act = act
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.getMessage() == "the host failed to send a request":
+            self.act()
+
+
+def test_after_a_frame_is_cut_short_no_request_or_notification_writes_a_byte(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The frame of request 1 is cut short. As the host reports it, before the connection ends, a request is called
+    # and a request in flight is cancelled: neither the request nor the `$/cancelRequest` may follow the cut bytes.
+    each = session(release.config(**limits(3)))
+    each.connection.start()
+    in_flight = each.connection.call(request_in(0, hold="never"))
+    assert wait_until(lambda: hook_out_dirs(each) == ["/project/out/0"])
+    cut_after_a_prefix(monkeypatch, b'"/project/out/1"')
+    tried: list[bytes] = []
+    traced = connection_module._write_all
+
+    def tracing(stream: Any, data: bytes, start: Callable[[memoryview], memoryview] | None = None) -> None:
+        tried.append(bytes(data))
+        traced(stream, data, start)
+
+    monkeypatch.setattr(connection_module, "_write_all", tracing)
+    refused: list[BaseException] = []
+
+    def in_the_window() -> None:
+        try:
+            each.connection.call(request_in(9))
+        except ProviderFailure as failure:
+            refused.append(failure)
+        assert each.connection.cancel(in_flight)
+        wait_until(lambda: len(tried) > 1, 0.5)  # a `$/cancelRequest` would be written by now
+
+    window = CutWindow(in_the_window)
+    logging.getLogger(connection_module.log.name).addHandler(window)
+    try:
+        with pytest.raises(ProviderFailure, match="the host failed to send a request"):
+            each.connection.call(request_in(1))
+    finally:
+        logging.getLogger(connection_module.log.name).removeHandler(window)
+    assert len(refused) == 1
+    assert len(tried) == 1, [frame[:120] for frame in tried]  # the cut frame, and nothing after it
+    assert b'"/project/out/1"' in tried[0]
+    raised_failure(in_flight)
 
 
 def test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit(

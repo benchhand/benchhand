@@ -266,11 +266,17 @@ def call_hook(
 
 
 def send_hook(
-    connection: Connection, request: HookRequest, progress: ProgressCallback | None
+    connection: Connection,
+    request: HookRequest,
+    progress: ProgressCallback | None,
+    *,
+    reply_headroom: float | None = None,
+    budget_cap: float | None = None,
 ) -> Future[HookOutcome]:
     """`connection.call` with the host's outcome as the future's value. Raises a `ProviderFailure`, with nothing
     sent, for a request the connection refuses or whose body the host's check refuses (`unfold.py`). One snapshot
-    of the params is what is checked, what is sent and what the result's artifacts are verified against."""
+    of the params is what is checked, what is sent and what the result's artifacts are verified against; with
+    `reply_headroom`, the host adds the send budget as it sends (`Connection.call`), which names no artifact."""
     sent = replace(request, params=snapshot_params(request.params))
     refusal = unfold.input_refusal(sent)
     if refusal is not None:
@@ -281,6 +287,8 @@ def send_hook(
         on_result=lambda result: under_selection(
             outcome_of(result, sent), sent, connection.environment_kind, connection.selection
         ),
+        reply_headroom=reply_headroom,
+        budget_cap=budget_cap,
     )
 
 
