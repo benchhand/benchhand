@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# kernel-cadquery: benchhand-kernel's CadQuery provider, on OCP 7.9 (spec 016, FR-006). Its environment is CPython
+# 3.12 from locks/kernel-cadquery.txt, beside this file, which `just kernel-lock` exports from ../locks/cadquery/;
+# `dependencies` is that project's, with benchhand-kernel pinned at this release. Not resident (FR-052): list item 30
+# adds resident kernels.
+name = "kernel-cadquery"
+version = "0.0.0"
+summary = "Builds, exports and inspects CadQuery parts on OCP 7.9."
+kinds = ["kernel"]
+command = ["python", "-m", "benchhand_kernel"]
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "kernel"
+id = "build"
+
+[[hooks]]
+kind = "kernel"
+id = "export"
+
+[[hooks]]
+kind = "kernel"
+id = "inspect"
+
+[environment]
+kind = "uv"
+requires-python = "==3.12.*"
+dependencies = ["benchhand-kernel==0.0.0", "cadquery==2.8.0", "cadquery-ocp==7.9.3.1.1", "vtk==9.6.2"]
+
+[environment.lock]
+path = "locks/kernel-cadquery.txt"
+sha256 = "b448aa685b73cba633f786367b2e67ae3a02de8d9b1597394916f55f92bbd1fc"
+
+[needs]
+freecad = false
+chromium = false
+network = false

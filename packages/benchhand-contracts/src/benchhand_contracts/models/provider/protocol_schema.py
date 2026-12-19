@@ -324,6 +324,13 @@ class KernelName(Enum):
     build123d = "build123d"
 
 
+class KernelText(RootModel[str]):
+    root: Annotated[str, Field(max_length=4000, min_length=1)]
+    """
+    A message or a warning: 1 to 4,000 characters, as a $/log message
+    """
+
+
 class KernelFileRef(ContractModel):
     """
     A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
@@ -994,7 +1001,7 @@ class KernelSectionOutput(ContractModel):
     values: Values1
 
 
-class Part2(ContractModel):
+class Part4(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1016,7 +1023,7 @@ class Values2(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    parts: Annotated[list[Part2], Field(max_length=5000)]
+    parts: Annotated[list[Part4], Field(max_length=5000)]
 
 
 class KernelMassPropsOutput(ContractModel):
@@ -1029,7 +1036,7 @@ class KernelMassPropsOutput(ContractModel):
     values: Values2
 
 
-class Pair1(ContractModel):
+class Pair2(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1050,7 +1057,7 @@ class Values3(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    pairs: Annotated[list[Pair1], Field(max_length=10000)]
+    pairs: Annotated[list[Pair2], Field(max_length=10000)]
     """
     Each requested pair, or each overlapping pair when the request named none; at most 10,000
     """
@@ -1094,7 +1101,7 @@ class BoundsMm(ContractModel):
     max: Annotated[list[float], Field(max_length=3, min_length=3)]
 
 
-class Part3(ContractModel):
+class Part5(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1121,7 +1128,7 @@ class Values4(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    parts: Annotated[list[Part3], Field(max_length=5000)]
+    parts: Annotated[list[Part5], Field(max_length=5000)]
 
 
 class KernelInspectPartsOutput(ContractModel):

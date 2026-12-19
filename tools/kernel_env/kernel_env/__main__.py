@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``python -m kernel_env lock|env|test``: the justfile's ``kernel-lock``, ``kernel-env`` and ``kernel-test``."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from benchhand_core.providers.environments.builder import EnvironmentBuildFailure
+
+from kernel_env.environments import build_environment
+from kernel_env.locks import KERNEL_ROOT, REPO_ROOT, SUITES, LockError, drift, write_locks
+
+SUITE_VARIABLE = "BENCHHAND_KERNEL_SUITE"
+"""The suite a ``kernel-test`` run is in, for the suite's own tests."""
+_SCRUBBED = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
+"""Variables of the workspace run that would leak its packages or its venv into the suite's interpreter."""
+TEST_TIMEOUT_S = 3600
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="kernel_env", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    lock = commands.add_parser("lock", help="write the kernel locks, or check them for drift")
+    lock.add_argument("--check", action="store_true", help="exit 1 when a lock or a manifest has drifted")
+    lock.add_argument(
+        "--frozen",
+        action="store_true",
+        help="with --check: compare the exports and manifests with the committed uv.lock files, without re-resolving",
+    )
+    lock.add_argument("--root", type=Path, default=KERNEL_ROOT, help="the providers/kernel folder to check")
+    env = commands.add_parser("env", help="build a kernel provider's environment and print its folder")
+    env.add_argument("suite", choices=[name for name, suite in SUITES.items() if suite.manifest])
+    test = commands.add_parser("test", help="run a suite in its environment")
+    test.add_argument("suite", choices=sorted(SUITES))
+    test.add_argument("paths", nargs="*", help="the test paths, after --; the suite's tests by default")
+    return parser
+
+
+def _lock(check: bool, frozen: bool, root: Path) -> int:
+    if not check:
+        write_locks(root)
+        return 0
+    problems = drift(root, locked=not frozen)
+    for problem in problems:
+        print(f"kernel-lock: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+def _test(suite_name: str, paths: Sequence[str]) -> int:
+    suite = SUITES[suite_name]
+    folder = build_environment(suite, test=True)
+    environ = {name: value for name, value in os.environ.items() if name not in _SCRUBBED}
+    environ[SUITE_VARIABLE] = suite.name
+    config = str(KERNEL_ROOT / "pyproject.toml")
+    command = [str(folder / "bin" / "python"), "-m", "pytest", "-c", config, "-p", "no:cacheprovider"]
+    done = subprocess.run(  # noqa: S603 - the environment's own python
+        [*command, *(paths or [suite.tests])], cwd=REPO_ROOT, env=environ, timeout=TEST_TIMEOUT_S, check=False
+    )
+    return done.returncode
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    arguments = _parser().parse_args(argv)
+    try:
+        if arguments.command == "lock":
+            return _lock(arguments.check, arguments.frozen, arguments.root)
+        if arguments.command == "env":
+            print(build_environment(SUITES[arguments.suite], test=False))
+            return 0
+        return _test(arguments.suite, arguments.paths)
+    except (LockError, EnvironmentBuildFailure) as failure:
+        print(f"kernel-env: {failure}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

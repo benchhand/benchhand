@@ -114,14 +114,9 @@ Relationships in diagram 5:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| KernelMeasureInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelMeasureRef | inheritance (the source is the parent) | KernelPartRef | — |
 | KernelMeasureRef | inheritance (the source is the parent) | KernelFaceRef | — |
 | KernelMeasureRef | inheritance (the source is the parent) | KernelPointRef | — |
-| KernelMeasureInput | composition via `from` | KernelMeasureRef | 1 |
-| KernelMeasureInput | composition via `to` | KernelMeasureRef | 1 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
-| KernelStepQueryInput | composition via `step` | KernelFileRef | 1 |
 | KernelStepSelect | inheritance (the source is the parent) | KernelStepFaces | — |
 | KernelStepSelect | inheritance (the source is the parent) | KernelStepBounds | — |
 | KernelStepEndpoint | inheritance (the source is the parent) | KernelStepFace | — |
@@ -129,6 +124,11 @@ Relationships in diagram 5:
 | KernelStepDistance | composition via `from` | KernelStepEndpoint | 1 |
 | KernelStepDistance | composition via `to` | KernelStepEndpoint | 1 |
 | KernelStepSelect | inheritance (the source is the parent) | KernelStepDistance | — |
+| KernelMeasureInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelMeasureInput | composition via `from` | KernelMeasureRef | 1 |
+| KernelMeasureInput | composition via `to` | KernelMeasureRef | 1 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
+| KernelStepQueryInput | composition via `step` | KernelFileRef | 1 |
 | KernelStepQueryInput | composition via `select` | KernelStepSelect | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelStepQueryInput | — |
 
@@ -157,11 +157,11 @@ Relationships in diagram 7:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| KernelStepQueryOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelStepQueryValues | inheritance (the source is the parent) | KernelStepFacesValue | — |
 | KernelStepBoundsValue | composition via `bounds_mm` | KernelStepBoundsValue.bounds_mm | 1 |
 | KernelStepQueryValues | inheritance (the source is the parent) | KernelStepBoundsValue | — |
 | KernelStepQueryValues | inheritance (the source is the parent) | KernelStepDistanceValue | — |
+| KernelStepQueryOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelStepQueryOutput | composition via `values` | KernelStepQueryValues | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
 
@@ -710,18 +710,6 @@ One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carr
 | `pn` | `KernelPartNumber` | yes |  |
 | `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
 
-### `KernelStepQueryInput`
-
-In diagram 5.
-
-A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const step_query` | yes |  |
-| `step` | `KernelFileRef` | yes |  |
-| `select` | `KernelStepSelect` | yes |  |
-
 ### `KernelStepSelect` «abstract»
 
 In diagram 5.
@@ -774,16 +762,17 @@ In diagram 5.
 |---|---|---|---|
 | `face` | `integer` | yes |  |
 
-### `KernelMeasureInput`
+### `KernelStepQueryInput`
 
 In diagram 5.
 
+A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
+
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `operation` | `const measure` | yes |  |
-| `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `from` | `KernelMeasureRef` | yes |  |
-| `to` | `KernelMeasureRef` | yes |  |
+| `operation` | `const step_query` | yes |  |
+| `step` | `KernelFileRef` | yes |  |
+| `select` | `KernelStepSelect` | yes |  |
 
 ### `KernelMeasureRef` «union»
 
@@ -819,6 +808,17 @@ A point, in mm
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `point` | `number[3]` | yes |  |
+
+### `KernelMeasureInput`
+
+In diagram 5.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const measure` | yes |  |
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `from` | `KernelMeasureRef` | yes |  |
+| `to` | `KernelMeasureRef` | yes |  |
 
 ### `KernelBuildOutput` «abstract»
 
@@ -885,16 +885,6 @@ In diagram 6.
 | `model` | `string` | yes | An exported model: an assembly or subassembly id, or a part number |
 | `files` | `KernelFileRef[1..4]` | yes |  |
 
-### `KernelStepQueryOutput`
-
-In diagram 7.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const step_query` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `values` | `KernelStepQueryValues` | yes |  |
-
 ### `KernelStepQueryValues` «union»
 
 In diagram 7.
@@ -935,6 +925,16 @@ In diagram 7.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `distance_mm` | `number` | yes |  |
+
+### `KernelStepQueryOutput`
+
+In diagram 7.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const step_query` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `KernelStepQueryValues` | yes |  |
 
 ### `HookDecl`
 

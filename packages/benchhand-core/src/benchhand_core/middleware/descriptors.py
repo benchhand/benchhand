@@ -82,12 +82,21 @@ def _name_findings(tools: list[DeclaredTool]) -> Iterator[Finding]:
         yield _refusal(first, "tool.name_duplicate", f"{counts[name]} descriptors share this name")
 
 
+KERNEL_TOOLS_FLAG = "kernel-tools"
+"""The flag every ``model.*`` tool carries until spec 016's end-to-end build passes (spec 016, research R12). The
+check below goes with the flag."""
+
+
 def _tool_findings(tool: DeclaredTool, flags: Collection[str]) -> Iterator[Finding]:
     yield from _hint_findings(tool)
     yield from _key_findings(tool)
     descriptor = tool.descriptor
     if descriptor.flag is not None and descriptor.flag not in flags:
         yield _refusal(tool, "tool.flag_unknown", f"flag {descriptor.flag} is not defined in flags.yaml")
+    if descriptor.name.startswith("model.") and descriptor.flag != KERNEL_TOOLS_FLAG:
+        yield _refusal(
+            tool, "tool.kernel_flag_missing", f"a model.* tool carries the flag {KERNEL_TOOLS_FLAG}"
+        )
     if not tool.payload:
         yield _refusal(tool, "tool.payload_missing", "it names no payload contract")
 

@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The kernel providers kernel-cadquery and kernel-build123d: one distribution, two manifests (spec 016, FR-006,
+# FR-063; research R1). It names no kernel: CadQuery pins OCP 7.9 and build123d OCP 8.0, so no one environment can
+# hold both. Each manifest's lock under locks/ adds its kernel, and the workspace environment holds neither.
+[project]
+name = "benchhand-kernel"
+version = "0.0.0"
+license = "MPL-2.0"
+license-files = ["LICENSE"]
+description = "The CadQuery and build123d kernel providers of benchhand: build, export and inspect over provider protocol 1."
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Sjors Robroek" }]
+keywords = ["benchhand", "cad", "cadquery", "build123d", "step"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Manufacturing",
+  "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering",
+]
+dependencies = ["benchhand-provider"]
+
+[project.urls]
+Homepage = "https://github.com/benchhand/benchhand-next"
+Source = "https://github.com/benchhand/benchhand-next/tree/main/providers/kernel"
+Documentation = "https://benchhand.github.io/benchhand/"
+
+[tool.uv.sources]
+benchhand-provider = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/benchhand_kernel"]
+
+# FR-063: both manifests ship in the package, each with the lock it names, at the same path relative to it as in
+# the checkout (manifests/locks/), which is where spec 010's loader reads a manifest's lock.
+[tool.hatch.build.targets.wheel.force-include]
+"manifests" = "benchhand_kernel/manifests"
+
+[tool.hatch.build.targets.sdist]
+include = ["src/benchhand_kernel", "manifests", "README.md", "LICENSE"]
+
+# The kernel suites run inside a kernel environment (`just kernel-test`), never in the workspace one, which has no
+# kernel. This table keeps the root's pytest settings, which name workspace-only plugins and paths, out of them.
+[tool.pytest.ini_options]
+addopts = "-q"

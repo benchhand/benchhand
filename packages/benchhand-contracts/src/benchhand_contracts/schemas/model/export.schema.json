@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/model/export.schema.json",
+  "title": "model.export arguments, provisional",
+  "description": "Provisional: the arguments of model.export (spec 016, FR-030 to FR-033, FR-065). The root carries the ModelExportTool descriptor, and the payload is ExportPayload. version names a sealed version or a staged build, which the host resolves once per call; parts limits the export to those parts; formats names stl, 3mf or both",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "formats"
+  ],
+  "properties": {
+    "version": {
+      "$ref": "#/$defs/VersionSelector"
+    },
+    "parts": {
+      "description": "The parts to export, at least one and at most 5,000, each once; absent exports every part of the version",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5000,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../record/common.schema.json#/$defs/pn"
+      }
+    },
+    "formats": {
+      "description": "stl, 3mf or both, each once",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../provider/protocol.schema.json#/$defs/KernelExportFormat"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "v4",
+      "formats": [
+        "stl",
+        "3mf"
+      ]
+    },
+    {
+      "version": {
+        "staged": "build-01JDQ4"
+      },
+      "parts": [
+        "LMP-0003"
+      ],
+      "formats": [
+        "3mf"
+      ]
+    }
+  ],
+  "$defs": {
+    "VersionSelector": {
+      "description": "The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label",
+      "oneOf": [
+        {
+          "$ref": "../record/common.schema.json#/$defs/version"
+        },
+        {
+          "$ref": "#/$defs/StagedBuildRef"
+        }
+      ]
+    },
+    "StagedBuildRef": {
+      "description": "A staged build, by the job id that names its folder under .benchhand/staging/",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "staged"
+      ],
+      "properties": {
+        "staged": {
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        }
+      }
+    },
+    "ExportPayload": {
+      "description": "The exported files and their mesh checks (FR-030, FR-033, FR-065). Each path lies under .benchhand/exports/<version>/, where <version> is the label or the staged build's job id; that path rule is a tool rule, not a schema rule",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files",
+        "checks"
+      ],
+      "properties": {
+        "files": {
+          "description": "One per part and format, at most 10,000",
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/ExportFile"
+          }
+        },
+        "checks": {
+          "description": "One per part and format, at most 10,000",
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/ExportCheck"
+          }
+        }
+      },
+      "examples": [
+        {
+          "files": [
+            {
+              "pn": "LMP-0003",
+              "format": "stl",
+              "path": ".benchhand/exports/v4/LMP-0003.stl",
+              "sha256": "3b7d1c9e5f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c",
+              "bytes": 184084
+            },
+            {
+              "pn": "LMP-0003",
+              "format": "3mf",
+              "path": ".benchhand/exports/v4/LMP-0003.3mf",
+              "sha256": "9a8b7c6d5e4f30211a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081",
+              "bytes": 61230
+            }
+          ],
+          "checks": [
+            {
+              "pn": "LMP-0003",
+              "format": "stl",
+              "closed": true,
+              "outward": true
+            },
+            {
+              "pn": "LMP-0003",
+              "format": "3mf",
+              "closed": true,
+              "outward": true
+            }
+          ]
+        }
+      ]
+    },
+    "ExportFile": {
+      "description": "One exported file",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "format",
+        "path",
+        "sha256",
+        "bytes"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "format": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelExportFormat"
+        },
+        "path": {
+          "description": "The file, project-relative, under .benchhand/exports/",
+          "type": "string",
+          "maxLength": 4096,
+          "pattern": "^\\.benchhand/exports/[^/\\\\\\u0000]+/[^/\\\\\\u0000]+$",
+          "not": {
+            "pattern": "/\\.{1,2}(/|$)"
+          }
+        },
+        "sha256": {
+          "$ref": "../record/common.schema.json#/$defs/sha256"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "ExportCheck": {
+      "description": "One mesh's check: closed, wound outward, and the crack it has, when it has one (FR-033)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "format",
+        "closed",
+        "outward"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "format": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelExportFormat"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "outward": {
+          "type": "boolean"
+        },
+        "crack": {
+          "description": "The crack found, when the mesh has one",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      }
+    }
+  }
+}

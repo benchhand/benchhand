@@ -495,6 +495,8 @@ _OWN: Mapping[str, str] = {
     "jobs.journal_busy": "the job journal is busy, and the call can be made again",
     "jobs.journal_reset": "the jobs in a reset state database were lost to the job journal, or couldn't be checked",
     "jobs.unknown_job": "no job of that id is known",
+    # kernel: the kernel tools and their reuse keys (spec 016)
+    "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
     # recheck: the recheck of a record against its stamp
     "recheck.baseline_unreadable": "the product record of the baseline commit can't be read as a valid record",
     "recheck.comparison_incomplete": "a comparison could not read a path, so the stages it affects need a recheck",
@@ -593,6 +595,7 @@ _OWN: Mapping[str, str] = {
     "tool.contract_unavailable": "a contract that the tool registry names can't be read",
     "tool.entry_without_body": "a registry entry has no tool body",
     "tool.flag_unknown": "a descriptor names a flag that flags.yaml doesn't define",
+    "tool.kernel_flag_missing": "a model.* descriptor doesn't carry the flag kernel-tools",
     "tool.key_field_missing": "a descriptor's idempotency key isn't a field of its input contract",
     "tool.name_duplicate": "two descriptors have the same name",
     "tool.not_built": "the tool isn't built yet",

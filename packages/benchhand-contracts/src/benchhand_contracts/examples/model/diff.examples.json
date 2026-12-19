@@ -275,6 +275,83 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json#/$defs/DiffInput",
+      "valid": [
+        {
+          "a": "v3",
+          "b": "v4"
+        },
+        {
+          "a": "v4",
+          "b": {
+            "staged": "build-01JDQ4"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/a",
+          "instance": {
+            "b": "v4"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "a": "v3",
+            "b": "v4",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/a",
+          "instance": {
+            "a": 12345,
+            "b": "v4"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/a",
+          "instance": {
+            "b": {
+              "staged": "build-01JDQ4"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "a": "v4",
+            "b": {
+              "staged": "build-01JDQ4"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/a",
+          "instance": {
+            "a": 12345,
+            "b": {
+              "staged": "build-01JDQ4"
+            }
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json#/$defs/DiffUnchangedRow",
       "valid": [
         {

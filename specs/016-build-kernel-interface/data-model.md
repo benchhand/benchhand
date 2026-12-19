@@ -119,7 +119,7 @@ A tree, counted from its root at depth 0, nests at most 288 deep (spec 006's cei
 | `model.mass_props` | read | sync | `{version, parts?}` | per part `{volume_mm3, mass_g?, centre_mm}`. `mass_g` is absent when the record has no material. |
 | `model.interference` | read | sync-or-job | `{version, pairs?}` | per pair `{a, b, overlap_mm3}` |
 | `model.inspect` | read | sync-or-job | `{version, parts?}`, or `{step, select}` with `select` as in `step_query` | per part `{valid, solids, strict_boolean, faces, bounds_mm}`, with `strict_boolean` as a report (FR-036) |
-| `model.diff` | read | sync-or-job | `{a, b}`, two version labels | `VersionDiffResult` |
+| `model.diff` | read | sync-or-job | `{a, b}`, each a sealed label or `{staged: job_id}` (FR-065) | `VersionDiffResult` |
 | `sdk.describe` | read | sync | `{}` (`NoArguments`) | `SdkDescription` |
 
 Each tool's `stage_gate_class` is `none` (FR-015). `model.check` isn't here: it moved to list item 31 (clarify Q1).
@@ -128,7 +128,7 @@ Each tool's `stage_gate_class` is `none` (FR-015). `model.check` isn't here: it 
 
 | Field | Type | Rule |
 | --- | --- | --- |
-| `a`, `b` | version labels | |
+| `a`, `b` | each a sealed label or `{staged: job_id}` | As the call named them (FR-065). |
 | `parts` | `DiffRow[]` | One per part in either version, ordered by part number, unchanged rows included. A client may hide them. |
 | `budget_s` | number | The budget in force: the smaller of `kernel.diff_time_budget_s` and the host's remaining deadline less `kernel.diff_reply_headroom_s` (FR-040; research R13). |
 | `complete` | boolean | false when any row is `approximate`, `unknown` or `error` (FR-041). |

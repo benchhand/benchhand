@@ -1,0 +1,146 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The model.export tool (spec 016, FR-030 to FR-033, FR-065; data-model.md, model/*), and the version selector
+// that model.export and the inspect tools share. Its descriptor carries the flag kernel-tools (research R12).
+
+import "@typespec/json-schema";
+import "../jobs/job.tsp";
+import "../provider/protocol.tsp";
+import "../record/common.tsp";
+import "../tool/descriptor.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.github.io/benchhand/contracts/model/export/")
+namespace Models.Export;
+
+const ModelExportTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "model.export",
+  title: "Export meshes",
+  description: "Exports each part of a sealed version, or of a staged build by its job id, as STL, 3MF or both, with the part's colour and material from that version's record. Writes the checked files under `.benchhand/exports/<version>/`, never into the record, staging or `.benchhand/sealed/`. Each file is named with its sha256, beside its mesh check: closed, wound outward and free of cracks. Refuses a version that doesn't exist and a part it doesn't hold.",
+  access: "write",
+  stage_gate_class: "none",
+  execution_mode: "sync-or-job",
+  phase: 4,
+  flag: "kernel-tools",
+  annotations: #{
+    read_only: false,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+/** Provisional: the arguments of model.export (spec 016, FR-030 to FR-033, FR-065). The root carries the ModelExportTool descriptor, and the payload is ExportPayload. version names a sealed version or a staged build, which the host resolves once per call; parts limits the export to those parts; formats names stl, 3mf or both */
+@summary("model.export arguments, provisional")
+@id("https://benchhand.github.io/benchhand/contracts/model/export.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+@extension("x-tool", ModelExportTool)
+@extension("x-tool-payload", ExportPayload)
+model ExportInput {
+  version: VersionSelector;
+
+  /** The parts to export, at least one and at most 5,000, each once; absent exports every part of the version */
+  @minItems(1)
+  @maxItems(5000)
+  @uniqueItems
+  parts?: Records.Common.pn[];
+
+  /** stl, 3mf or both, each once */
+  @minItems(1)
+  @maxItems(2)
+  @uniqueItems
+  formats: Provider.Protocol.KernelExportFormat[];
+}
+
+/** The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label */
+@oneOf
+union VersionSelector {
+  Records.Common.version,
+  StagedBuildRef,
+}
+
+/** A staged build, by the job id that names its folder under .benchhand/staging/ */
+model StagedBuildRef {
+  staged: Jobs.Job.JobId;
+}
+
+/** The exported files and their mesh checks (FR-030, FR-033, FR-065). Each path lies under .benchhand/exports/<version>/, where <version> is the label or the staged build's job id; that path rule is a tool rule, not a schema rule */
+model ExportPayload {
+  /** One per part and format, at most 10,000 */
+  @maxItems(10000)
+  files: ExportFile[];
+
+  /** One per part and format, at most 10,000 */
+  @maxItems(10000)
+  checks: ExportCheck[];
+}
+
+/** One exported file */
+model ExportFile {
+  pn: Records.Common.pn;
+  format: Provider.Protocol.KernelExportFormat;
+
+  /** The file, project-relative, under .benchhand/exports/ */
+  @maxLength(4096)
+  @pattern("^\\.benchhand/exports/[^/\\\\\\u0000]+/[^/\\\\\\u0000]+$")
+  @extension("not", #{ pattern: "/\\.{1,2}(/|$)" })
+  path: string;
+
+  sha256: Records.Common.sha256;
+
+  @minValue(0)
+  bytes: integer;
+}
+
+/** One mesh's check: closed, wound outward, and the crack it has, when it has one (FR-033) */
+model ExportCheck {
+  pn: Records.Common.pn;
+  format: Provider.Protocol.KernelExportFormat;
+  closed: boolean;
+  outward: boolean;
+
+  /** The crack found, when the mesh has one */
+  @minLength(1)
+  @maxLength(500)
+  crack?: string;
+}
+
+@@example(ExportInput, #{ version: "v4", formats: #["stl", "3mf"] });
+@@example(
+  ExportInput,
+  #{
+    version: #{ staged: "build-01JDQ4" },
+    parts: #["LMP-0003"],
+    formats: #["3mf"],
+  }
+);
+@@example(
+  ExportPayload,
+  #{
+    files: #[
+      #{
+        pn: "LMP-0003",
+        format: "stl",
+        path: ".benchhand/exports/v4/LMP-0003.stl",
+        sha256: "3b7d1c9e5f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c",
+        bytes: 184084,
+      },
+      #{
+        pn: "LMP-0003",
+        format: "3mf",
+        path: ".benchhand/exports/v4/LMP-0003.3mf",
+        sha256: "9a8b7c6d5e4f30211a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081",
+        bytes: 61230,
+      }
+    ],
+    checks: #[
+      #{ pn: "LMP-0003", format: "stl", closed: true, outward: true },
+      #{ pn: "LMP-0003", format: "3mf", closed: true, outward: true }
+    ],
+  }
+);

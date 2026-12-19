@@ -242,6 +242,7 @@ The generator refuses to write anything when a tool fails one of these checks. T
 | `tool.write_read_only`: a write tool is read-only | The descriptor checks |
 | `tool.key_field_missing`: the idempotency key isn't a property of the input model | The descriptor checks |
 | `tool.flag_unknown`: the flag isn't a key in `flags.yaml` | The descriptor checks |
+| `tool.kernel_flag_missing`: a `model.*` tool doesn't carry the flag `kernel-tools`, which gates spec 016's kernel tools until their end-to-end build passes; the check goes with the flag | The descriptor checks |
 | `tool.payload_missing`: the tool names no payload contract | The descriptor checks |
 | A registry that doesn't validate against `tool/registry` | The generator |
 | A `$ref` that names no published contract, or a bundle that refers outside itself or isn't a valid schema | The generator's bundler |
