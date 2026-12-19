@@ -1802,7 +1802,7 @@ def test_the_human_step_passes_when_a_decision_on_its_version_accepts_the_unprov
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The prototype's requirement reads the acceptance through answer.cites, which the engine fills (FR-011).
-    sha = _staged_record(lamp_arm)
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
     _provisional_on_v1(lamp_arm)
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     _accept_intervals(lamp_arm, 14, "v1")
@@ -1851,7 +1851,7 @@ def test_the_human_step_passes_when_a_decision_on_its_version_accepts_the_unprov
 def test_the_human_step_is_refused_when_the_only_acceptance_of_the_unproved_intervals_is_on_another_version(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, version: str, status: str
 ) -> None:
-    sha = _staged_record(lamp_arm)
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
     _provisional_on_v1(lamp_arm)
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     _accept_intervals(lamp_arm, 14, version, status)
@@ -1874,7 +1874,7 @@ def test_an_acceptance_on_the_version_never_stands_in_for_a_sweep_that_was_not_a
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
     # No producer assesses the sweep yet (STUB(bhn-2pbd)): an acceptance accepts intervals, not a missing sweep.
-    sha = _staged_record(lamp_arm)
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
     _provisional_on_v1(lamp_arm)
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     _accept_intervals(lamp_arm, 14, "v1")
