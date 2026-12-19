@@ -6,7 +6,7 @@ Provisional: the payload of flow.impact, computed and never stored (spec 013, FR
 
 ## Diagrams
 
-6 types in 1 diagrams.
+7 types in 1 diagrams.
 
 ### 1. `change-impact`
 
@@ -21,6 +21,7 @@ Relationships in diagram 1:
 | change-impact | composition via `recheck` | recheck_window | 1 |
 | change-impact | composition via `carry_forward` | carry_forward_candidate | 0..* |
 | change-impact | composition via `selection` | selection_comparison | 1 |
+| change-impact | composition via `service_class_downgrade` | service_class_downgrade | 0..1 |
 | change-impact | association via `findings` | finding (common/finding) | 0..* |
 
 Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md).
@@ -44,6 +45,7 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 | `selection` | `selection_comparison` | yes |  |
 | `proposed_recheck_from` | `stage` | no | The stage the recheck proposes to restart from; never later than the recorded recheck_from |
 | `affected_parts` | `pn[]` | yes | After freeze only: the changed parts and their dependents |
+| `service_class_downgrade` | `service_class_downgrade` | no | Present only when the product's service class is lower than on the earlier side (spec 007, FR-048) |
 | `truncated` | `integer by key` | yes | Each cut list of this payload, with the count of entries left out |
 | `findings` | `finding[]` | yes |  |
 
@@ -86,6 +88,16 @@ Each side's selection input digest of its own inputs, never a recorded digest. c
 | `compared` | `boolean` | yes |  |
 | `changed` | `boolean` | no |  |
 
+### `service_class_downgrade`
+
+A product service class lower than on the earlier side, with each obligation that a ledger waiver covers now and that the earlier class would have refused. after is unknown when the current record names no known class. The list is sorted and cut at a fixed bound
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `before` | `service_class` | yes |  |
+| `after` | `service_class` | yes |  |
+| `waived_obligations` | `obligation_id[]` | yes |  |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
@@ -94,4 +106,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `impact_status` | `unchanged`, `impact`, `incomplete` |  |
 | `recheck_status` | `complete`, `incomplete` |  |
-| `truncated_list` | `incomplete`, `changed`, `additions`, `removals`, `stale_obligations`, `stale_evidence`, `carry_forward`, `affected_parts`, `findings` |  |
+| `truncated_list` | `incomplete`, `changed`, `additions`, `removals`, `stale_obligations`, `stale_evidence`, `carry_forward`, `affected_parts`, `service_class_downgrade`, `findings` |  |

@@ -296,9 +296,9 @@ def _cli_run_request(params: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": 8, "method": "cli/run", "params": params}
 
 
-def test_the_protocol_contract_is_at_1_4_0_and_protocol_version_1() -> None:
+def test_the_protocol_contract_is_at_1_5_0_and_protocol_version_1() -> None:
     published = json.loads((PACKAGE / "schemas/provider/protocol.schema.json").read_text())
-    assert (published["x-version"], published["x-protocol-version"]) == ("1.4.0", 1)
+    assert (published["x-version"], published["x-protocol-version"]) == ("1.5.0", 1)
 
 
 PROTOCOL_ACCEPTED = {

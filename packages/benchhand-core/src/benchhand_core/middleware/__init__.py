@@ -38,14 +38,23 @@ from benchhand_core.middleware.step import (
 )
 from benchhand_core.middleware.telemetry import TELEMETRY_FIELDS, Telemetry, TelemetryRecord
 from benchhand_core.middleware.validation import ContractValidation, InputModelMissing, ToolContractsMissing
+from benchhand_core.tools.ports import (
+    BindRefused,
+    JobServicePort,
+    JobServiceUnavailable,
+    NoJobService,
+    OneShotSession,
+    ProjectBinding,
+    ProjectSession,
+)
 
 __all__ = [
     "TELEMETRY_FIELDS",
     "ArgumentsRefused",
     "AuditStep",
+    "BindRefused",
     "BodyFactory",
     "BoundTool",
-    "PlaceholderBody",
     "Cache",
     "CallContext",
     "CallFacts",
@@ -59,9 +68,16 @@ __all__ = [
     "InputHandle",
     "InputModelMissing",
     "InputOutsideRoots",
+    "JobServicePort",
+    "JobServiceUnavailable",
     "JsonObject",
     "NamedRoot",
+    "NoJobService",
+    "OneShotSession",
+    "PlaceholderBody",
     "PolicyStep",
+    "ProjectBinding",
+    "ProjectSession",
     "ProvenanceStep",
     "ProviderHost",
     "RefusedArgument",

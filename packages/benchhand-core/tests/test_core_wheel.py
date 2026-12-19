@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The built benchhand-core wheel runs a job, loads a shipped rule-scope profile, loads both shipped flow profiles and
-loads the shipped service-class table, when installed outside this checkout."""
+loads the shipped service-class table and the shipped FreeCAD version list, when installed outside this checkout."""
 
 from __future__ import annotations
 
@@ -174,6 +174,20 @@ assert len(table.classes) == 6, table.classes
 """
 
 
+# Runs in the fresh venv: the packaged freecad/freecad-versions.toml loads with no finding and holds 1.1.4 (spec 015,
+# FR-001).
+FREECAD_VERSIONS_SCRIPT = """
+import sys
+
+from benchhand_core.freecad import versions
+
+assert not versions.__file__.startswith(sys.argv[1]), versions.__file__
+listed = versions.shipped()
+assert listed.findings == (), listed.findings
+assert listed.find("1.1.4") is not None
+"""
+
+
 @pytest.fixture(scope="module")
 def installed_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A fresh venv with the built benchhand-contracts, benchhand-provider and benchhand-core wheels."""
@@ -233,3 +247,11 @@ def test_the_installed_wheel_resolves_every_guide_fragment_of_the_shipped_flow_w
     installed_python: Path, tmp_path: Path
 ) -> None:
     _run(tmp_path, installed_python, "-c", GUIDE_SCRIPT)
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_installed_wheel_loads_the_shipped_freecad_version_list_without_a_checkout(
+    installed_python: Path, tmp_path: Path
+) -> None:
+    _run(tmp_path, installed_python, "-c", FREECAD_VERSIONS_SCRIPT, PACKAGES.parent)

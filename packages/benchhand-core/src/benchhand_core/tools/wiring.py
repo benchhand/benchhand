@@ -29,6 +29,7 @@ from benchhand_core.record.rules import run_limits
 from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
 from benchhand_core.tools.recheck_verify import recheck_verify_body
+from benchhand_core.tools.record_read import record_read_body
 from benchhand_core.tools.record_write_decision import record_write_decision_body
 from benchhand_core.tools.result_retrieve import result_retrieve_body
 from benchhand_core.tools.version_verify import version_verify_body
@@ -95,6 +96,9 @@ source (``recheck.stamp.pinned_assessment``)."""
 _recheck_verify = built_factory(recheck_verify_body)
 """Spec 013's ``recheck.verify`` body."""
 
+_record_read = built_factory(record_read_body)
+"""The ``record.read`` body, the baseline tool of spec 014's record resources (bhn-1co8s)."""
+
 _record_write_decision = built_factory(record_write_decision_body)
 """Spec 012's ``record.write_decision`` body."""
 
@@ -115,6 +119,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.get": config_get_body,
         "config.list": config_list_body,
         "config.set": config_set_body,
+        "contracts.describe": _placeholder("contracts.describe"),  # STUB(bhn-o6zcf)
         "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
         "evidence.assess": _not_built("evidence.assess"),  # STUB(bhn-f9nh)
@@ -126,11 +131,13 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.result": _not_built("jobs.result"),  # STUB(bhn-3ca0.1)
         "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
+        "project.open": _placeholder("project.open"),  # STUB(bhn-mzzfr)
         # The body is ``provider_cli_body``. It needs a ProviderHost, which the CLI wiring of T031 builds and binds.
         "provider.cli": _placeholder("provider.cli"),
         "provider.cli_admin": _placeholder("provider.cli_admin"),
         "recheck.stamp": _recheck_stamp,
         "recheck.verify": _recheck_verify,
+        "record.read": _record_read,
         "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)
         "record.write_decision": _record_write_decision,
         "result.retrieve": _result_retrieve,

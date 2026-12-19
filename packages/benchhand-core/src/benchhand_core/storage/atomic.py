@@ -17,24 +17,40 @@ refuses it, plain `fsync` is used.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
+import itertools
 import os
 import secrets
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 _NEW_FILE_MODE = 0o666  # narrowed by the umask, as any file the user's tools create
+# Syncs at once; measured on NVMe, 1,290 files of 1.1 GB: 9.2 s one by one, 3.7 s eight at once (bhn-ze7o9).
+_SYNC_WORKERS = 8
+# Files written before their descriptors are synced, which bounds the descriptors open at once. Writing each file
+# and syncing it at once, eight at a time, took twice as long: a file's flush starts only at its sync.
+_HELD_FILES = 64
+# The errors of a file system that doesn't support F_FULLFSYNC, where plain fsync is the sync.
+_FULLSYNC_UNSUPPORTED = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOTTY})
 
 
 def _sync(fd: int) -> None:
     """Flush the open file or folder `fd` to the disk."""
     full = getattr(fcntl, "F_FULLFSYNC", None)
     if full is not None:
-        with contextlib.suppress(OSError):  # a file system without it: plain fsync below
+        try:
             fcntl.fcntl(fd, full)
+        except OSError as problem:
+            if (
+                problem.errno not in _FULLSYNC_UNSUPPORTED
+            ):  # a real failure, such as EIO, is the sync's failure
+                raise
+        else:
             return
     os.fsync(fd)
 
@@ -128,13 +144,62 @@ def write_new(path: Path, data: bytes) -> None:
     """Create `path` holding `data` whole, never replacing anything there: a temporary file in the same folder,
     synced, hard-linked to `path`, then removed, and the folder synced. A name that anything holds already,
     a link included, raises `FileExistsError` and leaves it as it was; the temporary file is removed either
-    way. A failure of the folder sync after the link raises `PublishedSyncError`."""
+    way. A failure of the folder sync after the link raises `PublishedSyncError`. `create_synced_files`
+    creates files in a folder nobody reads yet, leaving the folder's sync to its caller."""
     temporary = _synced_temporary(path, data, keep_mode=False)
     try:
         os.link(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
     _sync_published(path.parent)
+
+
+def create_synced_files(files: Iterable[tuple[Path, bytes]]) -> None:
+    """Create each `(path, data)` of `files`, never replacing anything there, each synced on the descriptor that
+    wrote it before that is closed: a write-back error is reported to a descriptor open when it happened, and one
+    opened later may never see it, so no file is opened again to be synced. For files in a folder that nothing reads
+    before its writer syncs the folder, such as a bundle assembly under staging.
+
+    The files are taken `_HELD_FILES` at a time: each is written, then their descriptors are synced `_SYNC_WORKERS`
+    at a time, then closed. A drive flushes several files at once faster than one after another, and a file written
+    before the syncs start is already being flushed. `files` is read a batch at a time, so a caller's check between
+    files still runs. A name that anything holds already raises `FileExistsError`. The failure of the earliest file
+    of a batch raises once every sync of the batch has ended, and no later batch is started; a failure leaves what
+    was written, for the caller to remove."""
+    iterator = iter(files)
+    with ThreadPoolExecutor(max_workers=_SYNC_WORKERS) as pool:
+        while batch := list(itertools.islice(iterator, _HELD_FILES)):
+            _create_batch(pool, batch)
+
+
+def _create_batch(pool: ThreadPoolExecutor, batch: list[tuple[Path, bytes]]) -> None:
+    """Write each file of `batch`, sync each descriptor in `pool`, and close each once every sync has ended."""
+    fds: list[int] = []
+    syncs: list[Future[None]] = []
+    try:
+        for path, data in batch:
+            fds.append(os.open(path, _TEMPORARY, _NEW_FILE_MODE))
+            _write_all(fds[-1], data)
+        for fd in fds:
+            syncs.append(pool.submit(_sync, fd))
+    finally:
+        wait(syncs)  # no descriptor is closed while a sync still holds it
+        closing = _close_all(fds)
+    for sync in syncs:
+        sync.result()
+    if closing is not None:
+        raise closing
+
+
+def _close_all(fds: list[int]) -> OSError | None:
+    """Close every descriptor of `fds`, and return the first close error, or None."""
+    first: OSError | None = None
+    for fd in fds:
+        try:
+            os.close(fd)
+        except OSError as problem:
+            first = first or problem
+    return first
 
 
 def make_dirs(path: Path) -> None:

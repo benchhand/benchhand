@@ -383,37 +383,6 @@ def _owner_missing(id: str, title: str, owner: str, required: bool, what: str) -
     )
 
 
-def provider_placeholders(provider_names: Iterable[str]) -> tuple[OwnerMissingCheck, ...]:
-    """``provider.manifest.<name>`` for each name, then ``provider.environment.<name>`` (spec 010; swap bhn-grp9).
-    Names that break the id rule give none: the doctor service reports them on its own (``provider.names``)."""
-    names = tuple(provider_names)
-    try:
-        segments = provider_id_segments(names)
-    except ProviderNameError:
-        return ()
-    manifests = tuple(
-        _owner_missing(
-            f"provider.manifest.{segments[name]}",
-            f"{name} manifest",
-            "provider-runtime",
-            True,
-            "provider runtime",
-        )
-        for name in names
-    )
-    environments = tuple(
-        _owner_missing(
-            f"provider.environment.{segments[name]}",
-            f"{name} environment",
-            "provider-runtime",
-            True,
-            "provider runtime",
-        )
-        for name in names
-    )
-    return manifests + environments
-
-
 CHROMIUM_PLACEHOLDER = _owner_missing("chromium", "Chromium", "render-provider", True, "render provider")
 """Swap bhn-f2gy."""
 VIEWER_PLACEHOLDER = _owner_missing("viewer.threejs", "Viewer three.js cache", "viewer", False, "viewer")
@@ -427,14 +396,15 @@ def phase3_sources(
     environ: Mapping[str, str],
     config: ConfigCheck,
     project_root: Path | None,
-    provider_names: Iterable[str] = (),
+    providers: Sequence[CheckSource] = (),
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
 ) -> tuple[CheckSource, ...]:
-    """The doctor's sources in research R7's order. ``host.<harness>`` has no source until spec 41 (Phase 6)."""
+    """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
+    (``provider_checks``). ``host.<harness>`` has no source until spec 41 (Phase 6)."""
     return (
         UvCheck(environ, budget=budget),
         config,
-        *provider_placeholders(provider_names),
+        *providers,
         CHROMIUM_PLACEHOLDER,
         VIEWER_PLACEHOLDER,
         FREECAD_PLACEHOLDER,

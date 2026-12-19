@@ -22,7 +22,10 @@ from benchhand_contracts import (
     validation,
     violations,
 )
+from benchhand_contracts._legacy_engine import LegacyValidator
+from benchhand_contracts.validation import ContractValidator
 from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 MANIFEST_ID = f"{CONTRACTS}provider/manifest.schema.json"
@@ -632,3 +635,199 @@ def test_an_instance_json_would_change_or_refuse_is_left_to_the_walk(instance: A
 def test_an_instance_json_can_not_write_is_walked_and_accepted_when_it_is_json(instance: Any) -> None:
     assert validation._survives_the_bridge(instance) is False
     assert validation._boundary_violation(COMMON_ID, instance) is None
+
+
+# x-dimension (spec 005, FR-053, FR-054): a quantity's unit must have the dimension its field declares.
+
+DIMENSION_SCHEMA_ID = "https://example.test/dimension.schema.json"
+DIMENSION_SCHEMA: dict[str, Any] = {
+    "$id": DIMENSION_SCHEMA_ID,
+    "type": "object",
+    "properties": {
+        "thickness": {"x-dimension": "length", "$ref": "#/$defs/quantity"},
+        "load": {"x-dimension": ["force", "torque"], "$ref": "#/$defs/quantity_fact"},
+        "anything": {"x-dimension": "any", "$ref": "#/$defs/quantity"},
+        "badly_declared": {"x-dimension": 3},
+        "any_in_a_list": {"x-dimension": ["length", "any"]},
+        "unknown_name": {"x-dimension": "not_a_dimension"},
+        "unknown_name_in_a_list": {"x-dimension": ["length", "not_a_dimension"]},
+        "empty_list": {"x-dimension": []},
+    },
+    "$defs": {
+        "quantity": {},
+        "quantity_fact": {
+            "oneOf": [
+                {"properties": {"status": {"const": "known"}, "value": {"$ref": "#/$defs/quantity"}}},
+                {"properties": {"status": {"const": "unknown"}}},
+            ]
+        },
+    },
+}
+ENGINES = {
+    "jsonschema-rs": lambda schema: ContractValidator(schema),
+    "jsonschema": lambda schema: LegacyValidator(schema),
+}
+
+
+def _dimension_messages(engine: str, instance: Any) -> list[str]:
+    return [error.message for error in ENGINES[engine](DIMENSION_SCHEMA).iter_errors(instance)]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_x_dimension_refuses_a_listed_unit_of_another_dimension_through_a_ref(engine: str) -> None:
+    assert _dimension_messages(engine, {"thickness": {"value": 2, "units": "N"}}) == [
+        "unit 'N' is a force unit, and the field takes length"
+    ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_x_dimension_refuses_the_unit_of_a_fact_that_a_oneof_holds_and_names_each_dimension(
+    engine: str,
+) -> None:
+    instance = {"load": {"status": "known", "value": {"value": 1, "units": "mm"}}}
+    assert _dimension_messages(engine, instance) == [
+        "unit 'mm' is a length unit, and the field takes force or torque"
+    ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize(
+    "field",
+    ["badly_declared", "any_in_a_list", "unknown_name", "unknown_name_in_a_list", "empty_list"],
+)
+def test_x_dimension_that_is_not_any_a_dimension_name_or_a_list_of_names_refuses_every_value(
+    engine: str, field: str
+) -> None:
+    """`any` is only the scalar; in a list, or beside an unlisted name, the keyword is malformed, and a wrong
+    unit never passes it."""
+    for unit in ("mm", "N"):
+        assert _dimension_messages(engine, {field: {"value": 2, "units": unit}}) == [
+            "x-dimension must be `any`, a dimension name, or a list of dimension names"
+        ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize(
+    "instance",
+    [
+        {"thickness": {"value": 2, "units": "mm"}},
+        {"thickness": {"lower": 1, "upper": 2, "units": "um"}},
+        {"load": {"status": "known", "value": {"value": 1, "units": "N_m"}}},
+        {"load": {"status": "known", "value": {"value": 1, "units": "kN"}}},
+        {"load": {"status": "unknown"}},
+        {"anything": {"value": 1, "units": "W"}},
+        {"thickness": {"value": 2, "units": "inch"}},
+        {"thickness": {"value": 2}},
+        {"thickness": {"value": 2, "units": ["N"]}},
+        {"thickness": 2},
+    ],
+    ids=[
+        "length-in-mm",
+        "interval-in-um",
+        "torque-in-a-list",
+        "force-in-a-list",
+        "unknown-fact",
+        "any",
+        "unlisted-unit-is-left-to-the-enum",
+        "no-units",
+        "units-not-text",
+        "bare-number",
+    ],
+)
+def test_x_dimension_has_nothing_to_say_about_a_unit_inside_it_or_no_listed_unit(
+    engine: str, instance: Any
+) -> None:
+    assert _dimension_messages(engine, instance) == []
+
+
+RECORD_ID = f"{CONTRACTS}record/"
+PART_ID = f"{RECORD_ID}part.schema.json"
+CAPABILITIES_ID = f"{RECORD_ID}manufacturing-capabilities.schema.json"
+QUANTITY_UNITS_ENUM = f"{CONTRACTS}common/quantity.schema.json#/$defs/units/enum"
+SOURCE = {
+    "kind": "datasheet",
+    "reference": "Beneri DIN 471 datasheet",
+    "revision": "undated, retrieved 2026-10-27",
+    "url": "https://www.beneri.com/files/schedetecniche/7f91c971879a15a58dd911afa79f2fba.pdf",
+    "accessed": "2026-10-27",
+}
+
+
+def _known(value: Any) -> dict[str, Any]:
+    return {"status": "known", "value": value, "sources": [SOURCE], "basis": "measured"}
+
+
+def _record_examples(name: str) -> list[dict[str, Any]]:
+    path = files("benchhand_contracts") / "examples" / "record" / f"{name}.examples.json"
+    return copy.deepcopy(json.loads(path.read_text(encoding="utf-8"))["cases"][0]["valid"])
+
+
+def _part_with_thickness(thickness: Any) -> dict[str, Any]:
+    """A part that holds a purchased operation, whose purchase has the given thickness fact value."""
+    part = _record_examples("part")[1]
+    purchase = {
+        "identity": _known("M3 A2 washer"),
+        "specification": _known("DIN 125"),
+        "ratings": _known("none"),
+        "thickness": _known(thickness),
+    }
+    part["intent"]["route"].append({"id": "buy_washer", "kind": "purchased", "purchase": purchase})
+    return part
+
+
+def _capabilities_with_layer_height(quantity: Any) -> dict[str, Any]:
+    record = _record_examples("manufacturing-capabilities")[0]
+    record["profiles"][0]["parameters"]["layer_height"] = _known(quantity)
+    return record
+
+
+THICKNESS = "/intent/route/2/purchase/thickness"
+
+
+def test_a_part_with_a_thickness_in_mm_is_valid() -> None:
+    assert violations(PART_ID, _part_with_thickness({"value": 2, "units": "mm"})) == []
+
+
+def test_a_thickness_in_newtons_is_one_dimension_violation_at_the_field() -> None:
+    [violation] = violations(PART_ID, _part_with_thickness({"value": 2, "units": "N"}))
+    assert violation.pointer == THICKNESS
+    assert violation.schema_path == f"{PART_ID}#/$defs/purchase/properties/thickness/x-dimension"
+    assert violation.message == "unit 'N' is a force unit, and the field takes length"
+    with pytest.raises(ContractViolation) as caught:
+        validate(PART_ID, _part_with_thickness({"value": 2, "units": "N"}))
+    assert (caught.value.pointer, caught.value.message) == (violation.pointer, violation.message)
+
+
+def test_a_thickness_in_inches_is_one_violation_of_the_unit_list_at_the_units() -> None:
+    [violation] = violations(PART_ID, _part_with_thickness({"value": 1, "units": "inch"}))
+    assert violation.pointer == f"{THICKNESS}/value/units"
+    assert violation.schema_path == QUANTITY_UNITS_ENUM
+    assert violation.quote == '"inch"'
+
+
+def test_a_quantity_without_units_and_a_bare_number_are_each_one_violation_with_no_unit_rule() -> None:
+    for thickness in ({"value": 2}, 2):
+        [violation] = violations(PART_ID, _part_with_thickness(thickness))
+        assert violation.pointer == THICKNESS
+        assert violation.schema_path == f"{CONTRACTS}record/common.schema.json#/$defs/quantity_fact/oneOf"
+
+
+def test_a_layer_height_in_newtons_breaks_the_field_dimension_and_the_field_level_units_list() -> None:
+    found = violations(CAPABILITIES_ID, _capabilities_with_layer_height({"value": 0.2, "units": "N"}))
+    assert [(violation.pointer, violation.schema_path.rpartition("/")[2]) for violation in found] == [
+        ("/profiles/0/parameters/layer_height", "x-dimension"),
+        ("/profiles/0/parameters/layer_height/value/units", "enum"),
+    ]
+    assert found[1].schema_path == f"{CAPABILITIES_ID}#/$defs/qty_layer_height/properties/units/enum"
+
+
+def test_x_dimension_applies_in_a_schema_of_the_callers_registry_with_the_pointer_of_the_field() -> None:
+    """A tool's arguments are judged against its own registry; the keyword holds there as it does for a record."""
+    resource = Resource.from_contents(DIMENSION_SCHEMA, DRAFT202012)
+    registry = Registry().with_resource(DIMENSION_SCHEMA_ID, resource)
+    [violation] = violations(
+        DIMENSION_SCHEMA_ID, {"thickness": {"value": 2, "units": "kg"}}, registry=registry
+    )
+    assert violation.pointer == "/thickness"
+    assert violation.schema_path == f"{DIMENSION_SCHEMA_ID}#/properties/thickness/x-dimension"
+    assert violation.message == "unit 'kg' is a mass unit, and the field takes length"

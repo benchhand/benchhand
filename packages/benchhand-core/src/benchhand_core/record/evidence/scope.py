@@ -72,8 +72,10 @@ REFUSAL = (
 # the families every class must resolve, which a table must name (FR-032)
 MANDATORY_PREFIXES = ("requirement.", "policy.")
 
+# the record's service classes in the contract's ascending order, every one but unknown (FR-032, FR-048)
+_ORDER = tuple(member.value for member in ServiceClass if member is not ServiceClass.unknown)
 # the record's service classes a table must key, exactly: every one but unknown (FR-032)
-_CLASSES = frozenset(member.value for member in ServiceClass if member is not ServiceClass.unknown)
+_CLASSES = frozenset(_ORDER)
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,12 @@ class ScopeTable:
         if found is None or found.families == "all":
             return True
         return family.startswith(tuple(found.families)) and level in {_value(lv) for lv in found.levels}
+
+
+def class_rank(service_class: str | None) -> int:
+    """The place of `service_class` in the contract's ascending order of service classes, -1 for an unknown or
+    absent class (FR-048)."""
+    return _ORDER.index(service_class) if service_class in _CLASSES else -1
 
 
 def _value(member: Enum | str) -> str:

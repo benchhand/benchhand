@@ -122,6 +122,9 @@ class ManifestLook:
     by_file: bool = False
     """Whether ``present`` is the predicate discovery chose a manifest by, ``is_file``, rather than the entry's
     presence: a candidate it passed over, such as a dangling link, counts as present only once it leads to a file."""
+    lookup: Path | None = None
+    """For a path discovery read, the path it was given before links were followed: a call refuses one that leads to
+    another file now, such as a link switched to another manifest. None for a path it only probed."""
 
 
 @dataclass(frozen=True)
@@ -281,7 +284,7 @@ class _Scan:
         """Resolve ``path`` once and read that target; a failure is a finding and no candidate."""
         real = self.resolve(label, path)
         if real is not None:
-            self.read(source, label, real, location, holder)
+            self.read(source, label, real, location, holder, lookup=path)
 
     def resolve(self, label: str, path: Path) -> Path | None:
         """The real path of ``path``, or None, with a finding, for a link loop or a name the OS can't hold."""
@@ -292,10 +295,18 @@ class _Scan:
             return None
 
     def read(  # noqa: PLR0913 - one candidate's source, name and place
-        self, source: Source, label: str, real: Path, location: str | None = None, holder: Path | None = None
+        self,
+        source: Source,
+        label: str,
+        real: Path,
+        location: str | None = None,
+        holder: Path | None = None,
+        *,
+        lookup: Path,
     ) -> None:
-        """Read and validate the manifest at ``real``, an already resolved path, and open nothing else."""
-        self.looked.append(ManifestLook(real, entry_present(real) is not False, label))
+        """Read and validate the manifest at ``real``, an already resolved path, and open nothing else. ``lookup``
+        is the path ``real`` was resolved from."""
+        self.looked.append(ManifestLook(real, entry_present(real) is not False, label, lookup=lookup))
         try:
             manifest, digest = read_manifest(real)
         except ManifestInvalid as invalid:
@@ -362,7 +373,8 @@ class _Scan:
             if real is None:
                 self.findings.append(_outside_root(item.location, label, "the manifest", _CORRECT_FIX))
             else:
-                self.read(Source.SETTINGS, label, real, item.location, holder)
+                lookup = collapsed_location(item.location, holder) or real
+                self.read(Source.SETTINGS, label, real, item.location, holder, lookup=lookup)
 
     def unresolved(self, unauthorized: Iterable[UnauthorizedLocation]) -> None:
         """Record each location the user's file lists that the loader couldn't resolve, as the path it names now: a
@@ -398,7 +410,7 @@ class _Scan:
         if real is None:
             return
         if any(real.is_relative_to(root) for root in roots):
-            self.read(Source.ENTRY_POINT, label, real)
+            self.read(Source.ENTRY_POINT, label, real, lookup=manifest)
         else:
             self.findings.append(_outside_root(point.name, label, "the entry point's manifest", _INSTALL_FIX))
 

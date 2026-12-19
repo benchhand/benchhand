@@ -63,9 +63,11 @@ _OWN: Mapping[str, str] = {
     "decision.intervals_version": "a decision accepts intervals of a decision on another version",
     "decision.key_gate_auto": "a gate that needs a person, design freeze or release, is recorded through channel auto",
     "decision.migrated_gate": "a save adds, changes or removes a migrated_gate trace, which only the migration writes",
-    "decision.not_approving": "a decision cites a decision that doesn't approve",
+    "decision.not_approving": "a decision, an anchor, a selection or a verification row cites a decision that doesn't approve",
     "decision.policy_scope": "a change of design/policy.yaml has no decision that names it",
     "decision.reference": "a decision reference names no decision, itself, or a value that isn't a decision id",
+    "decision.recheck_not_lower": "a recheck decision doesn't lower recheck_from, the only change it records",
+    "decision.recheck_exclusive": "a recheck decision carries accepts, confirms or migrated_gate, and it is audit only",
     "decision.request_blank": "a decision request leaves a required field blank",
     "decision.request_channel": "a decision request names a channel that can't record a person's approval",
     "decision.target_ambiguous": "a transition request matches more than one edge, so it names no one target",
@@ -76,6 +78,8 @@ _OWN: Mapping[str, str] = {
     # migrate: the migration of a prototype record (hw/) to the current record
     "migrate.bench_sub_build": "a bench step names no sub-build, which record version 3 requires",
     "migrate.cleanup_failed": "the migration is done, but a file it replaced couldn't be removed",
+    "migrate.copy_failed": "the dry run's validation copy of the record couldn't be made: a file couldn't be read or written, isn't a regular file, or the temporary folder couldn't be created",
+    "migrate.copy_too_large": "the dry run's validation copy of the record would pass its byte budget",
     "migrate.csv_number_spacing": "the migration removed white space around numbers of a CSV file",
     "migrate.csv_number_unreadable": "a CSV cell that was a number to the prototype isn't one the record reads",
     "migrate.current": "the record is already at the current record version, so there is nothing to migrate",
@@ -116,17 +120,23 @@ _OWN: Mapping[str, str] = {
     "record.evidence_anchor_unassessed": "a record's evidence anchor has no assessment to compare with",
     "record.missing": "a required record file is missing",
     "record.no_parts": "the record has no part where its stage needs one",
-    "record.path_refused": "a record file can't be written where it is: it is a link, or another file has its name",
+    "record.path_outside": (
+        "a record path leads out of the design/ folder through a link, or design/ is itself a link, so it isn't read"
+    ),
+    "record.path_refused": "a record file can't be read or written where it is: it resolves outside the project, it is a link, or another file has its name",
     "record.read_inconsistent": "the record changed while it was read, so the read is not consistent",
     "record.recovery_conflict": "an interrupted update can't be completed, because a file changed since",
     "record.schema": "a record document breaks its contract at the pointer shown",
+    "record.service_class_downgrade": "the product's service class is lower than in the frozen version",
     "record.too_large": "a record document or folder is past a size limit",
     "record.transaction_open": "an update of the record is still open in another process",
     "record.transaction_recovered": "an interrupted update of the record was completed on this read",
     "record.transaction_too_large": "an update's journal would pass the record's fixed cap, so nothing was written",
     "record.transaction_unrecoverable": "an interrupted update of the record can't be completed or undone",
+    "record.unit_dimension_mismatch": "a quantity's unit has a dimension that its field doesn't take",
     "record.unit_incomparable": "two quantities have units that can't be compared",
     "record.unit_overflow": "a quantity is too large to compare",
+    "record.unit_unknown": "a quantity's unit isn't on the unit list",
     "record.unreadable": "a record file can't be read as its format",
     "record.unused_part": "a part is in no bill of materials line",
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
@@ -275,7 +285,8 @@ _OWN: Mapping[str, str] = {
     "version.symlink": "a bundle holds a link, which is never followed",
     # cache: the user cache folder of provider environments (spec 010, A-3)
     "cache.dir_not_absolute": "BENCHHAND_CACHE_DIR isn't an absolute path, so it names no cache folder",
-    # calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
+    # annotations, calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
+    "annotations.duplicate_id": "an annotation edit repeats the id of an earlier edit in its set",
     "calibration.ambiguous": "calibrations of one tier and one date tie, so none is selected",
     "calibration.not_measured": "a calibration is estimated or calculated, so it is not a measured figure and isn't selected",
     "drawing.datum": "a drawing refers to a datum that drawing/datum_features doesn't declare",
@@ -419,7 +430,11 @@ _OWN: Mapping[str, str] = {
     "waiver.scope": "a waiver names another subject than the one it waives",
     "waiver.unapproved": "a waiver's decision is missing or isn't the user's approval",
     # freecad: the FreeCAD runtime (spec 015)
+    "freecad.addon_digest_mismatch": "a FreeCAD addon's commit archive doesn't hash to the sha256 its provider's lock pins, so nothing of it was extracted",
+    "freecad.addon_extract_refused": "a FreeCAD addon's commit archive can't be extracted inside its staging folder",
+    "freecad.addon_fetch_failed": "a FreeCAD addon's commit archive couldn't be fetched within its bounds",
     "freecad.lock_abi_mismatch": "a FreeCAD provider's lock pins a distribution with no wheel that FreeCAD's Python accepts",
+    "freecad.version_list_invalid": "the FreeCAD version list breaks its contract or lists a version or a platform twice, so it offers nothing",
     # guide: the guide tool
     "guide.fragment_invalid": "a guide fragment or tool-notes path is outside the guide folder, or its heading is missing",
     "guide.role_unknown": "the flow names no such role",

@@ -14,6 +14,8 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
   session; the lease that starts its process, the first or one after a failed start or an idle shutdown, starts it
   from its own opened bytes. It never raises: a lease on a name that isn't runnable, on a kind the host can't
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
+- ``check_inputs()`` is the lease's input check for a caller with no step interface, the doctor and setup: it reads each settings
+  and manifest file again and refuses a change since discovery with ``infra.provider.manifest_changed``.
 - ``preflight(name)`` is the preflight accessor (FR-030): the environment key of a runnable provider and the
   distributions it resolves, from its manifest and lock, before the environment is built or the provider starts.
 - ``lease(name).call(method, params, reply_headroom=..., budget_cap=...)`` is the dispatch seam (FR-019): as the
@@ -103,6 +105,7 @@ from benchhand_core.providers.inputs import (
     InputRoots,
     OpenedInputs,
     check_opened,
+    check_unchanged,
     lock_file,
     manifest_file,
     open_inputs,
@@ -111,6 +114,7 @@ from benchhand_core.providers.inputs import (
     read_file,
     settings_file,
     settings_target_changed,
+    target_changed,
 )
 from benchhand_core.providers.inspection import Inspection, inspect_discovery
 from benchhand_core.providers.process import Cancellation
@@ -280,14 +284,23 @@ class ProviderHost:
 
     def _presence_refusal(self) -> ProviderFailure | None:
         """``infra.provider.manifest_changed`` when a settings path the loader looked at, or a manifest path
-        discovery looked at, has a file now where it had none, or none where it had one, or a settings path it read
-        leads to another file now; else None."""
+        discovery looked at, has a file now where it had none, or none where it had one, or a settings or manifest
+        path it read leads to another file now; else None."""
         settings = [(path, present, "a benchhand.toml", False) for path, present in self._loaded.looked]
+        looked = self.discover().looked
         manifests = [
-            (each.path, each.present, f"the provider manifest {each.label}", each.by_file)
-            for each in self.discover().looked
+            (each.path, each.present, f"the provider manifest {each.label}", each.by_file) for each in looked
         ]
-        return presence_changed([*settings, *manifests]) or settings_target_changed(self._loaded.reads)
+        links = [
+            (each.lookup, each.path, f"the provider manifest {each.label}")
+            for each in looked
+            if each.lookup is not None
+        ]
+        return (
+            presence_changed([*settings, *manifests])
+            or settings_target_changed(self._loaded.reads)
+            or target_changed(links)
+        )
 
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """The files the host read, each under its project path or named root with the sha256 of the bytes it
@@ -297,7 +310,8 @@ class ProviderHost:
         that resolves outside its provider's package is left out, since it is never opened. A name that isn't
         runnable adds nothing. The list holds what the host read so far, whatever a call does next, so a call that
         fails before negotiation reports it all."""
-        return tuple(file for file in self._call_files(providers) if file.refusal is None)
+        files = (file for file in self._call_files(providers) if file.refusal is None)
+        return _distinct_files(list(files))
 
     def _call_files(self, providers: Sequence[str] | None) -> tuple[InputFile, ...]:
         """``input_files(providers)``, with a refused lock kept, so that its opening fails."""
@@ -308,7 +322,7 @@ class ProviderHost:
         ):
             lock = lock_file(each, self._input_roots)
             files += [] if lock is None else [lock]
-        return _distinct_files(files)
+        return _distinct_files(files, by_owner=True)
 
     def open_inputs(self, report: ToolReport, providers: Sequence[str] | None = None) -> OpenedInputs:
         """Open ``input_files(providers)`` through ``report``, spec 011's step interface, which reports each as a tool
@@ -322,6 +336,14 @@ class ProviderHost:
         if refusal is not None:
             raise refusal
         return open_inputs(report, self._call_files(providers))
+
+    def check_inputs(self) -> ProviderFailure | None:
+        """The per-call input check for a caller with no step interface, such as the doctor or setup: None when
+        every settings and manifest file discovery read still holds the same bytes and every path it looked at is
+        as present as it was, else the refusal, ``infra.provider.manifest_changed``. Discovery runs once per
+        session, so after such a change its inspection no longer shows the settings, and a lease would refuse the
+        call: a caller reports nothing from it and builds nothing for it. Starts nothing and reloads nothing."""
+        return self._presence_refusal() or check_unchanged(self._call_files(None))
 
     def preflight(self, name: str) -> Preflight:
         """The environment key and the pinned distributions of the runnable provider ``name``, from its manifest and
@@ -389,11 +411,12 @@ def _unstartable(provider: DiscoveredProvider, builder: EnvironmentBuilder | Non
     return None
 
 
-def _distinct_files(files: Sequence[InputFile]) -> tuple[InputFile, ...]:
-    """``files`` in order, each file once by its path."""
-    seen: dict[Path, InputFile] = {}
+def _distinct_files(files: Sequence[InputFile], *, by_owner: bool = False) -> tuple[InputFile, ...]:
+    """``files`` in order, each file once by its path, or once for each owner of it with ``by_owner``: a lock two
+    providers pin is read once but each keeps its own."""
+    seen: dict[tuple[Path, str | None], InputFile] = {}
     for file in files:
-        seen.setdefault(file.real, file)
+        seen.setdefault((file.real, file.owner if by_owner else None), file)
     return tuple(seen.values())
 
 

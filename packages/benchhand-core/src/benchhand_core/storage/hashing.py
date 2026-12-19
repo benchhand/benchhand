@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
 from benchhand_contracts import Finding, violations
@@ -105,18 +106,33 @@ def _digest(top: Path, tree: str, relative: Path) -> str:
         raise _refused(f"{tree}/{relative.as_posix()}", "is not a regular file or folder") from None
 
 
-def snapshot(project: Path, tree: str = "design") -> dict[str, str]:
-    """The sha256 of every record file below `project`/`tree`, keyed by its POSIX path below the tree and sorted;
-    junk skipped. Raises `TreeRefusedError` for a link or a non-regular file."""
-    top = _root(project, tree)
-    files: dict[str, str] = {}
+def _walk(top: Path, tree: str) -> Iterator[Path]:
+    """Each record file's path below the tree root `top`, folder by folder in sorted order; junk skipped."""
     for folder, folders, names in top.walk(on_error=_raise):
         below = folder.relative_to(top)
         folders[:] = sorted(name for name in folders if _kept(top, tree, below / name))
         for name in names:
             if _kept(top, tree, below / name):
-                files[(below / name).as_posix()] = _digest(top, tree, below / name)
+                yield below / name
+
+
+def snapshot(project: Path, tree: str = "design") -> dict[str, str]:
+    """The sha256 of every record file below `project`/`tree`, keyed by its POSIX path below the tree and sorted;
+    junk skipped. Raises `TreeRefusedError` for a link or a non-regular file."""
+    top = _root(project, tree)
+    files = {relative.as_posix(): _digest(top, tree, relative) for relative in _walk(top, tree)}
     return dict(sorted(files.items()))
+
+
+def record_paths(project: Path, tree: str = "design") -> tuple[str, ...]:
+    """The keys of `snapshot(project, tree)`, sorted, with no file read: the walk and its refusals are the same."""
+    top = _root(project, tree)
+    paths: list[str] = []
+    for relative in _walk(top, tree):
+        if not (top / relative).is_file():  # a link was refused by the walk, so this is the entry itself
+            raise _refused(f"{tree}/{relative.as_posix()}", "is not a regular file or folder")
+        paths.append(relative.as_posix())
+    return tuple(sorted(paths))
 
 
 def tree_sha256(project: Path, tree: str = "design") -> str:
