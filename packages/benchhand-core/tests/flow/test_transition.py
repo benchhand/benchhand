@@ -58,6 +58,7 @@ from benchhand_core.flow.activation import (
     edge_activation,
     gate_activation,
     gate_context,
+    open_profile_findings,
     read_sealed_version,
 )
 from benchhand_core.flow.approval_scope import item_scope
@@ -83,10 +84,13 @@ from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import warning
 from benchhand_core.record.model import Decision, Record, as_json
+from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.selection.refresh import RefreshKind, RefreshPlan, SelectionRefresh
 from benchhand_core.record.store import decision_from_text, render_new_decision
 from pydantic import ValidationError
 from record.evidence.conftest import build, host_seal, seal_check
+from record.selection.test_confirm import confirm, publish
+from record.selection.test_confirm import ready as ready  # a fixture
 from record.test_assembly_budget import nest_a_deep_chain
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
@@ -185,7 +189,7 @@ def _sealed(root: Path, record: Record, *labels: str) -> dict[str, SealedVersion
 def _derive(root: Path, flow: LoadedFlow, reader: FactReader, *labels: str) -> GateContext:
     """The gate context of one call on the record at `root`, its versions `labels` and the late facts `reader`."""
     record = _record(root)
-    inputs = GateInputs(flow, record, _policy(root, flow), reader)
+    inputs = GateInputs(flow, record, _policy(root, flow), reader, profile=open_profile_findings(root))
     return gate_context(inputs, SyntaxOnlyCel(), _sealed(root, record, *labels))
 
 
@@ -279,7 +283,9 @@ def test_a_passing_full_check_of_another_version_is_not_full_passed(lamp_arm: Pa
     assert sealed is not None and sealed.full_check is not None
     # A passing v2 packet, indexed under the provisional decision's v1.
     mislabelled = replace(sealed, full_check=sealed.full_check.model_copy(update={"version": "v2"}))
-    inputs = GateInputs(flow, record, _policy(lamp_arm, flow), NoLateFacts())
+    inputs = GateInputs(
+        flow, record, _policy(lamp_arm, flow), NoLateFacts(), profile=open_profile_findings(lamp_arm)
+    )
     context = gate_context(inputs, SyntaxOnlyCel(), {"v1": mislabelled})
     data = bindings(gate_activation(context, "layout_freeze", mislabelled))
 
@@ -636,7 +642,7 @@ def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path,
 
     gate = _valid("GateActivation", gate_activation(context, "layout_freeze", sealed, _request(quote="yes")))
     _valid("GateActivation", gate_activation(context, "intent"))
-    edge = _valid("EdgeActivation", edge_activation(context.record, context.facts))
+    edge = _valid("EdgeActivation", edge_activation(context.record, context.facts, context.profile))
 
     assert gate["version"] == {
         "label": "v1",
@@ -838,7 +844,7 @@ def test_an_absent_selection_currency_fact_fails_each_rule_that_reads_it(
     activation, whose absent optional variables (version, answer and the rest) the host leaves unbound."""
     context = _context(lamp_arm, flow, reader)
     gate = _valid("GateActivation", gate_activation(context, "layout_freeze"))
-    edge = _valid("EdgeActivation", edge_activation(context.record, reader))
+    edge = _valid("EdgeActivation", edge_activation(context.record, reader, context.profile))
     host = CelHost(_HOST_SCOPES)
     gate_program = _host_program(host, _host_load(host, _CURRENT), _CURRENT)
     edge_rule = host.check(ScopeSlot.edge_guard, _CURRENT)
@@ -885,18 +891,76 @@ def test_a_passing_full_packet_is_not_full_passed_while_the_full_step_fails(
     assert _gates(lamp_arm, shipped_flow, _Synthetic(), "v1")["parts"].state == "full_passed"
 
 
-def test_the_specify_to_concept_edge_is_refused_while_the_profile_check_is_unavailable(
-    lamp_arm: Path, shipped_flow: LoadedFlow
-) -> None:
-    data = _valid("EdgeActivation", edge_activation(_record(lamp_arm), NoLateFacts()))
-    (index,) = [i for i, e in enumerate(shipped_flow.flow.edges) if (e.from_, e.to) == ("specify", "concept")]
+# --- the profile findings' stage (FR-059) ---------------------------------------------------------------------
 
-    record = data["record"]
-    assert isinstance(record, dict)
-    assert (len(record["requirements"]) > 0, record["interfaces"]) == (True, {"present": True})
-    assert record["profile"] == {"findings": [{"code": "flow.profile.unavailable"}]}
-    assert "STUB(bhn-bdbzh)" in inspect.getsource(activation)
-    assert SyntaxOnlyCel().eval(shipped_flow.program(f"/edges/{index}/guard"), data) is False
+NOT_ASKED = ("profile.not_asked", "design/product.yaml", "/flow/profile/asked/storage~1sealed_binaries")
+
+
+def _answer_storage(root: Path) -> None:
+    """Record the storage question's answer, the default `ignored` accepted, so the profile check of the lamp-arm
+    record, whose one open finding is that question never asked, finds none."""
+    data = yaml.safe_load((root / PRODUCT).read_text(encoding="utf-8"))
+    data["storage"] = {**data.get("storage", {}), "sealed_binaries": "ignored"}
+    data["flow"]["profile"]["asked"]["storage/sealed_binaries"] = "asked-accepted-default"
+    (root / PRODUCT).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _walk_to(root: Path, stage: str) -> None:
+    """Edit product.yaml by hand so that `flow.stage` moves from where it is to `stage`."""
+    data = yaml.safe_load((root / PRODUCT).read_text(encoding="utf-8"))
+    data["flow"]["stage"] = stage
+    (root / PRODUCT).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+@pytest.mark.parametrize("open_finding", [True, False])
+def test_profile_findings_block_from_specify(
+    ready: Path, shipped_flow: LoadedFlow, open_finding: bool
+) -> None:
+    """The shipped flow on the lamp-arm record with a confirmed selection: each step from ground to layout, with
+    the user's approval at each human gate. The record's profile findings come from spec 005's profile check."""
+    assert publish(ready, confirm(ready)).decision_id == "DR-011"
+    (ready / POLICY_FILE).write_text(yaml.safe_dump({"policy_version": 1}), encoding="utf-8")
+    if not open_finding:
+        _answer_storage(ready)
+    found = [(f.code, f.path, f.pointer) for f in check_profile(ready) if f.severity.value == "error"]
+    assert found == ([NOT_ASKED] if open_finding else [])
+    _walk_to(ready, "ground")
+    build(ready)
+    state = replace(_state(ready, shipped_flow), facts=_Synthetic())
+
+    ground = transition(state)
+    intent = _approve(state, version="v1", request=_approval_request())
+    specify = transition(state)
+    # The refused edge leaves the stage at specify: move it on by hand to judge the variant gate.
+    _walk_to(ready, "concept")
+    variant = _approve(state, version="v1", request=_approval_request())
+
+    assert (ground.status, ground.stage) == (EnvelopeStatus.ok, Stage.intent)
+    assert (intent.status, intent.stage) == (EnvelopeStatus.ok, Stage.specify)
+    if open_finding:
+        _refused_with(specify, stage="specify")
+        assert specify.reason == "the guard of the edge specify to concept doesn't hold"
+        assert [(f.code, f.path, f.pointer) for f in specify.findings] == [NOT_ASKED]
+        _refused_with(variant, stage="concept")
+        assert variant.reason == "the human step of gate variant doesn't hold: /gates/1/requires/human/1"
+        assert [(f.code, f.path, f.pointer) for f in variant.findings] == [NOT_ASKED]
+    else:
+        assert (specify.status, specify.stage) == (EnvelopeStatus.ok, Stage.concept)
+        assert (variant.status, variant.stage) == (EnvelopeStatus.ok, Stage.layout)
+    assert _stage_of(ready) == ("concept" if open_finding else "layout")
+
+
+def test_a_profile_warning_is_no_open_finding(lamp_arm: Path) -> None:
+    """The storage question asked, its legacy yes or no kept and no sealed_binaries recorded: the profile check
+    warns `profile.storage_superseded` and reports no error, so no profile finding is open."""
+    data = yaml.safe_load((lamp_arm / PRODUCT).read_text(encoding="utf-8"))
+    data["flow"]["profile"]["asked"]["storage/sealed_binaries"] = "asked-accepted-default"
+    (lamp_arm / PRODUCT).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    assert [(f.code, f.severity.value) for f in check_profile(lamp_arm)] == [
+        ("profile.storage_superseded", "warning")
+    ]
+    assert open_profile_findings(lamp_arm) == ()
 
 
 def test_a_sweep_not_assessed_refuses_the_human_step(lamp_arm: Path, shipped_flow: LoadedFlow) -> None:
@@ -1022,7 +1086,7 @@ def test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation(
 
     variant = _valid("GateActivation", gate_activation(context, "variant"))
     layout = _valid("GateActivation", gate_activation(context, "layout_freeze", sealed))
-    edge = _valid("EdgeActivation", edge_activation(context.record, context.facts))
+    edge = _valid("EdgeActivation", edge_activation(context.record, context.facts, context.profile))
 
     assert variant["record"]["concept"] == {"handoff": {"checked": True}}  # type: ignore[index]
     assert _passes(flow, "variant", "human", variant, "record.concept.handoff.checked")
