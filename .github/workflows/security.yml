@@ -1,25 +1,21 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Each action is pinned to a full SHA with its version as a comment,
-# which zizmor and Dependabot read; those lines exceed 80 columns.
+# The shared workflow is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; those
+# lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: security
-# The vulnerability audit queries osv.dev, so a new advisory can fail it without a change in this repository. It
-# runs nightly, on demand, and on a pull request that changes a lockfile, so a pull request that adds a vulnerable
-# dependency is caught before it merges (bead bhn-3ea2p). A lockfile reaches `main` only through such a pull
-# request, so there is no push run. The secret scan is in secrets.yml.
+# The dependency audit (the shared supply-chain.yml): osv-scanner over every lockfile, plus pip-audit, govulncheck,
+# zizmor and, on a pull request, dependency-review for the ecosystems a change touches. osv.dev can report a new
+# advisory without a change in this repository, so the audit is not part of ci.yml's gate: it runs on every pull
+# request (the shared planner picks the auditors from the changed files, so no path filter), nightly with every
+# auditor, and on demand. contracts/osv-scanner.toml keeps its waivers for its directory. The secret scan is in
+# secrets.yml.
 on:
   pull_request:
-    paths:
-      - uv.lock
-      - ui/pnpm-lock.yaml
-      - contracts/pnpm-lock.yaml
-      - contracts/osv-scanner.toml
-      - mise.toml
-      - mise.lock
-      - .github/workflows/security.yml
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
@@ -32,22 +28,10 @@ permissions:
   contents: read
 
 jobs:
-  # Known vulnerabilities in uv.lock and both pnpm lockfiles (osv.dev).
-  audit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
-        with:
-          just-version: 1.59.0
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        env:
-          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
-        with:
-          version: 2026.12.4
-          install_args: osv-scanner
-          cache: false
-      - run: just audit
+  supply-chain:
+    uses: srobroek/ci-workflows/.github/workflows/supply-chain.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions:
+      contents: read
+    with:
+      # No workflow here uploads SARIF to code scanning, so no artifact is kept for it.
+      sarif: false
