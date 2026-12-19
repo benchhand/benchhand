@@ -85,8 +85,6 @@ STUB_BEADS = {
     "contracts.describe": "bhn-o6zcf",
     "env.doctor": "bhn-95yf",
     "env.setup": "bhn-wqqi",
-    "evidence.assess": "bhn-f9nh",
-    "evidence.digest": "bhn-f9nh",
     "flow.guide": "bhn-itwi",
     "flow.impact": "bhn-wn9bm",
     "jobs.cancel": "bhn-3ca0.1",
@@ -104,7 +102,6 @@ STUB_BEADS = {
     "project.open": "bhn-mzzfr",
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",
-    "record.validate": "bhn-f9nh",
     "sdk.describe": "bhn-ktmb",
     "selection.assess": "bhn-299p8",
     "version.parts": "bhn-90es",
@@ -116,11 +113,18 @@ HIDDEN_PLACEHOLDERS = frozenset({"provider.cli", "provider.cli_admin"})
 FR-062, bhn-st9hf): the chain refuses them as ``chain.dispatch.unknown_tool`` on every surface, admin or not."""
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
+EDGE_PACKAGE_GAP = ["chain.provenance.input_outside_roots"] * 2
+"""What the command-line edge adds to a ``record.validate`` run: the packaged flow and the shipped service-class
+table lie in ``benchhand_core``, outside the package root the edge names (``benchhand``'s folder), so the stamp
+can't name them. A known gap of the edge, as for ``rules.compile`` (``test_f05_paths.py``)."""
 BUILT_SEED_RESULTS = {
     "env.doctor": ("ok", []),
+    "evidence.assess": ("error", ["evidence.version_unknown"]),
+    "evidence.digest": ("error", ["evidence.version_unknown"]),
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.read": ("ok", []),
+    "record.validate": ("ok", EDGE_PACKAGE_GAP),
     "record.write_decision": ("ok", []),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
     "version.verify": ("error", ["version.not_sealed"]),

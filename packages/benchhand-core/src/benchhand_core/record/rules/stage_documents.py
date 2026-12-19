@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from importlib.resources import files
+from importlib.resources.abc import Traversable
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow.flow_schema import FlowStage
@@ -63,8 +64,12 @@ class FlowUnreadableError(Exception):
         return error(self.code, FLOW_FILE, "the packaged flow does not read")
 
 
+def _packaged_flow(name: str = FLOW_FILE) -> Traversable:
+    return files("benchhand_core.flow") / "data" / name
+
+
 def _packaged_flow_bytes(name: str = FLOW_FILE) -> bytes:
-    return (files("benchhand_core.flow") / "data" / name).read_bytes()
+    return _packaged_flow(name).read_bytes()
 
 
 # Hybrid revision 2, data/hybrid-2.yaml: hybrid revision 1 with layout_freeze's selection-currency requirement and
@@ -92,6 +97,15 @@ def _profile_key(pin: FlowDefinition | None) -> tuple[str, int] | None:
 def shipped_stage_outputs() -> StageOutputs:
     """The stage-output map of the shipped legacy flow (`shipped_flow`)."""
     return stage_outputs(shipped_flow())
+
+
+def shipped_flow_resource(pin: FlowDefinition | None = None) -> Traversable:
+    """The packaged file `shipped_flow(pin)` reads, which a tool reports as its input (FR-045). ValueError for
+    a pin no packaged flow has (`known_profile`)."""
+    name = _PROFILE_FILES.get(_profile_key(pin))
+    if name is None:
+        raise ValueError("no packaged flow for this profile pin")
+    return _packaged_flow(name)
 
 
 def shipped_flow(pin: FlowDefinition | None = None) -> Flow:

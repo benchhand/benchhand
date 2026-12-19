@@ -32,6 +32,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from importlib.resources import files
+from importlib.resources.abc import Traversable
 from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Obligation, ServiceClass
@@ -57,6 +58,7 @@ __all__ = [
     "read_table",
     "service_classes",
     "shipped",
+    "table_resource",
 ]
 
 CONTRACT = "service-scope"
@@ -158,11 +160,16 @@ def read_table(raw: bytes) -> ScopeTable:
     return ScopeTable(table) if _keeps_classes(table) else _refused("/classes")
 
 
+def table_resource() -> Traversable:
+    """The shipped table's file in the installed package, which a tool reports as its input (FR-045)."""
+    return files("benchhand_core.record.evidence") / "data" / TABLE_FILE
+
+
 @functools.cache
 def _loaded() -> ScopeTable:
     """The shipped table, read and checked once per process; never handed out."""
     try:
-        raw = (files("benchhand_core.record.evidence") / "data" / TABLE_FILE).read_bytes()
+        raw = table_resource().read_bytes()
     except OSError:
         return _refused()
     return read_table(raw)
