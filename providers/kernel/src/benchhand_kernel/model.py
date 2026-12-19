@@ -13,6 +13,7 @@ line (FR-003)."""
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
@@ -25,15 +26,20 @@ class ModelError(Exception):
 
 def load_model(path: Path) -> ModuleType:
     """The module of the model file at ``path``, executed in a fresh namespace named after the path, so two models
-    never share one. The file's bytes are read now and compiled, never taken from a bytecode cache, and no bytecode
-    is written: an edit that keeps the file's size and modification time still changes what is built (FR-020)."""
+    never share one. Its ``__spec__``, ``__loader__`` and ``__file__`` name the resolved absolute path. The file's
+    bytes are read now and compiled, never taken from a bytecode cache, and no bytecode is written: an edit that
+    keeps the file's size and modification time still changes what is built (FR-020)."""
+    absolute = path.resolve()
     try:
-        source = path.read_bytes()
+        source = absolute.read_bytes()
     except OSError as error:
         raise ModelError(f"{path}: it can't be read: {error.strerror or error}") from None
-    module = ModuleType("benchhand_model_" + hashlib.sha256(str(path).encode()).hexdigest()[:16])
-    module.__file__ = str(path)
-    exec(compile(source, str(path), "exec", dont_inherit=True), module.__dict__)
+    name = "benchhand_model_" + hashlib.sha256(str(absolute).encode()).hexdigest()[:16]
+    spec = importlib.util.spec_from_file_location(name, absolute)
+    if spec is None or spec.loader is None:
+        raise ModelError(f"{path}: it can't be loaded as a Python module")
+    module = importlib.util.module_from_spec(spec)
+    exec(compile(source, str(absolute), "exec", dont_inherit=True), module.__dict__)
     return module
 
 

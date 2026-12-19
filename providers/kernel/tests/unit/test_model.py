@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from benchhand_kernel.model import ModelError, build_result
+from benchhand_kernel.model import ModelError, build_result, load_model
 
 MODEL = "PARAMS = {{'width': {width}}}\n\n\ndef build(params):\n    return params['width']\n"
 
@@ -45,3 +45,21 @@ def test_a_model_that_cannot_be_read_names_its_file(tmp_path: Path) -> None:
         build_result(path)
 
     assert str(refused.value) == f"{path}: it can't be read: No such file or directory"
+
+
+def test_a_model_given_a_relative_path_keeps_its_module_metadata_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A direct caller may pass a relative path: the module still carries a spec, a loader and an absolute
+    ``__file__`` for the resolved file, as an import would set them, and ``build`` sees them."""
+    (tmp_path / "model.py").write_text(
+        "PARAMS = {}\n\n\ndef build(params):\n    return __spec__.origin, __loader__.path, __file__\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    module = load_model(Path("model.py"))
+    absolute = str(tmp_path.resolve() / "model.py")
+
+    assert (module.__spec__.origin, module.__spec__.name) == (absolute, module.__name__)
+    assert (module.__loader__.path, module.__file__) == (absolute, absolute)
+    assert build_result(Path("model.py")) == (absolute, absolute, absolute)

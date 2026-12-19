@@ -390,18 +390,31 @@ def _problem(requirement: Requirement, target: TargetEnvironment, lock: AppliedL
     return None
 
 
+def _unpinned_kernel(header: Header, target: TargetEnvironment) -> str | None:
+    """Why no requirement naming the header's kernel applies in ``target``, or None when one does or may. An
+    undecidable marker already has its own finding, so only requirements whose markers are all false count."""
+    named = [each for each in header.requirements if _KERNEL_OF.get(each.name) is header.kernel]
+    if any(_applies(each.marker, target.markers()) is not False for each in named):
+        return None
+    return f"the header selects {header.kernel.value} and no pin of it applies on {target.platform}"
+
+
 def incompatibilities(
     part: PartHeader, target: TargetEnvironment, distributions: Iterable[ResolvedDistribution]
 ) -> tuple[Finding, ...]:
     """One finding for the header's Python if the selected interpreter doesn't meet it, and one for each dependency
     that applies in ``target`` and that the lock entries applying there don't satisfy or can't be shown to
     (FR-072). ``distributions`` is the chosen manifest's resolved set. A dependency whose marker is false in
-    ``target`` doesn't apply there, as the installer would leave it out."""
+    ``target`` doesn't apply there, as the installer would leave it out, but the kernel the header selects must
+    have a requirement that applies, or the lock's kernel would build the part unchecked."""
     header = part.header
     found: list[Finding] = []
     if not satisfies(target.python, header.requires_python):
         message = f"the header requires Python {header.requires_python} and the lock selects {target.python}"
         found.append(_incompatible(part.path, part.pn, message))
+    unpinned = _unpinned_kernel(header, target)
+    if unpinned is not None:
+        found.append(_incompatible(part.path, part.pn, unpinned))
     lock = applied_lock(distributions, target)
     for each in header.requirements:
         problem = _problem(each, target, lock)

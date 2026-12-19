@@ -229,6 +229,21 @@ def test_a_requirement_whose_marker_is_false_in_the_environment_does_not_apply_a
     assert _messages(old_python, LINUX) == []
 
 
+def test_a_header_whose_only_kernel_pin_does_not_apply_on_the_target_is_refused() -> None:
+    """FR-072: an inactive dependency is skipped, but the kernel the header selects must have a pin that applies,
+    or the lock's build123d 0.13.0 would build a part that pins 0.12.0 on Windows only."""
+    default = header.default_header()
+    windows_pin = _part(
+        default.replace('"build123d==0.13.0"', "\"build123d==0.12.0; sys_platform == 'win32'\"")
+    )
+    assert windows_pin.header.kernel is KernelName.build123d
+
+    assert _messages(windows_pin, LINUX) == [
+        "the header selects build123d and no pin of it applies on linux-x86_64"
+    ]
+    assert _messages(windows_pin, WINDOWS) == ["the header pins build123d==0.12.0 and the lock holds 0.13.0"]
+
+
 def test_a_requirement_the_checker_cannot_verify_is_refused_not_dropped() -> None:
     url = _part(
         BUILD123D_HEADER.replace('"build123d==0.13.0"', '"build123d @ https://example.invalid/b.whl"')
