@@ -15,6 +15,9 @@ from typing import Literal
 from benchhand_contracts import Finding
 
 ABSENT = "freecad.absent"
+INSTALL_CONFLICT = "freecad.install_conflict"
+"""A managed version folder without a valid record (FR-065); the lookup raises it, as a warning, for a record
+whose executable leads out of its install."""
 UNSUPPORTED_VERSION = "freecad.unsupported_version"
 UNUSABLE_OVERRIDE = "freecad.unusable_override"
 VERSION_DEPRECATED = "freecad.version_deprecated"
@@ -84,7 +87,7 @@ def unusable_override(executable: str, reason: str, fix: str) -> Finding:
 
 
 def not_accepted(executable: str, version: str | None, why: str, fix: str) -> Finding:
-    """A FreeCAD that is removed, not on the list or unreadable, and was not selected."""
+    """A FreeCAD that is removed, not on the list, unreadable or can't be started, and was not selected."""
     named = f"FreeCAD {version}" if version else "FreeCAD"
     return error(UNSUPPORTED_VERSION, executable, f"{named} at {executable} {why}.", action=fix)
 
@@ -93,6 +96,17 @@ def unlisted_allowed(executable: str, version: str | None, why: str, fix: str) -
     """A FreeCAD that is not on the list, selected because ``--allow-unsupported`` was given (FR-009)."""
     named = f"FreeCAD {version}" if version else "FreeCAD"
     return warning(UNSUPPORTED_VERSION, executable, f"{named} at {executable} {why}.{_ALLOWED}", action=fix)
+
+
+def install_outside(folder: str, freecadcmd: str) -> Finding:
+    """A managed install whose record names an executable that resolves outside the install folder. The install
+    is skipped and the lookup goes on."""
+    return warning(
+        INSTALL_CONFLICT,
+        folder,
+        f"The managed install at {folder} names {freecadcmd}, which leads out of the install. It is skipped.",
+        action="remove the folder and run `benchhand setup` to install FreeCAD again",
+    )
 
 
 def deprecated(executable: str, version: str, supported: list[str]) -> Finding:

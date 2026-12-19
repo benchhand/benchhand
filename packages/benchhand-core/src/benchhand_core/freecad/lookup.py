@@ -13,30 +13,41 @@ data-model.md, Lookup).
   managed download. A FreeCAD that is present but unsupported is never reported absent;
 * ``Absent``: no FreeCAD anywhere, with the fix ``benchhand setup``.
 
-A set ``FREECADCMD`` is the only candidate and never falls back (FR-006). Otherwise the places are tried in order:
-the managed installs (newest first), PATH (``freecadcmd``, ``FreeCADCmd``), the macOS app bundle and the AppImage
-location. The first supported or deprecated candidate is selected (FR-005); with none, the first ``unlisted`` one
-under ``--allow-unsupported``, else the first one found is refused (FR-042). A ``removed`` version is never usable
-(FR-009), and a ``candidate`` entry counts as unlisted (FR-054).
+A set ``FREECADCMD`` is the only candidate and never falls back (FR-006). A bare name is looked up on PATH, once,
+here; a path is made absolute in this process's working folder. Every candidate is absolute before it is checked,
+read and returned, so the version read, which runs in the temp folder, runs the file the lookup checked. Otherwise
+the places are tried in order: the managed installs (newest first), PATH (``freecadcmd``, ``FreeCADCmd``), the
+macOS app bundle and the AppImage location. The first supported or deprecated candidate is selected (FR-005); with
+none, the first ``unlisted`` one under ``--allow-unsupported``, else the first one found is refused (FR-042). A
+``removed`` version is never usable (FR-009), and a ``candidate`` entry counts as unlisted (FR-054).
 
 A candidate's version is read by running it once with ``--version``: stdin from ``/dev/null``, the allowlisted
 provider environment without the server's ``PYTHON*`` and FreeCAD variables, under ``freecad.version_read_timeout_s``
 (FR-067, research R3). It starts no provider and opens no socket. A read that fails, times out or prints no version
-leaves the version unknown, which counts as unlisted. No ownership, ancestry or writable-folder check runs (FR-012
-removed, ADR-0026). The lookup only looks: it installs nothing and imports no FreeCAD (FR-034).
+leaves the version unknown, which counts as unlisted. A candidate that can't be started at all, such as a script
+whose interpreter is missing, is refused and never selected, even under ``--allow-unsupported``.
+
+A managed install is a folder under the managed root whose ``install.json`` is a regular file within the record
+text cap that the published ``env/freecad-install`` schema accepts, so a FIFO can't hang the lookup and a ``..``
+segment can't name a file outside the install. An executable that still resolves outside its install, through a
+link, is skipped with a ``freecad.install_conflict`` warning. Installs are tried newest version first, then by
+folder name. No ownership, ancestry or writable-folder check runs (FR-012 removed, ADR-0026). The lookup only
+looks: it installs nothing and imports no FreeCAD (FR-034).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.env.freecad_install_schema import FreecadInstall
 from benchhand_contracts.models.env.freecad_probe_schema import FreecadListedStatus, FreecadLookupSource
 from benchhand_contracts.models.env.freecad_versions_schema import FreecadVersionStatus
@@ -48,9 +59,12 @@ from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.limits import LIMITS
 from benchhand_core.freecad.versions import VersionList, shipped, version_key
 from benchhand_core.providers.process import provider_environment
+from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
 
 FREECADCMD_VARIABLE = "FREECADCMD"
 INSTALL_RECORD = "install.json"
+INSTALL_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/env/freecad-install.schema.json"
 PATH_NAMES = ("freecadcmd", "FreeCADCmd")
 MACOS_APP_COMMAND = Path("FreeCAD.app/Contents/Resources/bin/freecadcmd")
 APPIMAGE_LINK = Path(".local/bin/freecadcmd")
@@ -87,8 +101,8 @@ class Selected:
 
 @dataclass(frozen=True)
 class Refused:
-    """A FreeCAD that is present and not usable: the candidate with its version, its status (None for an
-    ``FREECADCMD`` that can't run), the findings and the fix."""
+    """A FreeCAD that is present and not usable: the candidate with its version, its status (None for one that
+    can't run or can't be started), the findings and the fix."""
 
     candidate: Candidate
     status: Status | None
@@ -124,14 +138,17 @@ def lookup(
     judge = _Judge(host, listed, timeout)
     override = host.environ.get(FREECADCMD_VARIABLE)
     if override:
-        return _explicit(judge, Path(override), allow_unsupported)
-    return _choose(judge, _places(host), allow_unsupported)
+        return _explicit(judge, override, allow_unsupported)
+    notes: list[Finding] = []
+    result = _choose(judge, map(judge, _places(host, notes)), allow_unsupported)
+    return replace(result, findings=(*result.findings, *notes)) if notes else result
 
 
 @dataclass(frozen=True)
 class _Judged:
     candidate: Candidate
-    status: Status
+    status: Status | None
+    """None for a candidate that can't be started."""
     why: str
     """What is wrong with a candidate that isn't supported or deprecated, to follow ``FreeCAD <version> at <path>``."""
 
@@ -145,7 +162,10 @@ class _Judge:
         self.timeout = timeout
 
     def __call__(self, candidate: Candidate) -> _Judged:
-        version = read_version(candidate.executable, self.host.environ, self.timeout)
+        try:
+            version = read_version(candidate.executable, self.host.environ, self.timeout)
+        except OSError as error:
+            return _Judged(candidate, None, f"cannot be started ({error.strerror or type(error).__name__})")
         read = replace(candidate, version=version)
         if version is None:
             return _Judged(read, "unlisted", "gave no version")
@@ -168,24 +188,44 @@ class _Judge:
         return sorted(found, key=version_key, reverse=True)
 
 
-def _explicit(judge: _Judge, path: Path, allow_unsupported: bool) -> LookupResult:
-    """``FREECADCMD`` is the only candidate: a file that can't run is refused by name, never replaced."""
+def _explicit(judge: _Judge, override: str, allow_unsupported: bool) -> LookupResult:
+    """``FREECADCMD`` is the only candidate: one that can't run or can't be started is refused by name, never
+    replaced. A bare name is looked up on the host's PATH here, once; a path is made absolute."""
+    if os.sep in override:
+        path: Path | None = Path(override).absolute()
+    else:
+        found = resolve_program(override, judge.host.environ)
+        path = Path(found) if found is not None else None
+    if path is None:
+        return _unusable(
+            judge,
+            Candidate(Path(override), FreecadLookupSource.environment),
+            "names no executable file on PATH",
+        )
     candidate = Candidate(path, FreecadLookupSource.environment)
     if not _runnable(path):
-        fix = findings.refusal_fix(judge.supported())
-        reason = "does not exist" if not path.exists() else "is not an executable file"
-        found = findings.unusable_override(str(path), reason, fix)
-        return Refused(candidate, None, (found,), fix)
-    return _choose(judge, iter([candidate]), allow_unsupported)
+        return _unusable(
+            judge, candidate, "does not exist" if not path.exists() else "is not an executable file"
+        )
+    one = judge(candidate)
+    if one.status is None:
+        return _unusable(judge, one.candidate, one.why)
+    return _choose(judge, iter([one]), allow_unsupported)
 
 
-def _choose(judge: _Judge, candidates: Iterator[Candidate], allow_unsupported: bool) -> LookupResult:
+def _unusable(judge: _Judge, candidate: Candidate, reason: str) -> Refused:
+    fix = findings.refusal_fix(judge.supported())
+    return Refused(
+        candidate, None, (findings.unusable_override(str(candidate.executable), reason, fix),), fix
+    )
+
+
+def _choose(judge: _Judge, candidates: Iterator[_Judged], allow_unsupported: bool) -> LookupResult:
     """The first supported or deprecated candidate, else the first ``unlisted`` one under ``--allow-unsupported``,
     else a refusal of the first one found, else absence. Candidates are read one by one, so a FreeCAD found early
-    spares the reads after it."""
+    spares the reads after it. One that can't be started is never selected."""
     judged: list[_Judged] = []
-    for candidate in candidates:
-        one = judge(candidate)
+    for one in candidates:
         if one.status in _ACCEPTED:
             return _selected(one, judge)
         judged.append(one)
@@ -218,19 +258,17 @@ def _refused(judged: _Judged, judge: _Judge) -> Refused:
 
 
 def read_version(executable: Path, environ: Mapping[str, str], timeout_s: float) -> str | None:
-    """The first three-part version ``executable --version`` prints, or None when it can't be started, doesn't
-    end within ``timeout_s``, exits non-zero or prints none (research R3). The child's group is killed on any
-    exit from the read."""
+    """The first three-part version ``executable --version`` prints, or None when it doesn't end within
+    ``timeout_s``, exits non-zero or prints none (research R3). ``OSError`` when it can't be started. The read
+    runs in the temp folder, so ``executable`` is absolute. The child's group is killed on any exit from the
+    read."""
     limits = ProbeLimits(timeout_s=timeout_s, max_output_bytes=VERSION_READ_MAX_BYTES)
-    try:
-        result = run_probe(
-            [str(executable), "--version"],
-            limits,
-            version_read_environment(environ),
-            cwd=tempfile.gettempdir(),
-        )
-    except OSError:
-        return None
+    result = run_probe(
+        [str(executable), "--version"],
+        limits,
+        version_read_environment(environ),
+        cwd=tempfile.gettempdir(),
+    )
     if result.outcome is not ProbeOutcome.done or result.returncode != 0:
         return None
     found = _VERSION.search(result.output.decode("utf-8", errors="replace"))
@@ -248,43 +286,67 @@ def _runnable(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
 
 
-def _places(host: Host) -> Iterator[Candidate]:
-    """Every candidate in the order of FR-005, lazily."""
-    for source, find in (
-        (FreecadLookupSource.managed, _managed),
+def _places(host: Host, notes: list[Finding]) -> Iterator[Candidate]:
+    """Every candidate in the order of FR-005, lazily, each absolute. A skipped managed install adds its finding
+    to ``notes``."""
+    finders: tuple[tuple[FreecadLookupSource, Callable[[Host], Iterator[Path]]], ...] = (
+        (FreecadLookupSource.managed, partial(_managed, notes=notes)),
         (FreecadLookupSource.path, _on_path),
         (FreecadLookupSource.macos_app, _macos_app),
         (FreecadLookupSource.appimage, _appimage),
-    ):
+    )
+    for source, find in finders:
         seen: set[Path] = set()
-        for path in find(host):
+        for found in find(host):
+            path = found.absolute()
             if path not in seen:
                 seen.add(path)
                 yield Candidate(path, source)
 
 
-def _managed(host: Host) -> Iterator[Path]:
-    """The executable of each install under the managed root that has a valid record, newest version first. A
-    folder without a valid record is not an install (data-model.md, Managed install)."""
-    installs: list[tuple[FreecadInstall, Path]] = []
+def _managed(host: Host, notes: list[Finding]) -> Iterator[Path]:
+    """The executable of each install under the managed root that has a valid record, newest version first and
+    then by folder name. A folder without a valid record is not an install (data-model.md, Managed install); one
+    whose executable leads out of the folder is skipped with a finding in ``notes``."""
     try:
-        folders = [entry for entry in host.managed_root.iterdir() if entry.is_dir()]
+        folders = sorted((entry for entry in host.managed_root.iterdir() if entry.is_dir()), key=str)
     except OSError:
         return
-    for folder in folders:
-        if (record := _record(folder)) is not None:
-            installs.append((record, folder))
-    for record, folder in sorted(installs, key=lambda pair: version_key(pair[0].version), reverse=True):
+    installs = [(record, folder) for folder in folders if (record := _record(folder)) is not None]
+    # A stable sort, so installs of one version keep their folder order.
+    installs.sort(key=lambda pair: version_key(pair[0].version), reverse=True)
+    for record, folder in installs:
         command = folder / record.freecadcmd
-        if _runnable(command):
+        if _leads_out(folder, record.freecadcmd):
+            notes.append(findings.install_outside(str(folder), record.freecadcmd))
+        elif _runnable(command):
             yield command
 
 
 def _record(folder: Path) -> FreecadInstall | None:
+    """The install record of ``folder`` when it is a regular file within the cap that the published schema
+    accepts, else None."""
     try:
-        return FreecadInstall.model_validate_json((folder / INSTALL_RECORD).read_bytes())
-    except (OSError, ValidationError):
+        data = json.loads(read_regular(folder / INSTALL_RECORD, MAX_TEXT_BYTES))
+    except (OSError, ValueError, RecursionError):
         return None
+    if violations(INSTALL_SCHEMA_ID, data):
+        return None
+    try:
+        return FreecadInstall.model_validate(data)
+    except ValidationError:
+        return None
+
+
+def _leads_out(folder: Path, relative: str) -> bool:
+    """Whether ``relative`` resolves outside ``folder``. One that can't be resolved is left to ``_runnable``."""
+    try:
+        inside(folder, relative)
+    except PathOutsideRootError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def _on_path(host: Host) -> Iterator[Path]:

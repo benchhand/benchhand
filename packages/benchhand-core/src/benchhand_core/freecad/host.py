@@ -82,9 +82,11 @@ class Host:
 
     @property
     def managed_root(self) -> Path:
-        """The folder whose subfolders ``<version>`` are the managed installs (FR-014, FR-044)."""
+        """The folder whose subfolders ``<version>`` are the managed installs (FR-014, FR-044), made absolute in
+        this process's working folder, so a relative ``BENCHHAND_FREECAD_ROOT`` names the same folder wherever a
+        child runs."""
         override = self.environ.get(ROOT_VARIABLE)
-        return Path(override) if override else self.data_dir / "freecad"
+        return (Path(override) if override else self.data_dir / "freecad").absolute()
 
     def shown(self, path: Path) -> str:
         """``path`` as the doctor shows it: ``~`` for the home folder (FR-011)."""

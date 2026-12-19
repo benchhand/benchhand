@@ -9,9 +9,13 @@ FR-042, FR-044, FR-054, FR-057, FR-067; SC-001, SC-002; research R11). Ported fr
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -99,6 +103,15 @@ def listed() -> VersionList:
     return result
 
 
+@pytest.fixture
+def probe_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The temp folder the version read runs in, made a known one for the test."""
+    folder = tmp_path / "probe-temp"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
 def stand_in(path: Path, version: str | None = "1.1.4", *, line: str | None = None) -> Path:
     """A ``freecadcmd`` that prints its version line, or nothing when ``version`` is None."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,25 +129,27 @@ def script(path: Path, body: str) -> Path:
     return path
 
 
+def record_of(version: str, freecadcmd: str = "squashfs-root/usr/bin/freecadcmd") -> str:
+    """The text of a valid ``install.json`` for ``version``."""
+    return json.dumps(
+        {
+            "version": version,
+            "platform": "linux-x86_64",
+            "kind": "appimage",
+            "url": f"https://example.com/{version}/a.AppImage",
+            "sha256": "ab" * 32,
+            "freecadcmd": freecadcmd,
+            "installed_at": "2026-11-30T09:14:02Z",
+        }
+    )
+
+
 def install(root: Path, version: str, *, record: bool = True) -> Path:
     """A managed install of ``version`` under ``root``, with its record, and its executable."""
     folder = root / version
     command = stand_in(folder / "squashfs-root" / "usr" / "bin" / "freecadcmd", version)
     if record:
-        (folder / "install.json").write_text(
-            json.dumps(
-                {
-                    "version": version,
-                    "platform": "linux-x86_64",
-                    "kind": "appimage",
-                    "url": f"https://example.com/{version}/a.AppImage",
-                    "sha256": "ab" * 32,
-                    "freecadcmd": "squashfs-root/usr/bin/freecadcmd",
-                    "installed_at": "2026-11-30T09:14:02Z",
-                }
-            ),
-            encoding="utf-8",
-        )
+        (folder / "install.json").write_text(record_of(version), encoding="utf-8")
     return command
 
 
@@ -450,13 +465,14 @@ def test_the_first_three_part_version_of_the_output_is_read(tmp_path: Path) -> N
     host = machine(tmp_path)
     command = stand_in(
         tmp_path / "bin" / "freecadcmd",
-        line="FreeCAD 1.10.2 Libs: 1.10.2R41000 (Git) Build type: Release 2.7",
+        line="FreeCAD 1.10.2 Libs: 1.9.3R41000 (Git) Build type: Release Python 3.11.9",
     )
     assert read_version(command, host.environ, 5) == "1.10.2"
 
 
-def test_version_read_environment(tmp_path: Path, listed: VersionList) -> None:
-    """FR-067: stdin from /dev/null, and no PYTHON* or FreeCAD path variable of the server in the child."""
+def test_version_read_environment(tmp_path: Path, listed: VersionList, probe_folder: Path) -> None:
+    """FR-067: stdin from /dev/null, the temp folder as the working folder, and no PYTHON* or FreeCAD path
+    variable of the server in the child."""
     seen = tmp_path / "seen.json"
     body = (
         "import json, os, sys\n"
@@ -486,7 +502,7 @@ def test_version_read_environment(tmp_path: Path, listed: VersionList) -> None:
     report = json.loads(seen.read_text(encoding="utf-8"))
     assert report["argv"] == ["--version"]
     assert report["stdin_is_null"] is True
-    assert report["cwd"] == str(Path(report["cwd"]))
+    assert report["cwd"] == os.path.realpath(probe_folder)
     assert report["env"] == {
         "PATH": str(tmp_path / "bin"),
         "HOME": str(tmp_path / "home"),
@@ -527,6 +543,193 @@ def test_benchhand_freecad_root_replaces_the_managed_root(tmp_path: Path, listed
     result = lookup(moved, versions=listed)
     assert isinstance(result, Selected)
     assert (result.source, result.executable) == (SOURCE.managed, command)
+
+
+def test_a_relative_freecadcmd_runs_the_file_in_the_callers_folder(
+    tmp_path: Path, listed: VersionList, probe_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two same-named stand-ins: the caller's ``mine/freecadcmd`` and one in the read's temp folder."""
+    here = tmp_path / "here"
+    mine = stand_in(here / "mine" / "freecadcmd", "1.2.0")
+    stand_in(probe_folder / "mine" / "freecadcmd", "0.19.4")
+    monkeypatch.chdir(here)
+    result = lookup(machine(tmp_path, FREECADCMD="mine/freecadcmd"), versions=listed)
+    assert result == Selected(mine, SOURCE.environment, "1.2.0", FreecadListedStatus.supported)
+
+
+def test_a_bare_freecadcmd_is_found_on_path_once_by_the_lookup(
+    tmp_path: Path, listed: VersionList, probe_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bare name is looked up on PATH, not in the caller's folder, and the file found is the one read."""
+    here = tmp_path / "here"
+    stand_in(here / "freecadcmd", "0.19.4")
+    on_path = stand_in(tmp_path / "bin" / "freecadcmd", "1.2.0")
+    monkeypatch.chdir(here)
+    host = machine(tmp_path, FREECADCMD="freecadcmd")
+    assert lookup(host, versions=listed) == Selected(
+        on_path, SOURCE.environment, "1.2.0", FreecadListedStatus.supported
+    )
+    on_path.unlink()
+    refused = lookup(host, versions=listed, allow_unsupported=True)
+    assert isinstance(refused, Refused)
+    assert (refused.candidate.executable, refused.status) == (Path("freecadcmd"), None)
+    assert [f.code for f in refused.findings] == ["freecad.unusable_override"]
+    assert refused.findings[0].message == (
+        "FREECADCMD points to freecadcmd, which names no executable file on PATH. No other FreeCAD is tried."
+    )
+
+
+def test_a_relative_freecad_root_is_taken_in_the_callers_folder(
+    tmp_path: Path, listed: VersionList, probe_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = tmp_path / "here"
+    command = install(here / "shared", "1.1.4")
+    stand_in(probe_folder / "shared" / "1.1.4" / "squashfs-root" / "usr" / "bin" / "freecadcmd", "0.19.4")
+    monkeypatch.chdir(here)
+    host = machine(tmp_path, **{ROOT_VARIABLE: "shared"})
+    result = lookup(host, versions=listed)
+    assert result == Selected(command, SOURCE.managed, "1.1.4", FreecadListedStatus.supported)
+    assert host.managed_root == here / "shared"
+
+
+@pytest.mark.parametrize("escape", ["../outside/freecadcmd", "squashfs-root/../../outside/freecadcmd"])
+def test_a_record_with_a_dotdot_segment_is_not_an_install(
+    tmp_path: Path, listed: VersionList, escape: str
+) -> None:
+    host = machine(tmp_path)
+    install(host.managed_root, "1.1.4")
+    (host.managed_root / "1.1.4" / "install.json").write_text(record_of("1.1.4", escape), encoding="utf-8")
+    stand_in(host.managed_root / "outside" / "freecadcmd", "1.2.0")
+    result = lookup(host, versions=listed)
+    assert isinstance(result, Absent)
+    assert [f.code for f in result.findings] == ["freecad.absent"]
+
+
+def test_a_managed_executable_that_leads_out_of_its_install_is_refused_with_a_finding(
+    tmp_path: Path, listed: VersionList
+) -> None:
+    host = machine(tmp_path)
+    command = install(host.managed_root, "1.1.4")
+    elsewhere = stand_in(tmp_path / "elsewhere" / "freecadcmd", "1.2.0")
+    command.unlink()
+    command.symlink_to(elsewhere)
+    folder = host.managed_root / "1.1.4"
+    absent = lookup(host, versions=listed)
+    assert isinstance(absent, Absent)
+    assert [(f.code, f.severity.value) for f in absent.findings] == [
+        ("freecad.absent", "error"),
+        ("freecad.install_conflict", "warning"),
+    ]
+    assert absent.findings[1].message == (
+        f"The managed install at {folder} names squashfs-root/usr/bin/freecadcmd, which leads out of the "
+        "install. It is skipped."
+    )
+    on_path = stand_in(tmp_path / "bin" / "freecadcmd", "1.1.4")
+    result = lookup(host, versions=listed)
+    assert isinstance(result, Selected)
+    assert (result.executable, result.source) == (on_path, SOURCE.path)
+    assert [f.code for f in result.findings] == ["freecad.install_conflict"]
+
+
+def test_a_managed_executable_linked_inside_its_install_is_used(tmp_path: Path, listed: VersionList) -> None:
+    host = machine(tmp_path)
+    command = install(host.managed_root, "1.1.4")
+    real = command.parents[2] / "AppRun"
+    command.rename(real)
+    command.symlink_to(Path("..") / ".." / "AppRun")
+    result = lookup(host, versions=listed)
+    assert result == Selected(command, SOURCE.managed, "1.1.4", FreecadListedStatus.supported)
+
+
+def test_a_fifo_record_is_refused_promptly(tmp_path: Path, listed: VersionList) -> None:
+    """A FIFO with no writer as ``install.json`` is not read, so it can't hang the lookup."""
+    host = machine(tmp_path)
+    install(host.managed_root, "1.1.4")
+    record = host.managed_root / "1.1.4" / "install.json"
+    record.unlink()
+    os.mkfifo(record)
+    results: list[object] = []
+    worker = threading.Thread(target=lambda: results.append(lookup(host, versions=listed)), daemon=True)
+    worker.start()
+    worker.join(5)
+    try:
+        assert not worker.is_alive()
+        assert len(results) == 1 and isinstance(results[0], Absent)
+    finally:
+        if worker.is_alive():  # release a reader blocked on the FIFO, so the thread ends
+            os.close(os.open(record, os.O_WRONLY | os.O_NONBLOCK))
+            worker.join(5)
+
+
+def test_an_oversized_record_is_refused(tmp_path: Path, listed: VersionList) -> None:
+    """A record past the 4 MiB text cap is refused unread, even when it is valid JSON."""
+    host = machine(tmp_path)
+    install(host.managed_root, "1.1.4")
+    record = host.managed_root / "1.1.4" / "install.json"
+    record.write_text(record_of("1.1.4") + " " * (4 * 1024 * 1024), encoding="utf-8")
+    started = time.monotonic()
+    assert isinstance(lookup(host, versions=listed), Absent)
+    assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize("order", ["sorted", "reversed"])
+def test_managed_installs_of_one_version_are_tried_in_folder_order(
+    tmp_path: Path, listed: VersionList, monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    """A copied install with the same recorded version: the folders are tried by name, whatever order the
+    filesystem lists them in."""
+    host = machine(tmp_path)
+    command = install(host.managed_root, "1.1.4")
+    shutil.copytree(host.managed_root / "1.1.4", host.managed_root / "1.1.4-copy")
+    listing = Path.iterdir
+    monkeypatch.setattr(
+        Path, "iterdir", lambda self: iter(sorted(listing(self), reverse=order == "reversed"))
+    )
+    result = lookup(host, versions=listed)
+    assert result == Selected(command, SOURCE.managed, "1.1.4", FreecadListedStatus.supported)
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (b"#!/nonexistent/interpreter\necho 'FreeCAD 1.1.4'\n", "No such file or directory"),
+        (b"\x00\x01\x02 not a program\n", "Exec format error"),
+    ],
+)
+def test_an_override_that_cannot_start_is_refused_even_with_allow_unsupported(
+    tmp_path: Path, listed: VersionList, content: bytes, reason: str
+) -> None:
+    broken = tmp_path / "mine" / "freecadcmd"
+    broken.parent.mkdir()
+    broken.write_bytes(content)
+    broken.chmod(0o755)
+    stand_in(tmp_path / "bin" / "freecadcmd", "1.1.4")
+    host = machine(tmp_path, FREECADCMD=str(broken))
+    for allow in (False, True):
+        result = lookup(host, versions=listed, allow_unsupported=allow)
+        assert isinstance(result, Refused)
+        assert (result.candidate.executable, result.candidate.version, result.status) == (broken, None, None)
+        assert [f.code for f in result.findings] == ["freecad.unusable_override"]
+        assert result.findings[0].message == (
+            f"FREECADCMD points to {broken}, which cannot be started ({reason}). No other FreeCAD is tried."
+        )
+
+
+def test_a_found_freecad_that_cannot_start_is_never_selected(tmp_path: Path, listed: VersionList) -> None:
+    host = machine(tmp_path)
+    broken = tmp_path / "bin" / "freecadcmd"
+    broken.write_text("#!/nonexistent/interpreter\n", encoding="utf-8")
+    broken.chmod(0o755)
+    refused = lookup(host, versions=listed, allow_unsupported=True)
+    assert isinstance(refused, Refused)
+    assert (refused.candidate.executable, refused.status) == (broken, None)
+    assert (
+        refused.findings[0].message == f"FreeCAD at {broken} cannot be started (No such file or directory)."
+    )
+    later = stand_in(host.home / ".local" / "bin" / "freecadcmd", "0.19.4")
+    result = lookup(host, versions=listed, allow_unsupported=True)
+    assert isinstance(result, Selected)
+    assert (result.executable, result.status) == (later, FreecadListedStatus.unlisted)
 
 
 def test_on_a_machine_without_freecad_the_lookup_answers_fast_and_starts_nothing(
