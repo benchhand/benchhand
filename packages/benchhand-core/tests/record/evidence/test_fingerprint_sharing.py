@@ -8,6 +8,7 @@ unshared work gave: the golden below was taken on main before the sharing."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping
 from datetime import date
@@ -81,6 +82,48 @@ def test_a_string_that_looks_like_a_sealed_mark_is_left_as_it_is() -> None:
     assert fp.canonical_json(value) == '{"a":"\\u0000mark:0\\u0000","b":{"c":1}}'
 
 
+def _unshared(value: Any, held: Any) -> Any:
+    if isinstance(value, fp.Canonical):
+        return held
+    if isinstance(value, dict):
+        return {key: _unshared(child, held) for key, child in value.items()}
+    if isinstance(value, list):
+        return [_unshared(child, held) for child in value]
+    return value
+
+
+# c57de211 spliced each Canonical in by replacing the quoted text of the mark \x00<seal>:<n>\x00; a data string or
+# key equal to that mark was replaced too. The seal there is fp._SEAL; with no seal, nothing can be replaced.
+OLD_MARK = f"\x00{getattr(fp, '_SEAL', 'no-seal')}:0\x00"
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        lambda c: {"a": OLD_MARK, "b": c},
+        lambda c: {OLD_MARK: 1, "b": c},
+        lambda c: [c, OLD_MARK, {"k": [OLD_MARK, c]}],
+        lambda c: {"assembly": c, "model_frame": OLD_MARK},
+    ],
+)
+def test_data_equal_to_the_old_mark_digests_byte_for_byte_as_the_unshared_value(shape: Any) -> None:
+    held = {"c": [1, "ü"], "b": None}
+    value = shape(fp.Canonical(held))
+    plain = json.dumps(_unshared(value, held), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert fp.canonical_json(value).encode() == plain.encode()
+    assert fp.digest(value) == hashlib.sha256(plain.encode()).hexdigest()
+
+
+def test_keys_around_a_canonical_value_are_written_and_refused_as_json_writes_and_refuses_them() -> None:
+    held = [1]
+    value = {2: fp.Canonical(held), 1.5: (fp.Canonical(held), "x")}
+    assert fp.canonical_json(value) == json.dumps(
+        {2: held, 1.5: [held, "x"]}, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    with pytest.raises(TypeError):  # json can't sort a str key with an int key
+        fp.canonical_json({1: fp.Canonical(held), "z": 2})
+
+
 def test_a_canonical_value_with_a_nan_is_refused_as_the_value_is() -> None:
     with pytest.raises(ValueError, match="Out of range"):
         fp.Canonical({"a": float("nan")})
@@ -107,6 +150,38 @@ def test_the_assembly_is_written_as_canonical_json_once_for_all_its_made_parts(
     monkeypatch.setattr(fp, "canonical_json", counting)
     fp.subject_fingerprints(at_the_caps(), None, {})
     assert len(written) == 1
+
+
+def test_the_assembly_is_hashed_once_for_all_its_made_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each made part's occurrences digest, and the product's, start from one hash state taken after the
+    assembly; c57de211 hashed the whole assembly again for each of them."""
+    record = at_the_caps()
+    assembly = fp.canonical_json(fp.assembly_without_instructions(record.assembly)).encode()
+    real = hashlib.sha256
+    holding: list[int] = []
+
+    class Counting:
+        def __init__(self, data: bytes = b"") -> None:
+            self.state = real()
+            self.update(data)
+
+        def update(self, data: bytes) -> None:
+            if len(data) >= len(assembly) and assembly in data:
+                holding.append(len(data))
+            self.state.update(data)
+
+        def copy(self) -> Counting:
+            copied = Counting()
+            copied.state = self.state.copy()
+            return copied
+
+        def hexdigest(self) -> str:
+            return self.state.hexdigest()
+
+    monkeypatch.setattr(hashlib, "sha256", Counting)
+    found = fp.subject_fingerprints(record, None, {})
+    assert len(found) == 2701
+    assert len(holding) == 1
 
 
 def test_an_interface_end_is_resolved_a_bounded_number_of_times_not_once_per_part(
