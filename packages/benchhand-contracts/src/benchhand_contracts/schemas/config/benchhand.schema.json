@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.17.0",
+  "x-version": "0.18.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -39,6 +39,10 @@
     "envelope": {
       "description": "The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19)",
       "$ref": "../envelope/envelope.schema.json#/$defs/EnvelopeSettings"
+    },
+    "freecad": {
+      "description": "The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026)",
+      "$ref": "#/$defs/FreecadSettings"
     }
   },
   "examples": [
@@ -65,6 +69,9 @@
       },
       "audit": {
         "retention_days": 60
+      },
+      "freecad": {
+        "probe_timeout_s": 300
       }
     }
   ],
@@ -148,6 +155,31 @@
           "type": "integer",
           "minimum": 1,
           "default": 64
+        }
+      }
+    },
+    "FreecadSettings": {
+      "description": "The freecad table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 015, FR-040; research R12)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version_read_timeout_s": {
+          "description": "How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 15
+        },
+        "probe_timeout_s": {
+          "description": "How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 120
+        },
+        "addon_fetch_timeout_s": {
+          "description": "How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 600
         }
       }
     }

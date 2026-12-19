@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_provider import contract
 
@@ -42,6 +43,7 @@ class Negotiated:
 
     protocol_version: int
     code_digest: str | None
+    runtime: RuntimeReport | None
     hooks: frozenset[tuple[str, str]]
     max_message_bytes: int
     max_in_flight: int
@@ -159,6 +161,7 @@ def accept_reply(manifest: ProviderManifest, reply: dict[str, Any], proposed_byt
     return Negotiated(
         protocol_version=version,
         code_digest=provider.get("codeDigest"),
+        runtime=None if reply.get("runtime") is None else RuntimeReport.model_validate(reply["runtime"]),
         hooks=_declared(reply),
         max_message_bytes=message_bytes,
         max_in_flight=min(limits.get("maxInFlight", 1), MAX_IN_FLIGHT_CAP),

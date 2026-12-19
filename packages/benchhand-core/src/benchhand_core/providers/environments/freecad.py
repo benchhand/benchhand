@@ -22,6 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+FREECAD_VARIABLE = "FREECADCMD"
+"""The variable the host sets for a ``freecad`` provider: the path of the interpreter it runs under (FR-002)."""
+
 LISTED_STATUSES = frozenset({"supported", "deprecated"})
 
 

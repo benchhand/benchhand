@@ -341,6 +341,14 @@ class TreeDamage:
         return Prepared(kept, pass_is_wrong=any(file in READ_FILES for file in kept))
 
 
+def drawable_content_damages() -> frozenset[DamageKind]:
+    """The content damages that exist on this machine. `unreadable` is `chmod 000`, which root reads through, so a run
+    as root (the self-hosted pool) draws the others only."""
+    if os.geteuid() == 0:
+        return CONTENT_DAMAGES - {DamageKind.unreadable}
+    return CONTENT_DAMAGES
+
+
 def damage_combinations(families: Iterable[str], files: Iterable[str]) -> st.SearchStrategy[Any]:
     """F6's random combinations: one family, and one to six damages, each on its own file. A damage is drawn only
     where it reaches what the recheck tools read, as the matrix does: a content damage to the stamp, a temporary
@@ -350,7 +358,11 @@ def damage_combinations(families: Iterable[str], files: Iterable[str]) -> st.Sea
     offset = st.integers(0, OFFSET_LIMIT)
     damage = st.one_of(
         st.fixed_dictionaries(
-            {"kind": st.sampled_from(sorted(CONTENT_DAMAGES)), "file": st.just(STAMP_FILE), "offset": offset}
+            {
+                "kind": st.sampled_from(sorted(drawable_content_damages())),
+                "file": st.just(STAMP_FILE),
+                "offset": offset,
+            }
         ),
         st.fixed_dictionaries(
             {

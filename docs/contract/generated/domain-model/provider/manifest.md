@@ -34,15 +34,6 @@ Types of other contracts, drawn as stubs: [`provider/protocol`](protocol.md).
 
 ## Types
 
-### `FreecadAddon`
-
-A FreeCAD addon pinned to one commit of its repository
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `url` | `https_url` | yes | The addon's git repository |
-| `commit` | `GitCommitId` | yes | The full commit id, never a branch, a tag or an abbreviated id |
-
 ### `manifest`
 
 | Field | Type | Required | Description |
@@ -110,6 +101,15 @@ An upstream file the environment builder downloads into the environment's files 
 | `addons` | `FreecadAddon[1..*]` | no | The FreeCAD addons the provider needs, each pinned to a full commit id |
 | `lock` | `EnvironmentLock` | no | The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package |
 | `files` | `PinnedFile[1..*]` | no | The pinned upstream files the provider needs |
+
+### `FreecadAddon`
+
+A FreeCAD addon pinned to one commit of its repository
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `url` | `https_url` | yes | The addon's git repository |
+| `commit` | `GitCommitId` | yes | The full commit id, never a branch, a tag or an abbreviated id |
 
 ### `manifest.environment.system`
 

@@ -11,9 +11,10 @@ them; the arguments digest when validation passed; each input the body read thro
 or the edge read before the call and reported through ``CallState.report.pre_read_input``, sorted by root and path; each provider the body reported, sorted by name; and ``cached``. It holds no time and no
 call id, so equal calls give equal stamps (FR-050).
 
-A provider is stamped with the name, version and code digest its host registered, never with what the provider
-replied (FR-066). An input or a provider field that fails its contract pattern or length is left out with the
-warning ``chain.provenance.field_invalid``; the finding names the field, never its value. A field the stamp can't
+A provider is stamped with the name and version its host registered, never with what the provider replied
+(FR-066), and with the code digest and the runtime report its process sent, which the host keeps per process
+(spec 010, FR-029; spec 015, FR-033). An input or a provider field that fails its contract pattern or length is
+left out with the warning ``chain.provenance.field_invalid``; the finding names the field, never its value. A field the stamp can't
 go without, such as the benchhand version, makes the step fail, and the chain then gives the envelope the warning
 ``chain.provenance.not_stamped`` in place of the stamp (FR-034, FR-048).
 
@@ -27,6 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from benchhand_contracts import ProvenanceStamp, ProviderManifest, violations
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.tool.provenance_schema import ProvenanceProvider
 from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 
@@ -49,20 +51,28 @@ other field that fails leaves out the provider."""
 @dataclass(frozen=True)
 class RegisteredProvider:
     """A provider as its host knows it for the process a call used: the name and version from the manifest the
-    host registered, and the code digest that process's runtime reported, or None (spec 010, FR-029 and
-    FR-066). In-process only: it crosses no boundary, and the stamp takes its fields through the contract's own
-    provider rules."""
+    host registered, the code digest that process's runtime reported, or None (spec 010, FR-029 and FR-066), and
+    the runtime report that process sent, or None (spec 015, FR-033). In-process only: it crosses no boundary, and
+    the stamp takes its fields through the contract's own provider rules."""
 
     name: str
     version: str
     code_sha256: str | None = None
+    runtime: RuntimeReport | None = None
 
     @classmethod
-    def from_manifest(cls, manifest: ProviderManifest, code_sha256: str | None = None) -> RegisteredProvider:
+    def from_manifest(
+        cls,
+        manifest: ProviderManifest,
+        code_sha256: str | None = None,
+        runtime: RuntimeReport | None = None,
+    ) -> RegisteredProvider:
         """The provider as the host registered ``manifest``: its name and version and nothing else of the
-        manifest, with the code digest the provider's runtime reported, if any (FR-066). No other manifest field,
-        such as its summary, command or environment, reaches the stamp."""
-        return cls(name=str(manifest.name), version=str(manifest.version), code_sha256=code_sha256)
+        manifest, with the code digest and the runtime report the provider's process sent, if any (FR-066). No
+        other manifest field, such as its summary, command or environment, reaches the stamp."""
+        return cls(
+            name=str(manifest.name), version=str(manifest.version), code_sha256=code_sha256, runtime=runtime
+        )
 
 
 class ProviderHost(Protocol):
@@ -170,6 +180,8 @@ def _provider_wire(call: CallState, registered: RegisteredProvider) -> JsonObjec
     wire: JsonObject = {"name": str(registered.name), "version": str(registered.version)}
     if registered.code_sha256 is not None:
         wire["code_sha256"] = str(registered.code_sha256)
+    if registered.runtime is not None:
+        wire["runtime"] = registered.runtime.model_dump(mode="json", by_alias=True)
     failed = _failed_set(PROVIDER_DEF, wire)
     if not failed:
         return wire
