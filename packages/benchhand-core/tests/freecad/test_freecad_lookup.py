@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.env.freecad_probe_schema import FreecadListedStatus, FreecadLookupSource
+from benchhand_core.env.probe import ProbeLimits, ProbeOutcome
 from benchhand_core.freecad import host as host_module
 from benchhand_core.freecad.host import ROOT_VARIABLE, Host
 from benchhand_core.freecad.lookup import (
@@ -117,7 +118,9 @@ def stand_in(path: Path, version: str | None = "1.1.4", *, line: str | None = No
     """A ``freecadcmd`` that prints its version line, or nothing when ``version`` is None."""
     path.parent.mkdir(parents=True, exist_ok=True)
     text = line if line is not None else (f"FreeCAD {version}, Libs: {version}R39000" if version else "")
-    path.write_text(f"#!/bin/sh\necho '{text}'\n", encoding="utf-8")
+    # Like the real one, it answers only exactly ``--version``.
+    guard = '[ "$#" = 1 ] && [ "$1" = "--version" ] || exit 2\n'
+    path.write_text(f"#!/bin/sh\n{guard}echo '{text}'\n", encoding="utf-8")
     path.chmod(0o755)
     return path
 
@@ -441,6 +444,46 @@ def test_timed_out_version_read_counts_as_unreadable(tmp_path: Path, listed: Ver
     assert isinstance(result, Selected)
     assert (result.version, result.status) == (None, FreecadListedStatus.unlisted)
     assert time.monotonic() - started < 10
+
+
+def test_a_read_past_the_probe_time_limit_keeps_the_limit_it_passed(
+    tmp_path: Path, listed: VersionList
+) -> None:
+    """The doctor's probe policy (spec 009, FR-066): ``probe`` replaces the read's limits, so a 60 s default is
+    ignored, and the candidate and the selection say it was the time limit, not a FreeCAD with no version."""
+    host = machine(tmp_path)
+    script(tmp_path / "bin" / "freecadcmd", "import time\ntime.sleep(60)\n")
+    probe = ProbeLimits(timeout_s=0.5, max_output_bytes=65_536)
+    started = time.monotonic()
+    refused = lookup(host, versions=listed, version_read_timeout_s=60, probe=probe)
+    assert isinstance(refused, Refused)
+    assert (refused.candidate.version, refused.candidate.limit) == (None, ProbeOutcome.timeout)
+    result = lookup(host, versions=listed, allow_unsupported=True, probe=probe)
+    assert isinstance(result, Selected)
+    assert (result.version, result.limit) == (None, ProbeOutcome.timeout)
+    assert time.monotonic() - started < 10
+
+
+def test_a_read_past_the_probe_output_cap_keeps_the_limit_it_passed(
+    tmp_path: Path, listed: VersionList
+) -> None:
+    host = machine(tmp_path)
+    script(tmp_path / "bin" / "freecadcmd", "import sys\nsys.stdout.write('x' * 70000)\n")
+    probe = ProbeLimits(timeout_s=5, max_output_bytes=65_536)
+    refused = lookup(host, versions=listed, probe=probe)
+    assert isinstance(refused, Refused)
+    assert (refused.candidate.version, refused.candidate.limit) == (None, ProbeOutcome.output)
+    result = lookup(host, versions=listed, allow_unsupported=True, probe=probe)
+    assert isinstance(result, Selected)
+    assert result.limit is ProbeOutcome.output
+
+
+def test_a_read_that_prints_no_version_passes_no_limit(tmp_path: Path, listed: VersionList) -> None:
+    host = machine(tmp_path)
+    script(tmp_path / "bin" / "freecadcmd", "print('no number here')\n")
+    refused = lookup(host, versions=listed)
+    assert isinstance(refused, Refused)
+    assert (refused.candidate.version, refused.candidate.limit) == (None, None)
 
 
 @pytest.mark.parametrize(
