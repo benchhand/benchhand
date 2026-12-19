@@ -847,14 +847,17 @@ def test_mount_the_descriptors_cli_command_of_provider_cli_admin_names_a_command
         edge.providers.close()  # type: ignore[union-attr]
 
 
-def test_mount_a_provider_named_like_a_core_command_is_not_mounted(
+def test_mount_a_provider_named_like_a_core_command_does_not_shadow_it(
     tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], chain_calls: list[tuple[str, Surface]]
 ) -> None:
     where = world(tmp_path, {"config": manifest_text("config")})
     at(where)
-    code, out, _ = cli(["config", "probe", "--json"], capsys)
+    code, _, _ = cli(["config", "probe"], capsys)
     assert code == 2
-    assert chain_calls == []
+    code, out, _ = cli(["config", "list"], capsys)
+    assert code == 0
+    assert "chain.max_arguments_bytes" in out
+    assert chain_calls == [("config.list", Surface.cli)]
 
 
 def test_mount_arguments_over_the_chains_budget_are_refused_before_the_provider_starts(
@@ -926,23 +929,31 @@ def test_mount_each_run_gets_one_audit_entry_and_one_stamp(
 
 
 EXITS = [
-    pytest.param(({"result": {"coverage": {"status": "pass"}}}, "", 0), id="pass"),
-    pytest.param(({"result": {"coverage": {"status": "fail", "reason": "no"}}}, "", 1), id="fail"),
-    pytest.param(({"result": {"coverage": {"status": "unknown", "reason": "no"}}}, "", 1), id="unknown"),
-    pytest.param(({"fault": "hang"}, "initialize_timeout_s = 1", 2), id="timeout"),
-    pytest.param(({"fault": "stray"}, "", 2), id="protocol-error"),
+    pytest.param(({"result": {"coverage": {"status": "pass"}}}, "", 0, None), id="pass"),
+    pytest.param(({"result": {"coverage": {"status": "fail", "reason": "no"}}}, "", 1, None), id="fail"),
+    pytest.param(
+        ({"result": {"coverage": {"status": "unknown", "reason": "no"}}}, "", 1, None), id="unknown"
+    ),
+    pytest.param(({"fault": "hang"}, "initialize_timeout_s = 1", 2, "infra.provider.timeout"), id="timeout"),
+    pytest.param(({"fault": "stray"}, "", 2, "infra.provider.protocol_violation"), id="protocol-error"),
 ]
 
 
 @pytest.mark.parametrize("case", EXITS)
 def test_mount_the_exit_code_comes_from_the_shared_table(
-    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], case: tuple[dict[str, Any], str, int]
+    tmp_path: Path,
+    at: Any,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[dict[str, Any], str, int, str | None],
 ) -> None:
-    config, settings, expected = case
+    config, settings, expected, first = case
     where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", config=config)}, settings=settings)
     at(where)
-    code, _, _ = cli(["probe-prov", "probe"], capsys)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
     assert code == expected
+    envelope = json.loads(out)
+    assert envelope["status"] == ("ok" if expected < 2 else "error")
+    assert [each["code"] for each in envelope["findings"]][:1] == ([first] if first else [])
 
 
 def test_mount_a_provider_that_cannot_start_exits_2(
