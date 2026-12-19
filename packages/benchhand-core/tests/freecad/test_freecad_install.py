@@ -1457,7 +1457,7 @@ def test_unrecorded_version_folder_refused(tmp_path: Path, case: str) -> None:
 CHILD = """
 import contextlib, json, os, signal, sys, time
 from pathlib import Path
-from benchhand_core.freecad import install
+from benchhand_core.freecad import install, unpack
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.versions import read_versions
 
@@ -1489,7 +1489,15 @@ def transport(url, timeout_s):
     return contextlib.closing(Source())
 
 
-if args["kill"]:
+if args["kill"] == "during":
+    def monitor(process, staging, deadline):
+        partial = Path(staging) / "squashfs-root" / "usr" / "bin" / "partial"
+        while not partial.exists():
+            time.sleep(0.05)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    unpack._monitor = monitor
+elif args["kill"]:
     original = install._publish
 
     def publish(*arguments):
@@ -1506,11 +1514,13 @@ print(type(install.install_offered(host, consent=True, versions=listed, transpor
 class Installer:
     """One process that runs the step with a local transport, its progress kept in files under ``tmp_path``."""
 
-    def __init__(self, tmp_path: Path, name: str, *, pause: float = 0.0, kill: str = "") -> None:
+    def __init__(  # noqa: PLR0913 - one child's name, pause, kill point and image, each by keyword
+        self, tmp_path: Path, name: str, *, pause: float = 0.0, kill: str = "", image_bytes: bytes = IMAGE
+    ) -> None:
         image = tmp_path / "image"
-        image.write_bytes(IMAGE)
+        image.write_bytes(image_bytes)
         listing = tmp_path / "list.toml"
-        listing.write_text(_entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(IMAGE))))
+        listing.write_text(_entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(image_bytes))))
         self.started = tmp_path / f"{name}.started"
         self.opened = tmp_path / f"{name}.opened"
         arguments = {
@@ -1588,6 +1598,73 @@ def test_kill_before_and_after_publish(tmp_path: Path, when: str) -> None:
     after = lookup(host, versions=listed)
     assert isinstance(after, Selected)
     assert after.version == "1.1.4"
+
+
+PARTIAL_IMAGE = (
+    b'#!/bin/sh\n[ "$1" = "--appimage-extract" ] || exit 2\nmkdir -p squashfs-root/usr/bin\n'
+    b": > squashfs-root/usr/bin/partial\nsleep 20\n"
+)
+"""An AppImage that has written part of its tree and then stays running: the extraction is under way."""
+
+
+def test_an_interrupt_during_the_extraction_removes_its_staging_and_leaves_the_install_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-016: an extraction cut short, here by a KeyboardInterrupt in the monitor's wait after the AppImage wrote
+    part of its tree, ends the AppImage's group, removes the staging with the partial files in it and leaves the
+    install of another version as it was."""
+    host = _host(tmp_path)
+    earlier = _existing_install(host, "1.1.3")
+    before = _state(earlier)
+    seen: dict[str, Any] = {}
+
+    def interrupted(process: subprocess.Popen[bytes], staging: Path, deadline: float) -> None:
+        partial = staging / "squashfs-root" / "usr" / "bin" / "partial"
+        give_up = time.monotonic() + 30
+        while not partial.exists() and time.monotonic() < give_up:
+            time.sleep(0.05)
+        seen.update(pid=process.pid, partial=partial.exists(), staging=staging)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(unpack, "_monitor", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        install_offered(
+            host, consent=True, versions=_listing_of(PARTIAL_IMAGE), transport=_served(PARTIAL_IMAGE)
+        )
+
+    assert seen["partial"] is True, "the extraction had written part of its tree when it was interrupted"
+    assert not seen["staging"].exists()
+    assert _names(host.managed_root) == [".1.1.4.lock", "1.1.3"]
+    assert _state(earlier) == before
+    with pytest.raises(ProcessLookupError):
+        os.killpg(seen["pid"], 0)
+
+
+def test_a_kill_during_the_extraction_leaves_the_install_and_the_next_run_removes_the_partial_staging(
+    tmp_path: Path,
+) -> None:
+    """FR-016, FR-065: an installer killed while the AppImage is extracting leaves its partial staging and touches
+    no install. A lookup still finds the earlier install, and the next run removes the staging and installs."""
+    host = _host(tmp_path)
+    earlier = _existing_install(host, "1.1.3")
+    before = _state(earlier)
+
+    killed = Installer(tmp_path, "killed", kill="during", image_bytes=PARTIAL_IMAGE)
+    assert killed.finish() == (-9, "")
+
+    root = host.managed_root
+    abandoned = [name for name in _names(root) if name.startswith(".staging-1.1.4-")]
+    assert len(abandoned) == 1
+    assert (root / abandoned[0] / "install" / "squashfs-root" / "usr" / "bin" / "partial").is_file()
+    assert _state(earlier) == before
+    assert not (root / "1.1.4").exists()
+
+    rerun = Installer(tmp_path, "rerun")
+
+    assert rerun.finish() == (0, "Installed")
+    assert _names(root) == [".1.1.4.lock", "1.1.3", "1.1.4"]
+    assert _state(earlier) == before
 
 
 def test_abandoned_staging_of_another_version_is_removed_only_when_its_lock_is_free(tmp_path: Path) -> None:
