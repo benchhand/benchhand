@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import sysconfig
@@ -35,7 +36,7 @@ import typer
 from benchhand.cli import _mounted, main
 from benchhand.cli.app import CORE_COMMANDS
 from benchhand.cli.app import app as cli_app
-from benchhand.cli.edge import Host, build_edge
+from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.cli.readonly import READ_ONLY_COMMANDS
 from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
@@ -45,6 +46,7 @@ from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost
+from benchhand_core.providers import builtin as builtin_package
 from benchhand_core.providers import discovery as discovery_module
 from benchhand_core.providers.environments.builder import (
     BuildRequest,
@@ -54,6 +56,7 @@ from benchhand_core.providers.environments.builder import (
 )
 from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_core.providers.findings import STDERR_LABEL
+from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
 from benchhand_core.tools.provider_cli import provider_cli_body
 from typer.testing import CliRunner
 
@@ -177,7 +180,7 @@ class World:
 def world(root: Path, manifests: dict[str, str], settings: str = "") -> World:
     """The providers ``manifests`` (by name) listed by the user's ``benchhand.toml``, whose ``[providers]`` table
     also holds the lines of ``settings``."""
-    for folder in ("project", "builtin", "site"):
+    for folder in ("project", "builtin", "site", "user"):
         (root / folder).mkdir(exist_ok=True)
     paths: dict[str, Path] = {}
     for name, text in manifests.items():
@@ -1385,3 +1388,173 @@ def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(
     assert found is not None
     assert Path(found).is_absolute()
     assert Path(found) == program
+
+
+# ------------------------------------------------------------------------------ acceptance (bead bhn-gxh5)
+
+ECHO_DIR = Path(__file__).resolve().parents[2].parent / "benchhand-provider" / "examples" / "echo"
+"""The reference provider: the only built-in provider until the Phase 4 providers exist."""
+BUILTIN_CLI = [("echo", "probe", "read")]
+"""Every ``cli`` entry of every built-in provider, as ``(provider, command, access)``. An entry a manifest declares
+that isn't here fails ``test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider``."""
+
+
+def builtin_manifests() -> list[Path]:
+    """The manifest of each built-in provider: those packaged under ``benchhand_core.providers.builtin``, or the
+    reference provider's while that folder is empty."""
+    packaged = sorted(Path(builtin_package.__file__).parent.glob(f"*/{MANIFEST_FILE}"))
+    return packaged or [ECHO_DIR / MANIFEST_FILE]
+
+
+def as_builtin(root: Path) -> Path:
+    """The reference provider's real manifest as the folder ``root/builtin/echo`` holds it, its command and its
+    environment the only change: the system's Python runs the real ``provider.py``, so nothing is built."""
+    text = (ECHO_DIR / MANIFEST_FILE).read_text()
+    text = re.sub(
+        r"(?m)^command = .*$",
+        f"command = {json.dumps([sys.executable, str(ECHO_DIR / 'provider.py')])}",
+        text,
+    )
+    text = re.sub(r"(?s)\[environment\].*?(?=\[needs\])", '[environment]\nkind = "system"\n\n', text)
+    manifest = root / "builtin" / "echo" / MANIFEST_FILE
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(text)
+    return manifest
+
+
+def in_package_root(where: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make ``where``'s ``builtin`` folder the built-in providers' folder, and so the folder of the ``package`` root
+    the edge sets in each call's context."""
+    monkeypatch.setattr(builtin_package, "__file__", str(where.root / "builtin" / "__init__.py"))
+    real = Host.current
+    monkeypatch.setattr(
+        Host, "current", lambda: dataclasses.replace(real(), package_dir=where.root / "builtin")
+    )
+
+
+def mount_inputs(envelope: dict[str, Any]) -> dict[tuple[str | None, str], str]:
+    """The files a printed envelope's stamp lists, by ``(root, path)``, with their sha256."""
+    return {(each.get("root"), each["path"]): each["sha256"] for each in envelope["provenance"]["inputs"]}
+
+
+def test_acceptance_a_mount_calls_stamp_lists_the_provider_with_its_code_digest_and_every_file_read_with_its_root(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reply = {**CLI_RUN, "provider": {"name": "reply-name", "version": "9.9.9", "codeDigest": DIGEST}}
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", config={"reply": reply})})
+    (where.project / "benchhand.toml").write_text("[providers]\ninitialize_timeout_s = 30\n")
+    at(where)
+    code, out, err = cli(["probe-prov", "probe", "--json"], capsys)
+    assert out, err
+    envelope = json.loads(out)
+    assert code == 0, envelope["findings"]
+    assert envelope["provenance"]["providers"] == [
+        {"name": "probe-prov", "version": "1.2.3", "code_sha256": DIGEST}
+    ]
+    assert mount_inputs(envelope) == {
+        (None, "benchhand.toml"): sha256_of(where.project / "benchhand.toml"),
+        ("user-config", "benchhand.toml"): sha256_of(where.user / "benchhand.toml"),
+        ("user-config", "probe-prov/benchhand-provider.toml"): sha256_of(where.providers["probe-prov"]),
+    }
+
+
+def test_acceptance_a_mount_call_of_a_built_in_provider_stamps_its_manifest_under_the_package_root(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {})
+    manifest = as_builtin(tmp_path)
+    at(where)
+    in_package_root(where, monkeypatch)
+    code, out, _ = cli(["echo", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 0, envelope["findings"]
+    assert [(each["name"], each["version"]) for each in envelope["provenance"]["providers"]] == [
+        ("echo", "1.0.0")
+    ]
+    assert mount_inputs(envelope)[("package", "echo/benchhand-provider.toml")] == sha256_of(manifest)
+
+
+def test_acceptance_a_refused_mount_call_stamps_the_files_read_before_the_refusal(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    manifest = where.providers["probe-prov"]
+    real = Edge.call
+
+    def after_discovery(self: Edge, tool: str, raw: bytes) -> Any:
+        """The mount has discovered the provider by now; change its manifest before the call runs."""
+        manifest.write_text(manifest.read_text().replace('version = "1.2.3"', 'version = "1.2.4"'))
+        return real(self, tool, raw)
+
+    monkeypatch.setattr(Edge, "call", after_discovery)
+    attempts = spawns(monkeypatch)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 2
+    assert envelope["findings"][0]["code"] == "infra.provider.manifest_changed"
+    assert attempts == []
+    assert sorted(mount_inputs(envelope)) == [
+        ("user-config", "benchhand.toml"),
+        ("user-config", "probe-prov/benchhand-provider.toml"),
+    ]
+    assert envelope["provenance"]["providers"] == []
+
+
+def test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider() -> None:
+    found = [
+        (manifest.name, entry.name, entry.access.value)
+        for manifest in map(load_manifest, builtin_manifests())
+        for entry in manifest.cli
+    ]
+    assert sorted(found) == sorted(BUILTIN_CLI)
+
+
+def record_files(project: Path) -> dict[str, str]:
+    """The sha256 of each file of the design record, the sealed output, the releases and the flow state."""
+    zones = ("design", ".benchhand/sealed", "releases", ".benchhand/flow")
+    return {
+        path.relative_to(project).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for zone in zones
+        for path in sorted((project / zone).rglob("*"))
+        if path.is_file()
+    }
+
+
+def fixture_record(project: Path) -> None:
+    """A record with something in each zone: a design document, a sealed version, a release and the flow state."""
+    files = {
+        "design/requirements.md": "# Requirements\n\n- R1: the bracket holds 20 kg.\n",
+        ".benchhand/sealed/versions/v1/manifest.json": '{"label": "v1", "files": []}\n',
+        "releases/A/bracket.step": "ISO-10303-21;\nEND-ISO-10303-21;\n",
+        ".benchhand/flow/state.json": '{"stage": "design"}\n',
+    }
+    for relative, text in files.items():
+        (project / relative).parent.mkdir(parents=True, exist_ok=True)
+        (project / relative).write_text(text)
+
+
+@pytest.mark.parametrize("entry", BUILTIN_CLI, ids=lambda entry: " ".join(entry[:2]))
+def test_acceptance_a_built_in_providers_subcommand_leaves_the_record_sealed_output_releases_and_flow_unchanged(
+    tmp_path: Path,
+    at: Any,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    entry: tuple[str, str, str],
+) -> None:
+    provider, command, access = entry
+    where = world(tmp_path, {})
+    as_builtin(tmp_path)
+    at(where)
+    in_package_root(where, monkeypatch)
+    fixture_record(where.project)
+    before = record_files(where.project)
+    assert len(before) == 4
+    code, out, _ = cli([provider, command, "--json"], capsys)
+    envelope = json.loads(out)
+    assert envelope["provenance"]["tool"] == TOOLS_BY_ACCESS[access]
+    assert code == 0, envelope["findings"]
+    assert record_files(where.project) == before
+
+
+TOOLS_BY_ACCESS = {"read": "provider.cli", "admin": "provider.cli_admin"}

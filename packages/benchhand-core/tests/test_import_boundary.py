@@ -392,3 +392,157 @@ def test_benchhand_provider_has_no_code_that_loads_a_provider_in_process() -> No
 )
 def test_the_loading_scan_finds_each_way_to_load_code(source: str, expected: list[str]) -> None:
     assert loading_sites(source) == expected
+
+
+# ------------------------------------------------------------------ the chain-only call path (spec 010, FR-070)
+
+MIDDLEWARE = "benchhand_core.middleware"
+STEP_MODULES = frozenset(
+    {
+        "audit",
+        "bounding",
+        "build",
+        "cache",
+        "chain",
+        "dispatch",
+        "finaliser",
+        "parse",
+        "policy",
+        "telemetry",
+        "validation",
+    }
+)
+"""The ``benchhand_core.middleware`` modules that hold a step of the chain or build the chain. The modules that
+hold only shapes a provider module uses, such as ``provenance.RegisteredProvider`` and ``containment.NamedRoot``,
+are not here."""
+STEP_NAMES = frozenset(
+    {
+        "AuditStep",
+        "Cache",
+        "CacheStep",
+        "Chain",
+        "ChainResultFinaliser",
+        "ContractValidation",
+        "PolicyStep",
+        "ProvenanceStep",
+        "Step",
+        "Telemetry",
+        "TelemetryStep",
+        "ValidationStep",
+        "build_chain",
+        "parse_arguments",
+    }
+)
+SRC = Path(__file__).resolve().parents[2]
+PROVIDERS_FOLDER = Path(benchhand_core.__file__).parent / "providers"
+PROVIDER_COMMANDS = SRC / "benchhand" / "src" / "benchhand" / "provider_commands.py"
+"""The mount of the providers' subcommands, which lies in the ``benchhand`` package."""
+
+
+def step_imports(source: str) -> list[str]:
+    """Each import in ``source`` of a middleware step: a step module, or a step's name from any middleware module."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [alias.name for alias in node.names if _step_module(alias.name)]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            if not (node.module == MIDDLEWARE or node.module.startswith(f"{MIDDLEWARE}.")):
+                continue
+            found += [
+                f"{node.module}.{alias.name}" for alias in node.names if _step_name(node.module, alias.name)
+            ]
+    return found
+
+
+def _step_module(name: str) -> bool:
+    parts = name.split(".")
+    return name.startswith(f"{MIDDLEWARE}.") and parts[2] in STEP_MODULES
+
+
+def _step_name(module: str, name: str) -> bool:
+    return name in STEP_NAMES or _step_module(f"{module}.{name}") or module == f"{MIDDLEWARE}.{name}"
+
+
+def provider_sources() -> list[Path]:
+    return sorted(PROVIDERS_FOLDER.rglob("*.py"))
+
+
+def test_acceptance_no_provider_module_and_not_the_mount_imports_a_middleware_step() -> None:
+    sources = [*provider_sources(), PROVIDER_COMMANDS]
+    assert len(sources) > 20
+    assert PROVIDER_COMMANDS.is_file()
+    found = {path.name: step_imports(path.read_text(encoding="utf-8")) for path in sources}
+    assert {name: imports for name, imports in found.items() if imports} == {}
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "from benchhand_core.middleware.audit import AuditStep",
+            ["benchhand_core.middleware.audit.AuditStep"],
+        ),
+        ("import benchhand_core.middleware.provenance_step_stand_in", []),
+        ("import benchhand_core.middleware.policy", ["benchhand_core.middleware.policy"]),
+        (
+            "from benchhand_core.middleware import ProvenanceStep",
+            ["benchhand_core.middleware.ProvenanceStep"],
+        ),
+        ("from benchhand_core.middleware import chain", ["benchhand_core.middleware.chain"]),
+        (
+            "from benchhand_core.middleware.chain import ToolBody",
+            ["benchhand_core.middleware.chain.ToolBody"],
+        ),
+        ("from benchhand_core.middleware.step import Step", ["benchhand_core.middleware.step.Step"]),
+        ("from benchhand_core.middleware.provenance import RegisteredProvider", []),
+        ("from benchhand_core.middleware.containment import NamedRoot", []),
+        ("from benchhand_core.middleware import Surface", []),
+    ],
+)
+def test_acceptance_the_step_scan_refuses_each_way_to_import_a_middleware_step(
+    source: str, expected: list[str]
+) -> None:
+    assert step_imports(source) == expected
+
+
+def test_acceptance_the_mount_reaches_the_host_only_through_the_chain_call_of_a_tool() -> None:
+    """The mount imports nothing of ``benchhand_core.providers`` and asks the host for one thing, ``inspect()``,
+    which starts nothing. Every call goes through ``Edge.call``, so through the chain, to the tool body."""
+    tree = ast.parse(PROVIDER_COMMANDS.read_text(encoding="utf-8"))
+    imported = [
+        node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level == 0
+    ] + [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names]
+    assert [
+        name for name in imported if name.startswith(("benchhand_core.providers", "benchhand_core.tools"))
+    ] == []
+    host_uses = {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Attribute)
+        and node.value.attr == "providers"
+    }
+    assert host_uses == {"inspect"}
+    calls = {
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "edge"
+    }
+    assert "call" in calls
+    assert calls <= {"call", "check_project_given"}
+
+
+def test_acceptance_the_scan_of_the_mount_finds_a_host_call_that_skips_the_chain() -> None:
+    source = "def run(edge):\n    edge.providers.lease('echo')\n    edge.providers.inspect()\n"
+    tree = ast.parse(source)
+    uses = {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Attribute)
+        and node.value.attr == "providers"
+    }
+    assert uses == {"lease", "inspect"}
