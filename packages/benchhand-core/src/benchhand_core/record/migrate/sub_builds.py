@@ -59,7 +59,6 @@ from benchhand_core.record.migrate.yaml_edit import (
     Document,
     LayoutError,
     Target,
-    entry,
     value_of,
     yaml_string,
 )
