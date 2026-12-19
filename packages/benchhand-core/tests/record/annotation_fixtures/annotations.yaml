@@ -42,6 +42,18 @@ sets:
       - id: no_link_callout
         op: remove
         key: {PN: LMP-0003}
+      - id: base_pin_journal
+        op: add
+        entry:
+          target:
+            PN: LMP-0005
+            feature: {feature: journal}
+            feature_kind: fit
+          label:
+            PN: LMP-0005
+            name: M5 x 30 shoulder pin
+            material: Stainless steel A2
+            finish: Passivated
     notes:
       - id: press_support
         op: add
