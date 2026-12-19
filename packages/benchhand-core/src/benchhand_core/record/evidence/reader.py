@@ -58,6 +58,7 @@ from benchhand_core.record.errors import (
     RecordError,
     RecordMissingError,
     RecordReadError,
+    RecordSchemaError,
     RecordTooLargeError,
     described,
 )
@@ -184,6 +185,32 @@ class BuiltVersionManifestError(BuiltVersionError):
     """A built version whose manifest.json is there but does not read or breaks its contract, a malformed `carried`
     list included. Nothing of the version is read, and it is never read as not built: the version exists, so each
     of its check bundles is stale and an approval on it stays void (review delta1 of bhn-nshgn, P1)."""
+
+
+class SnapshotUpgradeError(RecordReadError):
+    """A document of a prototype snapshot that doesn't read once upgraded in memory (`migrate.sealed`): its read
+    failure (`read`), then each migrate rule finding that refused it (`gaps`), at its pointer in the document.
+    `upgrade_gaps` names the gap: the rules' findings, or the typed read failure when no rule refused it (a rule
+    that couldn't parse it, or an upgraded document that doesn't validate)."""
+
+    def __init__(
+        self, path: str, message: str, gaps: tuple[Finding, ...], read: tuple[Finding, ...] = ()
+    ) -> None:
+        super().__init__(path, message)
+        self.gaps = tuple(gap.model_copy(update={"path": path}) for gap in gaps)
+        self.read = read or tuple(super().findings())
+
+    @classmethod
+    def unvalidated(cls, failure: RecordReadError | RecordSchemaError) -> SnapshotUpgradeError:
+        """The upgrade gap of an upgraded document that doesn't read as its contract: its own findings."""
+        return cls(failure.path, failure.message, (), tuple(failure.findings()))
+
+    @property
+    def upgrade_gaps(self) -> tuple[Finding, ...]:
+        return self.gaps or self.read
+
+    def findings(self) -> list[Finding]:
+        return [*self.read, *self.gaps]
 
 
 def _path_refusal(refused: LegacyPathRefusedError, where: str) -> Finding:
@@ -666,14 +693,20 @@ def _snapshot_document(
     snapshot: _Snapshot, rel: str, contract: str, model: type[ContractModel], *, upgrade: bool = False
 ) -> Any:
     """One document of a sealed snapshot, upgraded in memory by migrate's rules when the snapshot was built
-    at the prototype's record version. RecordReadError when the rules cannot upgrade it."""
+    at the prototype's record version. SnapshotUpgradeError when the rules cannot upgrade it, or what they give
+    doesn't read as its contract."""
+    spec = documents.DocumentSpec(rel, contract, "yaml", model)
     text = snapshot.text(rel)
-    if upgrade:
-        try:
-            text = upgrade_snapshot_document(rel, text)
-        except UpgradeError as failure:
-            raise RecordReadError(rel, str(failure)) from failure
-    return document_from_text(documents.DocumentSpec(rel, contract, "yaml", model), text)
+    if not upgrade:
+        return document_from_text(spec, text)
+    try:
+        text = upgrade_snapshot_document(rel, text)
+    except UpgradeError as failure:
+        raise SnapshotUpgradeError(rel, str(failure), failure.gaps) from failure
+    try:
+        return document_from_text(spec, text)
+    except (RecordReadError, RecordSchemaError) as failure:
+        raise SnapshotUpgradeError.unvalidated(failure) from failure
 
 
 def read_snapshot(tree: FileReader, snapshot: str, current: Record) -> Record:

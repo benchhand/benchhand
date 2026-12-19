@@ -175,7 +175,7 @@ from benchhand_core.flow.next_actions import (
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
-from benchhand_core.flow.snapshot import Sealed, sealed_record, sealed_snapshot, unsealed_items
+from benchhand_core.flow.snapshot import Sealed, read_sealed, sealed_record, unsealed_items
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.evidence.reader import (
@@ -211,6 +211,14 @@ _NO_EVIDENCE = (
     "an approval needs the evidence digest of a built version, and the call names none that forms one"
 )
 _EVIDENCE_UNAVAILABLE_ACTION = "Name a built version in the step; the approval records its evidence digest."
+_NOT_UPGRADED = (
+    "an approval needs the evidence digest of a built version, and the record snapshot of the version the call "
+    "names doesn't upgrade to the current record version, so it forms none; the findings after this one name each "
+    "upgrade gap"
+)
+_NOT_UPGRADED_ACTION = (
+    "Build a new version of the record as it reads now, and name it in the step: sealed history isn't edited."
+)
 _TARGET_AMBIGUOUS = "more than one step could take this call, one of them a recorded step, so it needs `to`"
 _TARGET_AMBIGUOUS_ACTION = "Repeat the call with `to` naming the stage of one of the candidate edges."
 _REFRESH_FAILED = "the selection refresh stopped after the advance was committed; the advance stands"
@@ -301,6 +309,9 @@ class TransitionState:
     # The requested version's folder, re-hashed once in `_load` for the gates, the digest and the snapshot, or why
     # its read refused; None when the request names no version.
     checked: SealedFolder | BuiltVersionError | None = None
+    # The upgrade gaps of the requested version's prototype snapshot, the migrate rules' findings that refused it,
+    # as `_snapshot` last read it; a refusal for want of an evidence digest carries them (px53.3 G3).
+    snapshot_gaps: tuple[Finding, ...] = ()
     edge: FlowEdge | None = None
     edge_index: int = 0
     step: Literal["provisional", "human"] = "human"
@@ -897,7 +908,8 @@ def _snapshot(call: TransitionState) -> Sealed | None:
     if version is None or call.record is None or isinstance(checked, BuiltVersionError):
         return None
     root = root_path(call.boundary.root)
-    found = sealed_snapshot(root, call.record, checked or version, legacy_record=call.legacy_record)
+    found = read_sealed(root, call.record, checked or version, legacy_record=call.legacy_record)
+    call.snapshot_gaps = () if isinstance(found, Sealed) else found.gaps
     return found if isinstance(found, Sealed) else None
 
 
@@ -916,21 +928,25 @@ def _decision_refusal(call: TransitionState, edge: FlowEdge) -> FlowResult:
     return _refused(call, reason, [_step_call(call, edge, "Ask the user, then repeat the step")])
 
 
-def _unavailable() -> Finding:
-    """The refusal of FR-068: no built version forms the evidence digest an approval records."""
+def _unavailable(upgrade_gap: bool) -> Finding:
+    """The refusal of FR-068: no built version forms the evidence digest an approval records. With `upgrade_gap`,
+    the version names a prototype snapshot that migrate's rules can't upgrade (px53.3 G3)."""
     return error(
         "approval.evidence_unavailable",
         documents.DECISIONS_DIR,
-        _NO_EVIDENCE,
+        _NOT_UPGRADED if upgrade_gap else _NO_EVIDENCE,
         pointer="/version",
-        action=_EVIDENCE_UNAVAILABLE_ACTION,
+        action=_NOT_UPGRADED_ACTION if upgrade_gap else _EVIDENCE_UNAVAILABLE_ACTION,
     )
 
 
 def _no_evidence(call: TransitionState, edge: FlowEdge) -> FlowResult:
-    return _refused(
-        call, _NO_EVIDENCE, [_step_call(call, edge, "Name a built version in the step")], [_unavailable()]
-    )
+    """The refusal of a step whose version forms no evidence digest: its finding, then each upgrade gap of the
+    version's snapshot, the migrate rule's own finding."""
+    gaps = call.snapshot_gaps
+    reason = _NOT_UPGRADED if gaps else _NO_EVIDENCE
+    findings = [_unavailable(bool(gaps)), *gaps]
+    return _refused(call, reason, [_step_call(call, edge, "Name a built version in the step")], findings)
 
 
 def _check_approval(call: TransitionState) -> FlowResult | None:
