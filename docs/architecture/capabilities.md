@@ -648,8 +648,8 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 
 | Command | Capability | Status | Phase | MCP equivalent | Access | Role | Source |
 |---|---|---|---|---|---|---|---|
-| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:61` |
-| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:73` |
+| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:63` |
+| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:75` |
 | `benchhand mcp` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --http` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --container` | [distribution](#distribution) | planned | no phase | – | write | launcher | plan: `docs/design-plan.md:10` |
@@ -1288,7 +1288,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand record migrate`
 - Depends on: [record-store](#record-store), [record-validate](#record-validate)
 - ADRs: ADR-0015, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:74`, `packages/benchhand/src/benchhand/flags.py:35`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:76`, `packages/benchhand/src/benchhand/flags.py:35`
 - Note: The code exists behind the record-migration feature flag, off by default (owner 2026-11-27: no migration offered at first release). The evidence reader's in-memory upgrade of sealed v2 snapshots uses the same rules and is not behind the flag.
 
 ### evidence-assessment

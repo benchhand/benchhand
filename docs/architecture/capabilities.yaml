@@ -404,7 +404,7 @@ capabilities:
       uses the same rules and is not behind the flag.'
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
-      - packages/benchhand/src/benchhand/cli/app.py:74
+      - packages/benchhand/src/benchhand/cli/app.py:76
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
       - packages/benchhand-core
@@ -4980,24 +4980,24 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:61
+      - packages/benchhand/src/benchhand/cli/app.py:63
     phase: 1
     access: read
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:61
+      ref: packages/benchhand/src/benchhand/cli/app.py:63
   - name: record migrate
     capability: record-migrate
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:74
+      - packages/benchhand/src/benchhand/cli/app.py:76
     phase: 1
     access: write
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:73
+      ref: packages/benchhand/src/benchhand/cli/app.py:75
     note: Behind the record-migration feature flag, off by default; with
       it off the command refuses with feature.disabled.
   - name: mcp
@@ -5060,6 +5060,9 @@ cli:
     capability: env-doctor
     status: planned
     phase: 3
+    note: A first body exists (cli/doctor.py, the check table and --json
+      over one DoctorService with the provider checks); the chain call,
+      the envelope and --allow-unsupported are bhn-wh1k.
     mcp:
       - env.doctor
     access: read

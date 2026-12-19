@@ -11,6 +11,7 @@ The providers are real manifests the real loader lists, run through the edge's r
 from __future__ import annotations
 
 import dataclasses
+import json
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -68,9 +69,9 @@ def test_provider_named_like_core_command(
     where = world(tmp_path, {"doctor": manifest_text("doctor")})
     edge = edge_of(where)
 
-    # no subcommand is mounted under the provider's name
+    # no subcommand is mounted under the provider's name: the word stays the core command, not a provider's group
     group = typer.main.get_group(_mounted(edge))
-    assert "doctor" not in group.commands
+    assert not hasattr(group.commands["doctor"], "commands")
 
     # the core command keeps the name: the word reaches no provider, which never starts
     attempts: list[str] = []
@@ -101,6 +102,36 @@ def test_provider_named_like_core_command(
     )
 
 
+def test_doctor_shows_the_refusal_in_the_providers_manifest_check(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T032: ``benchhand doctor`` itself, not the check source alone, carries the refusal in the manifest check of
+    the provider named ``doctor``, with its explanation, its manifest's safe label and its rename action."""
+    at(world(tmp_path, {"doctor": manifest_text("doctor"), "probe-prov": manifest_text("probe-prov")}))
+    monkeypatch.setattr(
+        process_module.ProviderProcess, "__init__", lambda *_a, **_k: pytest.fail("a provider was started")
+    )
+
+    code = 0
+    try:
+        main(["doctor", "--json"])
+    except SystemExit as leave:
+        code = leave.code if isinstance(leave.code, int) else 1
+    assert code in (0, 1)  # doctor ran and reported; a usage error would exit 2
+    report = json.loads(capsys.readouterr().out)
+
+    checks = {check["id"]: check for check in report["checks"]}
+    refused = checks["provider.manifest.doctor"]
+    assert refused["status"] == "warn"
+    facts = {fact["name"]: fact["value"] for fact in refused["facts"]}
+    assert facts["code"] == NAME_RESERVED
+    assert "core command" in facts["message"]
+    assert facts["location"] and str(tmp_path) not in facts["location"]
+    assert refused["fix"] == facts["action"]
+    assert "rename the provider doctor" in refused["fix"]
+    assert checks["provider.manifest.probe_prov"]["status"] == "pass"
+
+
 def test_other_providers_still_mounted(tmp_path: Path, edge_of: Any) -> None:
     where = world(
         tmp_path,
@@ -109,7 +140,7 @@ def test_other_providers_still_mounted(tmp_path: Path, edge_of: Any) -> None:
     edge = edge_of(where)
 
     group = typer.main.get_group(_mounted(edge))
-    assert "doctor" not in group.commands
+    assert not hasattr(group.commands["doctor"], "commands")
     assert group.commands["probe-prov"].commands["probe"].help == "Checks the provider"  # type: ignore[attr-defined]
 
     checks = manifest_checks(edge)

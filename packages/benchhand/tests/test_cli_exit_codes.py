@@ -34,7 +34,7 @@ from benchhand_core.config.load import SETTINGS_RETIRED_KEY
 from benchhand_core.middleware.registry import REGISTRY_FILE
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
 from platformdirs import user_config_path
-from provider_world import manifest_text
+from provider_world import CLI_RUN, SYNTHETIC, manifest_text
 from typer.testing import CliRunner
 
 LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
@@ -170,6 +170,8 @@ OK = 0
 SWEEP = [
     # (command, extra arguments, exit code, text the output must hold). A usage error holds Click's message;
     # the migrate rows with a message from app.py reach record_migrate's own argument checks, past the flag.
+    (["doctor"], ["--no-such-option"], USAGE, "No such option"),
+    (["doctor"], ["not/a/path"], USAGE, "unexpected extra argument"),
     (["version"], [], OK, "0."),
     (["version"], ["--no-such-option"], USAGE, "No such option"),
     (["version"], ["\x00", "not/a/path"], USAGE, "unexpected extra argument"),
@@ -836,15 +838,15 @@ def test_a_provider_limit_out_of_its_range_refuses_the_command_naming_the_key(
 def test_provider_start_failure_exits_2(
     isolated_host: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Spec 009 FR-006, FR-045 and the swap of bhn-mol-rk7c.8: the ``cli`` entry of spec 010's fake provider
-    (``benchhand_provider.conformance.fake_provider``), made unable to start because its interpreter is missing, gives
-    an ``error`` envelope whose first finding is spec 010's ``infra.provider.spawn_failed``, and the command exits 2.
-    Spec 010's own checks of the failure are ``test_provider_host.py -k failure`` (bhn-mh02)."""
+    """Spec 009 FR-006, FR-045 and the swap of bhn-mol-rk7c.8: the ``cli`` entry of the core tests' synthetic
+    provider (``provider_world.manifest_text``, which declares ``cli/run``), made unable to start because its
+    interpreter is missing and nothing else changed, gives an ``error`` envelope whose first finding is spec 010's
+    ``infra.provider.spawn_failed``, and the command exits 2. Spec 010's own checks of the failure are
+    ``test_provider_host.py -k failure`` (bhn-mh02)."""
     unstartable = [
         str(tmp_path / "no-such-python"),
-        "-m",
-        "benchhand_provider.conformance.fake_provider",
-        "none",
+        str(SYNTHETIC),
+        json.dumps({"log": "/dev/null", "reply": CLI_RUN}),
     ]
     folder = user_config_path(edge_module.APP_NAME) / "fake-prov"
     folder.mkdir(parents=True)

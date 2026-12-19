@@ -162,6 +162,22 @@ def _code_facts(findings: Sequence[Finding]) -> list[DoctorFact]:
     return [DoctorFact(name="code", value=finding.code) for finding in findings]
 
 
+def _manifest_facts(findings: Sequence[Finding], label: str) -> list[DoctorFact]:
+    """The facts of each finding of a manifest, in the findings' order: its ``code``, its ``message`` (the
+    explanation), the manifest's safe ``location`` (its label, never a host path, FR-065) and its ``action``. The
+    check's one ``fix`` is the most severe finding's action, so a less severe finding's action stays here."""
+    facts: list[DoctorFact] = []
+    for finding in findings:
+        facts += [
+            DoctorFact(name="code", value=finding.code),
+            DoctorFact(name="message", value=finding.message),
+            DoctorFact(name="location", value=label),
+        ]
+        if finding.action:
+            facts.append(DoctorFact(name="action", value=finding.action))
+    return facts
+
+
 class _Provider:
     """What every check of one provider shares: its name, its id segment and the inspection to read."""
 
@@ -228,7 +244,7 @@ class ProviderManifestCheck(_Provider):
             DoctorFact(name="version", value=entry.version),
             DoctorFact(name="source", value=entry.source.value),
             DoctorFact(name="kinds", value=", ".join(entry.kinds)),
-            *_code_facts(findings),
+            *_manifest_facts(findings, entry.label),
         ]
         if not findings:
             return self._check(CheckStatus.pass_, facts=facts)

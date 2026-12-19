@@ -170,6 +170,7 @@ def test_every_registered_command_takes_limit(project: Path) -> None:
 
     walk(root, "")
     assert [path for path, _ in leaves] == [
+        "doctor",
         "version",
         "record migrate",
         "config list",
