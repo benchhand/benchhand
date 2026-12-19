@@ -116,17 +116,17 @@ class RecordIndex:
         pn = (self.occurrences or {}).get(ident) if ref.startswith("@") else ref
         return self.sourced.get(pn) if pn is not None else None
 
-    def identity(self, ref: str) -> str | None:
-        """The stable identity of the part or occurrence `ref` names (spec 006, FR-052): spec 006's resolution's
-        `PN@occurrence` for an occurrence, the part number for a part; None for an occurrence the resolution doesn't
-        hold and a part the record lacks."""
-        if ref.startswith("@"):
-            found = self.resolved.get(ref[1:])
-            return None if found is None else found.identity
-        found = self.resolved.get(ref)
-        if found is not None:
-            return found.identity
-        return ref if self.has_part(ref) else None
+    def part_identity(self, pn: str) -> str | None:
+        """The stable identity of the part `pn` (spec 006, FR-052): its part number; None for a part the record
+        lacks."""
+        return pn if self.has_part(pn) else None
+
+    def occurrence_identity(self, ident: str) -> str | None:
+        """The stable identity of the occurrence of id `ident` (spec 006, FR-052): spec 006's resolution's
+        `PN@occurrence` for an explicit one, the part number for an implicit one; None for one the resolution
+        doesn't hold."""
+        found = self.resolved.get(ident)
+        return None if found is None else found.identity
 
 
 def _unavailable(read: RecordRead, path: str) -> bool:

@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
 from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
@@ -108,13 +108,16 @@ class _Edit:
 @dataclass(frozen=True)
 class _Ref:
     """One id an edit names. `resolves` is None when the record document that holds it didn't read; `reason`
-    says why one that doesn't resolve names nothing, when the resolver gives one."""
+    says why one that doesn't resolve names nothing, when the resolver gives one. `occurrence` is the id of the
+    occurrence an occurrence reference names: the one the inventory resolves it to, which a bare PN doesn't
+    spell."""
 
     what: str
     ident: str
     where: Where
     resolves: bool | None
     reason: str | None = None
+    occurrence: str | None = None
 
 
 def _duplicate_ids(subject: str, edits: AnnotationEdits) -> Iterator[Finding]:
@@ -148,12 +151,14 @@ def _part_ref(record: RecordIndex, ref: str, where: Where) -> Iterator[_Ref]:
         yield from _part(record, ref, where)
     else:
         occurrences = record.occurrences
-        yield _Ref("occurrence", ref, where, None if occurrences is None else ref[1:] in occurrences)
+        resolves = None if occurrences is None else ref[1:] in occurrences
+        yield _Ref("occurrence", ref, where, resolves, occurrence=ref[1:])
 
 
 def _step_part(record: RecordIndex, ref: str, where: Where) -> Iterator[_Ref]:
     """An assembly step's part reference: a PN's part, and the one occurrence the inventory resolves it to
-    (rules/assembly.py). It is unchecked while assembly.yaml doesn't read."""
+    (rules/assembly.py), with that occurrence's id, so a bare PN of one explicit placement names that placement.
+    It is unchecked while assembly.yaml doesn't read."""
     if not ref.startswith("@"):
         yield from _part(record, ref, where)
     placed: Inventory | None = record.inventory
@@ -162,7 +167,7 @@ def _step_part(record: RecordIndex, ref: str, where: Where) -> Iterator[_Ref]:
         return
     found = placed.resolve(ref)
     if isinstance(found, Occurrence):
-        yield _Ref("occurrence", ref, where, True)
+        yield _Ref("occurrence", ref, where, True, occurrence=found.id)
     else:
         yield _Ref("occurrence", ref, where, False, found)
 
@@ -462,21 +467,37 @@ def check(
     return findings
 
 
-def identities(edits: AnnotationEdits, read: RecordRead) -> dict[str, str]:
+class Reference(NamedTuple):
+    """A part or occurrence reference an edit names: `what` is `part` or `occurrence`, `ref` as the edit writes
+    it. One authored PN can name both: a step's bare PN names its part and the occurrence it resolves to."""
+
+    what: str
+    ref: str
+
+
+def identities(edits: AnnotationEdits, read: RecordRead) -> dict[Reference, str]:
     """Each part and occurrence reference a contract-valid `edits` names, with its stable identity in spec 006's
-    resolution of the record `read` (rules/roles.py; FR-052): `PN@occurrence` for an occurrence, the part number
-    for a part. A reference that resolves to no identity is left out: its dangling reference reports it, or its
-    document's own finding."""
+    resolution of the record `read` (rules/roles.py; FR-052): the resolver's `PN@occurrence` for an occurrence,
+    even one a bare PN names, and the part number for a part. A reference that resolves to no identity is left
+    out: its dangling reference reports it, or its document's own finding."""
     placed = None if read.assembly is None else inventory(read.assembly, read.parts, read.refused_parts)[0]
     resolved = resolution(read, placed)
     record = annotation_index.index(read, resolved, placed)
-    found: dict[str, str] = {}
+    found: dict[Reference, str] = {}
     for edit in _edits(as_json(edits)):
         for ref in _edit_refs(record, edit):
-            identity = record.identity(ref.ident) if ref.what in ("part", "occurrence") else None
+            identity = _identity(record, ref)
             if identity is not None:
-                found[ref.ident] = identity
+                found[Reference(ref.what, ref.ident)] = identity
     return found
+
+
+def _identity(record: RecordIndex, ref: _Ref) -> str | None:
+    if ref.what == "part":
+        return record.part_identity(ref.ident)
+    if ref.what == "occurrence" and ref.occurrence is not None:
+        return record.occurrence_identity(ref.occurrence)
+    return None
 
 
 def check_set(derived: AnnotationSet, edits: AnnotationEdits) -> list[Finding]:

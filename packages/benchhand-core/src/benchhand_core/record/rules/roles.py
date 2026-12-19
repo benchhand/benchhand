@@ -244,7 +244,7 @@ def _scene_path(role: Role, group: ContextGroup | None, product_path: TreePath |
 
 
 def sourcing_of(part: Part | None) -> tuple[MakeBuy | None, PurchasedClass | None]:
-    """The sourcing of `part`: its make_buy and, for a bought part, its class, `other` when it states none (FR-036);
+    """The sourcing of `part`: its make_buy and, for a bought part, its class, `other` when it states none (FR-037);
     no sourcing for a PN with no part record."""
     if part is None:
         return None, None
