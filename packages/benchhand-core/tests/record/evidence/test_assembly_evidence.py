@@ -282,7 +282,7 @@ def test_a_sealed_packet_cannot_override_a_record_decided_bench_or_tool_free_hol
     ]
     rows = ("assembly.access@op:bench-base", "assembly.access@op:hold-free", "assembly.access@op:hold-tool")
     edit(lamp_arm, "assembly.yaml", lambda document: document.update(operations=steps))
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("access",))
     write_packet(lamp_arm, "access", packet(lamp_arm, dict.fromkeys(rows, "pass")), sha)
     found = assessed(lamp_arm)
     assert [(found[row]["result"], found[row]["sources"]) for row in rows[:2]] == [
@@ -558,7 +558,7 @@ def test_a_sealed_outcome_is_stale_by_the_parts_its_family_reads(
     """The build staleness path: a producer's pass of each family, sealed with the step and its tool part as built,
     is stale once a part its family reads changes: order reads the step's parts, access those and the envelope's."""
     edit(steps, "assembly.yaml", _cite(TOOL))
-    sha = build(steps)
+    sha = build(steps, carried=("assembly",))
     ids = (f"{ORDER}@{FASTEN}", f"{ACCESS}@{FASTEN}")
     write_packet(steps, "assembly", packet(steps, {ids[0]: "pass", ids[1]: "pass"}), sha)
     assert _results(steps, *ids) == {ids[0]: "pass", ids[1]: "pass"}

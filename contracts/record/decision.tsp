@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "./bundle-manifest.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -113,10 +114,10 @@ model gate_decision {
   /** The built version the gate decided on */
   version?: Common.version;
 
-  /** The result files the gate decided on */
+  /** The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths */
   @minItems(1)
   @uniqueItems
-  evidence?: Common.project_path[];
+  evidence?: (BundleManifest.sealed_bundle_path | Common.project_path)[];
 
   supersedes?: decisions;
   approval?: approval;

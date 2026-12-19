@@ -449,6 +449,26 @@ def test_a_move_out_of_a_final_assembly_subassembly_is_refused_unchanged() -> No
     assert refusal.action and "@nut" in refusal.action
 
 
+def test_a_member_listed_in_an_unmarked_and_a_final_assembly_subassembly_is_refused_unchanged() -> None:
+    # final keeps a second member (@lug), so the old code's move would not be stopped by the empty-subassembly guard
+    final = "- id: final\n  title: Final\n  parent: kit\n  final_assembly: true\n  occurrences:\n  - '@nut'\n  - '@lug'\n"
+    text = (
+        steps(*BODY)
+        .replace("  - PN-0003\n", "", 1)
+        .replace("  - PN-0004\n", "  - PN-0004\n  occurrences:\n  - '@nut'\n", 1)
+        .replace("occurrences:\n- id: lug", final + "occurrences:\n- id: nut\n  PN: PN-0003\n- id: lug", 1)
+    )
+    rewritten = rewrite(PATH, text)
+    assert rewritten.text == text
+    [refusal] = rewritten.findings
+    assert (refusal.code, refusal.pointer) == ("migrate.sub_build_final_assembly", "/operations/1")
+    assert refusal.message == (
+        "moving @nut into the new subassembly body-unit would take it out of final, which has "
+        "final_assembly: true"
+    )
+    assert refusal.action and "@nut" in refusal.action
+
+
 def test_a_close_that_would_install_the_unit_refuses_the_whole_conversion_unchanged() -> None:
     text = (
         "subassemblies:\n- id: kit\n  title: The kit\n  parts:\n  - PN-0002\n  - PN-0003\n  - PN-0004\n"

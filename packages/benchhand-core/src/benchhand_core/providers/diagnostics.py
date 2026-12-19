@@ -51,6 +51,13 @@ FREECAD_UNLISTED = (
     "freecad-unlisted"  # the verdicts of a FreeCAD not known to be supported or deprecated (FR-077)
 )
 
+# The refusals of the provider CLI mount's tool body, which give `provider.<name>` and a status `error` (FR-039, FR-053).
+CLI_ACCESS_MISMATCH = "cli-access-mismatch"  # a `cli` entry whose declared access isn't the tool's
+CLI_ADMIN_SHARED_ENV = "cli-admin-shared-env"  # an `admin` entry on an environment the host builds (FR-039)
+CLI_OUT_DIR_KEPT = "cli-out-dir-kept"  # a warning: part of a call's `outDir` couldn't be removed after it
+# The host's refusal of a `<cache>/cli` folder outside the cache or inside the project: `infra.provider.out_dir_refused`.
+OUT_DIR_REFUSED = "out-dir-refused"
+
 INFRA_PREFIX = "infra.provider."
 PROVIDER_PREFIX = "provider."
 

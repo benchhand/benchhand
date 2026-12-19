@@ -165,6 +165,8 @@ def check(
     except RecordError:
         return [_unassessed()]
     try:
+        # FR-055: the size bound comes first, so an oversized assembly is unassessed whatever the folder read gives
+        refuse_too_large(as_json(record.assembly))
         result = _digest(
             root,
             record,

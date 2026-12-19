@@ -186,7 +186,7 @@ def subject_key(subject: Mapping[str, Any]) -> str:
 class Canonical:
     """A value already written as canonical JSON (`canonical_json`), to stand where the value would in one that
     `digest` forms. The text is the same as the value's own, so a digest does not change: a large value that many
-    digests share is serialized once, and hashed once for each text that leads up to it (`hashed_after`)."""
+    digests share is serialized once, and hashed once for each cached prefix that leads up to it (`hashed_after`)."""
 
     __slots__ = ("_states", "text")
 
@@ -196,7 +196,9 @@ class Canonical:
 
     def hashed_after(self, prefix: str) -> Any:
         """A sha256 that has hashed `prefix` and then this text, as UTF-8. The state after a prefix is kept, for a
-        bounded number of prefixes, and each call is given a copy of it, so the text is hashed once per prefix."""
+        bounded number of prefixes (`_KEPT_STATES`), and each call is given a copy of it, so the text is hashed once per
+        cached prefix. Once all the slots are full, a prefix that is not cached is hashed with the text again on every
+        call: the bound limits memory, not the work for an uncached prefix."""
         state = self._states.get(prefix)
         if state is None:
             state = hashlib.sha256((prefix + self.text).encode("utf-8"))

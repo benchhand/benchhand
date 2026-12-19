@@ -212,7 +212,7 @@ A user adds a provider by listing it in `benchhand.toml`, or by installing a pac
 
 ### User Story 8 - A provider adds a CLI subcommand (Priority: P3)
 
-A provider's manifest declares a subcommand, for example `probe`. `benchhand <provider> probe` appears in the CLI help with its summary. Running it starts the provider and calls its `cli/run` hook through the protocol, and the exit status follows the result. A subcommand runs diagnostics, or administers the provider's own environment. It leaves the design record as it was.
+A provider's manifest declares a subcommand, for example `probe`. `benchhand <provider> probe` appears in the CLI help with its summary. Running it starts the provider and calls its `cli/run` hook through the protocol, and the exit status follows the result. A subcommand runs diagnostics, or administers the provider's own environment. The host refuses an `admin` subcommand of a provider whose environment it builds (FR-039). It leaves the design record as it was.
 
 **Why this priority**: The design plan puts provider-declared subcommands in Phase 4. The FreeCAD probe (item 28) is the first user.
 
@@ -304,7 +304,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 - **FR-036**: On the first start, the host MUST warm the missing environments of the authorized providers (FR-074) in the background and in parallel, within the bounds of FR-075. The server MUST answer its client before the warm-up ends. The doctor report MUST be able to read, for each environment, its warm-up state, one of `missing`, `running`, `stopped` or `finished`, with its progress, and apart from that state its availability and its failure when it has one. Starting a warm-up while one runs MUST reuse the running one and report that it did (design plan §8 "First start", IR-209, edit-loop note gain 6, bead bhn-wav; spec 009 FR-024; ledger 009-M6; critique C5).
 - **FR-037**: A request for a provider whose environment build hasn't finished MUST wait for that build. The wait MUST NOT be charged to the hook's deadline, and is bounded by FR-075 instead (assumption A-8).
 - **FR-038**: Only one build of an environment key MUST run at a time, across the servers on one machine. A second caller MUST wait for that build, within FR-075's lock-wait bound, and then use it (FR-030; edge case).
-- **FR-039**: The host MUST reuse a ready or prebuilt environment, such as one in the container image, only when its marker records the same complete key. A shared or prebuilt environment MUST NOT be changed after its build: the host refuses an `admin` subcommand of a provider whose environment is shared with another provider or prebuilt, with `provider.cli_admin_shared_env` (design plan D2 and §8; ADR-0026).
+- **FR-039**: The host MUST reuse a ready or prebuilt environment, such as one in the container image, only when its marker records the same complete key. No subcommand MAY change an environment the host built. Environment-changing admin commands aren't supported yet. The host can't show that a built environment is private to its provider across processes, sessions and projects. So it MUST refuse every `admin` subcommand of a provider of any kind but `system`, with `provider.cli_admin_shared_env`, and start nothing. The host builds no environment for a `system` provider, so its `admin` subcommands run. Bead `bhn-oc3v9` owns admin subcommands on a private environment (design plan D2 and §8, ADR-0026, lead ruling 2026-12-19 on PR #685).
 
 **The process boundary for GPL tools**
 
