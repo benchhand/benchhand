@@ -248,7 +248,8 @@ class ToolReport:
     def open_input(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
         closes. The digest is of the bytes the body reads through that handle; the path is never opened again.
-        With ``within``, the path this opens must also resolve inside that folder. A refused input is kept in
+        With ``within``, the path this opens must also resolve inside that folder, taken as already resolved and
+        never resolved again. A refused input is kept in
         ``refusals`` and raises ``InputOutsideRoots``."""
         contained = self._open_contained(path, within)
         handle = InputHandle(contained.handle)

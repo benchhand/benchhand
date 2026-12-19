@@ -9,8 +9,9 @@ sha256 of the bytes and names the file the way spec 011's stamp does: a project 
 ``user-config``, ``package`` and ``provider`` with a path relative to it. A uv provider's lock is reported too, with
 the sha256 its manifest declares. Its resolved path must stay inside the provider's package, the manifest's folder
 (data-model.md, FR-076): it is refused before it is opened when it doesn't, and the step opener applies the same
-constraint to the path it resolves and opens (``within``), so a link changed since is refused too. Two providers that
-pin one lock each keep their own lock file in the opened inputs; the bytes are read once.
+constraint to the path it resolves and opens (``within``), with the package as the check resolved it and never
+resolved again, so a link changed since is refused too, and so is a package moved away and left behind as a
+link. Two providers that pin one lock each keep their own lock file in the opened inputs; the bytes are read once.
 
 The calling tool opens each reported file through spec 011's step interface (``ToolReport.open_input``), which
 reports it as a tool input and hashes the bytes it hands out. ``open_inputs`` does that, reads each file to its end,
@@ -104,7 +105,8 @@ class InputFile:
     """Why the file isn't opened at all, such as a lock that resolves outside its provider's package; None when it
     may be opened."""
     within: Path | None = None
-    """The folder the opener must find the path inside when it resolves and opens it: the package of a lock."""
+    """The folder the opener must find the path inside when it resolves and opens it: the package of a lock, as
+    the host check resolved it. The opener takes it as it is and doesn't resolve it again."""
 
     def entry(self) -> dict[str, str]:
         """The file as spec 011's provenance input: ``root`` only for a named root."""
