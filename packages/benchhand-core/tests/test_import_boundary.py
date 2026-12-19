@@ -53,7 +53,10 @@ CONFORMANCE_KIT = "benchhand_provider.conformance"
 PROBE = """
 import importlib, json, pkgutil, sys
 import benchhand_core
-benchhand_core.__path__.extend(sys.argv[1:])
+import benchhand_core.freecad
+FREECAD = "freecad:"
+benchhand_core.__path__.extend(a for a in sys.argv[1:] if not a.startswith(FREECAD))
+benchhand_core.freecad.__path__.extend(a[len(FREECAD):] for a in sys.argv[1:] if a.startswith(FREECAD))
 def reraise(name):
     raise
 for info in pkgutil.walk_packages(benchhand_core.__path__, "benchhand_core.", onerror=reraise):
@@ -64,8 +67,9 @@ for name, module in list(sys.modules.items()):
     loaded[name] = [str(path) for path in paths if path]
 print(json.dumps(loaded))
 """
-"""Imports every ``benchhand_core`` module, with any folders in ``argv`` added to the package's path, and prints
-each loaded module's name with the files and folders it came from. An import that fails ends the probe."""
+"""Imports every ``benchhand_core`` module, with any folders in ``argv`` added to the package's path (those that
+start with ``freecad:``, to ``benchhand_core.freecad``'s), and prints each loaded module's name with the files and
+folders it came from. An import that fails ends the probe."""
 
 
 def builtin_provider_modules(root: Path) -> set[str]:
@@ -131,7 +135,7 @@ def static_violations(source: str, forbidden: Mapping[str, str]) -> list[str]:
     return [problem for name in names if (problem := name_violation(name, forbidden)) is not None]
 
 
-def import_core(environ: Mapping[str, str], *extra_core_folders: Path) -> dict[str, list[str]]:
+def import_core(environ: Mapping[str, str], *extra_core_folders: Path | str) -> dict[str, list[str]]:
     done = subprocess.run(
         [sys.executable, "-c", PROBE, *map(str, extra_core_folders)],
         env=dict(environ),
@@ -163,6 +167,28 @@ def test_no_core_source_imports_a_kernel_freecad_or_provider_runtime_module() ->
     }
     assert len(found) > 200
     assert {path: problems for path, problems in found.items() if problems} == {}
+
+
+def test_the_scans_cover_benchhand_core_freecad() -> None:
+    """FR-034: the lookup, host and findings modules of ``benchhand_core.freecad`` are among the scanned sources."""
+    scanned = {path.name for path in core_sources() if path.parent.name == "freecad"}
+    assert {"host.py", "lookup.py", "findings.py", "versions.py"} <= scanned
+
+
+def test_a_freecad_module_that_imports_freecad_fails_the_boundary(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    stand_in(site, "FreeCAD")
+    folder = tmp_path / "freecad-extra"
+    folder.mkdir()
+    (folder / "_boundary_probe.py").write_text("import FreeCAD\n", encoding="utf-8")
+    environ = {**os.environ, "PYTHONPATH": str(site)}
+    loaded = import_core(environ, f"freecad:{folder}")
+    assert "benchhand_core.freecad._boundary_probe" in loaded
+    forbidden = forbidden_tops(Path(builtin.__file__).parent)
+    assert loaded_violations(loaded, forbidden, environment_roots(environ)) == [
+        "FreeCAD: a CAD kernel or FreeCAD"
+    ]
+    assert static_violations("import FreeCAD\n", forbidden) == ["FreeCAD: a CAD kernel or FreeCAD"]
 
 
 def stand_in(folder: Path, name: str) -> None:
