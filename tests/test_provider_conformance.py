@@ -19,6 +19,7 @@ from typing import Any
 
 import benchhand_core.providers.builtin as builtin_package
 import pytest
+import yaml
 from benchhand_contracts import violations
 from benchhand_contracts.provider_manifest import PROVIDER_MANIFEST_SCHEMA_ID
 from benchhand_provider.conformance import Timers, load_inputs, load_manifest, run_conformance
@@ -287,12 +288,13 @@ def test_the_justfile_recipe_runs_the_tool_and_just_check_includes_it() -> None:
     assert "provider-conformance" in checks.group(1).split()
 
 
-def test_the_ci_workflow_runs_the_recipe_and_the_check_job_needs_it() -> None:
+def test_the_ci_workflow_runs_the_recipe_and_the_gate_needs_it() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert re.search(r"^        run: just provider-conformance$", workflow, re.MULTILINE)
-    needs = re.search(r"^    needs: \[([^\]]*)\]$", workflow, re.MULTILINE)
-    assert needs is not None
-    assert "provider-conformance" in [n.strip() for n in needs.group(1).split(",")]
+    jobs = yaml.safe_load(workflow)["jobs"]
+    assert "provider-conformance" in jobs["ci-gate"]["needs"]
+    # Hosted, and outside pull requests only (#711): the plan leaves it out of a pull request.
+    assert jobs["provider-conformance"]["runs-on"] == "ubuntu-latest"
 
 
 # The reference provider's files ----------------------------------------------------------------

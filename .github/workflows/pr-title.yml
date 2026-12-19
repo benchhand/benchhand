@@ -1,3 +1,5 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
 # SPDX-License-Identifier: MPL-2.0
@@ -6,7 +8,9 @@
 #
 # A pull request's title becomes its squash commit's subject on main, and release-please builds the changelog and the
 # next candidate's version from those subjects (release-please.yml, ADR-0027). A title that isn't a Conventional
-# Commit is dropped from both, so this check fails it. A hold goes on a label, not in the title.
+# Commit is dropped from both, so this check fails it. A hold goes on a label, not in the title. The title is
+# checked when the pull request opens, is retitled, reopens or gets a new head, so the head that
+# lands always has a title verdict.
 name: pr-title
 
 on:
@@ -20,18 +24,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  conventional-commit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      # The title reaches the script through env only, never as `${{ }}` in `run:`, so it can't inject shell.
-      - name: The title is a Conventional Commit
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          set -euo pipefail
-          pattern='^(feat|fix|perf|refactor|docs|chore|test|ci|build|style|revert|spec|design)(\([^()[:space:]]+\))?!?: [^[:space:]].*$'
-          if [[ ! "${TITLE}" =~ ${pattern} ]]; then
-            echo "::error::The title must be a Conventional Commit, type(scope)!: subject, with the type one of feat, fix, perf, refactor, docs, chore, test, ci, build, style, revert, spec or design. The scope and the ! are optional. Put a hold on a label, not in the title."
-            exit 1
-          fi
+  pr-title:
+    uses: srobroek/ci-workflows/.github/workflows/pr-title.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      # ADR-0027 adds spec and design to the Conventional Commit types.
+      types: feat fix perf refactor docs chore test ci build style revert spec design
+      # Any scope without whitespace or parentheses, as before the shared check.
+      scope-pattern: '[^()\s]+'
