@@ -471,6 +471,31 @@ def test_naming_an_empty_version_folder_is_the_argument_finding_on_version(lamp_
     assert not has_digest(result)
 
 
+@pytest.mark.parametrize("tool", EVIDENCE_TOOLS)
+def test_an_unprobeable_latest_manifest_is_not_skipped_for_an_older_sealed_version(
+    lamp_arm: Path, tool: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A seal may publish `v2/` and stop before its claim. When `v2/manifest.json` can't be probed (`EACCES`), that
+    is not an absence: a default call refuses the latest seal, never answers `ok` for `v1` (bhn-f9nh r2, P1)."""
+    sealed(lamp_arm)
+    reserved(lamp_arm, "v2")
+    unreadable = lamp_arm / ".benchhand/sealed/versions/v2/manifest.json"
+    real_lstat = os.lstat
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if Path(os.fsdecode(path)) == unreadable:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    result = call(lamp_arm, tool)
+    assert result.status in (EnvelopeStatus.refused, EnvelopeStatus.error)
+    assert not has_digest(result)
+    assert [found.message for found in result.findings if "v2" in found.message], [
+        (found.code, found.message) for found in result.findings
+    ]
+
+
 # --- the argument bounds (011 FR-069) -------------------------------------------------------------------
 
 
