@@ -59,6 +59,7 @@ from benchhand_core.record.migrate.yaml_edit import (
     Document,
     LayoutError,
     Target,
+    _refuse_bare_cr,
     value_of,
     yaml_string,
 )
@@ -74,8 +75,6 @@ MERGE_FIX = (
     "then migrate again."
 )
 MERGE_TAG = "tag:yaml.org,2002:merge"
-BARE_CR = re.compile(r"\r(?!\n)")
-BARE_CR_FIX = "Write the file's line breaks as \\n or \\r\\n, then migrate again."
 ALIAS_FIX = (
     "Expand the YAML anchors (&) and aliases (*) of this file by hand, writing each shared value out in full "
     "where it is used, then migrate again."
@@ -541,17 +540,6 @@ def _refuse_merge_keys(document: Document, data: Any) -> None:
                 "this mapping has a YAML merge key (<<), and the row converts no file whose steps use one",
                 MERGE_FIX,
             )
-
-
-def _refuse_bare_cr(text: str) -> None:
-    """Refuse a file with a line break written as a bare carriage return: the splices find lines by \\n."""
-    found = BARE_CR.search(text)
-    if found is not None:
-        line = len(re.findall(r"\r\n?|\n", text[: found.start()])) + 1
-        message = (
-            f"line {line} ends in a bare carriage return (\\r), a line break the row's splices can't place"
-        )
-        raise LayoutError((), message, BARE_CR_FIX)
 
 
 def bench_sub_build(path: str, text: str) -> Rewrite:

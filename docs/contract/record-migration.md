@@ -121,6 +121,7 @@ Since `record/product` 1.3.0 the booleans are optional and recording writes neit
   - The editor changes only a node it can locate by its own delimiter tokens: a plain or quoted scalar, or a flow mapping whose marks are its braces. It refuses anything else with `migrate.unsupported_layout`, naming the file, the pointer and the hand fix.
   - The refused layouts include a tagged flow mapping (`!!map {…}`), a tagged or anchored key, an anchor inside a removed value, and a key the mapping holds only through a merge key (`<<`).
   - An edit that would change an anchored node, a node reached through an alias, or a mapping with a merge key is refused the same way. Its fix is to write the node out in full. Each case has a fixture in `packages/benchhand-core/tests/record/migrate_layout_fixtures/`.
+  - An edit of a file with a line break written as a bare carriage return (`\r` not followed by `\n`) is refused the same way, before any splice, and the file is left as it was. YAML ends a line and a comment at a bare `\r`, but the splices find lines by `\n`. Its fix is to write the line breaks as `\n` or `\r\n`.
 - **CSV** edits rename the header cells, or strip the ASCII white space around a number. Every other byte stays, the line endings included.
 - **Decision files** have their front matter edited in place the same way. The Markdown body is not touched.
 - A file that no rule changes keeps its bytes.
