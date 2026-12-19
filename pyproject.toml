@@ -79,8 +79,9 @@ pythonpath = [
   "tools/eval",
   "tools/pins",
 ]
-# The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`.
-addopts = "-q -m 'not wheel and not eval and not agent and not fuzz and not bench'"
+# The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`. The freecad_compat
+# checks run only in spec 015's compatibility workflow.
+addopts = "-q -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
@@ -91,6 +92,7 @@ markers = [
   "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; a pull request leaves it out (`just test-fuzz-matrix`)",
   "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
   "agent: an agent-driven eval task (spec 017); never in CI",
+  "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
   "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (test_provider_environments.py)",
 ]
 
@@ -171,6 +173,8 @@ ignore_names = [
   "log_message",         # http.server's logging hook, silenced in the tests
   "daemon_threads",      # socketserver.ThreadingMixIn reads it
   "evolve",              # LegacyValidator.evolve (benchhand_contracts/_legacy_engine.py), called by jsonschema
+  "parent_schema",       # jsonschema-rs's KeywordValidator protocol names it (validation.py _XDimension); unused
+  "schema_path",         # the same protocol's third argument of a keyword's constructor
   # The profile digest (benchhand_core/cel/profile.py); called by the profile generator once bhn-8un lands and by
   # the CEL host (spec 002 B3).
   "profile_canonical_json",

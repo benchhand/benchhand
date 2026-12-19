@@ -41,7 +41,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 import pydantic
 from benchhand_contracts import Envelope
@@ -58,6 +58,7 @@ from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
 from benchhand_contracts.models.record.common_schema import Stage
 
 from benchhand_core.envelope.builder import JOB_FOLLOW_UP_TOOL, ResultParts, build
+from benchhand_core.flow.items import RecordItem
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 from benchhand_core.guide.tools import relevant_tools
 from benchhand_core.record.finding import Finding, Severity
@@ -130,14 +131,6 @@ class _Refusal:
 
 
 _ROLE_REFUSAL = _Refusal(ROLE_UNKNOWN, _ROLE_MESSAGE, _ROLE_REASON, "role", _ROLE_AGAIN)
-
-
-@dataclass(frozen=True)
-class RecordItem:
-    """One item of the record that a unit can name: a part by its part number, or a concept variant by its name."""
-
-    kind: Literal["part", "concept_variant"]
-    name: str
 
 
 @dataclass(frozen=True, kw_only=True)

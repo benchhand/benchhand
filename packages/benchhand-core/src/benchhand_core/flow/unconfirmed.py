@@ -50,7 +50,7 @@ from benchhand_contracts.models.record.decision_schema import DesignDecision, Ga
 from benchhand_core.flow.evidence_binding import EvidenceBinding, current_evidence_binding
 from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, human_approvals
 from benchhand_core.flow.migration import migrated_gate_approvals, owner_confirms, unscoped_acceptances
-from benchhand_core.record.model import Record
+from benchhand_core.record.model import Record, cites_approval, is_recheck_record
 
 __all__ = ["UnconfirmedItems", "current_unconfirmed_items", "unconfirmed_decision_ids", "unconfirmed_items"]
 
@@ -108,11 +108,13 @@ def _listed_items(states: ItemStates, approvals: list[GateDecision]) -> tuple[Ap
 
 def _confirmed_decisions(record: Record, approvals: list[GateDecision]) -> set[str]:
     """What the effective decisions list in `confirms`: a person's approved gate decisions and accepted design
-    decisions."""
+    decisions. A recheck decision is audit only and confirms nothing."""
     designs = [
         decision.front
         for decision in record.decisions.values()
-        if isinstance(decision.front, DesignDecision) and decision.front.status is Status1.accepted
+        if isinstance(decision.front, DesignDecision)
+        and decision.front.status is Status1.accepted
+        and not is_recheck_record(decision)
     ]
     return {ident for front in (*approvals, *designs) for ident in front.confirms or ()}
 
@@ -134,7 +136,8 @@ def _owner_confirmations(
 ) -> list[GateDecision | DesignDecision]:
     """The effective decisions that are the project owner's confirmations: a person's approved gate decision whose
     approval the owner gave, and an accepted design decision whose decision makers name the owner. A record that
-    names no owner has none."""
+    names no owner has none. Each one approves (`cites_approval`), so a recheck record clears no unconfirmed
+    decision, whoever it names (spec 013, FR-043)."""
     owner = record.product.owner
     if not owner:
         return []
@@ -144,7 +147,7 @@ def _owner_confirmations(
         for decision in record.decisions.values()
         if isinstance(decision.front, DesignDecision) and owner_confirms(decision.front, owner)
     ]
-    return [*gates, *designs]
+    return [front for front in (*gates, *designs) if cites_approval(front.id, record.decisions)]
 
 
 def unconfirmed_decision_ids(record: Record) -> tuple[str, ...]:

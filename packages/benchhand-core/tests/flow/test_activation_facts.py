@@ -46,14 +46,15 @@ from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import NOT_AVAILABLE, preview
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import render_new_decision
-from record.evidence.conftest import build_legacy as build
-from record.evidence.conftest import seal, sha256
-from record.evidence.test_evidence import APPROVED, ROUTE, packet
+from record.evidence.conftest import build, seal_check, sha256
+from record.evidence.test_evidence import APPROVED, ROUTE, ledger_entry, packet, write_ledger
 
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_freeze_check import MIGRATED
-from .test_obligations import ROUTE_FAIL, _failed_route, _waive, _write_bundle
+from .test_obligations import FINDINGS, ROUTE_FAIL, _failed_route, _waive, _write_bundle
+from .test_prototype_expressions import OPEN_MAJOR_FREE, SCOPES
+from .test_recheck_gate_credit import _recheck
 from .test_transition import ACTIVATION, _policy, _record, _state
 from .test_transition import flow as flow  # noqa: F401 - the fixture
 
@@ -214,6 +215,35 @@ def test_an_accepted_design_decision_with_no_accepts_scope_is_an_unconfirmed_dec
     _put(lamp_arm, "DR-051-accepted.md", ACCEPTED)
 
     assert _activation(lamp_arm, hybrid_flow)["unconfirmed_decisions"] == {"items": [*UNSCOPED, "DR-051"]}
+
+
+# A hand-written recheck record that the owner made and that confirms DR-050 too: record validation reports it
+# (`decision.recheck_exclusive`), and it approves nothing (spec 013, FR-043).
+RECHECK_CONFIRMING = CONFIRMING.replace(
+    "confirms: [DR-050]",
+    "confirms: [DR-050]\nrecheck: {from: layout, to: specify, impact: " + "ab" * 32 + "}",
+)
+
+
+@pytest.mark.parametrize(
+    ("confirming", "listed"),
+    [
+        pytest.param(CONFIRMING, [], id="an-acceptance"),
+        pytest.param(RECHECK_CONFIRMING, ["DR-050"], id="a-recheck"),
+    ],
+)
+def test_an_owners_recheck_record_clears_no_unconfirmed_decision(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, confirming: str, listed: list[str]
+) -> None:
+    """The owner's confirmation clears a migrated approval only through `cites_approval`, which no recheck record
+    satisfies."""
+    _product(lamp_arm)
+    _put(lamp_arm, "DR-050-migrated.md", MIGRATED)
+    _put(lamp_arm, "DR-060-confirming.md", confirming)
+
+    found = _activation(lamp_arm, hybrid_flow)["unconfirmed_decisions"]
+
+    assert found == {"items": [*UNSCOPED, *listed]}
 
 
 ACCEPTED = """---
@@ -465,18 +495,18 @@ def _findings(root: Path, flow: LoadedFlow, *labels: str) -> list[dict[str, Any]
 
 def _second_version(root: Path) -> None:
     """v2 with the same failing route check as v1."""
-    sha = build(root, "v2")
-    bundle = root / "hw" / "checks" / "v2" / "route"
+    sha = build(root, "v2", carried=("route",))
+    bundle = root / ".benchhand/sealed/checks/v2/route"
     bundle.mkdir(parents=True)
     data = packet(root, {ROUTE: "fail"}, findings=[ROUTE_FAIL])
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
-    seal(bundle, version_manifest_sha256=sha)
+    seal_check(bundle, version_manifest_sha256=sha)
 
 
 def test_a_finding_of_the_version_goes_to_the_activity_its_code_routes_to(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    bundle = _failed_route(lamp_arm, build(lamp_arm))
+    bundle = _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
 
     (found,) = _findings(lamp_arm, hybrid_flow, "v1")
 
@@ -486,7 +516,10 @@ def test_a_finding_of_the_version_goes_to_the_activity_its_code_routes_to(
         "obligation": ROUTE,
         "severity": "major",
         "outcome": "fail",
-        "producer": {"bundle": "hw/checks/v1/route", "manifest_sha256": sha256(bundle / "manifest.json")},
+        "producer": {
+            "bundle": ".benchhand/sealed/checks/v1/route",
+            "manifest_sha256": sha256(bundle / "manifest.json"),
+        },
         "status": "open",
         "activity": "parts/cad-dfm-reviewer",
     }
@@ -495,7 +528,7 @@ def test_a_finding_of_the_version_goes_to_the_activity_its_code_routes_to(
 def test_a_finding_reads_the_status_and_decision_of_its_effective_disposition(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    bundle = _failed_route(lamp_arm, build(lamp_arm))
+    bundle = _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     _waive(lamp_arm, bundle)
 
     (found,) = _findings(lamp_arm, hybrid_flow, "v1")
@@ -503,10 +536,64 @@ def test_a_finding_reads_the_status_and_decision_of_its_effective_disposition(
     assert (found["status"], found["decision"]) == ("accepted_waiver", APPROVED)
 
 
+def _resolve(root: Path, bundle: Path, **fields: Any) -> None:
+    """A `resolved` disposition of v1's route finding: `fields` carry its decision or replacement evidence."""
+    _waive(root, bundle, **({"status": "resolved", "waiver": None, "decision": None} | fields))
+    path = root / FINDINGS
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["dispositions"] = [{k: v for k, v in d.items() if v is not None} for d in data["dispositions"]]
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _open_major_free(activation: dict[str, Any]) -> bool:
+    """Whether the prototype's "no open major finding" gate requirement (FR-070) holds on `activation`."""
+    host = CelHost(SCOPES)
+    checked = host.check(ScopeSlot.gate_requirement, OPEN_MAJOR_FREE)
+    assert checked.program is not None, [issue.message for issue in checked.issues]
+    evaluation = host.eval(host.program(checked.program.scope, checked.program), activation)
+    assert evaluation.unknown is None and isinstance(evaluation.value, bool), evaluation
+    return evaluation.value
+
+
+@pytest.mark.parametrize(
+    ("backing", "status", "holds"),
+    [
+        pytest.param("recheck", "open", False, id="recheck-record"),
+        pytest.param("DR-099", "open", False, id="no-such-decision"),
+        pytest.param(APPROVED, "resolved", True, id="approving-decision"),
+        pytest.param(("EV-001", "pass"), "resolved", True, id="passing-replacement"),
+        pytest.param(("EV-001 EV-999", "pass"), "open", False, id="missing-replacement"),
+        pytest.param(("EV-001", "fail"), "open", False, id="failing-replacement"),
+    ],
+)
+def test_a_resolution_clears_the_open_major_requirement_only_on_an_approval_or_replacement_evidence(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, backing: str | tuple[str, str], status: str, holds: bool
+) -> None:
+    """r2 P1: a `resolved` disposition whose only backing is a recheck record, or any decision that approves
+    nothing, leaves its finding open in the routed activation, so the gate requirement still fails (FR-043).
+    r3 P1: one citing replacement evidence stands only when the cited ledger entry earns a pass, as the evidence
+    assessor judges it. A failing entry, or a missing id cited beside a passing one, leaves the finding open:
+    every cited replacement must pass."""
+    sha = build(lamp_arm, carried=("route",))
+    bundle = _failed_route(lamp_arm, sha)
+    if isinstance(backing, tuple):
+        cited, result = backing
+        write_ledger(lamp_arm, ledger_entry(lamp_arm, sha, result=result))
+        _resolve(lamp_arm, bundle, decision=_recheck(lamp_arm), replacement_evidence=cited.split())
+    else:
+        _resolve(lamp_arm, bundle, decision=_recheck(lamp_arm) if backing == "recheck" else backing)
+
+    activation = _activation(lamp_arm, hybrid_flow, "v1")
+
+    (found,) = activation["version"]["findings"]["items"]
+    assert (found["severity"], found["status"]) == ("major", status)
+    assert _open_major_free(activation) is holds
+
+
 def test_a_finding_has_no_attempt_count_while_its_input_digests_are_unknown(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    _failed_route(lamp_arm, build(lamp_arm))
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     _second_version(lamp_arm)
 
     (on_v2,) = _findings(lamp_arm, hybrid_flow, "v1", "v2")
@@ -519,7 +606,7 @@ def test_a_finding_has_no_attempt_count_while_its_input_digests_are_unknown(
 def test_a_version_whose_check_bundle_is_stale_has_no_findings_given(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    bundle = _failed_route(lamp_arm, build(lamp_arm))
+    bundle = _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     result = bundle / "result.json"
     result.write_text(result.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
@@ -529,7 +616,7 @@ def test_a_version_whose_check_bundle_is_stale_has_no_findings_given(
 
 
 def test_a_version_with_no_finding_has_an_empty_list(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
-    sha = build(lamp_arm)
+    sha = build(lamp_arm, carried=("route",))
     _write_bundle(lamp_arm, "route", packet(lamp_arm, {ROUTE: "pass"}), sha)
 
     assert _findings(lamp_arm, hybrid_flow, "v1") == []
@@ -601,6 +688,38 @@ def test_the_preview_takes_a_traced_approvals_version_from_the_frozen_marker_tha
     ]
 
 
+RECHECK = (
+    """---
+id: DR-052
+kind: design
+title: Recheck from specify (was layout)
+date: 2026-12-18
+status: accepted
+decision_makers: [benchhand flow engine]
+recheck: {from: layout, to: specify, impact: """
+    + "ab" * 32
+    + """}
+---
+
+# Recheck
+"""
+)
+
+
+@pytest.mark.parametrize(("marker", "version"), [("DR-050", "v1"), ("DR-052", None)])
+def test_a_frozen_marker_that_cites_a_recheck_record_dates_no_gate(
+    lamp_arm: Path, marker: str, version: str | None
+) -> None:
+    """The migration's gate version comes from the frozen marker only when its decision approves
+    (`cites_approval`); a recheck record approves nothing (spec 013, FR-043)."""
+    _put(lamp_arm, "DR-050-migrated.md", TRACED_FREEZE)
+    _put(lamp_arm, "DR-052-recheck.md", RECHECK)
+    _product(lamp_arm, frozen={"version": "v1", "manifest_sha256": "a" * 64, "decision": marker})
+    record = _record(lamp_arm)
+
+    assert ActivationFacts(record, "v1", None).migrated_gate_version(marker) == version
+
+
 def test_the_preview_shows_the_phase_and_the_states_of_the_commitments_it_would_add(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
@@ -649,7 +768,7 @@ def _legacy_approach(root: Path) -> None:
 def test_the_transition_gives_the_gates_each_versions_routed_findings(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    _failed_route(lamp_arm, build(lamp_arm))
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     call = replace(_state(lamp_arm, hybrid_flow), version="v1")
 
     assert transition_module._load(call) is None

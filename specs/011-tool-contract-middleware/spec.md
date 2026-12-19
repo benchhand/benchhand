@@ -826,7 +826,13 @@ their calls, and compare the envelopes.
   When the parts spec 008 keeps whole don't fit the budget, or an `error` result's first finding doesn't fit
   beside them, the chain MUST send a fallback. It holds the status, the verdict, `warm` and `warm_reason`,
   `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound` finding
-  that counts the left-out findings by severity. That finding is an error when a left-out finding is one. It
+  that counts the left-out findings by severity. As far as the budget allows, that finding's message also names
+  the left-out findings by code, in their order, each with its count and its first three paths, then one path,
+  then none, so a fail can still say why (bead bhn-s8kp4). The left-out findings are the saved result's, then the
+  findings the steps after the cut added that the fallback doesn't show. The summary in its shortest form takes
+  the place of the last such findings shown, which it then names; it is left out when it doesn't fit even with
+  none of them shown.
+  That finding is an error when a left-out finding is one. It
   carries `synthetic: true`, and its action names the retrieve call, so spec 008's join leaves it out (spec 008
   FR-039). The fallback always carries the handle. When the save failed, the retrieve call answers as FR-029
   says. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029).

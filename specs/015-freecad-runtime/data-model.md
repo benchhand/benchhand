@@ -21,7 +21,7 @@ The published shapes are TypeSpec under `contracts/` (ADR-0017). This page lists
 | `version` | three numbers, `^[0-9]+\.[0-9]+\.[0-9]+$`; unique in the list |
 | `status` | `candidate`, `supported`, `deprecated` or `removed` (FR-003, FR-054). A `candidate` is never offered and the lookup treats it as unlisted |
 | `release_url` | https, the release page the downloads and checksums come from |
-| `checksums_url` | https, the release's published checksum asset that each platform's sha256 is checked against when the entry changes (FR-063) |
+| `checksums_url` | https, where the release publishes each platform's sha256. A change to the entry is checked against it (FR-063). It is a checksum asset of sha256 and file name lines, or, ending in `/`, the release's download folder, with `<file>-SHA256.txt` beside each download |
 | `platforms` | at least one `FreecadPlatform`, each platform name at most once (FR-001) |
 
 `FreecadPlatform`: `name` (`macos-arm64`, `linux-x86_64`, `linux-aarch64`; FR-004), `kind` (`dmg`, `appimage`), `url` (https), `sha256` (64 lowercase hex).
@@ -41,7 +41,7 @@ Rules beyond the schema, checked by `versions.py` at load:
 | `freecadcmd` | relative to the install folder, `/` separators, no drive and no `..` segment |
 | `installed_at` | spec 004's `Timestamp` |
 
-A folder without a valid record is not an install. A record whose executable resolves outside its install is not listed. Superseded by ADR-0026; see FR-012 (removed): the lookup checks no ownership, ancestry or install-relative path.
+A folder without a valid record is not an install. A record whose executable resolves outside its install is not listed: the lookup validates the record against its published schema and checks that the resolved executable stays inside the install folder. Superseded by ADR-0026; see FR-012 (removed): the lookup checks no ownership or ancestry of the install.
 
 ## Probe report (`contracts/env/freecad-probe.tsp`, new, 0.1.0)
 

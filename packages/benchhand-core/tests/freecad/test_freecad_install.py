@@ -23,7 +23,7 @@ import time
 import warnings
 import zipfile
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 
@@ -192,16 +192,16 @@ FILTER = "data filter refuses"
 def test_extract_filter_refused_for_a_tar(
     tmp_path: Path, staging: Path, member: tarfile.TarInfo, reason: str
 ) -> None:
-    """Benchhand's own rules refuse a name and a type before the member is written; the ``data`` filter stays as
-    the second check, and refuses a link out of staging. A leading slash is refused, not stripped."""
+    """Benchhand's own rules refuse a name and a type before anything is written; the ``data`` filter stays as
+    the second check, and refuses a link out of staging as it comes to it. A leading slash is refused, not
+    stripped."""
     tar = _tar(tmp_path / "in" / "addon.tar.gz", (_member("Addon/init.py"), b"x = 1\n"), (member, b"y"))
 
     message = str(_refused(extract_tar, tar, staging))
 
     assert reason in message
     assert not (tmp_path / "outside").exists()
-    assert _files(staging) == ["Addon", "Addon/init.py"]
-    assert (staging / "Addon" / "init.py").read_bytes() == b"x = 1\n"
+    assert _files(staging) == (["Addon", "Addon/init.py"] if reason == FILTER else [])
 
 
 @pytest.mark.parametrize(
@@ -258,8 +258,9 @@ def test_a_tar_and_a_zip_within_the_rules_extract(tmp_path: Path, staging: Path)
 
 @pytest.mark.usefixtures("unchanged_outside")
 def test_extract_fixed_caps(tmp_path: Path, staging: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The fixed caps of ``benchhand_core.env.limits``, patched small: the tar stops before the member that would
-    pass a cap is written, and the zip writes nothing when it holds more entries than the cap."""
+    """The fixed caps of ``benchhand_core.env.limits``, patched small: the tar writes nothing when its members
+    would pass a cap, and the zip writes nothing when it holds more entries than the cap, and stops at the block
+    that passes the byte cap, since a member can hold more than its header says."""
     assert (env_limits.EXTRACT_MAX_BYTES, env_limits.EXTRACT_MAX_ENTRIES) == (8_589_934_592, 200_000)
     files = [(f"f{number}", b"x" * 4096) for number in range(4)]
     tar = _tar(tmp_path / "in" / "big.tar.gz", *((_member(name), data) for name, data in files))
@@ -267,14 +268,14 @@ def test_extract_fixed_caps(tmp_path: Path, staging: Path, monkeypatch: pytest.M
 
     monkeypatch.setattr(env_limits, "EXTRACT_MAX_BYTES", 10_000)
     assert "more than 10,000 bytes" in str(_refused(extract_tar, tar, staging / "tar-bytes"))
-    assert _bytes_in(staging / "tar-bytes") == 8192
+    assert not (staging / "tar-bytes").exists()
     assert "more than 10,000 bytes" in str(_refused(extract_zip, flat, staging / "zip-bytes"))
     assert _bytes_in(staging / "zip-bytes") == 8192
 
     monkeypatch.setattr(env_limits, "EXTRACT_MAX_BYTES", 8_589_934_592)
     monkeypatch.setattr(env_limits, "EXTRACT_MAX_ENTRIES", 3)
     assert "more than 3 entries" in str(_refused(extract_tar, tar, staging / "tar-entries"))
-    assert _files(staging / "tar-entries") == ["f0", "f1", "f2"]
+    assert not (staging / "tar-entries").exists()
     assert "more than 3 entries" in str(_refused(extract_zip, flat, staging / "zip-entries"))
     assert not (staging / "zip-entries").exists()
 
@@ -394,6 +395,193 @@ def test_a_repeated_member_counts_toward_the_entry_cap(
     monkeypatch.setattr(env_limits, "EXTRACT_MAX_ENTRIES", 6)
     _unpack(call, archive, staging / "fits")
     assert _files(staging / "fits") == ["Addon"]
+
+
+ALIASES = {
+    "case": (("Addon/Readme.md", b"one"), ("Addon/README.md", b"two")),
+    "case-of-a-folder": (("Addon/a.py", b"one"), ("ADDON/b.py", b"two")),
+    "unicode-normalization": (("Addon/caf\u00e9.py", b"one"), ("Addon/cafe\u0301.py", b"two")),
+    "a-file-twice": (("Addon/init.py", b"one"), ("Addon/init.py", b"two")),
+    "under-a-file": (("Addon/init.py", b"one"), ("Addon/init.py/inner.py", b"two")),
+}
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+@pytest.mark.parametrize("first, second", ALIASES.values(), ids=ALIASES.keys())
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_member_that_lands_on_one_already_written_is_refused(
+    tmp_path: Path, staging: Path, kind: str, first: tuple[str, bytes], second: tuple[str, bytes]
+) -> None:
+    """Two names a case- or normalization-insensitive volume takes as one, a file written twice, or a path under a
+    file would overwrite a member, or fail on one volume only. The archive is refused before anything is written,
+    on every volume."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        if kind == "tar":
+            members = [(_member(name), data) for name, data in (first, second)]
+            archive, call = _tar(tmp_path / "in" / "alias.tar.gz", *members), extract_tar
+        else:
+            archive, call = _zip(tmp_path / "in" / "alias.zip", first, second), extract_zip
+
+    message = str(_refused(call, archive, staging))
+
+    assert repr(second[0]) in message
+    assert _files(staging) == []
+
+
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_tar_member_under_a_link_is_refused_so_nothing_is_written_through_it(
+    tmp_path: Path, staging: Path
+) -> None:
+    """A link to a folder of the archive, then a member under the link: the ``data`` filter lets it through, since
+    it stays in staging, and it would overwrite ``Addon/init.py``."""
+    tar = _tar(
+        tmp_path / "in" / "through.tar.gz",
+        (_member("Addon", tarfile.DIRTYPE), b""),
+        (_member("Addon/init.py"), b"good"),
+        (_member("link", tarfile.SYMTYPE, "Addon"), b""),
+        (_member("link/init.py"), b"evil"),
+    )
+
+    assert "'link/init.py' would be written over or through another" in str(
+        _refused(extract_tar, tar, staging)
+    )
+    assert _files(staging) == []
+
+
+REVERSED = {
+    "a-file-then-a-link-of-its-name": (
+        (_member("Addon/init.py"), b"one"),
+        (_member("Addon/init.py", tarfile.SYMTYPE, "other.py"), b""),
+    ),
+    "a-member-beneath-then-a-file": (
+        (_member("Addon/init.py/inner.py"), b"one"),
+        (_member("Addon/init.py"), b"two"),
+    ),
+    "a-member-beneath-then-a-link": (
+        (_member("Addon/link/init.py"), b"one"),
+        (_member("Addon/link", tarfile.SYMTYPE, "."), b""),
+    ),
+}
+
+
+@pytest.mark.parametrize("first, second", REVERSED.values(), ids=REVERSED.keys())
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_tar_file_or_link_after_a_member_at_or_beneath_its_path_is_refused_before_anything_is_written(
+    tmp_path: Path, staging: Path, first: tuple[tarfile.TarInfo, bytes], second: tuple[tarfile.TarInfo, bytes]
+) -> None:
+    """The reverse orders of a file over a file and a member through a link: the later file or link, not the
+    earlier member, is the one that conflicts, and the whole archive is still refused with nothing written."""
+    tar = _tar(tmp_path / "in" / "reversed.tar.gz", first, second)
+
+    assert repr(second[0].name) in str(_refused(extract_tar, tar, staging))
+    assert _files(staging) == []
+
+
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_zip_file_after_a_member_beneath_its_path_is_refused_before_anything_is_written(
+    tmp_path: Path, staging: Path
+) -> None:
+    archive = _zip(
+        tmp_path / "in" / "reversed.zip", ("Addon/init.py/inner.py", b"one"), ("Addon/init.py", b"two")
+    )
+
+    assert "'Addon/init.py'" in str(_refused(extract_zip, archive, staging))
+    assert _files(staging) == []
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+@pytest.mark.usefixtures("unchanged_outside")
+def test_an_explicit_folder_after_its_children_is_kept(tmp_path: Path, staging: Path, kind: str) -> None:
+    """A folder named after the members beneath it, which its members already made, is the same folder."""
+    if kind == "tar":
+        archive = _tar(
+            tmp_path / "in" / "late.tar.gz",
+            (_member("Addon/sub/init.py"), b"one"),
+            (_member("Addon/sub", tarfile.DIRTYPE), b""),
+            (_member("Addon", tarfile.DIRTYPE), b""),
+        )
+        call: Extract = extract_tar
+    else:
+        archive = _zip(
+            tmp_path / "in" / "late.zip", ("Addon/sub/init.py", b"one"), ("Addon/sub/", b""), ("Addon/", b"")
+        )
+        call = extract_zip
+
+    _unpack(call, archive, staging)
+
+    assert _files(staging) == ["Addon", "Addon/sub", "Addon/sub/init.py"]
+    assert (staging / "Addon" / "sub" / "init.py").read_bytes() == b"one"
+
+
+VOLUME_ALIAS = ("Addon/soft\u00adhyphen.py", "Addon/softhyphen.py")
+"""Two names that Linux's casefold takes as one, since it drops a default-ignorable character such as the soft
+hyphen U+00AD, and that Python's fold keeps apart."""
+
+
+def _fold_on_volume(staging: Path) -> Callable[[str], None]:
+    """Make the volume alias of ``VOLUME_ALIAS``: once the first name is written, the second resolves to its file,
+    as on a volume whose fold ``_alias_key`` doesn't match."""
+
+    def written(name: str) -> None:
+        if name == VOLUME_ALIAS[0]:
+            (staging / VOLUME_ALIAS[1]).hardlink_to(staging / VOLUME_ALIAS[0])
+
+    return written
+
+
+@pytest.mark.parametrize("second_kind", [tarfile.REGTYPE, tarfile.SYMTYPE], ids=["file", "link"])
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_tar_member_on_a_path_the_volume_folded_is_refused_not_written_over(
+    tmp_path: Path, staging: Path, monkeypatch: pytest.MonkeyPatch, second_kind: bytes
+) -> None:
+    """Names fold differently on each volume, so the tally can't catch every alias. A file or a link whose path is
+    already taken in the staging folder, which starts empty, is refused, and the first file keeps its bytes."""
+    assert unpack._alias_key(PurePosixPath(VOLUME_ALIAS[0])) != unpack._alias_key(
+        PurePosixPath(VOLUME_ALIAS[1])
+    )
+    tar = _tar(
+        tmp_path / "in" / "folded.tar.gz",
+        (_member(VOLUME_ALIAS[0]), b"one"),
+        (_member(VOLUME_ALIAS[1], second_kind, "elsewhere.py"), b"two"),
+    )
+    written = _fold_on_volume(staging)
+    extract = tarfile.TarFile.extract
+
+    def extract_then_fold(
+        bundle: tarfile.TarFile, member: tarfile.TarInfo, *args: Any, **kwargs: Any
+    ) -> None:
+        extract(bundle, member, *args, **kwargs)
+        written(member.name)
+
+    monkeypatch.setattr(tarfile.TarFile, "extract", extract_then_fold)
+
+    message = str(_refused(extract_tar, tar, staging))
+
+    assert f"{VOLUME_ALIAS[1]!r} lands on a path already written" in message
+    assert (staging / VOLUME_ALIAS[0]).read_bytes() == b"one"
+    assert not (staging / VOLUME_ALIAS[0]).is_symlink()
+
+
+@pytest.mark.usefixtures("unchanged_outside")
+def test_a_zip_member_on_a_path_the_volume_folded_is_refused_not_written_over(
+    tmp_path: Path, staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The zip's own open of each file is exclusive, so a path the volume folded onto another's is refused too."""
+    archive = _zip(tmp_path / "in" / "folded.zip", (VOLUME_ALIAS[0], b"one"), (VOLUME_ALIAS[1], b"two"))
+    written = _fold_on_volume(staging)
+    extract = unpack._extract_zip_member
+
+    def extract_then_fold(bundle: zipfile.ZipFile, member: zipfile.ZipInfo, *args: Any) -> None:
+        extract(bundle, member, *args)
+        written(member.filename)
+
+    monkeypatch.setattr(unpack, "_extract_zip_member", extract_then_fold)
+
+    message = str(_refused(extract_zip, archive, staging))
+
+    assert f"{VOLUME_ALIAS[1]!r} lands on a path already written" in message
+    assert (staging / VOLUME_ALIAS[0]).read_bytes() == b"one"
 
 
 def _clock(monkeypatch: pytest.MonkeyPatch, passed: Callable[[], bool]) -> None:

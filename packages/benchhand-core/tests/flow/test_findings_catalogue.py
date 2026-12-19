@@ -122,6 +122,10 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
         "start": "the `from` Stage member of the decision's transition",
         "end": "the `to` Stage member of the decision's transition",
     },
+    "flow/decision_writer.py:_check_recheck": {
+        "scope.from_.value": "a Stage member, the recheck decision's recorded threshold",
+        "scope.to.value": "a Stage member, the recheck decision's lowered threshold",
+    },
     "flow/limits.py:_depth_issue": {"MAX_YAML_DEPTH": "a count, the fixed YAML depth"},
     "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
     "flow/limits.py:over_byte_bound": {"MAX_TEXT_BYTES": "a count, the fixed text-read cap"},
@@ -205,6 +209,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     },
     "flow/decision_writer.py:_check_gate_fields": {
         "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_writer.py:_check_recheck": {
+        "'decision.recheck_not_lower'": "a `decision.*` code of the lead ruling 12-18 (spec 013 FR-043), outside the flow catalogue"
     },
     "flow/decision_request.py:_approval_missing": {
         "'decision.approval_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"

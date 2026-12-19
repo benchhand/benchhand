@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "summary": {
-    "total": 2566,
+    "total": 2567,
     "by_kind": {
       "acceptance-scenario": 512,
       "design-plan": 32,
       "edge-case": 259,
-      "fr": 1091,
+      "fr": 1092,
       "register": 247,
       "sc": 185,
       "skill": 116,
@@ -59,7 +59,7 @@
         "stories": 8,
         "scenarios": 24,
         "edge_cases": 14,
-        "frs": 47,
+        "frs": 48,
         "scs": 9
       },
       "008": {
@@ -10912,8 +10912,8 @@
         "file": "specs/006-assembly-structure/spec.md",
         "line": 471,
         "ref": "FR-031",
-        "text_sha256": "817a67d800f91179169ecebef73c573e87c1ccd2aefa3e5843a31601fa510ac6",
-        "text": "**FR-031**: Migrate is deprecated (owner decision 003-Q4), so this spec MUST NOT build a migrate row. It MUST record three rows for a future apply that copies `hw/` into `design/` and leaves `hw/` untouched: - `assembly-bench-sub-build` adds `sub_build` to each `bench` step and to every step of its unit, and sets a unit install's `part` to the sub-build id, by the membership rule of the kinds design. It refuses with `migrate.sub_build_nested` and `migrate.sub_build_id_taken`. - `assembly-place-retained-by` turns `retained_by: <id>` into `[<id>]`. - `assembly-install-place` turns `kind: install` into `kind: place`. The record goes in the notes of the record-migration spec's epic. (Source: ADR-0021 §9; owner decision 003-Q4; critique C1.)",
+        "text_sha256": "98d3b1eb303e66ae00623d80e8d90fec37e8169abab57bd81eebfd385a8bba52",
+        "text": "**FR-031**: Migrate is deprecated (owner decision 003-Q4), so this spec MUST NOT build a migrate row. It MUST record three rows for a future apply that copies `hw/` into `design/` and leaves `hw/` untouched: - `assembly-bench-sub-build` adds `sub_build` to each `bench` step and to every step of its unit, and sets a unit install's `part` to the sub-build id, by the membership rule of the kinds design. It refuses with `migrate.sub_build_nested` and `migrate.sub_build_id_taken`. (the conversion row is `assembly-bench-unit`; `assembly-bench-sub-build` is the refusal row; see docs/contract/record-migration.md) - `assembly-place-retained-by` turns `retained_by: <id>` into `[<id>]`. - `assembly-install-place` turns `kind: install` into `kind: place`. The record goes in the notes of the record-migration spec's epic. (Source: ADR-0021 §9; owner decision 003-Q4; critique C1.)",
         "spec": "006"
       },
       "report_only": false
@@ -10923,7 +10923,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 482,
+        "line": 484,
         "ref": "FR-032",
         "text_sha256": "9aa805adc648794812e71e01755075e8283e731e8424e7111bd4f5c9b6a68d6f",
         "text": "**FR-032**: This spec MUST NOT add a YAML editor splice. It MUST record the two that a future apply needs, with the same record as FR-031: a key added to a block mapping, and a flow sequence put where a scalar was. (Source: ADR-0021 §9; owner decision 003-Q4.)",
@@ -10936,7 +10936,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 485,
+        "line": 487,
         "ref": "FR-033",
         "text_sha256": "e1e0c2332fb7a49eb4734b4f41916ac7ae6521bd60e5e2750b9d6a2daceb0f4e",
         "text": "**FR-033**: Each contract change MUST be an additive minor bump under `docs/contract/versioning.md`, and never a major bump. A patch bump for a change that accepts the same instances, such as B4's `flow/flow` 0.2.1, whose `NonblankText` became a bare `$ref` to `record/common`'s `nonblank_text`, meets this rule and is in scope. Every sealed snapshot of the fixtures MUST still read, with its bytes unchanged. The sealed read MUST stay a transformation of supplied text, opening no path itself. Out-of-root and symlink refusal is spec 003's storage path control (bead `bhn-kumu`), which every legacy read goes through. (Source: constitution II; ADR-0021 Consequences; security S4; lead ruling on the verify of `bhn-mol-lrc`.)",
@@ -10949,7 +10949,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 497,
+        "line": 499,
         "ref": "FR-034",
         "text_sha256": "c694b2bae89292380790ec5a5c7e85ec7cdacd5311e09bf0d702df9a4d600eb0",
         "text": "**FR-034**: Every exported model MUST produce a product file (`product.step`) and a scene file (`scene.step`), both STEP AP242, with GLB files that hold the same occurrences. This MUST hold for an assembly and for a single part. (Source: owner decision 2026-11-28, \"Every exported model\"; constitution VII; plan §12a; the kinds design D6, owner question 6.)",
@@ -10962,7 +10962,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 501,
+        "line": 503,
         "ref": "FR-035",
         "text_sha256": "9c4d1a2a033129a129fed58911fbb6a9b80595c8428e2963a9c071355a345d45",
         "text": "**FR-035**: The product file MUST hold only occurrences that resolve to `product` or `kit`. The scene file MUST hold every occurrence. (Source: owner decision 2026-11-28; constitution VII; IR-227.)",
@@ -10975,7 +10975,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 503,
+        "line": 505,
         "ref": "FR-036",
         "text_sha256": "6719a4a5860b8b80394a5d60a8079a64ef11a42fd014440812a900e9b01b6304",
         "text": "**FR-036**: The product tree MUST put the built subassemblies at the top, nested as the record nests them. Each subassembly, nested or not, MUST hold `[Made]` then `[Purchased]`, even when one is empty. `[Made]` holds `make` parts and `[Purchased]` holds `buy` parts. A subassembly node MUST be keyed by the subassembly's id and labelled with its title, so two subassemblies with one title, or a title equal to a bracketed group name, stay distinct nodes. (Source: owner decision 2026-11-28, product tree item 1; critique C3.)",
@@ -10988,7 +10988,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 508,
+        "line": 510,
         "ref": "FR-037",
         "text_sha256": "120cf4012383722760c603f6562aab34ebbb4d531b0b933c37136077977ac8ff",
         "text": "**FR-037**: `[Purchased]` MUST split into `[Fasteners]`, `[Inserts]`, `[Bearings and shafts]`, `[Retaining]`, `[Springs]`, `[Electrical]` and `[Other]`, in that order. A bought part MUST accept an optional purchased-part class, one of these seven, and a bought part with no class goes under `[Other]`. A subgroup with no part is left out. (Source: owner decision 2026-11-28, product tree item 2; owner clarification 2026-11-28, group fields.)",
@@ -11001,7 +11001,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 513,
+        "line": 515,
         "ref": "FR-038",
         "text_sha256": "b42096c2b97c6b8606708427894cf1f1abc75020051502e0eb2283b8c50ff3fa",
         "text": "**FR-038**: A group node MUST have a bracketed name, no part number and no BOM line. (Source: owner decision 2026-11-28, product tree item 2.)",
@@ -11014,7 +11014,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 515,
+        "line": 517,
         "ref": "FR-039",
         "text_sha256": "fba853ac3e5b0a5d0f98e94107883014bcdab58dd2ce896681e106e9a775055f",
         "text": "**FR-039**: `[Final assembly]` and the kit MUST each hold `[Made]` then `[Purchased]`, split as FR-037 says. The BOM MUST list kit items in a kit section. (Source: owner decision 2026-11-28, product tree items 3 and 4; owner clarification 2026-11-28, kit items.)",
@@ -11027,7 +11027,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 518,
+        "line": 520,
         "ref": "FR-040",
         "text_sha256": "f0d08cb3bdb2449042ab2acf98c2ba96b4cf87801b2dff1daf0de9d89a76d784",
         "text": "**FR-040**: A part's name in either file MUST be its part number, name and revision. A standard part MUST be one definition placed many times. (Source: owner decision 2026-11-28, product tree item 5.)",
@@ -11040,7 +11040,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 520,
+        "line": 522,
         "ref": "FR-041",
         "text_sha256": "181575925a9168ce6443919b083f508a1673739f371a76e3bb8c41cc5b16698d",
         "text": "**FR-041**: The scene tree MUST hold, in this order: - the product, as one placement; - `[Context]`, split into `[Mounting]`, `[Existing]`, `[Neighbours]` and `[Reference]`; - `[Tooling]`; - `[Joints]`, one marker per joint, named with its type and limits; - `[Poses]`, the moving subassembly only, at each limit; - `[Envelopes]`, split into `[Motion]`, `[Access]` and `[Keep-out]`; - `[Findings]`, the overlap solids and the blocked access points; - `[Construction]`. (Source: owner decision 2026-11-28, scene tree.)",
@@ -11053,7 +11053,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 531,
+        "line": 533,
         "ref": "FR-042",
         "text_sha256": "b29755915585530719fa97b12dfc143dea5e2ef9ead88b7c97c3df90220bc208",
         "text": "**FR-042**: A context occurrence and a subassembly MUST accept an optional context group: `[Mounting]`, `[Existing]`, `[Neighbours]` or `[Reference]`. Each context occurrence MUST belong to exactly one of them, resolved like the role of FR-002. With none stated, an existing part goes under `[Existing]` and any other context part under `[Reference]`. Customer-furnished equipment (an `existing` part) MUST be `[Existing]` or `[Reference]`: one whose group resolves to `[Mounting]` or `[Neighbours]`, stated on it or inherited from its subassembly, gives `assembly.customer_group`. The pose and static checks apply the composed placement of FR-012 to every role (Phase 4, spec 31). (Source: owner decision 2026-11-28, scene tree and \"What this settles\"; owner clarification 2026-11-28, group fields; critique C4.)",
@@ -11066,7 +11066,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 540,
+        "line": 542,
         "ref": "FR-043",
         "text_sha256": "aeafdbf5219cb73b0291352f9231e8a8cc28491f9ae2633120ddff6c69810858",
         "text": "**FR-043**: Each `[Findings]` item MUST name the finding it shows and the envelope, joint or pose involved, so that opening a failing check can turn them on. (Source: owner decision 2026-11-28, \"A failing check shows its envelope\". The viewer behaviour is the viewer spec's.)",
@@ -11079,7 +11079,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 543,
+        "line": 545,
         "ref": "FR-044",
         "text_sha256": "fefc1f1f0c9aa6824ec63d56ce48a239b28fd050c150c7403f5c5ce78b7577fe",
         "text": "**FR-044**: Sections, cut-throughs and slices MUST be named saved views with clipping planes (AP242 saved views). Neither file MUST hold a cut body. The exploded view and the kit view MUST be saved views too, and PMI MUST stay attached to the faces it annotates. (Source: owner decision 2026-11-28, \"Views, not bodies\".)",
@@ -11092,7 +11092,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 546,
+        "line": 548,
         "ref": "FR-045",
         "text_sha256": "19fa61366813309175deeb249a0f274cfdd412b829c74769c8eac1cc25571907",
         "text": "**FR-045**: Each file MUST mark visible the items it holds of these: the product's `[Made]` and `[Purchased]`, `[Mounting]`, `[Existing]`, and parts nested inside other parts. It MUST mark hidden with AP242 invisibility the items it holds of these: the kit, `[Tooling]`, `[Envelopes]`, `[Reference]`, `[Neighbours]`, `[Joints]`, `[Poses]`, `[Findings]` and `[Construction]`. An item a file doesn't hold (FR-035) is absent from it, not hidden: the product file holds the product groups and the kit only. (Source: owner decision 2026-11-28, \"Hidden by default\"; critique C7.)",
@@ -11105,7 +11105,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 552,
+        "line": 554,
         "ref": "FR-046",
         "text_sha256": "c7cf3fd5403cf806c3fc251dec5857bcd3842a41afe832df2642096b19e7384b",
         "text": "**FR-046**: Import tests MUST check that FreeCAD, Fusion and Onshape honour the hidden flags of FR-045. The FreeCAD test MUST be automated and run with the end-to-end tests. Fusion and Onshape MUST be checked by hand at each phase review from the first one that produces the files, and the phase document MUST record the result by application and version, with any unsupported behaviour. (Source: owner decision 2026-11-28, \"The hidden flag\"; owner clarification 2026-11-28, import tests; critique C7.)",
@@ -11118,7 +11118,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 557,
+        "line": 559,
         "ref": "FR-047",
         "text_sha256": "bc0b654d23253c72293717916cf7cfd0d6012853c7aa1d80627582c6c08a533d",
         "text": "**FR-047**: A single part's export MUST follow the same structure, scaled down: - the part body, with `[Made]` for the printed or machined inserts it owns; - `[Purchased]` for its installed hardware when it is exported with them; - a scene with `[Context]`, `[Tooling]`, `[Envelopes]` (such as print-bed and tool-access volumes), `[Findings]` and `[Construction]`; - saved section views; - the hidden-by-default rules of FR-045. (Source: owner decision 2026-11-28, \"A single part\".)",
@@ -11131,7 +11131,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 566,
+        "line": 568,
         "ref": "FR-048",
         "text_sha256": "af8858cc02b194829d9ad7e92ab7b2a8037fa2ffff2254f2b19ff70bd084ce5f",
         "text": "**FR-048**: The scene file MUST NOT be released. The checks, motion and sweeps MUST read the scene, and the release and the BOM MUST read the product. (Source: owner decision 2026-11-28, scene tree and \"What this settles\"; IR-227.)",
@@ -11144,7 +11144,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 569,
+        "line": 571,
         "ref": "FR-049",
         "text_sha256": "6e4d8ca0ebec35bfe18d85274ebf884675ca5c9e67d343095426fd4aa6d16a42",
         "text": "**FR-049**: The evidence generator MUST write a product-level obligation `cad.product_exports` that the release requires, fingerprinted on the `geometry` and `occurrences` domains, so that moving a product occurrence makes it stale. (Source: prototype #337; the kinds design, Port order step 10.)",
@@ -11157,7 +11157,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 572,
+        "line": 574,
         "ref": "FR-050",
         "text_sha256": "f71921c982286d38f5fcf6f53c3a558a55c48be70499cc58b0ef6111dd1ded32",
         "text": "**FR-050**: The release MUST refuse a product file that is missing, that isn't the sealed product file the release names (checked against spec 003's sealed manifest and its byte hash), or whose contents don't reconcile exactly with the same sealed record. A matching hash proves only the bytes. The release MUST also read the file's occurrences back and compare their `PN@occurrence` identities (FR-052) with the sealed record's shipping occurrences, those that resolve to `product` or `kit` (FR-035). It MUST refuse a missing shipping occurrence, an extra occurrence and an identity present twice. It MUST also refuse a context or tooling occurrence and any scene-only content, hidden or visible. The scene MUST NOT be attached to a release. (Source: plan §12a; prototype #337; security S1. The release itself is the Phase 4 `release-packaging` capability, spec 36.)",
@@ -11170,7 +11170,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 586,
+        "line": 588,
         "ref": "FR-051",
         "text_sha256": "221faf49ea6162d573643ddec54eeba1d2f072df27ee84e11c3d2b913910de51",
         "text": "**FR-051**: Every occurrence MUST map to exactly one viewer filter category. The categories are made parts (`product`, `make`), bought components (`product`, `buy`), existing and external parts (`context` in `[Existing]` or `[Reference]`), `[Mounting]`, `[Neighbours]`, kit items and tooling. `[Joints]`, `[Poses]`, `[Envelopes]`, `[Findings]` and `[Construction]` are categories of scene items, which aren't occurrences. The mapping MUST come from the resolved role, `make_buy` and the group fields, by the same rules as the trees of FR-036 to FR-042. Validate MUST give `assembly.category_ambiguous` for an occurrence that maps to no category or to two. An occurrence whose part number has no part record yet isn't categorised: an explicit one gives `assembly.unknown_part`, and the template's implicit placeholder is covered by `record.no_parts` from the parts stage on. A part record that doesn't read isn't categorised either; the reader's finding on it blocks. (Source: owner requirement 2026-11-28, viewer filters; lead decision 006-Q2.)",
@@ -11183,7 +11183,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 596,
+        "line": 598,
         "ref": "FR-052",
         "text_sha256": "35495df87413928d12a54a07fb514595d99b2aaf1cf595d5313521cbbeb6d36a",
         "text": "**FR-052**: Each part definition and each occurrence MUST carry a stable identity in the product file, the scene file and the GLB files: the part number for a definition, and `PN@occurrence` for an occurrence. Each item of `[Joints]`, `[Poses]`, `[Envelopes]` and `[Findings]` MUST carry its own stable id. An identity MUST stay the same across rebuilds until the record changes it, so the viewer can isolate one part from a part selector or a tab. (Source: owner requirement 2026-11-28, working on a single part.)",
@@ -11196,7 +11196,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 604,
+        "line": 606,
         "ref": "FR-053",
         "text_sha256": "aa439a6f96897343e7d0e634044acffdfc39b6460ff53e6bb4c3f7eb4bcc4bdd",
         "text": "**FR-053**: A `tool_access` entry MUST be able to cite a project part as its envelope, by part number in `envelope_part`, in place of an `envelope` file. Validate MUST give `assembly.envelope_part_unknown` for a part number the record doesn't hold, and `assembly.envelope_conflict` for an entry with both `envelope` and `envelope_part`. The cited part MUST join the step's access fingerprint members, so a change to the tool part makes the step's access evidence stale with no record edit. The access check (Phase 4, spec 31) MUST resolve the cited part to its built geometry in the version under check, with no copied file and no hand-entered digest. (Source: tool issue #64, IR-237.)",
@@ -11209,7 +11209,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 611,
+        "line": 613,
         "ref": "FR-054",
         "text_sha256": "bd6ff31e79a44a63730209767f6e92aa0ad96c2cbeaaa882a765e1457a96e256",
         "text": "**FR-054**: The assembly contract MUST state the frame a tool envelope is placed in: its geometry is in the model frame of the step's operated part (its `part`, or a sub-build's base occurrence) at the engaged pose, and its `approach` is in the receiving part's model frame, as `direction` is (FR-028). A project-part envelope (FR-053) is that part's geometry in its own model frame, placed the same way. The engaged pose is where the envelope geometry is authored relative to the operated part, so it adds no transform of its own. The resolver MUST give each envelope's placement in the assembly frame as exactly the operated occurrence's composed placement (FR-012), at its installed pose. A step's `path` offsets and its `approach` don't change it. The access check (Phase 4, spec 31) MUST report each envelope's placed bounding box in the assembly frame. That box is the placement applied to the envelope geometry, so an offset shows at once. (Source: tool issue #73, IR-242; `access.py` at `412b5d9` and its access fixture, \"the tool envelope in the screw's frame at the engaged pose\"; analyze check N1.)",
@@ -11222,7 +11222,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 625,
+        "line": 627,
         "ref": "FR-055",
         "text_sha256": "7f7a9e022d24ee3f58a84ef71a72529feaa9d9249844aeea2233947d51ca8d8e",
         "text": "**FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a record past this bound: - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting; - occurrences: at most 5,000; subassemblies: at most 1,000; steps: at most 2,000; `retained_by` ids: at most 10,000 in total. These are fixed bounds (ADR-0026; security cut S22 retired the settings `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and `assembly.max_retained_by_ids`, and kept the numbers as constants). The counts and the nesting MUST be counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result. A build or export MUST run the same check before it dispatches anything to a provider, so a refused record reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) The depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.",
@@ -11235,7 +11235,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 637,
+        "line": 639,
         "ref": "FR-056",
         "text_sha256": "b3def6ff8d701dcaa49e1973434d06b5eadb00ca2a1c22ee87b92af3429ad0b2",
         "text": "**FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39) MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source references as data, never as markup or commands. Shared logs and public manifests MUST NOT copy raw instructions, credential-bearing source references or host paths. They reuse spec 011's logging and finding boundaries and add none of their own. (Source: security S3.)",
@@ -11248,7 +11248,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 642,
+        "line": 644,
         "ref": "FR-057",
         "text_sha256": "1ff674c60b14dadfdc035def361bff830fc9e480b05c2e140ba5f9031c342414",
         "text": "**FR-057**: Each case ported from a prototype PR MUST cite its merge revision: #333 at `2ef059f8`, #334 at `95999a32` and #337 at `2e840b64`. Only reviewed case data MAY be copied, after a licence and privacy check. The tests MUST run on local fixtures, and no test fetches or runs prototype code. The phase document MUST hold a case-to-test inventory, keyed by the pin and these revisions, that names the test for every oracle case or its named equivalent. (Source: security S5; ADR-0015.)",
@@ -11261,7 +11261,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 647,
+        "line": 649,
         "ref": "FR-058",
         "text_sha256": "3413c0f563433d4d3d6985d77adf2bd382a89f99c3fc10aa2407876241e406e7",
         "text": "**FR-058**: The validator states `assembly.joint_tree` (error) when a part is the child of more than one joint, or when joints form a parent/child cycle. The finding names the joint by id and points at the second parent joint, or the first joint of the cycle in record order. It quotes no other record value, and the inventory is not refused. (Source: the pin's check_joints and joint_tree at 412b5d9; ADR-0015; bead bhn-z5nd.)",
@@ -11274,7 +11274,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 651,
+        "line": 653,
         "ref": "FR-059",
         "text_sha256": "6d3636fd9c78992db18b5ceabddaae8ed028095d8e26194f9ed02e2faeac230d",
         "text": "**FR-059**: A ledger entry that names an obligation the record decides (an existing part's `existing.purchase`, `existing.route`, `existing.process`, `existing.form` or `existing.manufacture`) credits nothing. The assessment states `evidence.record_decided` (warning) on the entry, pointing at its `obligation`, with the entry's id as subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04 on the review of PR #191; bead bhn-iabc.)",
@@ -11287,7 +11287,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 657,
+        "line": 659,
         "ref": "FR-060",
         "text_sha256": "321c8558a1482373cd8ba7e7e1cd4c3d07e40ecc2d58f4633dfb2ef70e1c1d87",
         "text": "**FR-060**: A ledger entry that names an obligation the record doesn't expect credits nothing. The assessment states `evidence.unexpected_obligation` (warning) on the entry, pointing at its `obligation`, with the entry's id as subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04 on the review of PR #191; bead bhn-mol-592.2.)",
@@ -11300,7 +11300,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 692,
+        "line": 694,
         "ref": "SC-001",
         "text_sha256": "2ae0ff5e5261c4b6ae3e72acb050d3fa5aa18a242a1e73fd08adf7aa6e4a9160",
         "text": "**SC-001**: Every case of the pin's `test_assembly_operations.py` passes in its port, which lands unchanged before the new kinds, except `JointTests`, whose cases pass in the existing `evidence/joints.py` tests that the case inventory names as their equivalents. Every case of #333, #334 and #337 that the inventory lists passes (FR-057).",
@@ -11313,7 +11313,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 696,
+        "line": 698,
         "ref": "SC-002",
         "text_sha256": "c00bb8bb165c548f065794fd54dd49c5e7f049dfe093e02ab73432119cb69635",
         "text": "**SC-002**: On the synthetic assembly of User Story 3, the product file holds 0 context or tooling occurrences and every product and kit occurrence. The scene file holds 100% of the occurrences.",
@@ -11326,7 +11326,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 698,
+        "line": 700,
         "ref": "SC-003",
         "text_sha256": "a9ff42fdd790c41047405d54522223c2d1413e6200d7e9da4f356b84ec1a7d00",
         "text": "**SC-003**: Every group node in the product file has no part number, and the BOM has no line for any group node.",
@@ -11339,7 +11339,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 700,
+        "line": 702,
         "ref": "SC-004",
         "text_sha256": "78af05b2d791f6318d2319ad2a8a956db149ed753e4a42f26161fe3210e2d01f",
         "text": "**SC-004**: FreeCAD import of each file shows each hidden-by-default item that the file holds hidden, each visible item that it holds visible, and no item that FR-035 leaves out of it.",
@@ -11352,7 +11352,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 702,
+        "line": 704,
         "ref": "SC-005",
         "text_sha256": "b1c591a599180d5a194b8d6152b88333a10650e2d258973d003728c69990ed94",
         "text": "**SC-005**: A single-part export and an assembly export use the same group names, and each group of the single part is one that FR-047 lists.",
@@ -11365,7 +11365,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 704,
+        "line": 706,
         "ref": "SC-006",
         "text_sha256": "d335c4a6a330fbb418d08bf4538b0bb317064df853c1b81902747c700602b45b",
         "text": "**SC-006**: A copy of the test project's record, in a `mktemp -d` folder, validates with 0 assembly errors after the documented hand edits, which include the three conversions FR-031 records. The original record and every sealed snapshot of the fixtures keep their bytes, and every sealed snapshot still reads.",
@@ -11378,7 +11378,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 708,
+        "line": 710,
         "ref": "SC-007",
         "text_sha256": "30096ab55454451f776c7e46ddc2d227bf1e45378e93c7aeabb469b4261e2e16",
         "text": "**SC-007**: The contracts check records only minor bumps, or patch bumps that FR-033 allows, for this spec's contract changes, and no major bump.",
@@ -11391,7 +11391,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 710,
+        "line": 712,
         "ref": "SC-008",
         "text_sha256": "cf584f0954fbd728cc96fa357d364509a43dd25e7baf21dec833ca0c8cf0050d",
         "text": "**SC-008**: `just check` passes, with the ruff complexity limits unchanged.",
@@ -11404,7 +11404,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 711,
+        "line": 713,
         "ref": "SC-009",
         "text_sha256": "ad83abe9510041e72a97eb089fd60fa5f860f97f8ff6d650e19c4599a9509423",
         "text": "**SC-009**: On the synthetic assembly of User Story 3, each occurrence maps to exactly one filter category, and two builds of the unchanged record give the same identity to 100% of the definitions, occurrences and scene items.",
@@ -12622,11 +12622,24 @@
       "report_only": false
     },
     {
+      "id": "S007-FR-048",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 368,
+        "ref": "FR-048",
+        "text_sha256": "fcc32d5d6d7bd21b9de2fb8f935cb7cb12653185d2d6e29f9ee5bd7edd04e55d",
+        "text": "**FR-048**: Changing the product's service class MUST stay an ordinary record edit that needs no new approval, and no approval binds the class (owner ruling, option C, 2026-12-13, bead `bhn-2khm`). A downgrade from the class of a baseline is surfaced instead, because the safety_critical waiver bans (FR-031, `record/evidence/waivers.py`) read the recorded class and a lower class lifts them. The baseline is the sealed version the freeze names, or the sealed version `flow.impact` is given as `since_version` (spec 003 `resolve_baseline`). The classes order as the contract's `service_class` does, ascending, with `unknown` lowest: a current record with no known class counts as lower than a known one. Nothing is reported when there is no baseline, when the class is the same or higher, or when the baseline's class isn't known. - Validate MUST give one `record.service_class_downgrade` finding, a warning, that names both classes. It uses the frozen version as the baseline. A frozen version that doesn't read is no baseline, so validate stays silent and the anchor check (FR-046) and `version.verify` report why (FR-026). - The change-impact payload MUST carry `service_class_downgrade`, with `before`, `after` and `waived_obligations`: each obligation that a ledger waiver covers now and that the baseline's class would have refused. A downgrade counts as an impact. A waiver that a finding's disposition holds is not listed. Expiry isn't judged, so a listed waiver may have expired. Source: owner ruling 2026-12-13; `bhn-vmhn` final delta review (reviewer 8bd61755); FR-031, FR-033, spec 013 FR-019 to FR-025.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
       "id": "S007-SC-001",
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 384,
+        "line": 393,
         "ref": "SC-001",
         "text_sha256": "6d0026e71177054376fe46421f58c351ae3217c615dc6bfa9de2154acadb0a56",
         "text": "**SC-001**: Each of the seven register entries this spec closes (IR-049, IR-055, IR-056, IR-063, IR-094, IR-218, IR-226) has its named test, and that test passes.",
@@ -12639,7 +12652,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 385,
+        "line": 394,
         "ref": "SC-002",
         "text_sha256": "22e01903403208a74096044ace12c0faabbf7f8f4d236694b76dd5442bc22474",
         "text": "**SC-002**: All of the oracle cases listed for FR-019 to FR-023 are ported: 11 retention and torque cases (`:87-125` and `:127-202`), 3 clearance-margin cases, 2 visibility cases, and the two default cases at `:362` and `:369`. Each passes against a synthetic record.",
@@ -12652,7 +12665,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 386,
+        "line": 395,
         "ref": "SC-003",
         "text_sha256": "1aa0b0a3fd34d7a1c742cbdb0454f0d581c8f922de1224cffe9dc41c205c157e",
         "text": "**SC-003**: Both migrate reference records migrate and validate with zero findings after each rule lands (the migrate reference test, two parameters, passes).",
@@ -12665,7 +12678,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 387,
+        "line": 396,
         "ref": "SC-004",
         "text_sha256": "ab7c4d9228d3853bffdd03252a40ea3ae8e3df36bbc03dba8f210299b9a83a84",
         "text": "**SC-004**: For every new rule, feeding a malformed input produces a named finding and zero exceptions.",
@@ -12678,7 +12691,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 388,
+        "line": 397,
         "ref": "SC-005",
         "text_sha256": "9c8ce93a6de03cff088d456627bcb5e682fce847446b44c887ef7a7261fa3d4a",
         "text": "**SC-005**: `just contracts-check` records one major bump, `record/verification-row` to 2.0.0 (the `not_applicable` result, the `reason` and `decision` columns and the `waived` requirement), one minor bump of `record/assembly`, and one new contract for the service-class table. A migration note covers the `waived` change.",
@@ -12691,7 +12704,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 389,
+        "line": 398,
         "ref": "SC-006",
         "text_sha256": "e6bc252ec514e9f3256664d476beeca9f404300acd20bfb7f8eb95fa11506095",
         "text": "**SC-006**: A record with a part folder that no occurrence uses, or a placed part with no BOM row, gives the same verdict from validate as from the shared completeness rule. The build's side is tested under `model-build`.",
@@ -12704,7 +12717,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 390,
+        "line": 399,
         "ref": "SC-007",
         "text_sha256": "c0b58dd6ff1e4f91aa1beb65133d1c3c065bd5db677054dfa1ef7d707a47301f",
         "text": "**SC-007**: No new finding appears on the public lamp-arm record at any stage.",
@@ -12717,7 +12730,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 391,
+        "line": 400,
         "ref": "SC-008",
         "text_sha256": "cf584f0954fbd728cc96fa357d364509a43dd25e7baf21dec833ca0c8cf0050d",
         "text": "**SC-008**: `just check` passes, with the ruff complexity limits unchanged.",
@@ -12730,7 +12743,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 392,
+        "line": 401,
         "ref": "SC-009",
         "text_sha256": "db51dabc5d4748fe4cb46bf20cea0b6e8d686d40987e4fb6e63bb4ff71d66222",
         "text": "**SC-009**: A scope test over every obligation family, evidence level and service class gives the prototype's answer for each. A second test shows that each consumer in this spec takes its class list from the one table. Together they are IR-049's acceptance.",
@@ -17763,8 +17776,8 @@
         "file": "specs/010-provider-runtime/spec.md",
         "line": 307,
         "ref": "FR-039",
-        "text_sha256": "532123785459e3c60a4ec34107b2dc9e489b25a56d7fe5efafb5340e3177121d",
-        "text": "**FR-039**: The host MUST reuse a ready or prebuilt environment, such as one in the container image, only when its marker records the same complete key. A shared or prebuilt environment MUST NOT be changed after its build: the host refuses an `admin` subcommand of a provider whose environment is shared with another provider or prebuilt, with `provider.cli_admin_shared_env` (design plan D2 and §8; ADR-0026).",
+        "text_sha256": "f861da5a96adaaf16e1ababde5ec14c0de55da6a64b3024f2db6b017727d7605",
+        "text": "**FR-039**: The host MUST reuse a ready or prebuilt environment, such as one in the container image, only when its marker records the same complete key. No subcommand MAY change an environment the host built. Environment-changing admin commands aren't supported yet. The host can't show that a built environment is private to its provider across processes, sessions and projects. So it MUST refuse every `admin` subcommand of a provider of any kind but `system`, with `provider.cli_admin_shared_env`, and start nothing. The host builds no environment for a `system` provider, so its `admin` subcommands run. Bead `bhn-oc3v9` owns admin subcommands on a private environment (design plan D2 and §8, ADR-0026, lead ruling 2026-12-19 on PR #685).",
         "spec": "010"
       },
       "report_only": false
@@ -19856,8 +19869,8 @@
         "file": "specs/011-tool-contract-middleware/spec.md",
         "line": 817,
         "ref": "FR-063",
-        "text_sha256": "bd883e2f5175f70acd74848b53c2bdc9b2ac15214bd29bf31bc8cfae6c20ae5e",
-        "text": "**FR-063**: On the MCP surface, the chain MUST call spec 008's cut after the outbound provenance step, and before the outbound audit, policy and validation steps and the commit. The budget the chain passes MUST be spec 008's bound less a fixed reserve. The reserve holds the most the later steps can add: one finding from each of the outbound audit, policy and validation steps, and the commit's audit and cache warnings. The chain's finding messages are fixed strings, so the reserve is a constant. A cut result MUST validate, keep its status and the verdict of the whole result, and carry a retrieve handle whose outcomes FR-029 defines. On the command line, where nothing is cut, the chain MUST call spec 008's `refresh_guidance()` at the same point, after the outbound provenance step (spec 008 FR-036). When the parts spec 008 keeps whole don't fit the budget, or an `error` result's first finding doesn't fit beside them, the chain MUST send a fallback. It holds the status, the verdict, `warm` and `warm_reason`, `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound` finding that counts the left-out findings by severity. That finding is an error when a left-out finding is one. It carries `synthetic: true`, and its action names the retrieve call, so spec 008's join leaves it out (spec 008 FR-039). The fallback always carries the handle. When the save failed, the retrieve call answers as FR-029 says. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029). The fallback MUST also carry every field that the envelope contract requires for its status, so that it always validates: - `refused`: a reason and at least one next action. The retrieve action is the next action. The tool's reason is kept when it fits `FALLBACK_REASON_BYTES`. A longer one stays in the saved result, and the fallback carries a fixed reason that points to the retrieve action; - `pending`: the job handle, kept whole, and the job follow-up call (`jobs.status` or `jobs.result` with the job id, `needs_user` false) among the next actions (spec 008 FR-006). The largest job handle the job contract accepts MUST serialise to at most `JOB_HANDLE_MAX_BYTES` in RFC 8785 form, an estimate of 11 KiB. That holds only once the contract bounds every string and timestamp in the handle (plan, A8). Its timestamps must be UTC, with `Z` and at most three fractional digits, and each string needs a maximum length. Today a timestamp accepts any number of fractional digits, so no allowance holds, and the bounded pending fallback waits on that contract change; - `error`: at least one finding. The `chain.result.over_bound` finding is that finding, so an `error` result never shows zero findings. When the stamp keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback carries the warning `chain.provenance.stamp_saved` in its place (FR-048). The fallback generates that warning itself, so it carries `synthetic: true`, and spec 008's exact join leaves it out (spec 008 FR-039). Each part the fallback holds is then fixed or has a stated maximum: `warm_reason` is at most 200 characters (spec 008 FR-003), the retrieve action holds the 32-character handle of FR-058's input contract, and the job follow-up action holds the job id of at most 64 characters. The reserve counts those maxima, so the fallback always fits (research R17). The command line prints the whole result (spec 008, owner 008-Q3). (Source: spec 008, FR-003, FR-006 and FR-037 to FR-053; lead decision 008-Q2, analyze C4 and verify 2026-11-28; lead amendment for 008, after the approval packet.)",
+        "text_sha256": "cbdff23a6d6e50162f7473f9cdcb7338f0b0ae7c03f324dbf673b76fadda6564",
+        "text": "**FR-063**: On the MCP surface, the chain MUST call spec 008's cut after the outbound provenance step, and before the outbound audit, policy and validation steps and the commit. The budget the chain passes MUST be spec 008's bound less a fixed reserve. The reserve holds the most the later steps can add: one finding from each of the outbound audit, policy and validation steps, and the commit's audit and cache warnings. The chain's finding messages are fixed strings, so the reserve is a constant. A cut result MUST validate, keep its status and the verdict of the whole result, and carry a retrieve handle whose outcomes FR-029 defines. On the command line, where nothing is cut, the chain MUST call spec 008's `refresh_guidance()` at the same point, after the outbound provenance step (spec 008 FR-036). When the parts spec 008 keeps whole don't fit the budget, or an `error` result's first finding doesn't fit beside them, the chain MUST send a fallback. It holds the status, the verdict, `warm` and `warm_reason`, `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound` finding that counts the left-out findings by severity. As far as the budget allows, that finding's message also names the left-out findings by code, in their order, each with its count and its first three paths, then one path, then none, so a fail can still say why (bead bhn-s8kp4). The left-out findings are the saved result's, then the findings the steps after the cut added that the fallback doesn't show. The summary in its shortest form takes the place of the last such findings shown, which it then names; it is left out when it doesn't fit even with none of them shown. That finding is an error when a left-out finding is one. It carries `synthetic: true`, and its action names the retrieve call, so spec 008's join leaves it out (spec 008 FR-039). The fallback always carries the handle. When the save failed, the retrieve call answers as FR-029 says. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029). The fallback MUST also carry every field that the envelope contract requires for its status, so that it always validates: - `refused`: a reason and at least one next action. The retrieve action is the next action. The tool's reason is kept when it fits `FALLBACK_REASON_BYTES`. A longer one stays in the saved result, and the fallback carries a fixed reason that points to the retrieve action; - `pending`: the job handle, kept whole, and the job follow-up call (`jobs.status` or `jobs.result` with the job id, `needs_user` false) among the next actions (spec 008 FR-006). The largest job handle the job contract accepts MUST serialise to at most `JOB_HANDLE_MAX_BYTES` in RFC 8785 form, an estimate of 11 KiB. That holds only once the contract bounds every string and timestamp in the handle (plan, A8). Its timestamps must be UTC, with `Z` and at most three fractional digits, and each string needs a maximum length. Today a timestamp accepts any number of fractional digits, so no allowance holds, and the bounded pending fallback waits on that contract change; - `error`: at least one finding. The `chain.result.over_bound` finding is that finding, so an `error` result never shows zero findings. When the stamp keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback carries the warning `chain.provenance.stamp_saved` in its place (FR-048). The fallback generates that warning itself, so it carries `synthetic: true`, and spec 008's exact join leaves it out (spec 008 FR-039). Each part the fallback holds is then fixed or has a stated maximum: `warm_reason` is at most 200 characters (spec 008 FR-003), the retrieve action holds the 32-character handle of FR-058's input contract, and the job follow-up action holds the job id of at most 64 characters. The reserve counts those maxima, so the fallback always fits (research R17). The command line prints the whole result (spec 008, owner 008-Q3). (Source: spec 008, FR-003, FR-006 and FR-037 to FR-053; lead decision 008-Q2, analyze C4 and verify 2026-11-28; lead amendment for 008, after the approval packet.)",
         "spec": "011"
       },
       "report_only": false
@@ -19867,7 +19880,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 862,
+        "line": 868,
         "ref": "FR-064",
         "text_sha256": "dd13fd6eb295ac8b07aa2dbbed8c822284bcc8c5b9f94acc40da3e048df368f7",
         "text": "**FR-064**: Before validation, the chain MUST look up the tool for the call's surface and refuse what that surface may not dispatch. Surfaces `mcp` and `debug` leave out `admin` descriptors, and `cli` includes them (spec 009, FR-046). The chain MUST refuse: - an unknown tool name, with status `error` and `chain.dispatch.unknown_tool`; - an `admin` descriptor on surface `mcp` or `debug`, with status `error` and `chain.dispatch.admin_refused`, whose action names the command to run. A request that a provider forwards never has surface `cli`. The edge code sets the surface in the call context. A client never sets it. A process that runs as the user can still run the command line itself, so this guides the agent and proves no human presence (ADR-0003). (Source: constitution I; ADR-0003; analyze S1; ledger 009-M7.)",
@@ -19880,7 +19893,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 872,
+        "line": 878,
         "ref": "FR-065",
         "text_sha256": "2677528895d9f720d1a239ec180cfda9e3f527c5253790c64b1530247ee38157",
         "text": "**FR-065**: A file that a tool or a provider report names MUST resolve inside an allowed root and be a regular file. The allowed roots are the project folder for a call with a project, and the named roots `user-config`, `package` and `provider`, whose folders the edge sets in the call context. The chain: 1. resolves the path and checks that the result lies inside a root; 2. checks that the resolved path is a regular file, by `stat`, before it opens the file for reading. An open of a FIFO would block, so the check MUST NOT wait for the opened descriptor. A body MUST read a reported input only through the file handle that the step interface returns for it, and the stamp's digest MUST be of the bytes read through that handle. A file under a named root is stamped by that root's name and a path relative to it. A path outside every root, or a file that isn't regular, MUST give a finding `chain.provenance.input_outside_roots` that names the path as given. It MUST NOT produce a digest or an outside path. (Source: analyze S2, ledger 009-M2 and verify 2026-11-28; PR #9 review; ADR-0026.)",
@@ -19893,7 +19906,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 877,
+        "line": 883,
         "ref": "FR-066",
         "text_sha256": "624229779484865e3d2ece3b74ce0b79f8ef29fbc271ef52ec50a730c4a76eee",
         "text": "**FR-066**: Each output MUST take its fields from its own allowlist, and copy no other value: - the audit entry: the fields of FR-043, codes and digests only, and no free text; - the stamp: the fields of FR-049. A provider's name and version come from the manifest that spec 010's host registered, never from the provider's own reply, and its code digest must match the sha256 pattern. Each path is the contained relative path of FR-065. A value that fails its contract pattern or length is left out with the warning `chain.provenance.field_invalid`; - telemetry: the tool name, access, class, status, finding codes, duration and `cached`, and no paths or digests. An unknown tool name MUST be recorded as `unknown_tool: true`, with no name and no hash. Arguments MUST be digested, never copied. The arguments digest is a plain sha256, so that the audit, the stamp and spec 004's journal agree (ledger 004-Q5). No tool input contract MAY carry a credential: credentials reach providers from the environment. The chain scans, masks and replaces no value. (Source: constitution X; analyze S3; ADR-0026, cut 11.)",
@@ -19906,7 +19919,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 883,
+        "line": 889,
         "ref": "FR-067",
         "text_sha256": "5cb7d13218f7ddccbd2df839cb7815aa2751229a66b8016e257019ba0b22a893",
         "text": "**FR-067**: The chain MUST accept arguments only as a JSON object in the I-JSON domain (RFC 7493): no duplicate keys, no NaN or infinity, integers within ±2^53, and valid Unicode strings. The chain MUST provide the one strict parser, and every edge MUST use it to parse a request's arguments once. The parser returns plain JSON objects and arrays, the form the contract validator checks. The validated arguments are that value. The policy step gets that same object, and no step MAY change it after validation. Two serialisations come from it: - the body's typed model is built in strict JSON mode from the RFC 8785 bytes of the whole object, the idempotency key field included, so the model adds, drops and converts no value; - the digest is the sha256 of the RFC 8785 bytes of the object less the idempotency key field (FR-049). A call with an idempotency key MUST give the body that key. A value outside the domain MUST give `chain.validation.argument_not_json`, with the pointer of the value and the input contract's `$id` as its schema path. (Source: analyze S4; ledger 008-M7; RFC 8785.)",
@@ -19919,7 +19932,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 896,
+        "line": 902,
         "ref": "FR-068",
         "text_sha256": "9d1ac4fef8fb8ea90c4363b4ba3e412b0dee4adee7eb007bd63b30e35b627e64",
         "text": "**FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history. Each entry MUST be one line of JSON, one per call, written by the generated model, with control characters escaped. An append that fails or writes part of a line MUST add `chain.audit.not_written`. Two processes that append at once MUST each leave whole lines. Before each append, the step MUST check the file's last byte, from the file and not from its own memory. When the file doesn't end in a newline, a torn tail from any process or an earlier run, the append MUST start with one. The partial line then stays one unreadable line and never joins the next entry. The check and the append MUST happen under one exclusive lock on the file, held for that one write. The step MUST take that lock without waiting: when another process holds it, the step MUST write no entry and add `chain.audit.not_written`, so the best-effort audit never stalls the tool. There is no lock wait setting (`audit.lock_wait_ms` is retired, ADR-0026). (Source: owner, 2026-11-28, analyze S5; ADR-0003; ADR-0026.)",
@@ -19932,7 +19945,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 897,
+        "line": 903,
         "ref": "FR-069",
         "text_sha256": "f01e199c00e6e96a050d1a698e2521996b650de5e1d0db3722124f7450dce51b",
         "text": "**FR-069**: The chain MUST refuse arguments over its byte bound, default 1 MiB (registry entry `chain.max_arguments_bytes`; ceiling 16 MiB), or nested deeper than its depth bound, default 64 levels (registry entry `chain.max_arguments_depth`; ceiling 256), before validation, with `chain.validation.arguments_too_large`. Spec 24 MUST set the request and concurrency budgets, and spec 008 the saved-result budgets. The chain MUST pass `result.retrieve` the call's project and session from the call context, so that spec 008 can refuse a handle from another project or session. Spec 008 owns the handle's scope, its limits and the refusals. (Source: analyze S6; CWE-400; CWE-770.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. Every layer follows plain precedence within the ceiling (009 FR-071, FR-072, FR-074; ADR-0024, amendment). Research R21 lists the entries.",
@@ -19945,7 +19958,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 903,
+        "line": 909,
         "ref": "FR-070",
         "text_sha256": "cffd3ca31eb661579483f5bc9937a6a808d32f377ccbc3626127e76c290c33b8",
         "text": "**FR-070**: Loading the registry MUST refuse to start the chain when: - `registry.json` fails its contract; - a bundled schema is missing; - a bundled schema's `$id` or version differs from its registry entry; - a body is bound to no entry, or an entry has no body. A `contracts-check` test MUST prove that each bundled schema has no external `$ref`. A smoke test MUST install the built packages into a clean environment and load the registry there. (Source: analyze S7; ADR-0026.)",
@@ -19958,7 +19971,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 910,
+        "line": 916,
         "ref": "FR-071",
         "text_sha256": "2654759eb28570b90a1eb816e127b349777cac4cba2b49a7f73660380b33f7c4",
         "text": "**FR-071**: The audit MUST rotate by UTC day and at its size limit, default 8 MiB (registry entry `audit.rotate_bytes`; ceiling 128 MiB), whichever comes first. It MUST prune files older than the retention, default 30 days (registry entry `audit.retention_days`; ceiling 480), at chain start and at each rotation. A write or prune that fails MUST add `chain.audit.not_written`, and the tool's outcome MUST stay. There is no byte budget (ADR-0024, amendment). (Source: analyze S8; ADR-0026.) Research R21 lists the entries.",
@@ -19971,7 +19984,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 939,
+        "line": 945,
         "ref": "SC-001",
         "text_sha256": "9488361ee704fb0b790f783427421d46cd101519a15e7b09ae82c738522886c9",
         "text": "**SC-001**: Loading the registry with a body that lacks a descriptor is refused in 100% of Phase 2 test runs. In Phase 3, spec 24 shows the same for a server start.",
@@ -19984,7 +19997,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 941,
+        "line": 947,
         "ref": "SC-002",
         "text_sha256": "2435b04840cd09ecd730828e4d204c177ba499c869a583b3e042e15bd41e1e58",
         "text": "**SC-002**: Across the conformance run, one malformed call per registered tool, generated from its input contract's invalid variants, gives an envelope with status `error` and at least one named finding, with 0 crashes and 0 protocol errors.",
@@ -19997,7 +20010,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 944,
+        "line": 950,
         "ref": "SC-003",
         "text_sha256": "22f1fbd1e425d93413920910f821fe71bef244a43a32c410c92fb37feaa0c872",
         "text": "**SC-003**: The catalogue check reports 0 disagreements between built tools and their descriptors, and 0 writing tools without a stage-gate class.",
@@ -20010,7 +20023,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 946,
+        "line": 952,
         "ref": "SC-004",
         "text_sha256": "b5dbf45a2f398ab4a3b90857fb49f41d00693c7049cef2694dc6d86b73370e2e",
         "text": "**SC-004**: Across every stage of the shipped flow, 0 building or checking calls are refused for the stage, and 100% of out-of-stage seal, freeze and release calls are refused with a reason and a next action, whether called directly or started as a job.",
@@ -20023,7 +20036,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 949,
+        "line": 955,
         "ref": "SC-005",
         "text_sha256": "fc290692e3a28c2d00a200b53b758258433844c817d4475c14b9757b4efa4a60",
         "text": "**SC-005**: 100% of envelopes in the conformance run carry a provenance stamp. Every pair of identical calls on unchanged inputs carries equal stamps. A cache hit's stamp equals the miss's stamp except for `cached`, and the two envelopes differ only there and in the chain's warnings.",
@@ -20036,7 +20049,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 952,
+        "line": 958,
         "ref": "SC-006",
         "text_sha256": "f61ed452da8c77ea57504a80ba957d50979a21e51b93ab8b0f87dc0595e7f1a2",
         "text": "**SC-006**: With the audit deleted before a gate sequence, every gate, decision and seal of that sequence comes out the same as with the audit present.",
@@ -20049,7 +20062,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 954,
+        "line": 960,
         "ref": "SC-007",
         "text_sha256": "ebde0db3348af17367d8f63ff61205d81234f2ee8d70941c5899b7bf1347b2b7",
         "text": "**SC-007**: Each row of FR-061's table, made to fail on each kind of call in its \"Reached on\" column, gives the row's outcome in 100% of cases. Each failure but telemetry's is named in the envelope, and telemetry's is named in the chain log. An audit or provenance failure after a successful write keeps status `ok`.",
@@ -20062,7 +20075,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 958,
+        "line": 964,
         "ref": "SC-008",
         "text_sha256": "621a22eebbd37e04e6e98d3482916c850e0c9206bc978ef20f0319c7131734e4",
         "text": "**SC-008**: A tool author adds a new tool by declaring its descriptor and writing its body, with no line of validation, stage check, audit or provenance code of their own.",
@@ -20075,7 +20088,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 960,
+        "line": 966,
         "ref": "SC-009",
         "text_sha256": "ffa2988cfdaca4b758fba92e2cdca722fcd207d3866120fb2bc4fb953f9212e9",
         "text": "**SC-009**: Removed (ADR-0026).",
@@ -20088,7 +20101,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 961,
+        "line": 967,
         "ref": "SC-010",
         "text_sha256": "debe27d43fa7ce7129fd633db11f5236f14e71583b3ac493244204aebdc0e0fa",
         "text": "**SC-010**: Removed (ADR-0026).",
@@ -20101,7 +20114,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 962,
+        "line": 968,
         "ref": "SC-011",
         "text_sha256": "f61182139e5e41797c4ee0d3f80ecf6c11554f0cd3d71a1fa2159f5a0cca2068",
         "text": "**SC-011**: In a long-lived run, audit files older than the retention are pruned, and 100% of tool outcomes are unchanged.",
@@ -20114,7 +20127,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 963,
+        "line": 969,
         "ref": "SC-012",
         "text_sha256": "b59c37ee5cfbb9d43130a9f30443cd90367dd9dc478e99183719f65fdb558a6e",
         "text": "**SC-012**: In the cut-seam test, 100% of oversized results validate, fit under spec 008's bound after the chain's additions, keep the whole result's verdict and return the rest through `result.retrieve`. A handle whose save failed answers `envelope.handle_not_saved`, and one dropped at the session limits answers `envelope.handle_expired`.",
@@ -26382,8 +26395,8 @@
         "file": "specs/015-freecad-runtime/spec.md",
         "line": 319,
         "ref": "FR-063",
-        "text_sha256": "0d07709b453229291c1a2db8024a3cc25e1735f4bb36db5c669f7e7c38cd183b",
-        "text": "**FR-063**: Each version entry MUST record the URL of the release's published checksum asset, `checksums_url`. A change to an entry's url or sha256 MUST be checked against that published checksum. The compatibility workflow runs that check nightly and on every change to the list. `just pins-check` stays a drift check. At run time, setup and the lookup use only the shipped package data, and setup never fetches a replacement checksum. (Source: security review S1.)",
+        "text_sha256": "2cafc5d314f1bd4ec930b051e1569a2d68945780e49e407fea0c87113a7a5ab2",
+        "text": "**FR-063**: Each version entry MUST record where its release publishes the sha256 of each download, `checksums_url`. It names one of two forms. The first is a checksum asset of sha256 and file name lines. The second ends in `/` and names the release's download folder, where FreeCAD publishes `<file>-SHA256.txt` beside each download. In the folder form, each download's url MUST lie in that folder. A change to an entry's url or sha256 MUST be checked against that published checksum. The compatibility workflow runs that check nightly and on every change to the list. `just pins-check` stays a drift check. At run time, setup and the lookup use only the shipped package data, and setup never fetches a replacement checksum. (Source: security review S1.)",
         "spec": "015"
       },
       "report_only": false

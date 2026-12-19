@@ -41,6 +41,7 @@ _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _OUTSIDE = "lies outside the project and every named root"
 _NOT_REGULAR = "is not a regular file"
 _UNREADABLE_NAME = "is empty or holds a NUL character"
+_OUTSIDE_FOLDER = "resolves outside the folder it must stay in"
 _NOT_CONTAINED = "is not the contained relative path of its root"
 _OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
 _PROJECT_PATH = (
@@ -74,8 +75,14 @@ class InputOutsideRoots(Exception):
         self.finding = finding
 
 
-def open_contained(reported: str | os.PathLike[str], context: CallContext) -> ContainedFile:
-    """Open ``reported`` read-only inside an allowed root of ``context``, or raise ``InputOutsideRoots``.
+def open_contained(
+    reported: str | os.PathLike[str], context: CallContext, within: Path | None = None
+) -> ContainedFile:
+    """Open ``reported`` read-only inside an allowed root of ``context``, or raise ``InputOutsideRoots``. With
+    ``within``, the path this resolves, the one it opens, must also lie inside that folder, such as the package
+    that holds a provider's lock: the same resolution is judged and opened, never an earlier one. ``within`` is
+    taken as the caller resolved it when it checked the path and is never resolved again here, so a folder moved
+    away and left behind as a link since that check is refused rather than followed to its new place.
 
     A relative path is taken from the project folder, never the working folder; with no project it is
     refused. The path, resolved once with links followed, is tried against each root in the order project,
@@ -83,6 +90,8 @@ def open_contained(reported: str | os.PathLike[str], context: CallContext) -> Co
     given = os.fspath(reported)
     _refuse_unreadable(given)
     resolved = _resolve(given, context)
+    if within is not None and (resolved is None or not resolved.is_relative_to(within)):
+        raise _refusal(given, _OUTSIDE_FOLDER)
     for name, folder in _roots(context):
         top = folder.resolve()
         if resolved is None or not resolved.is_relative_to(top):

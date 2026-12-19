@@ -24,7 +24,7 @@ Prototype #333 adds `make_buy: existing`, which may never be a step's `part`. Th
 7. **Existing equipment** may be the `part` of `place` and `disassemble` only. It stays present from the start and is never a base.
 8. **Off the step:** `role` goes on occurrences and subassemblies (plan 12a), `mount` on fixed joints (#341), fits by explicit limits on `Drawing.fit` (#348), and `mates_with` in the Phase 4 release manifest.
 9. **New migrate rows:**
-   - `assembly-bench-sub-build`;
+   - `assembly-bench-sub-build` (the conversion row is `assembly-bench-unit`; `assembly-bench-sub-build` is the refusal row; see docs/contract/record-migration.md);
    - `assembly-place-retained-by`;
    - `assembly-install-place`;
    - `fit-limits-mm`, after #348 merges.

@@ -259,7 +259,7 @@ def test_a_copy_failure_is_reported_beside_the_refusals_already_known(
         ("migrate.copy_failed", "hw"),
     ]
     failure = result.refusals[-1]
-    assert "No space left on device" in failure.message
+    assert "ENOSPC" in failure.message
     assert failure.action
 
 
@@ -308,6 +308,9 @@ def _snapshot_project(tmp_path: Path) -> Path:
         ),
         1,
     )
+    # a bench step that is already keyed: the file is keyed partly by hand, so `assembly-bench-unit` leaves it alone
+    # and the first bench step is the refusal `migrate.bench_sub_build`, as the hand edit names it
+    text += "  - id: arm-bench\n    kind: bench\n    part: LMP-0002\n    sub_build: arm_sub\n"
     assembly.write_text(text, encoding="utf-8")
     return root
 

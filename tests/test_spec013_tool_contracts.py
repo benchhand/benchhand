@@ -123,7 +123,7 @@ FAILED_RESULTS = {
 
 
 # The version of each contract that isn't at 0.1.0: the stamp requires its transition from 0.2.0.
-VERSION_OF = {"record/recheck-stamp.schema.json": "0.2.0"}
+VERSION_OF = {"record/recheck-stamp.schema.json": "0.2.0", "record/change-impact.schema.json": "0.2.0"}
 
 
 def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versions() -> None:

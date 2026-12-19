@@ -478,13 +478,25 @@ def _published_manifest(root: Path, baseline: Baseline) -> tuple[str, Mapping[st
     return baseline.manifest_sha256, data
 
 
-def _published_side(root: Path, current: Record, baseline: Baseline) -> Side | NoSide:
+def _published_side(
+    root: Path, current: Record, baseline: Baseline, checked: SealedFolder | None = None
+) -> Side | NoSide:
+    """The side of the published `baseline`. When `checked`, the folder another read of the same call already
+    hashed, is that version, its snapshot is the side's and the folder is not hashed again."""
+
     def read() -> Side | NoSide:
+        if checked is not None and _is_baseline(checked, baseline):
+            return _checked_side(checked, current)
         digest, data = _published_manifest(root, baseline)
         snapshot = confirm_version_folder(WorkingTree(root), baseline.path, data, digest).snapshot
         return _snapshot_side(snapshot, baseline.path, (digest, data), current)
 
     return _guarded(baseline.path, read)
+
+
+def _is_baseline(checked: SealedFolder, baseline: Baseline) -> bool:
+    folder = f"{checked.root}/versions/{checked.version}"
+    return folder == str(baseline.path) and checked.manifest.sha256 == baseline.manifest_sha256
 
 
 def _checked_side(sealed: SealedFolder, current: Record) -> Side | NoSide:
@@ -537,5 +549,7 @@ def version_side(
     if isinstance(published, NoSide):
         return published
     if published is not None:
-        return _published_side(root, current, published)
+        return _published_side(
+            root, current, published, version if isinstance(version, SealedFolder) else None
+        )
     return _legacy_side(root, current, version) if legacy_record else _version_unknown(label)
