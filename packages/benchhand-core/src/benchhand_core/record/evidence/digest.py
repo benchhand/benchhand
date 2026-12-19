@@ -15,6 +15,7 @@ decision records, timestamps and the release itself are never part of it.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -23,6 +24,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.fingerprints import digest, record_artifacts
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM
+from benchhand_core.record.evidence.paths import SEALED_ROOTS
 from benchhand_core.record.evidence.view import RecordView, items, mapping
 from benchhand_core.record.rules.assembly import refuse_too_large
 
@@ -34,6 +36,8 @@ LEDGER_FILES = (
 )
 SOURCES_DIR = f"{documents.MANUFACTURING_DIR}/sources"
 MANIFEST = "manifest.json"
+# A path in the check folder of one version: <sealed root>/checks/<V>, or a file below it.
+_CHECK_OF = re.compile(rf"^(?:{'|'.join(map(re.escape, SEALED_ROOTS))})/checks/(v[1-9][0-9]*)(?:/|$)")
 
 
 def expected_digest(expected: Iterable[Mapping[str, Any]]) -> str:
@@ -109,11 +113,38 @@ def mismatched_citations(record: RecordView, files: Mapping[str, FileState]) -> 
     return [f"{ident} cites {c.message()}" for ident, c in found if c is not None and c.read is not None]
 
 
+def _cited_checks(entry: Mapping[str, Any], *, from_legacy: bool) -> list[tuple[str, str]]:
+    """(path, owning version) of each artifact or bundle `entry` cites in a check folder, at its read place."""
+    cited = [mapping(a).get("path") for a in items(entry.get("artifacts"))]
+    cited.append(mapping(entry.get("bundle")).get("path"))
+    paths = [documents.legacy(p) if from_legacy else p for p in cited if isinstance(p, str)]
+    matches = [(path, _CHECK_OF.match(path)) for path in paths]
+    return [(path, match.group(1)) for path, match in matches if match]
+
+
+def foreign_checks(record: RecordView, label: str, *, from_legacy: bool = False) -> list[str]:
+    """Why each ledger entry citing a check folder of another version than the built `label`, under either sealed
+    root, refuses the inventory. Only the built version's check bundles are re-hashed against their seal, so a
+    live hash of another version's check file confirms nothing."""
+    return [
+        f"{entry.get('id')} cites {path}, a check of {owner}, not the built {label}"
+        for entry in record.evidence
+        for path, owner in _cited_checks(entry, from_legacy=from_legacy)
+        if owner != label
+    ]
+
+
 def acceptance_inventory(
-    record: RecordView, bundles: Iterable[str], files: Mapping[str, FileState], *, from_legacy: bool = False
+    record: RecordView,
+    bundles: Iterable[str],
+    files: Mapping[str, FileState],
+    *,
+    label: str,
+    from_legacy: bool = False,
 ) -> tuple[dict[str, str] | None, str | None]:
     """(inventory, None), or (None, why it cannot be formed): a path the reader could not read, or a ledger
-    citation of a bundle manifest that read with another sha256 (`mismatched_citations`). The files of a
+    citation of a bundle manifest that read with another sha256 (`mismatched_citations`) or of a check of
+    another version than the built `label` (`foreign_checks`). The files of a
     `from_legacy` record were read at their place under hw/, and the inventory names them there, as the
     prototype's does.
     AssemblyTooLargeError, before any citation is scanned, for a record past the size budget (FR-055)."""
@@ -128,6 +159,7 @@ def acceptance_inventory(
         else:
             inventory[path] = state.sha256
     problems += mismatched_citations(record, files)
+    problems += foreign_checks(record, label, from_legacy=from_legacy)
     if from_legacy:
         inventory = {documents.legacy(path): sha for path, sha in inventory.items()}
     return (None, "; ".join(problems)) if problems else (inventory, None)

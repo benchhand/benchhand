@@ -162,7 +162,7 @@ def test_a_step_that_doesnt_apply_is_left_out_of_the_list(
     host: CelHost, lists: dict[RuleListKind, LoadedBundle]
 ) -> None:
     # test_fail_fast.py:103: the smoke sweep and the motion render apply only to a version with an independent movable
-    # joint (evidence.py _not_applicable). The list's output is check ids, so the reason is the rule's condition.
+    # joint (evidence.py _not_applicable). The list's output is check ids; its explanation carries the reason.
     fixed = _checks_value(host, lists, "commit", "parts", {})
     movable = _checks_value(host, lists, "commit", "parts", JOINT)
     assert "sweep.smoke_changed" not in fixed
@@ -179,21 +179,142 @@ def test_a_step_that_doesnt_apply_is_left_out_of_the_list(
     ]
 
 
-@pytest.mark.xfail(
-    reason=(
-        "STUB(bhn-b2wzl): no boundary on main plans a check run and reports a skipped step's reason; the list's "
-        "result has no explanation for the fixed-joint case"
-    ),
-    strict=True,
-)
 def test_a_step_that_doesnt_apply_reports_its_reason(
     host: CelHost, lists: dict[RuleListKind, LoadedBundle]
 ) -> None:
-    # test_fail_fast.py:103 asserts steps[-1].skip == "no independent movable joint". Only RuleListResult.explanation
-    # reports a reason today, and the shipped list gives none; bhn-bwia adds the planning boundary that reports it.
+    # test_fail_fast.py:103 asserts steps[-1].skip == "no independent movable joint": the list's explanation, on the
+    # same typed activation as its output, names the steps it leaves out and that reason.
     result = _run(host, lists, RuleListKind.checks_by_iteration, _checks("commit", "parts", {}))
-    assert result.explanation is not None
-    assert "no independent movable joint" in result.explanation
+    assert result.unknown is None
+    assert result.value == ("validate", "build", "static.changed_only", "render.views", "bom.reconcile")
+    assert result.explanation == (
+        "sweep.smoke_changed and motion.default_render are skipped: no independent movable joint"
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (
+            "commit",
+            "parts",
+            JOINT,
+            "sweep.smoke_changed and motion.default_render run: the version has an independent movable joint",
+        ),
+        (
+            "provisional",
+            "layout",
+            {},
+            "motion.default_render_result and sweep.smoke_result are skipped: no independent movable joint",
+        ),
+        (
+            "full",
+            "detail",
+            {},
+            "motion.default_render and sweep.full are skipped: no independent movable joint",
+        ),
+        (
+            "full",
+            "detail",
+            JOINT,
+            "motion.default_render and sweep.full run: the version has an independent movable joint",
+        ),
+        (
+            "full",
+            "bom",
+            JOINT,
+            "motion.default_render runs; sweep.full is not scheduled at stage bom",
+        ),
+        (
+            "full",
+            "bom",
+            {},
+            "motion.default_render is skipped: no independent movable joint",
+        ),
+        (
+            "design_freeze",
+            "design_freeze",
+            {"stale": {"items": [{"family": "form", "changed_part": True}]}, **JOINT},
+            "sweep.full is not scheduled: no sweep evidence is stale",
+        ),
+        (
+            "design_freeze",
+            "design_freeze",
+            {"stale": {"items": [{"family": "sweep", "changed_part": False}]}},
+            "sweep.full is skipped: no independent movable joint",
+        ),
+        (
+            "full",
+            "reconcile",
+            {},
+            "motion.default_render is skipped: no independent movable joint",
+        ),
+        (
+            "design_freeze",
+            "design_freeze",
+            {"stale": {"items": [{"family": "sweep", "changed_part": False}]}, **JOINT},
+            "sweep.full runs for the stale sweep evidence: the version has an independent movable joint",
+        ),
+        (
+            "design_freeze",
+            "design_freeze",
+            {},
+            "sweep.full is not scheduled: no sweep evidence is stale",
+        ),
+        ("inner", "layout", {}, "the inner loop runs the scratch checks of the unit"),
+        ("release", "release", {}, "nothing runs before the RELEASE gate is approved"),
+    ],
+)
+def test_each_iteration_explains_the_joint_steps_it_runs_or_skips(
+    host: CelHost,
+    lists: dict[RuleListKind, LoadedBundle],
+    case: tuple[str, str, dict[str, Any], str],
+) -> None:
+    iteration, stage, overrides, explanation = case
+    # evidence.py _not_applicable: every sweep and motion render of a version with no independent movable joint is
+    # skipped for that reason, at each iteration that would run one.
+    result = _run(host, lists, RuleListKind.checks_by_iteration, _checks(iteration, stage, overrides))
+    assert result.unknown is None
+    assert result.explanation == explanation
+
+
+def test_a_full_gate_at_bom_with_a_movable_joint_runs_the_motion_render_but_not_the_sweep(
+    host: CelHost, lists: dict[RuleListKind, LoadedBundle]
+) -> None:
+    # The sweep's predicate lists layout, parts, detail and analysis, so bom, between detail and analysis, omits it:
+    # the explanation is derived from that same predicate and must not claim the sweep runs.
+    result = _run(host, lists, RuleListKind.checks_by_iteration, _checks("full", "bom", JOINT))
+    assert result.unknown is None
+    assert isinstance(result.value, tuple)
+    assert "motion.default_render" in result.value
+    assert "sweep.full" not in result.value
+    assert result.explanation == "motion.default_render runs; sweep.full is not scheduled at stage bom"
+
+
+def test_a_design_freeze_with_only_stale_form_evidence_schedules_no_sweep_and_claims_no_rerun(
+    host: CelHost, lists: dict[RuleListKind, LoadedBundle]
+) -> None:
+    stale = {"stale": {"items": [{"family": "form", "changed_part": True}]}, **JOINT}
+    result = _run(
+        host, lists, RuleListKind.checks_by_iteration, _checks("design_freeze", "design_freeze", stale)
+    )
+    assert result.unknown is None
+    assert result.value == ("validate", "bom.reconcile", "fits.stackup", "evidence.check", "recheck.stamp")
+    assert result.explanation == "sweep.full is not scheduled: no sweep evidence is stale"
+
+
+def test_every_choice_of_the_checks_by_iteration_list_has_an_explanation() -> None:
+    assert all("explanation" in choice for choice in _list(RuleListKind.checks_by_iteration)["rule"]["match"])
+
+
+def test_the_shipped_checks_by_iteration_list_keeps_the_fixtures_tables() -> None:
+    # The explanations add a reason, not a check: each choice's condition and output are the prototype fixture's.
+    fixture = (
+        REPO_ROOT / "tests" / "fixtures" / "flow" / "prototype-412b5d9" / "checks-by-iteration.celpolicy"
+    )
+    prototype = yaml.safe_load(fixture.read_text(encoding="utf-8"))["rule"]["match"]
+    shipped = _list(RuleListKind.checks_by_iteration)["rule"]["match"]
+    assert [{key: choice[key] for key in choice if key != "explanation"} for choice in shipped] == prototype
 
 
 # The prototype's check sets per iteration (skills/cad-flow/references/flow.md, "Checks by iteration"),

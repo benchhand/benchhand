@@ -298,12 +298,26 @@ def check_frame_attachment(sheet: Sheet) -> list[Finding]:
     return findings
 
 
+def _scale_findings(sheet: Sheet, painted: dict[str, Text]) -> list[Finding]:
+    """The painted scale `n:d` must be the factor every view is drawn at; anything else is a false pass."""
+    text = painted["scale"].text if "scale" in painted else ""
+    numerator, _, denominator = text.partition(":")
+    if not (numerator.isdigit() and denominator.isdigit() and int(denominator) > 0):
+        return [Finding("title.scale", f"scale {text!r} is not of the form n:d")]
+    stated = int(numerator) / int(denominator)
+    return [
+        Finding("title.scale", f"scale {text} but view {view_id} is drawn at {view.scale:g}")
+        for view_id, view in sheet.views.items()
+        if abs(view.scale - stated) > 1e-9 * stated
+    ]
+
+
 def check_title(sheet: Sheet) -> list[Finding]:
-    """No placeholder, no approval the gate state doesn't back, and every value inside its cell, read from the
-    painted title block texts."""
+    """No placeholder, no approval the gate state doesn't back, a scale every view is drawn at, and every value
+    inside its cell, read from the painted title block texts."""
     painted = {p.owner: p for p in sheet.furniture if isinstance(p, Text) and p.role == "value"}
     fields = [Field(f.key, f.label, painted[f.key].text if f.key in painted else "") for f in sheet.fields]
-    findings = check_title_block(fields, sheet.gate, sheet.draft_date)
+    findings = check_title_block(fields, sheet.gate, sheet.draft_date) + _scale_findings(sheet, painted)
     for cell in sheet.cells:
         value = painted.get(cell.key)
         if value is not None and not cell.box.shrunk(0.5).contains(value.box):

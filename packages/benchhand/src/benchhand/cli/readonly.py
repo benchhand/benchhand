@@ -200,14 +200,64 @@ def kind_of(subschema: Any, root: Mapping[str, Any]) -> Kind:
 def argument_texts(options: Sequence[Option], given: Mapping[str, Sequence[str] | None]) -> dict[str, bytes]:
     """The JSON text of the value of each option the command line gave, by property name: ``given`` holds the
     values of each, in the order written, and only the first is used. The CLI decodes no value: the chain's strict
-    parse sees what was typed, repeated keys, deep nesting and long integers included."""
+    parse sees what was typed, repeated keys, deep nesting and long integers included. Raw text that isn't the shape
+    of one JSON value, one that closes the object or adds a member of its own, is a usage error.
+
+    Text that isn't UTF-8 is not quoted: the bytes it was decoded from go on as they are, so quoting adds no byte
+    and the chain's UTF-8 check, not its size bound, gives the finding."""
     texts: dict[str, bytes] = {}
     for option in options:
         values = given.get(option.name)
-        if values:
-            text = json.dumps(values[0], ensure_ascii=False) if option.kind.quoted else values[0]
-            texts[option.name] = _utf8(text)
+        if not values:
+            continue
+        text = values[0]
+        if option.kind.quoted and _is_utf8(text):
+            text = json.dumps(text, ensure_ascii=False)
+        elif not option.kind.quoted and not is_one_value(text):
+            raise typer.BadParameter("isn't one JSON value", param_hint=f"--{option.name}")
+        texts[option.name] = _utf8(text)
     return texts
+
+
+_STRUCTURE = re.compile(r'["\\\[\]{}:,]')
+"""The characters the shape check acts on; it skips every other character."""
+
+
+def is_one_value(text: str) -> bool:
+    """Whether the raw JSON ``text`` has the shape of one value: its strings end, its brackets close in step and
+    never past its own start, and no comma or colon stands outside a bracket or string. It is no parse: a word
+    that isn't JSON passes, for the chain's strict parse to refuse. It stops ``text`` from closing the arguments
+    object or adding a member to it."""
+    depth = 0
+    in_string = False
+    escaped = -1  # the index of the character the last backslash in a string escapes
+    for match in _STRUCTURE.finditer(text):
+        at, char = match.start(), match.group()
+        if at == escaped:
+            continue
+        if in_string:
+            if char == "\\":
+                escaped = at + 1
+            in_string = char != '"'
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth -= 1
+            if depth < 0:
+                return False
+        elif char in ",:" and depth == 0:
+            return False
+    return depth == 0 and not in_string
+
+
+def _is_utf8(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _utf8(text: str) -> bytes:

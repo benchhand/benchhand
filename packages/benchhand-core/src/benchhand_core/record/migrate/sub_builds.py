@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The row `assembly-bench-sub-build` (IR-005, spec 006 FR-021, FR-023, FR-024 and FR-031): a prototype record's
+"""The row `assembly-bench-unit` (IR-005, spec 006 FR-021, FR-023, FR-024 and FR-031): a prototype record's
 `bench` step opens a unit built apart, and record version 3 keys that unit to a record subassembly.
 
 The membership walk goes through the steps in record order:
@@ -25,7 +25,9 @@ makes its direct members meaningful): that refuses the file too, though a subass
 unit's members, marked or not, is keyed as it is. Every step of the unit gets `sub_build`, and the step that installs the unit takes
 the key as its `part`. The joints stay as they are: a joining install's joint has the base at its part end, which
 is what FR-024 asks. A bench step that already has a `sub_build` is a unit converted before, and the walk skips it,
-so the row changes nothing on its own output.
+so the row changes nothing on its own output. A file where some bench steps have a `sub_build` and others don't is
+one the user has begun to key by hand: the row leaves it as it is, and the row `assembly-bench-sub-build`
+(`hand_edits.py`) asks for the rest of the hand edit.
 
 The row converts only what it can prove keeps the record, and refuses the rest, leaving the file as it was:
 
@@ -477,6 +479,12 @@ def _key_steps(document: Document, planned: list[_Planned], newline: str) -> Non
             document.replace_text(plan.unit.installer.target, "part", plan.key)
 
 
+def _hand_keyed(steps: list[_Step]) -> bool:
+    """Some bench steps have a `sub_build` and some don't: the user has begun the hand edit."""
+    keyed = {step.keyed for step in steps if step.kind == "bench"}
+    return keyed == {True, False}
+
+
 def bench_sub_build(path: str, text: str) -> Rewrite:
     """Key each bench unit to a record subassembly (see the module text); a refusal leaves the text as it was."""
     document = Document.parse(text)
@@ -485,6 +493,8 @@ def bench_sub_build(path: str, text: str) -> Rewrite:
     except FormatError as problem:
         raise LayoutError((), f"the file doesn't read as a record: {problem}", BLOCK_FIX) from problem
     read = _read_steps(document, record)
+    if _hand_keyed(read):
+        return Rewrite(text)
     walk = _walk(read)
     if not walk.units and not walk.nested and not walk.unresolved:
         return Rewrite(text)

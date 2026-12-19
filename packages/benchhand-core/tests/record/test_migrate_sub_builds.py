@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The row `assembly-bench-sub-build` (IR-005): a bench unit becomes a record subassembly (spec 006 FR-021,
-FR-023, FR-024, FR-031). The row's before/after trees are in `migrate_fixtures/assembly-bench-sub-build/`
+"""The row `assembly-bench-unit` (IR-005): a bench unit becomes a record subassembly (spec 006 FR-021,
+FR-023, FR-024, FR-031). The row's before/after trees are in `migrate_fixtures/assembly-bench-unit/`
 (test_migrate_rules.py); these tests judge what a tree can't: the refusals, the record a real project gives, and
 the YAML layouts the splices handle."""
 

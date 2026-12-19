@@ -385,6 +385,10 @@ MOVED_LIMITS = {
     "chain.max_arguments_depth": (64, 1, 256, LimitUnit.levels),
     "audit.retention_days": (30, 1, 480, LimitUnit.days),
     "audit.rotate_bytes": (8_388_608, 1, 134_217_728, LimitUnit.bytes),
+    # spec 015, FR-040
+    "freecad.version_read_timeout_s": (15, 1, 240, LimitUnit.seconds),
+    "freecad.probe_timeout_s": (120, 1, 1_920, LimitUnit.seconds),
+    "freecad.addon_fetch_timeout_s": (600, 1, 9_600, LimitUnit.seconds),
 }
 """The limits moved into the registry from the constants marked before it existed (bead bhn-ektj): each one's
 default, minimum, ceiling and unit, from its owner's limits table, and spec 010's other host limits (bead

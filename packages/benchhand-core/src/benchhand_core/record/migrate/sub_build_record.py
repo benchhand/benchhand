@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""What the row `assembly-bench-sub-build` reads from a prototype assembly before it moves a member: the occurrence
+"""What the row `assembly-bench-unit` reads from a prototype assembly before it moves a member: the occurrence
 each step reference names, and what each subassembly gives its members.
 
 The references resolve as `Inventory.resolve` reads them in the record (`rules/assembly.py`): `@id` names an

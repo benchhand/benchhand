@@ -1,58 +1,17 @@
-# Two units built on the bench, then fitted to the frame PN-0002.
 subassemblies:
-- id: kit
-  title: The kit
-  parts:
-  - PN-0001
-  - PN-0003
-  occurrences:
-  - '@clip'  # heat-set into the body
-  - '@lug'
-- id: frame
-  title: The frame the units are fitted to
-  parts:
-  - PN-0002
-- id: grip-set
-  title: Handle and its grip, a subassembly before the migration
-  occurrences:
-  - '@handle'
-  - '@grip'
-occurrences:
-- id: clip
-  PN: PN-0004
-- id: lug
-  PN: PN-0007
-- id: handle
-  PN: PN-0005
-- id: grip
-  PN: PN-0006
+  - id: arm_sub
+    title: Arm subassembly
+    parts: [LMP-0002, LMP-0003]
 operations:
-- id: s-body-bench
-  kind: bench   # opens the body unit
-  part: PN-0001
-  fixture: soft jaws
-- id: s-clip
-  kind: heat_set
-  part: '@clip'
-  into: PN-0001
-- {id: s-body-cap, kind: fasten, part: PN-0003, into: PN-0001}
-- id: s-handle-bench
-  kind: bench
-  part: '@handle'
-- id: s-grip
-  kind: press_fit
-  part: '@grip'
-  into: '@handle'
-- id: s-body
-  kind: place
-  part: PN-0001
-  into: PN-0002
-  retained_by:
-  - s-handle
-- id: s-handle
-  kind: join
-  part: '@handle'
-  into: PN-0002
-- id: s-body-check
-  kind: inspect
-  part: PN-0001
+  - id: arm-bench
+    kind: bench
+    part: LMP-0002
+    instructions: ["Put the lower link on the bench."]
+  - id: arm-bench-opened
+    kind: bench
+    part: LMP-0003
+    sub_build: arm_sub
+    instructions: ["Put the upper link on the bench."]
+  - id: pin-bench
+    kind: bench
+    part: LMP-0005
