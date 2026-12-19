@@ -2,10 +2,11 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The opt-in guard of ``safe_fuse`` (spec 016, FR-045, SC-007; bead bhn-96l).
+"""The opt-in guard of ``safe_cut`` and ``safe_fuse`` (spec 016, FR-045, SC-007; beads bhn-0ml, bhn-96l).
 
-The controls follow the prototype's study B2 (fuses): correct edits and wrong ones that the generic contract
-accepts, such as a fuse that keeps its tool as a second solid. A wrong control fails its guard with a finding that names the broken condition, a correct one passes it, and
+The controls follow the prototype's study B1 (cuts) and B2 (fuses): each family holds correct edits and wrong ones
+that the generic contract accepts, such as a cut whose tool misses the body or a fuse that keeps its tool as a second
+solid. A wrong control fails its guard with a finding that names the broken condition, a correct one passes it, and
 every one passes unguarded.
 
 They need OCP, so they run in a kernel environment: ``just kernel-test cadquery|build123d --
@@ -31,7 +32,7 @@ if SUITE not in ("cadquery", "build123d"):
 
 from benchhand_sdk import _occ  # noqa: E402
 from benchhand_sdk.guards import Guard  # noqa: E402
-from benchhand_sdk.safe import SafeEditError, safe_fuse  # noqa: E402
+from benchhand_sdk.safe import SafeEditError, safe_cut, safe_fuse  # noqa: E402
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox  # noqa: E402
 from OCP.gp import gp_Pnt  # noqa: E402
 
@@ -56,6 +57,77 @@ def finding(call: Callable[[], Any]) -> str:
     with pytest.raises(SafeEditError) as raised:
         call()
     return str(raised.value)
+
+
+# Study B1: cuts. The intended edit is a 4 x 4 mm channel through the body: 160 mm³ ---------------------
+
+CHANNEL = box(3, 3, 0, 7, 7, 10)
+CHANNELLED = _occ.run_boolean("cut", BODY, [CHANNEL])
+
+# (body, tool, expected net removal, volume left); a None "broken" is a correct cut
+CUTS = {
+    "through_channel": (BODY, CHANNEL, 160.0, None, 840.0),
+    "blind_pocket": (BODY, box(3, 3, 5, 7, 7, 10), 80.0, None, 920.0),
+    "tool_misses_body": (BODY, box(20, 3, 0, 24, 7, 10), 160.0, "require_change", 1000.0),
+    "tool_touches_a_face": (BODY, box(10, 3, 0, 14, 7, 10), 160.0, "require_change", 1000.0),
+    "tool_already_cut": (CHANNELLED, CHANNEL, 160.0, "require_change", 840.0),
+    "tool_half_outside": (BODY, box(8, 3, 0, 12, 7, 10), 160.0, "expected_net_mm3", 920.0),
+    "tool_too_shallow": (BODY, box(3, 3, 8, 7, 7, 10), 160.0, "expected_net_mm3", 968.0),
+}
+
+
+@pytest.mark.parametrize("name", list(CUTS))
+def test_every_control_cut_passes_unguarded(name: str) -> None:
+    body, tool, _expected, _broken, left = CUTS[name]
+    assert volume(safe_cut(body, tool)) == pytest.approx(left, abs=1e-6)
+
+
+@pytest.mark.parametrize("name", [name for name, case in CUTS.items() if case[3] is not None])
+def test_a_wrong_control_cut_fails_its_guard_naming_the_broken_condition(name: str) -> None:
+    body, tool, expected, broken, _left = CUTS[name]
+    message = finding(
+        lambda: safe_cut(body, tool, require_change=True, expected_net_mm3=expected, tolerance_mm3=TOLERANCE)
+    )
+    assert message.startswith(f"safe_cut guard {broken} failed: ")
+    assert message.endswith("; no result was accepted")
+
+
+@pytest.mark.parametrize("name", [name for name, case in CUTS.items() if case[3] is None])
+def test_a_correct_control_cut_passes_its_guard(name: str) -> None:
+    body, tool, expected, _broken, left = CUTS[name]
+    result = safe_cut(body, tool, require_change=True, expected_net_mm3=expected, tolerance_mm3=TOLERANCE)
+    assert volume(result) == pytest.approx(left, abs=1e-6)
+
+
+def test_the_cut_findings_state_the_numbers() -> None:
+    assert finding(lambda: safe_cut(BODY, box(20, 3, 0, 24, 7, 10), require_change=True)) == (
+        "safe_cut guard require_change failed: the result's volume 1000 mm^3 is the source's 1000 mm^3, "
+        "so the edit changed nothing; no result was accepted"
+    )
+    assert finding(
+        lambda: safe_cut(BODY, box(8, 3, 0, 12, 7, 10), expected_net_mm3=160, tolerance_mm3=TOLERANCE)
+    ) == (
+        "safe_cut guard expected_net_mm3 failed: the net removal 80 mm^3 is not within 0.01 mm^3 of the "
+        "expected 160 mm^3; no result was accepted"
+    )
+
+
+def test_the_cut_net_is_checked_within_its_tolerance() -> None:
+    assert volume(safe_cut(BODY, CHANNEL, expected_net_mm3=159.5, tolerance_mm3=0.5)) == pytest.approx(840.0)
+    assert "expected_net_mm3 failed" in finding(
+        lambda: safe_cut(BODY, CHANNEL, expected_net_mm3=159.0, tolerance_mm3=0.5)
+    )
+
+
+def test_each_cut_condition_is_on_only_when_the_caller_passes_it() -> None:
+    miss = box(20, 3, 0, 24, 7, 10)
+    assert volume(safe_cut(BODY, miss)) == pytest.approx(1000.0)
+    assert volume(safe_cut(BODY, miss, require_change=False)) == pytest.approx(1000.0)
+    assert volume(safe_cut(BODY, miss, expected_net_mm3=None, tolerance_mm3=None)) == pytest.approx(1000.0)
+    assert "require_change failed" in finding(lambda: safe_cut(BODY, miss, require_change=True))
+    assert "expected_net_mm3 failed" in finding(
+        lambda: safe_cut(BODY, miss, expected_net_mm3=160, tolerance_mm3=TOLERANCE)
+    )
 
 
 # Study B2: fuses. The intended edit is a 10 x 10 x 5 mm boss on top of the body: 500 mm³ ---------------
@@ -181,6 +253,7 @@ def test_a_guard_that_is_not_well_formed_is_a_plain_value_error_before_any_boole
     arguments: dict[str, Any], message: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_occ, "boolean", lambda *_: pytest.fail("no Boolean may run"))
-    with pytest.raises(ValueError) as raised:
-        safe_fuse(BODY, INSIDE, **arguments)
-    assert (type(raised.value), str(raised.value)) == (ValueError, message)
+    for edit in (safe_cut, safe_fuse):
+        with pytest.raises(ValueError) as raised:
+            edit(BODY, INSIDE, **arguments)
+        assert (type(raised.value), str(raised.value)) == (ValueError, message)

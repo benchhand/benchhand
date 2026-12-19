@@ -25,8 +25,8 @@ bounds its inputs allow, widened on each side by :func:`volume_slack` of the vol
   smaller input is empty: the inputs don't overlap. The slack of the smaller input, not the larger, so a small valid
   intersection of a large solid is kept.
 
-``safe_fuse`` takes an opt-in guard of keyword arguments (FR-045, see :mod:`benchhand_sdk.guards`):
-``single_solid``, ``require_change`` and ``expected_net_mm3`` with ``tolerance_mm3``. A result that breaks
+``safe_cut`` and ``safe_fuse`` take an opt-in guard of keyword arguments (FR-045, see :mod:`benchhand_sdk.guards`):
+``require_change``, ``expected_net_mm3`` with ``tolerance_mm3``, and for a fuse ``single_solid``. A result that breaks
 one is refused with a finding that names it. Without them the edit keeps the generic contract above.
 
 A refused edit raises :class:`SafeEditError`, a ``ValueError``, and accepts no result. A Boolean OCCT can't carry out
@@ -147,23 +147,33 @@ def _wrapped(template: Any, result: Any) -> Any:
     return result
 
 
-def safe_cut(source: Any, *tools: Any) -> Any:
-    """``source`` less every one of ``tools``, in one Boolean."""
-    if not tools:
-        raise ValueError("safe_cut needs at least one tool")
-    checked = _inputs("safe_cut", [source, *tools], "tool")
-    kept, removed = checked[0].volume, sum(tool.volume for tool in checked[1:])
-    result = _run("safe_cut", "cut", checked[0].shape, [tool.shape for tool in checked[1:]])
-    volumes = tuple(each.volume for each in checked)
-    _checked_result("safe_cut", result, _Bounds("remaining", max(0.0, kept - removed), kept, volumes))
-    return _wrapped(source, result)
-
-
 def _guarded(edit: str, guard: Guard, result: Any, *, source: float, occupied: float) -> None:
     """Refuse a ``result`` that breaks the caller's ``guard``, naming the broken condition."""
     finding = guard.broken(edit, solids=len(_occ.solids(result)), source=source, result=occupied)
     if finding is not None:
         raise SafeEditError(f"{finding}; {REFUSED}")
+
+
+def safe_cut(
+    source: Any,
+    *tools: Any,
+    require_change: bool = False,
+    expected_net_mm3: float | None = None,
+    tolerance_mm3: float | None = None,
+) -> Any:
+    """``source`` less every one of ``tools``, in one Boolean. The opt-in guard requires a change and a net removal
+    of ``expected_net_mm3`` within ``tolerance_mm3``."""
+    if not tools:
+        raise ValueError("safe_cut needs at least one tool")
+    guard = Guard(False, require_change, expected_net_mm3, tolerance_mm3)
+    checked = _inputs("safe_cut", [source, *tools], "tool")
+    kept, removed = checked[0].volume, sum(tool.volume for tool in checked[1:])
+    result = _run("safe_cut", "cut", checked[0].shape, [tool.shape for tool in checked[1:]])
+    volumes = tuple(each.volume for each in checked)
+    bounds = _Bounds("remaining", max(0.0, kept - removed), kept, volumes)
+    occupied = _checked_result("safe_cut", result, bounds)
+    _guarded("safe_cut", guard, result, source=kept, occupied=occupied)
+    return _wrapped(source, result)
 
 
 def safe_fuse(
