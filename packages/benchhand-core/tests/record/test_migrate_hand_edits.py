@@ -301,10 +301,12 @@ def test_one_dry_run_reports_a_rule_refusal_and_every_unretained_place_step(tmp_
     ]
 
 
-def _snapshot_project(tmp_path: Path) -> Path:
+def _snapshot_project(tmp_path: Path, *, keyed: bool = True) -> Path:
     """The test project's snapshot in one record: a decision with status deprecated, limits_mm fits, a bench step
     with no sub_build that opens a unit whose install is a place with no retained_by, a scalar retained_by, and
-    place steps with no retained_by (the lamp arm's own press fits and heat sets, written as place steps)."""
+    place steps with no retained_by (the lamp arm's own press fits and heat sets, written as place steps). With
+    `keyed` False the file is not keyed by hand: the bench step is one `assembly-bench-unit` would convert, but
+    the lamp arm's `base_sub` lists its parts as a flow sequence, which the row can't edit."""
     root = _project(tmp_path)
     _overlay(root, "fit-limits-mm", "interfaces.yaml")
     source = (
@@ -328,7 +330,8 @@ def _snapshot_project(tmp_path: Path) -> Path:
     )
     # a bench step that is already keyed: the file is keyed partly by hand, so `assembly-bench-unit` leaves it alone
     # and the first bench step is the refusal `migrate.bench_sub_build`, as the hand edit names it
-    text += "  - id: arm-bench\n    kind: bench\n    part: LMP-0002\n    sub_build: arm_sub\n"
+    if keyed:
+        text += "  - id: arm-bench\n    kind: bench\n    part: LMP-0002\n    sub_build: arm_sub\n"
     assembly.write_text(text, encoding="utf-8")
     return root
 
@@ -347,6 +350,27 @@ def test_one_dry_run_of_the_snapshot_reports_every_refusal_and_every_unretained_
             ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/0/limits/running_fit/limits_mm"),
             ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/1/limits/locating_fit/limits_mm"),
             ("migrate.bench_sub_build", "hw/assembly.yaml", "/operations/0"),
+            ("migrate.retained_by_scalar", "hw/assembly.yaml", "/operations/4/retained_by"),
+            *(
+                ("assembly.place_unretained", "design/assembly.yaml", f"/operations/{n}")
+                for n in (1, 2, 3, 6, 8)
+            ),
+        ]
+    )
+
+
+def test_a_bench_layout_refusal_does_not_hide_the_unretained_place_steps(tmp_path: Path) -> None:
+    """The snapshot with its bench step unkeyed: `assembly-bench-unit` refuses the flow sequence of `base_sub`'s
+    parts (`migrate.unsupported_layout`), and the dry run still validates the assembly as the hand edits would
+    leave it, so the independent `assembly.place_unretained` errors are reported beside the refusals."""
+    result = migrate(_snapshot_project(tmp_path, keyed=False))
+    assert result.status == MigrationStatus.refused
+    assert sorted((f.code, f.path, f.pointer) for f in result.refusals) == sorted(
+        [
+            ("migrate.deprecated_status", f"hw/decisions/{DECISION}", "/status"),
+            ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/0/limits/running_fit/limits_mm"),
+            ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/1/limits/locating_fit/limits_mm"),
+            ("migrate.unsupported_layout", "hw/assembly.yaml", "/subassemblies/0/parts"),
             ("migrate.retained_by_scalar", "hw/assembly.yaml", "/operations/4/retained_by"),
             *(
                 ("assembly.place_unretained", "design/assembly.yaml", f"/operations/{n}")
