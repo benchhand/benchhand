@@ -31,9 +31,9 @@ class JobStartInput(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./-]{0,63}$")]
+    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9._/-]{0,63}$")]
     """
-    What the job does, named by whoever starts it, for example collision/sweep.
+    What the job does, named by whoever starts it, for example collision/sweep or kernel/build_parts.
     """
     arguments: dict[str, Any]
     """

@@ -193,6 +193,7 @@ _OWN: Mapping[str, str] = {
     "jobs.unknown_kind": "no job kind of that name is registered",
     "jobs.unverifiable": "a job's state can't be verified, so its row stays as written",
     "kernel.artifact_unmatched": "a kernel reply's verified artifacts don't match the outputs the request expected, one for one",
+    "kernel.build_job_mismatch": "a build's child job doesn't match its kind's stage, its running parent build of this server or its provider, so it isn't started",
     "kernel.destination_refused": "a kernel request's output destination is outside its fresh request root or shared by two outputs",
     "kernel.output_alias": "two outputs of a kernel request or build have names that differ only in case, so a case-insensitive volume would keep one",
     "kernel.record_refused": "a part's build record doesn't name the staged outputs it was given, or breaks its contract or bound",

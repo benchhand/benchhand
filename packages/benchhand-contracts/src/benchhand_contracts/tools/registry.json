@@ -320,7 +320,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobHandle",
-        "version": "4.1.0"
+        "version": "5.0.0"
       },
       "input_schema": "jobs.cancel.input.schema.json",
       "output_schema": "jobs.cancel.output.schema.json"
@@ -403,7 +403,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobHandle",
-        "version": "4.1.0"
+        "version": "5.0.0"
       },
       "input_schema": "jobs.status.input.schema.json",
       "output_schema": "jobs.status.output.schema.json"

@@ -1081,10 +1081,11 @@ console.log(JSON.stringify(out));
 def test_jobs_job_4_0_0_puts_the_journal_entry_in_place_of_the_run_record() -> None:
     """jobs/job 1.1.0 (spec 004 B1) added the journal entry, 2.0.0 bounds the fields (FR-058) and 3.0.0 drops the
     two retired settings. 4.0.0 removes JobRecord, puts the entry in the root union and requires the handle's key
-    and digest (bhn-5qa). 4.1.0 adds spec 016's three build kinds to OwnToolJobKind and changes none of this."""
+    and digest (bhn-5qa). 4.1.0 adds spec 016's three build kinds to OwnToolJobKind, and 5.0.0 lets JobKind hold _;
+    neither changes any of this."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "4.1.0"
+    assert schema["x-version"] == "5.0.0"
     assert schema["oneOf"] == [{"$ref": "#/$defs/JobJournalEntry"}, {"$ref": "#/$defs/JobHandle"}]
     assert "JobRecord" not in defs
     assert {"idempotencyKey", "inputsDigest"} <= set(defs["JobHandle"]["required"])

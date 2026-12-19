@@ -7,7 +7,7 @@
 export type Job = JobJournalEntry | JobHandle;
 export type JobId = string;
 /**
- * What the job does, named by whoever starts it, for example collision/sweep.
+ * What the job does, named by whoever starts it, for example collision/sweep or kernel/build_parts.
  */
 export type JobKind = string;
 /**

@@ -27,7 +27,7 @@ namespace Jobs.Job;
 @summary("benchhand job")
 @id("https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json")
 @oneOf
-@extension("x-version", "4.1.0")
+@extension("x-version", "5.0.0")
 union Job {
   JobJournalEntry,
   JobHandle,
@@ -37,8 +37,8 @@ union Job {
 @maxLength(64)
 scalar JobId extends string;
 
-/** What the job does, named by whoever starts it, for example collision/sweep. */
-@pattern("^[a-z][a-z0-9./-]{0,63}$")
+/** What the job does, named by whoever starts it, for example collision/sweep or kernel/build_parts. */
+@pattern("^[a-z][a-z0-9._/-]{0,63}$")
 @maxLength(64)
 scalar JobKind extends string;
 

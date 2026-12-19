@@ -127,9 +127,9 @@ class JobHandle(ContractModel):
         populate_by_name=True,
     )
     job_id: Annotated[str, Field(alias="jobId", max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
-    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./-]{0,63}$")]
+    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9._/-]{0,63}$")]
     """
-    What the job does, named by whoever starts it, for example collision/sweep.
+    What the job does, named by whoever starts it, for example collision/sweep or kernel/build_parts.
     """
     idempotency_key: Annotated[
         Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
@@ -206,9 +206,9 @@ class JobJournalEntry(ContractModel):
     """
     The tool whose call started the job, such as jobs.start or version.seal.
     """
-    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./-]{0,63}$")]
+    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9._/-]{0,63}$")]
     """
-    What the job does, named by whoever starts it, for example collision/sweep.
+    What the job does, named by whoever starts it, for example collision/sweep or kernel/build_parts.
     """
     arguments: dict[str, Any]
     """
