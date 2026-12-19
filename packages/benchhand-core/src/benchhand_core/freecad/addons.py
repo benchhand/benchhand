@@ -38,7 +38,6 @@ from typing import Final
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.config.benchhand_schema import FreecadSettings
 from benchhand_contracts.models.provider.manifest_schema import FreecadAddon, PinnedFile
 
 from benchhand_core.freecad import limits
@@ -58,8 +57,6 @@ CODELOAD = "https://codeload.github.com"
 """GitHub's archive endpoint: ``<CODELOAD>/<owner>/<repo>/tar.gz/<commit>`` is a commit's tarball (research R7)."""
 MOD_FOLDER = "Mod"
 ARCHIVE_NAME = "addon.tar.gz"
-ADDON_FETCH_TIMEOUT_SECONDS = float(FreecadSettings.model_fields["addon_fetch_timeout_s"].default)
-"""The registry's default of ``freecad.addon_fetch_timeout_s``; a caller passes the resolved value."""
 
 ADDON_DIGEST_MISMATCH: Final = "freecad.addon_digest_mismatch"
 ADDON_FETCH_FAILED: Final = "freecad.addon_fetch_failed"
@@ -115,7 +112,7 @@ def install_addons(  # noqa: PLR0913 - the addons, their lock, the folder and th
 ) -> None:
     """Fetch each of ``addons`` at its pinned commit and extract it into ``environment / "Mod" / <addon>``.
 
-    Each fetch ends by the earlier of ``timeout_s`` from its start and ``build_due``, the build's deadline on the
+    Each fetch ends by the earlier of ``timeout_s``, the resolved ``freecad.addon_fetch_timeout_s``, from its start and ``build_due``, the build's deadline on the
     monotonic clock, or at ``cancel``. Raises ``EnvironmentBuildFailure`` for an addon the lock doesn't pin or two
     addons with one folder name, and ``AddonFailure`` for a fetch or an extraction that failed."""
     archives = [
