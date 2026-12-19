@@ -444,7 +444,10 @@ seal the same label, merge them, and validate.
   the same. The build inputs may list a record-ignored file; the seal leaves it out of every comparison. Each
   input is judged as the file it was at build time, so an input replaced by a record-ignored folder is removed.
   An input key that isn't a normalized relative POSIX path below `design/` is refused with
-  `storage.path_refused`, by the build and by the seal.
+  `storage.path_refused`, by the build and by the seal. Two paths the seal or setup judges, among the record
+  walk's files and folders, its rule files and the build's input keys, that differ in spelling but are equal
+  casefolded refuse both with `ignores.case_collision`, naming one of them, in and outside git and whatever the
+  file system.
   (Source: bead `bhn-dap`, from prototype bead `benchhand-ovek`; owner decision, 2026-11-28, the separate seal;
   owner decision, 2026-12-19, option A, bhn-nsrm.)
 - **FR-020**: A sealed version MUST verify against its own sealed bytes after any later change to the record
@@ -823,11 +826,12 @@ seal the same label, merge them, and validate.
   sealed text path ignored despite the managed exceptions. A file that the record's own ignore rules exclude
   is not part of the record: the snapshot leaves it out, and FR-071 applies only to rules from outside the
   record. Only a file the record reader never opens may be left out: setup and the seal MUST refuse with
-  `ignores.record_document_ignored` when a record rule excludes a record document, such as `requirements.yaml`,
-  a part's `part.yaml`, a decision or a guideline set. Git judges the record's own `.gitignore` files alone, in
-  an isolated scratch repository, in and outside git alike (FR-017). FR-071 still applies to a rule outside the
-  record that hides `.benchhand/` or the sealed copy; a record rule file that a record rule excludes isn't
-  placed.
+  `ignores.record_document_ignored` when a record rule excludes a record document, its name compared casefolded,
+  such as `requirements.yaml` or `Requirements.yaml`, a part's `part.yaml`, a decision or a guideline set. Git
+  judges the record's own `.gitignore` files alone, in an isolated scratch repository, in and outside git alike
+  (FR-017), and only for a record with no two paths that differ only in case (FR-019). FR-071 still applies to a
+  rule outside the record that hides `.benchhand/` or the sealed copy; a record rule file that a record rule
+  excludes isn't placed.
   (Source: PR #200; ADR-0026; owner decision, 2026-12-19, option A, bhn-nsrm.)
 - **FR-072**: A version's `manifest.json` MUST list the check bundles the seal carried into it, in `carried`, each
   by kind and subject, sorted by kind and then subject, and empty when it carried none. The seal writes the list

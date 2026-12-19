@@ -553,6 +553,26 @@ def test_record_ignored_matches_case_as_the_project_s_file_system_does(
     assert _left_out(outside, [".gitignore", "drop.pdf"]) == expected
 
 
+def test_record_ignored_refuses_two_rule_folders_that_differ_only_in_case(tmp_path: Path) -> None:
+    """P1 (delta4): on a case-sensitive project `Fixtures/.gitignore` (`*.log`) and `fixtures/.gitignore` (`*.step`)
+    are two files, but a case-insensitive scratch volume holds them as one, and the second would drop
+    `Fixtures/jig.step`. The walk's paths are refused before any is judged, on either kind of file system."""
+    outside = tmp_path / "outside"
+    _plant(outside, "design/Fixtures/.gitignore", b"*.log\n")
+    _plant(outside, "design/Fixtures/jig.step")
+    _plant(outside, "design/fixtures/.gitignore", b"*.step\n")
+    walked = ["Fixtures/.gitignore", "Fixtures/jig.step", "fixtures/.gitignore"]
+
+    refused = record_ignored(ProjectLayout(outside), walked, environ=_GIT_ENV)
+
+    assert isinstance(refused, Finding)
+    assert refused.code == "ignores.case_collision"
+    assert refused.message == (
+        "Two record paths differ only in case, so their ignore rules can't be judged apart: "
+        "design/fixtures. Nothing was written."
+    )
+
+
 @pytest.mark.parametrize(
     "document",
     [

@@ -1033,6 +1033,35 @@ def test_a_build_input_file_replaced_by_a_record_ignored_folder_is_a_record_chan
     assert _versions(layout) == []
 
 
+@pytest.mark.parametrize("in_git", [True, False])
+def test_a_build_input_file_replaced_by_a_folder_spelled_in_another_case_is_a_case_collision(
+    layout: ProjectLayout, in_git: bool
+) -> None:
+    """P1 (delta4): the input `design/fixture` replaced by a folder `design/Fixture` with a rule file of its own. A
+    case-insensitive scratch repository would find that folder as `fixture` and drop the input under `/fixture/`,
+    so the seal refuses before it judges any rule, whatever the file system."""
+    if in_git:
+        _git_project(layout)
+    (layout.design / ".gitignore").write_text("/fixture/\n")
+    (layout.design / "fixture").write_bytes(b"jig\n")
+    _build(layout)
+    (layout.design / "fixture").unlink()
+    (layout.design / "Fixture").mkdir()
+    (layout.design / "Fixture/.gitignore").write_text("*.bak\n")
+    (layout.design / "Fixture/jig.step").write_text("ISO-10303-21;\n")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.case_collision",
+            "Two record paths differ only in case, so their ignore rules can't be judged apart: "
+            "design/fixture. Nothing was written.",
+        )
+    ]
+    assert _versions(layout) == []
+
+
 def test_a_record_gitignore_that_excludes_a_record_document_refuses_the_seal(layout: ProjectLayout) -> None:
     """P1 (delta3): a record rule that excludes `requirements.yaml`, a document the record reader opens, would seal
     a snapshot without it, so the seal refuses before it writes anything."""
@@ -1049,6 +1078,29 @@ def test_a_record_gitignore_that_excludes_a_record_document_refuses_the_seal(lay
             "ignores.record_document_ignored",
             "The record's own ignore rules exclude record documents that the record reader opens: "
             "design/requirements.yaml. Nothing was written.",
+        )
+    ]
+    assert _tree(layout.root / ".benchhand") == before
+
+
+def test_a_record_gitignore_that_excludes_a_mixed_case_record_document_refuses_the_seal(
+    layout: ProjectLayout,
+) -> None:
+    """P1 (delta4): on a case-insensitive volume the record reader opens `design/Requirements.yaml` as
+    `requirements.yaml`, so a rule that excludes it refuses the seal as the canonical spelling does."""
+    _git_project(layout)
+    (layout.design / "Requirements.yaml").write_text("requirements: []\n")
+    (layout.design / ".gitignore").write_text("Requirements.yaml\n")
+    _build(layout)
+    before = _tree(layout.root / ".benchhand")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.record_document_ignored",
+            "The record's own ignore rules exclude record documents that the record reader opens: "
+            "design/Requirements.yaml. Nothing was written.",
         )
     ]
     assert _tree(layout.root / ".benchhand") == before

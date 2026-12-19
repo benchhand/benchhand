@@ -46,7 +46,8 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
   a carried result isn't placed, nor is a record rule file that a record rule excludes. A record file that the
   record's own `.gitignore` excludes isn't part of the record (`record_ignored`, which git judges in an isolated
   scratch repository that holds only those rules): the snapshot leaves it out before the check, so only a rule
-  from outside the record can shadow a snapshot file. A record document that a record rule excludes refuses.
+  from outside the record can shadow a snapshot file. A record document that a record rule excludes refuses, and
+  so does a record whose paths differ only in case, which the scratch repository can't hold apart.
 - The storage choice is the caller's: this module doesn't read `design/product.yaml`. `None` is the spec
   default for a record with no choice (data-model.md, FR-028); callers must propagate read and validation
   failures and never pass `None` for them.
@@ -280,6 +281,7 @@ def restore_managed_files(
 IGNORES_SHADOWED = "ignores.shadowed"
 IGNORES_CONVERTED = "ignores.converted"
 RECORD_DOCUMENT_IGNORED = "ignores.record_document_ignored"
+CASE_COLLISION = "ignores.case_collision"
 
 # The checkout conversions of gitattributes(5) that change a hashed byte, as `git check-attr` names them.
 _CONVERSIONS = ("text", "eol", "filter", "working-tree-encoding", "ident")
@@ -493,6 +495,25 @@ def _documents_ignored(left_out: frozenset[str]) -> Finding | None:
     )
 
 
+def _case_collision(walked: Sequence[str], staged: Iterable[str]) -> Finding | None:
+    """`ignores.case_collision` naming one of two record paths, among the walked files, the build inputs `staged`
+    and every folder above one, that differ in spelling but are equal casefolded; None when no two are. A scratch
+    repository on a case-insensitive volume would hold them as one, so the record isn't judged."""
+    paths = {*walked, *staged}
+    folders = {folder.as_posix() for path in paths for folder in PurePosixPath(path).parents}
+    spellings: dict[str, str] = {}
+    for judged in sorted(paths | folders):
+        first = spellings.setdefault(judged.casefold(), judged)
+        if first != judged:
+            return _tracking_finding(
+                CASE_COLLISION,
+                "Two record paths differ only in case, so their ignore rules can't be judged apart",
+                [f"{DESIGN}/{judged}"],
+                "Rename one of the two paths inside design/ so that they differ in more than case, then try again.",
+            )
+    return None
+
+
 def record_ignored(
     layout: ProjectLayout,
     walked: Sequence[str],
@@ -508,8 +529,14 @@ def record_ignored(
     into an isolated scratch repository, so the same record gives the same snapshot (FR-017); a rule from outside
     the record is `check_tracking`'s to refuse (FR-071). Each path is judged as a file, whatever stands at it now.
     A record document the reader opens (`documents.is_record_document`) is never left out: one that a record rule
-    excludes is the `ignores.record_document_ignored` finding. A git that can't answer is the
+    excludes is the `ignores.record_document_ignored` finding. Two of the paths judged, the folders above them
+    included, that are equal casefolded are the `ignores.case_collision` finding, in either mode and whatever the
+    file system: none is judged. A git that can't answer is the
     `version.git_unavailable` finding."""
+    staged = tuple(staged)
+    collision = _case_collision(walked, staged)
+    if collision is not None:
+        return collision
     try:
         left_out = _record_ignored(layout, walked, staged, environ)
     except GitUnavailable as unavailable:

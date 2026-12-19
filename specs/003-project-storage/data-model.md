@@ -296,6 +296,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `ignores.restored` | info | a managed file restored to its managed content | FR-030 |
 | `ignores.shadowed` | error | a seal whose planned file `git check-ignore` reports ignored despite the managed exceptions; nothing written | FR-071 |
 | `ignores.converted` | error | a seal whose planned file `git check-attr` reports a checkout conversion on (`text`, `eol`, `filter`, `working-tree-encoding` or `ident`), as `$GIT_DIR/info/attributes` can set; nothing written | FR-071 |
+| `ignores.case_collision` | error | setup or a seal that finds two record paths, among the walk's files and folders, its rule files and the build's input keys, equal casefolded but spelled apart; names one of them; nothing written | FR-019 |
 | `migrate.deprecated` | refused reason | migrate's apply, `--resume` or `--undo`; writes nothing | FR-002 |
 | `evidence.scratch_path` | unchanged | a cited path under `.benchhand/` outside `sealed/`; the existing code of `record/evidence/paths.py` | FR-012 |
 
