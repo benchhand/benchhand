@@ -1229,7 +1229,11 @@
       allowlisted provider environment (010 A-4), with every `PYTHON*`
       variable and every FreeCAD path variable of the server removed,
       and then this spec''s own values for each kind of child: -
-      the version read and the ABI read: nothing more; - the watchdog
+      the version read: nothing more; - the ABI tag read: nothing
+      more than the version read''s, plus `FREECAD_USER_HOME`, `FREECAD_USER_DATA`
+      and `FREECAD_USER_TEMP` set to three private folders in a scratch
+      folder that is removed after the read, so FreeCAD can''t start
+      on the user''s own configuration; - the watchdog
       and the FreeCAD job: `PYTHONPATH` set to the environment''s
       `site/`, the job''s own user, data and temp folders (FR-069),
       the job spec''s path, and FreeCAD''s headless settings; -
@@ -1244,7 +1248,7 @@
       environment doesn''t reach the job; a job that prints to stdout
       leaves the protocol stream valid, on success, on timeout and
       on cancel.'
-  bound_sha256: 191ce14056c9ec3ca19748ff97a49ff248198f8a3b487c30c2fe6b1fe3e62bdf
+  bound_sha256: c8507a93be1d877aa93ec733d9754d5771967b334a23636b39b54648668e0ae7
 
 - id: S015-FR-068
   kind: simple

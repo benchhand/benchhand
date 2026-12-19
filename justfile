@@ -355,6 +355,12 @@ provider-conformance:
 provider-sheet-flatmat:
     uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4
 
+# The FreeCAD provider's lock (spec 015, FR-046; providers/freecad/README.md): `uv lock` providers/freecad/lock/, export
+# requirements.lock beside the built-in manifest and set the manifest's lock sha256. With `--check` it writes nothing
+# and exits 1 on any drift.
+freecad-lock *args:
+    uv run python providers/freecad/lock/freecad_lock.py {{args}}
+
 # The kernel providers' locks (spec 016, FR-006; providers/kernel/README.md, Locks): `uv lock` each lock project
 # under providers/kernel/locks/, export its lock and test lock, and set each manifest's lock sha256. With `--check`
 # it writes nothing and exits 1 on any drift.
