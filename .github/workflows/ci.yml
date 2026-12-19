@@ -82,7 +82,10 @@ jobs:
         # Best-effort: an error here (a missing key, an API failure) leaves the output empty and the job on ubuntu-latest.
         # Pull requests skip the selection and run the shards on ubuntu-latest, so the six heavy runners stay free for
         # the merge queue: a PR run would take all six and send every queued group to hosted runners (owner, 2026-12-19).
-        if: ${{ github.event_name != 'pull_request' }}
+        # The repository variable POOL_TESTS turns the pool on for the other events. While it is unset, every shard runs
+        # hosted: the pool caps heavy jobs host-wide, which the selector cannot see, so a routed group could wait for a
+        # slot until its timeout. Set POOL_TESTS to 'true' once the pool registers runners only with a free slot.
+        if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
         continue-on-error: true
         uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
         with:
