@@ -161,6 +161,8 @@ def test_the_heavy_jobs_follow_the_heavy_output() -> None:
         assert step["env"]["HEAVY"] == "${{ needs.changes.outputs.heavy }}"
         assert "EVENT" not in step["env"]
     assert upload["if"] == "needs.changes.outputs.heavy == 'true'"
+    # A shard with coverage took over 20 minutes on the pool.
+    assert JOBS["tests"]["timeout-minutes"] == "${{ needs.changes.outputs.heavy == 'true' && 30 || 20 }}"
     coverage_steps = [
         s
         for s in JOBS["check"]["steps"]
@@ -185,11 +187,12 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
     bin_dir.mkdir()
     log = tmp_path / "just.log"
     just = bin_dir / "just"
-    just.write_text(f'#!/bin/sh\necho "$*" >> {log}\n', encoding="utf-8")
+    just.write_text('#!/bin/sh\necho "$*" >> "$JUST_LOG"\n', encoding="utf-8")
     just.chmod(0o755)
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "JUST_LOG": str(log),
         "HEAVY": heavy,
         "GROUP": "3",
         "SPLITS": "6",
