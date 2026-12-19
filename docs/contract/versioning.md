@@ -245,6 +245,8 @@ With no release tag reachable the check skips, so the widening is argued here an
 
 A subassembly's `id` and `parent` refer to the new scalar `subassembly_id`, which holds the pattern `id` had inline. The alias rule reads the `id` change as unchanged. The breaking-change check against `main` reports nothing, because every new property is optional. Validate refuses an unknown parent, a cycle, a second final assembly and a context group on an occurrence that isn't `context`. Those rules need the whole record, so they aren't schema rules. The change is additive, so it raises the minor version. Spec 007's change to `record/assembly` and spec 006's step kinds each take the next minor when they land. Migration note: none.
 
+Spec 006's contract changes are minor bumps, and none is major (FR-033, SC-007). A patch bump for a change that accepts the same instances meets that rule too, so B4's `flow/flow` 0.2.1, which makes `NonblankText` a bare `$ref` to `record/common`'s `nonblank_text`, is in spec 006's scope (lead ruling on the verify of `bhn-mol-lrc`).
+
 `provider/manifest.schema.json` 1.2.0 makes these changes for spec 010 (FR-051, FR-053, FR-062 and FR-071; lead decision 010-Q2):
 
 - The new scalar `ProviderName` holds the pattern that `name` had inline, `^[a-z][a-z0-9-]{1,63}$`.
