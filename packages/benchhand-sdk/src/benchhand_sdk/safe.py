@@ -33,7 +33,7 @@ A refused edit raises :class:`SafeEditError`, a ``ValueError``, and accepts no r
 is one too, chained from the kernel's :class:`GeometryError`; any other exception passes through as it is. Too few
 arguments, or a guard that is not well formed, is a plain ``ValueError``, raised before anything else.
 
-The kernel's warnings from the edit's Booleans (FR-046) are kept by :mod:`benchhand_sdk.warnings` and, when the edit
+The kernel's warnings from the edit's Booleans (FR-046) are kept by :mod:`benchhand_sdk.warnings` (the edit's own buffer, apart from the run's capped history) and, when the edit
 is refused, added to its error text as ``; kernel warnings: ...``. They are for diagnosis only and never decide the
 outcome.
 """
@@ -65,14 +65,13 @@ class SafeEditError(ValueError):
 def _diagnosed() -> Iterator[None]:
     """Add the kernel warnings kept while the block ran to the text of the refusal it raises. The refusal is
     otherwise as it was, with its chain."""
-    position = warnings.mark()
-    try:
-        yield
-    except SafeEditError as error:
-        kept = warnings.since(position)
-        if kept:
-            error.args = (f"{error}; kernel warnings: {'; '.join(kept)}",)
-        raise
+    with warnings.collecting() as kept:
+        try:
+            yield
+        except SafeEditError as error:
+            if kept:
+                error.args = (f"{error}; kernel warnings: {'; '.join(kept)}",)
+            raise
 
 
 @dataclass(frozen=True)
