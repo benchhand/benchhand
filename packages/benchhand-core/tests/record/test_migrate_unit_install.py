@@ -127,7 +127,7 @@ def test_a_unit_place_citing_an_interface_without_the_base_is_a_typed_hand_edit_
         "the placed part is its base, the occurrence that the unit's bench step names"
     )
     assert (refusal.action or "").startswith(
-        "Cite the interface between the unit's base and the part it is placed on"
+        "Cite an interface with the placed occurrence at one end (for a unit, its base)"
     )
     assert [f.code for f in result.remaining] == ["assembly.place_interface_end"]
 
