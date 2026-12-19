@@ -3411,7 +3411,7 @@ def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two opt
         roots=[],
         freecad=freecad,
         builder=builder,
-        input_roots=InputRoots(project=project, user_config=user, package=tmp_path / "builtin"),
+        input_roots=InputRoots(project=project, user_config=user, package=(tmp_path / "builtin",)),
     )
 
 

@@ -242,6 +242,64 @@ def test_entry_point_manifest_reached_through_a_link_into_the_root_is_followed(
     assert names(found) == ["linked"]
 
 
+def recorded(site: Path, dist: str, *files: str) -> None:
+    """Give the distribution ``dist`` under ``site`` a ``RECORD`` that lists ``files``, as an installer writes it."""
+    info = site / f"{dist.replace('-', '_')}-1.0.dist-info"
+    (info / "RECORD").write_text("".join(f"{file},,\n" for file in files))
+
+
+def test_an_entry_points_package_folder_is_the_top_level_folder_its_record_lists_the_manifest_under(
+    tmp_path: Path, site: Path
+) -> None:
+    # bead bhn-92fxb: the provider package folder, the only provider root a call reads or writes under
+    register(site, "deep-dist", "deep = deep_pkg.sub:main", "deep_pkg/sub", manifest_text("deep"))
+    recorded(site, "deep-dist", "deep_pkg/__init__.py", "deep_pkg/sub/benchhand-provider.toml")
+    found = run(tmp_path, site)
+    assert names(found) == ["deep"]
+    assert found.packages == ((site / "deep_pkg").resolve(),)
+
+
+def test_an_entry_points_package_folder_without_a_record_listing_is_the_folder_the_manifest_was_found_in(
+    tmp_path: Path, site: Path
+) -> None:
+    register(site, "deep-dist", "deep = deep_pkg.sub:main", "deep_pkg/sub", manifest_text("deep"))
+    register(site, "lone-dist", "lone = lone_pkg:main", "lone_pkg", manifest_text("lone"))
+    recorded(site, "lone-dist", "lone_pkg/__init__.py")  # its RECORD doesn't list the manifest
+    found = run(tmp_path, site)
+    assert sorted(names(found)) == ["deep", "lone"]
+    assert sorted(found.packages) == sorted(
+        [(site / "deep_pkg" / "sub").resolve(), (site / "lone_pkg").resolve()]
+    )
+
+
+def test_an_entry_points_manifest_whose_package_folder_is_the_site_packages_folder_itself_is_not_read(
+    tmp_path: Path, site: Path
+) -> None:
+    register(site, "flat-dist", "flat = flat_pkg:main", "unused", None)
+    (site / "benchhand-provider.toml").write_text(manifest_text("flat"))
+    (site / "flat_pkg").symlink_to(site, target_is_directory=True)
+    recorded(site, "flat-dist", "flat_pkg/benchhand-provider.toml")
+    found = run(tmp_path, site)
+    assert found.providers == ()
+    assert found.packages == ()
+    assert finding(found, "infra.provider.outside_root").subject == "entry point flat of flat-dist"
+    assert found.reads == ()
+
+
+def test_an_entry_points_manifest_that_leads_into_a_package_beside_its_own_is_not_read(
+    tmp_path: Path, site: Path
+) -> None:
+    register(site, "own-dist", "own = own_pkg:main", "own_pkg", None)
+    write_manifest(site / "other_pkg", "other")
+    (site / "own_pkg").mkdir()
+    (site / "own_pkg" / "benchhand-provider.toml").symlink_to(site / "other_pkg" / "benchhand-provider.toml")
+    recorded(site, "own-dist", "own_pkg/benchhand-provider.toml")
+    found = run(tmp_path, site)
+    assert found.providers == ()
+    assert found.packages == ()
+    assert finding(found, "infra.provider.outside_root").subject == "entry point own of own-dist"
+
+
 def test_registered_package_without_a_manifest_is_refused(tmp_path: Path, site: Path) -> None:
     register(site, "bare-dist", "bare = bare_pkg:main", "bare_pkg", None)
     found = run(tmp_path, site)
@@ -2115,13 +2173,15 @@ def roots_of(tmp_path: Path, site: Path) -> InputRoots:
     return InputRoots(
         project=tmp_path / "project",
         user_config=tmp_path / "user",
-        package=tmp_path / "builtin",
+        package=(tmp_path / "builtin",),
         provider=(site,),
     )
 
 
 def context_of(tmp_path: Path, site: Path) -> CallContext:
-    """The context of one call whose named roots are the same folders as the host's ``InputRoots``."""
+    """The context of one call whose named roots are the same folders as the host's ``InputRoots``: as the edge sets
+    it, its ``provider`` folders are the provider package folders a discovery under ``site`` verifies."""
+    packages = discover(load(tmp_path), builtin_root=tmp_path / "builtin", roots=[site]).packages
     return CallContext(
         project_root=tmp_path / "project",
         session_id="session",
@@ -2129,8 +2189,8 @@ def context_of(tmp_path: Path, site: Path) -> CallContext:
         benchhand_version="0.0.0",
         surface=Surface.cli,
         user_config_root=tmp_path / "user",
-        package_root=tmp_path / "builtin",
-        provider_roots=(site,),
+        package_roots=(tmp_path / "builtin",),
+        provider_roots=packages,
     )
 
 

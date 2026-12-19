@@ -1828,7 +1828,7 @@ def call_report(root: Path, *, provider: Path | None = None, package: bool = Tru
         call_id="c",
         benchhand_version="0",
         surface=Surface.cli,
-        package_root=packages,
+        package_roots=() if packages is None else (packages,),
         provider_roots=() if provider is None else (provider,),
     )
     return ToolReport(context)
@@ -2004,12 +2004,17 @@ class TestReport:
         assert len(opener.opened) == len(report.read) == 5
         assert set(Counter(opener.opened).values()) == {1}
         stamped = {(item.root, item.path): item.sha256 for item in tool.inputs}
+        # the stamp names a provider's file from its package folder's name on, the load from the folder in
+        package = f"{setup.root.name}/"
         assert set(stamped) == {
-            (None if root is None else NamedRoot(root), path) for root, path in named(report)
+            (None, path)
+            if root is None
+            else (NamedRoot(root), package + path if root == "provider" else path)
+            for root, path in named(report)
         }
         # the list changed on disk after its read, and the stamp is the digest of the bytes evaluated
         assert list_file.read_bytes() != original
-        list_key = (None, PROJECT_LIST) if origin is Origin.project else (NamedRoot.provider, LIST)
+        list_key = (None, PROJECT_LIST) if origin is Origin.project else (NamedRoot.provider, package + LIST)
         assert stamped[list_key] == hashlib.sha256(original).hexdigest()
         result = evaluate_rule_list(host, report.lists[0], dispatch_activation("process"))
         assert result.value == "process-check"  # the declaration too came through the opener, at the load

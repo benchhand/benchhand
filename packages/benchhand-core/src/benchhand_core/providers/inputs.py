@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from benchhand_core.middleware.containment import NamedRoot
+from benchhand_core.middleware.containment import NamedRoot, named_path
 from benchhand_core.providers.diagnostics import (
     PROVIDER_ENVIRONMENT_FAILED,
     ProviderFailure,
@@ -67,12 +67,13 @@ InputKind = Literal["settings", "manifest", "lock"]
 class InputRoots:
     """The folders of the roots a call's context names, as the edge sets them in ``CallContext`` (spec 011,
     FR-065). A file is placed under the first that holds it, in the order the opener tries them: the project, then
-    ``user-config``, ``package`` and ``provider``, which has a folder for each site-packages folder of the server
-    environment, tried in order."""
+    ``user-config``, each folder of ``package`` and each of ``provider``, and named as the opener names it
+    (``named_path``). The ``provider`` folders are the provider package folders discovery verified: the host sets
+    them from its discovery (``ProviderHost.input_roots``)."""
 
     project: Path | None = None
     user_config: Path | None = None
-    package: Path | None = None
+    package: tuple[Path, ...] = ()
     provider: tuple[Path, ...] = ()
 
     def place(self, real: Path) -> tuple[NamedRoot | None, str]:
@@ -81,12 +82,12 @@ class InputRoots:
         folders = [
             (None, self.project),
             (NamedRoot.user_config, self.user_config),
-            (NamedRoot.package, self.package),
+            *((NamedRoot.package, each) for each in self.package),
             *((NamedRoot.provider, each) for each in self.provider),
         ]
         for root, folder in folders:
             if folder is not None and real.is_relative_to(top := folder.resolve()):
-                return root, real.relative_to(top).as_posix()
+                return root, named_path(root, top, real)
         return None, str(real)
 
 

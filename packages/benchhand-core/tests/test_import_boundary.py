@@ -14,6 +14,7 @@ root or the prebuilt folder. No ``benchhand_core`` source imports those names st
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
 import os
 import subprocess
@@ -439,19 +440,46 @@ PROVIDER_COMMANDS = SRC / "benchhand" / "src" / "benchhand" / "provider_commands
 """The mount of the providers' subcommands, which lies in the ``benchhand`` package."""
 
 
-def step_imports(source: str) -> list[str]:
-    """Each import in ``source`` of a middleware step: a step module, or a step's name from any middleware module."""
+def step_imports(source: str, package: str | None = None) -> list[str]:
+    """Each import in ``source`` of a middleware step: a step module, or a step's name from any middleware module.
+    ``package`` is the package of the module ``source`` is, which a relative import is resolved against; a relative
+    import in a source with none fails the scan, so it is never skipped."""
     found: list[str] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             found += [alias.name for alias in node.names if _step_module(alias.name)]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            if not (node.module == MIDDLEWARE or node.module.startswith(f"{MIDDLEWARE}.")):
+        elif isinstance(node, ast.ImportFrom):
+            module = _absolute(node, package)
+            if not (module == MIDDLEWARE or module.startswith(f"{MIDDLEWARE}.")):
                 continue
-            found += [
-                f"{node.module}.{alias.name}" for alias in node.names if _step_name(node.module, alias.name)
-            ]
+            found += [f"{module}.{alias.name}" for alias in node.names if _step_name(module, alias.name)]
     return found
+
+
+def _absolute(node: ast.ImportFrom, package: str | None) -> str:
+    """The module ``node`` imports from, a relative import resolved against ``package``."""
+    if node.level == 0:
+        return node.module or ""
+    if package is None:
+        raise ValueError("a relative import needs the package of its module")
+    return importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+
+
+def package_of(path: Path) -> str:
+    """The package that the module at ``path``, a source under ``src/``, belongs to: the package itself for its
+    ``__init__.py``, its parent's for any other module."""
+    parts = path.relative_to(SRC).parts
+    names = [*parts[parts.index("src") + 1 :]]
+    return ".".join(names[:-1])
+
+
+def scan_step_imports(sources: Iterable[Path]) -> dict[str, list[str]]:
+    """The step imports of each of ``sources``, by its path under the packages folder, so two files with one name,
+    such as two packages' ``__init__.py``, are each kept."""
+    return {
+        path.relative_to(SRC).as_posix(): step_imports(path.read_text(encoding="utf-8"), package_of(path))
+        for path in sources
+    }
 
 
 def _step_module(name: str) -> bool:
@@ -471,8 +499,27 @@ def test_acceptance_no_provider_module_and_not_the_mount_imports_a_middleware_st
     sources = [*provider_sources(), PROVIDER_COMMANDS]
     assert len(sources) > 20
     assert PROVIDER_COMMANDS.is_file()
-    found = {path.name: step_imports(path.read_text(encoding="utf-8")) for path in sources}
+    found = scan_step_imports(sources)
+    assert len(found) == len(sources)  # each file, a package's __init__.py among others, is kept on its own
     assert {name: imports for name, imports in found.items() if imports} == {}
+
+
+def test_acceptance_the_scan_keeps_a_step_import_in_a_package_initializer_another_initializer_shares_a_name_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "SRC", tmp_path)
+    providers = tmp_path / "benchhand-core" / "src" / "benchhand_core" / "providers"
+    (providers / "environments").mkdir(parents=True)
+    (providers / "__init__.py").write_text("from ..middleware import chain\n")
+    (providers / "environments" / "__init__.py").write_text("")
+    sources = [providers / "__init__.py", providers / "environments" / "__init__.py"]
+
+    found = scan_step_imports(sources)
+
+    assert found == {
+        "benchhand-core/src/benchhand_core/providers/__init__.py": ["benchhand_core.middleware.chain"],
+        "benchhand-core/src/benchhand_core/providers/environments/__init__.py": [],
+    }
 
 
 @pytest.mark.parametrize(
@@ -503,6 +550,40 @@ def test_acceptance_the_step_scan_refuses_each_way_to_import_a_middleware_step(
     source: str, expected: list[str]
 ) -> None:
     assert step_imports(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "package", "expected"),
+    [
+        (
+            "from ..middleware.audit import AuditStep",
+            "benchhand_core.providers",
+            ["benchhand_core.middleware.audit.AuditStep"],
+        ),
+        ("from ..middleware import chain", "benchhand_core.providers", ["benchhand_core.middleware.chain"]),
+        (
+            "from ...middleware import ProvenanceStep",
+            "benchhand_core.providers.environments",
+            ["benchhand_core.middleware.ProvenanceStep"],
+        ),
+        (
+            "from .chain import ToolBody",
+            "benchhand_core.middleware",
+            ["benchhand_core.middleware.chain.ToolBody"],
+        ),
+        ("from ..middleware.containment import NamedRoot", "benchhand_core.providers", []),
+        ("from . import discovery", "benchhand_core.providers", []),
+    ],
+)
+def test_acceptance_the_step_scan_resolves_a_relative_import_against_its_package(
+    source: str, package: str, expected: list[str]
+) -> None:
+    assert step_imports(source, package) == expected
+
+
+def test_acceptance_the_step_scan_fails_on_a_relative_import_it_cant_resolve() -> None:
+    with pytest.raises(ValueError, match="relative import"):
+        step_imports("from ..middleware import chain")
 
 
 def test_acceptance_the_mount_reaches_the_host_only_through_the_chain_call_of_a_tool() -> None:

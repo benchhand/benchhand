@@ -5,10 +5,16 @@
 """Containment of reported files (spec 011, FR-065; research R18; ADR-0026).
 
 A tool's reported input is opened only inside an allowed root: the project folder, or a named root
-(``user-config``, ``package``, ``provider``) whose folder the edge set in ``CallContext``. ``open_contained`` resolves the
-path, links followed, and refuses one that resolves outside every root, as ``..`` does. ``stat`` must show
+(``user-config``, ``package``, ``provider``) whose folders the edge set in ``CallContext``. ``open_contained`` resolves
+the path, links followed, and refuses one that resolves outside every root, as ``..`` does. ``stat`` must show
 a regular file before the resolved path is opened, so a FIFO can't block the open, and ``fstat`` shows it again
 on the open descriptor. A link that resolves inside a root is followed.
+
+A file is named by its root and a path (``named_path``). Under ``package`` the path is relative to the folder that
+holds the file; under ``provider``, whose folders are the provider package folders discovery verified, it is relative
+to the folder above the package, so it starts with the package's name and two providers' files never share a name.
+A name that more than one folder of its root holds a file for is ambiguous: ``open_contained`` refuses to open a
+file by it, and ``check_contained`` refuses to look it up, so a stamp's input always names one file.
 
 A refusal raises ``InputOutsideRoots`` with the finding ``chain.provenance.input_outside_roots``. Its message is
 fixed and quotes no path; the finding names the path as the tool gave it in ``path`` only when that is a safe
@@ -43,6 +49,7 @@ _NOT_REGULAR = "is not a regular file"
 _UNREADABLE_NAME = "is empty or holds a NUL character"
 _OUTSIDE_FOLDER = "resolves outside the folder it must stay in"
 _NOT_CONTAINED = "is not the contained relative path of its root"
+_AMBIGUOUS = "is named by a path that more than one folder of its root holds"
 _OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
 _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
@@ -86,7 +93,8 @@ def open_contained(
 
     A relative path is taken from the project folder, never the working folder; with no project it is
     refused. The path, resolved once with links followed, is tried against each root in the order project,
-    user-config, package, provider, and the first that holds it names it."""
+    user-config, package, provider, and the first that holds it names it (``named_path``). A name that another
+    folder of the root holds an entry for too is ambiguous, and the file isn't opened."""
     given = os.fspath(reported)
     _refuse_unreadable(given)
     resolved = _resolve(given, context)
@@ -98,9 +106,22 @@ def open_contained(
             continue
         if not stat.S_ISREG(resolved.stat().st_mode):  # before any open, which a FIFO would block
             raise _refusal(given, _NOT_REGULAR)
-        relative = resolved.relative_to(top).as_posix()
+        relative = named_path(name, top, resolved)
+        if name is not None and len(_holders(name, relative, context)) > 1:
+            raise _refusal(given, _AMBIGUOUS)
         return ContainedFile(handle=_as_regular(_open_for_read(resolved), given), root=name, path=relative)
     raise _refusal(given, _OUTSIDE, action=_OUTSIDE_ACTION)
+
+
+def named_path(root: NamedRoot | None, folder: Path, real: Path) -> str:
+    """The ``/``-separated path that names ``real``, a resolved path inside ``folder`` of ``root``: relative to the
+    folder, or for ``provider`` relative to the folder above it, so it starts with the provider package's name."""
+    return real.relative_to(_base(root, folder)).as_posix()
+
+
+def _base(root: NamedRoot | None, folder: Path) -> Path:
+    """The folder the paths of ``root``'s files under ``folder`` are relative to."""
+    return folder.parent if root is NamedRoot.provider else folder
 
 
 def _resolve(given: str, context: CallContext) -> Path | None:
@@ -114,13 +135,38 @@ def _resolve(given: str, context: CallContext) -> Path | None:
 
 
 def _roots(context: CallContext) -> list[tuple[NamedRoot | None, Path]]:
-    roots = [
+    roots: list[tuple[NamedRoot | None, Path | None]] = [
         (None, context.project_root),
         (NamedRoot.user_config, context.user_config_root),
-        (NamedRoot.package, context.package_root),
     ]
+    roots += [(NamedRoot.package, folder) for folder in context.package_roots]
     roots += [(NamedRoot.provider, folder) for folder in context.provider_roots]
     return [(name, folder) for name, folder in roots if folder is not None]
+
+
+def _folders(root: NamedRoot, context: CallContext) -> list[Path]:
+    """The folders of ``root`` in ``context``, resolved."""
+    held = {
+        NamedRoot.user_config: (context.user_config_root,),
+        NamedRoot.package: context.package_roots,
+        NamedRoot.provider: context.provider_roots,
+    }
+    return [folder.resolve() for folder in held[root] if folder is not None]
+
+
+def _candidates(root: NamedRoot, path: str, context: CallContext) -> list[str]:
+    """Where ``path`` under ``root`` would be in each folder of ``root`` that it names a place in, in order."""
+    joined = []
+    for folder in _folders(root, context):
+        place = os.path.normpath(os.path.join(_base(root, folder), path))
+        if Path(place).is_relative_to(folder) and place != str(folder):
+            joined.append(place)
+    return joined
+
+
+def _holders(root: NamedRoot, path: str, context: CallContext) -> list[str]:
+    """The places of ``_candidates`` that hold an entry: more than one makes ``path`` ambiguous."""
+    return [place for place in _candidates(root, path, context) if os.path.lexists(place)]
 
 
 def _open_for_read(path: Path) -> int:
@@ -154,16 +200,16 @@ def check_contained(root: NamedRoot | None, path: str, context: CallContext) -> 
 
 
 def _under_named(root: NamedRoot, path: str, context: CallContext) -> str:
-    folders = {
-        NamedRoot.user_config: (context.user_config_root,),
-        NamedRoot.package: (context.package_root,),
-        NamedRoot.provider: context.provider_roots,
-    }
-    held = [folder.resolve() for folder in folders[root] if folder is not None]
-    if not held:
+    """The one place ``path`` names under ``root``: the folder that holds an entry for it, or the first it names a
+    place in when none does, which the open then refuses as missing. A path that more than one folder holds is
+    ambiguous and refused, and so is one no folder of the root names a place for."""
+    holders = _holders(root, path, context)
+    if len(holders) > 1:
+        raise _refusal("", _AMBIGUOUS)
+    places = holders or _candidates(root, path, context)
+    if not places:
         raise _refusal("", _OUTSIDE, action=_OUTSIDE_ACTION)
-    joined = [os.path.join(folder, path) for folder in held]
-    return next((each for each in joined if os.path.lexists(each)), joined[0])
+    return places[0]
 
 
 def _adopt(fd: int) -> BufferedReader:

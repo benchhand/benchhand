@@ -10,9 +10,11 @@ The root, resolved with its links followed, must lie in one of the folders a com
 ``rules.compile.root_invalid`` and nothing is listed. The folder it lies in is the lists' origin, which decides where
 their bundles go, as spec 002's FR-013 says: a root under the project's ``design/rules/`` is a project's own lists,
 whose bundles the compile writes under ``.benchhand/rules/`` and nothing into ``design/``, exactly as a host load
-does; any other folder of the project is refused. A root under the ``package`` root holds benchhand's own lists, and
-one under the ``provider`` root a provider's; those bundles go beside the list. A bundle carries no MAC and no
-per-user key (ADR-0026).
+does; any other folder of the project is refused. A root under a folder of the ``package`` root holds benchhand's own
+lists, and one under a folder of the ``provider`` root a provider's; those bundles go beside the list. The
+``provider`` folders are the provider package folders discovery verified, so a site-packages folder itself, or a
+package beside a provider's, is no origin's and is refused before the walk (spec 002, FR-046). A bundle carries no
+MAC and no per-user key (ADR-0026).
 
 The tool is found first, by spec 002's lookup (``compile.find_celcheck``): the installed wheel's binary, else a build
 that ``BENCHHAND_CELCHECK`` selects and that lies outside the loaded project and the root, else
@@ -87,7 +89,7 @@ CELCHECK_PREFIX: Final = "infra.celcheck."
 
 _ROOT_ACTION = (
     "Give the directory that holds the rule lists, the project's design/rules/ or a folder in it, or one under"
-    " the package or the provider root: an absolute path, or one relative to the project."
+    " the package root or a provider's package folder: an absolute path, or one relative to the project."
 )
 _MANIFEST_ACTION = "Run the compile with the package root that holds benchhand's profile manifests."
 _KINDS = ", ".join(kind.value for kind in RuleListKind)
@@ -160,7 +162,7 @@ def _target(root: str, context: CallContext) -> _Target | Finding:
     target = _origin(directory, project, context)
     if target is None:
         return _invalid(
-            "the root lies outside the project's design/rules/, the package and the provider root"
+            "the root lies outside the project's design/rules/, the package root and every provider's package folder"
         )
     if not directory.is_dir():
         return _invalid("the root isn't a directory")
@@ -176,7 +178,7 @@ def _origin(directory: Path, project: Path | None, context: CallContext) -> _Tar
             return _Target(Origin.project, project, directory, lists)
         if directory.is_relative_to(project):
             return None
-    folders = [(Origin.benchhand, context.package_root)]
+    folders = [(Origin.benchhand, folder) for folder in context.package_roots]
     folders += [(Origin.provider, folder) for folder in context.provider_roots]
     for origin, folder in folders:
         resolved = _resolved(folder)

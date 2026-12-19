@@ -120,7 +120,7 @@ def test_call_context_keeps_the_fields_spec_011_fixes() -> None:
         "benchhand_version",
         "surface",
         "user_config_root",
-        "package_root",
+        "package_roots",
         "provider_roots",
         "state_dir",
     ]

@@ -22,7 +22,7 @@ def call_report(host: ProviderHost) -> ToolReport:
         benchhand_version="0.0.0",
         surface=Surface.cli,
         user_config_root=roots.user_config,
-        package_root=roots.package,
+        package_roots=roots.package,
         provider_roots=roots.provider,
     )
     return ToolReport(context)
