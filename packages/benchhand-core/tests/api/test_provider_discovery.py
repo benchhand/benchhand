@@ -1279,7 +1279,8 @@ def test_host_lease_on_a_uv_provider_with_no_builder_starts_no_thread(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = host_of(tmp_path, site, install_synthetic_providers(tmp_path, site))
-    opened = host.open_inputs(call_report(host), ["beta"])
+    report = call_report(host)
+    opened = host.open_inputs(report, ["beta"])
     managed: list[str] = []
     real_init = residency_module.ManagedProvider.__init__
 
@@ -1289,7 +1290,7 @@ def test_host_lease_on_a_uv_provider_with_no_builder_starts_no_thread(
 
     monkeypatch.setattr(residency_module.ManagedProvider, "__init__", recording)
     before = set(threading.enumerate())
-    lease = host.lease("beta", inputs=opened)
+    lease = host.lease("beta", report=report, inputs=opened)
     started = set(threading.enumerate()) - before
     host.close()
     assert started == set()
@@ -2289,7 +2290,9 @@ def test_input_files_a_call_refused_before_negotiation_still_reports_the_files_r
     report = report_of(tmp_path, site)
     opened = host.open_inputs(report, ["gamma"])
     try:
-        outcome = host.lease("gamma", inputs=opened).call("solver/solve", {}).result(WAIT_SECONDS)
+        outcome = (
+            host.lease("gamma", report=report, inputs=opened).call("solver/solve", {}).result(WAIT_SECONDS)
+        )
     finally:
         host.close()
     assert outcome.failure is not None
@@ -2306,7 +2309,7 @@ def test_input_files_a_named_refusal_before_negotiation_reports_every_file_disco
     for name in ("delta", "omega"):  # unselected, and a name no provider has
         report = report_of(tmp_path, site)
         opened = host.open_inputs(report, [name])
-        assert host.lease(name, inputs=opened).failure is not None
+        assert host.lease(name, report=report, inputs=opened).failure is not None
         report.freeze()
         assert sorted(named(report.inputs), key=str) == all_files(tmp_path, site)
 
@@ -2320,7 +2323,7 @@ def test_input_files_a_named_call_on_a_collision_reports_both_refused_manifests(
     host = host_of(tmp_path, site, listed("one/benchhand-provider.toml", "two/benchhand-provider.toml"))
     report = report_of(tmp_path, site)
     opened = host.open_inputs(report, ["twin"])
-    lease = host.lease("twin", inputs=opened)
+    lease = host.lease("twin", report=report, inputs=opened)
     assert lease.failure is not None
     assert lease.failure.code == "provider.hook_missing"
     report.freeze()
@@ -2387,7 +2390,7 @@ def call_alpha(host: ProviderHost, tmp_path: Path, inputs: Any, pids: Any = None
         "outDir": str(tmp_path / "project" / "out"),
         "input": {},
     }
-    with host.lease("alpha", inputs=inputs) as lease:
+    with host.lease("alpha", report=inputs.report, inputs=inputs) as lease:
         if pids is not None and lease.identity is not None:
             pids.known.append(lease.identity.pid)
         return lease.call("solver/solve", params).result(WAIT_SECONDS)
@@ -2505,7 +2508,7 @@ def test_input_files_a_uv_provider_with_a_lock_that_no_tool_opened_is_not_built(
 def as_on_disk(host: ProviderHost, name: str) -> OpenedInputs:
     """Inputs that hold the bytes each of the files of a call on ``name`` holds on disk now, as if opened."""
     files = host.input_files([name])
-    return OpenedInputs({file.real: file.real.read_bytes() for file in files}, files)
+    return OpenedInputs({file.real: file.real.read_bytes() for file in files}, files, call_report(host))
 
 
 UV_PROGRAM = ("python", str(BUILT_PROVIDER), "synthpkg")
@@ -2528,7 +2531,8 @@ def test_an_unlocked_uv_provider_whose_manifest_or_selection_changed_after_disco
         with pytest.raises(ProviderFailure) as refused:
             host.open_inputs(report_of(tmp_path, site), ["alpha"])
         bare = host.lease("alpha")  # no input opened: refused, fail closed
-        stale = host.lease("alpha", inputs=as_on_disk(host, "alpha"))  # the edited bytes
+        edited = as_on_disk(host, "alpha")
+        stale = host.lease("alpha", report=edited.report, inputs=edited)  # the edited bytes
         outcome = stale.call("solver/solve", {}).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2547,6 +2551,34 @@ def test_an_unlocked_uv_provider_whose_manifest_or_selection_changed_after_disco
     assert spawned == []  # nothing started
 
 
+def test_a_lease_over_the_snapshot_an_earlier_call_opened_is_refused_before_uv_or_a_spawn(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, None, selecting("alpha"), builder=builder)
+    first = report_of(tmp_path, site)
+    snapshot = host.open_inputs(first, ["alpha"])  # the first call opens its files and reports them
+    manifest.write_text(manifest.read_text() + "# edited between the calls\n")
+    second = report_of(tmp_path, site)  # the second call opens and reports nothing
+    spawned = spawns(monkeypatch)
+    try:
+        lease = host.lease("alpha", report=second, inputs=snapshot)
+        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.inputs_unopened",
+        "the files of alpha weren't opened through the step interface by this call, so it isn't started",
+    )
+    assert outcome.coverage == "unknown"
+    assert fake_uv.commands() == []  # nothing built
+    assert spawned == []  # nothing started
+    second.freeze()
+    assert second.inputs == []  # the second call reported no input, and started nothing from the first's
+
+
 def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a_spawn(
     tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2561,7 +2593,8 @@ def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a
     try:
         with pytest.raises(ProviderFailure) as refused:
             host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        lease = host.lease("alpha", inputs=as_on_disk(host, "alpha"))  # the files discovery read, as on disk
+        on_disk = as_on_disk(host, "alpha")  # the files discovery read, as on disk
+        lease = host.lease("alpha", report=on_disk.report, inputs=on_disk)
         outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2598,7 +2631,8 @@ def test_a_settings_path_whose_presence_the_system_wont_tell_refuses_the_call_be
     try:
         with pytest.raises(ProviderFailure) as refused:
             host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        lease = host.lease("alpha", inputs=as_on_disk(host, "alpha"))
+        on_disk = as_on_disk(host, "alpha")
+        lease = host.lease("alpha", report=on_disk.report, inputs=on_disk)
         outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2621,13 +2655,14 @@ def test_a_settings_file_removed_after_discovery_refuses_the_call_before_uv_or_a
     write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
     builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
     host = host_of(tmp_path, site, None, selecting("alpha"), builder=builder)
-    opened = host.open_inputs(report_of(tmp_path, site), ["alpha"])  # the call opens its files
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["alpha"])  # the call opens its files
     (tmp_path / "project" / "benchhand.toml").unlink()  # then the file is gone
     spawned = spawns(monkeypatch)
     try:
         with pytest.raises(ProviderFailure) as refused:
             host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        lease = host.lease("alpha", inputs=opened)
+        lease = host.lease("alpha", report=report, inputs=opened)
         outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2652,8 +2687,11 @@ def test_a_lease_over_inputs_that_miss_the_providers_manifest_is_refused(
     settings_only = tuple(file for file in host.input_files() if file.kind == "settings")
     assert len(settings_only) == 1
     spawned = spawns(monkeypatch)
-    inputs = OpenedInputs({file.real: file.real.read_bytes() for file in settings_only}, settings_only)
-    lease = host.lease("alpha", inputs=inputs)
+    report = report_of(tmp_path, site)
+    inputs = OpenedInputs(
+        {file.real: file.real.read_bytes() for file in settings_only}, settings_only, report
+    )
+    lease = host.lease("alpha", report=report, inputs=inputs)
     host.close()
     assert lease.failure is not None
     assert (lease.failure.code, lease.failure.message) == (

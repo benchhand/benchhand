@@ -85,7 +85,7 @@ def _run(host: ProviderHost, cache: Path | None, call: CallState) -> Envelope:
         _check_entry(host, provider, command, access)
     except ProviderFailure as failure:
         return _ended(failure, name)
-    lease = host.lease(name, inputs=opened)
+    lease = host.lease(name, report=call.report, inputs=opened)
     if lease.failure is not None:
         return _ended(lease.failure, name)
     with lease:

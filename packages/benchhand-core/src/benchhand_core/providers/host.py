@@ -7,9 +7,10 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
 
 - ``discover()`` runs discovery once for the session, from spec 009's loader output, and returns that result after.
 - ``inspect()`` reports every discovered provider and each unauthorized location, and starts nothing (SC-009).
-- ``lease(name, inputs=...)`` gives a lease on a runnable provider, for the bytes its call opened through the step
-  interface (``open_inputs``): the settings files and the provider's manifest must be among them and match the
-  discovery's, or the lease holds no provider (fail closed). Each provider is one ``ManagedProvider`` for the
+- ``lease(name, report=..., inputs=...)`` gives a lease on a runnable provider, for the bytes its call opened through
+  the step interface (``open_inputs``), which are bound to that call's report: the settings files and the provider's
+  manifest must be among them and match the discovery's, and the report must be the one that opened them, or the
+  lease holds no provider (fail closed). Each provider is one ``ManagedProvider`` for the
   session; the lease that starts its process, the first or one after a failed start or an idle shutdown, starts it
   from its own opened bytes. It never raises: a lease on a name that isn't runnable, on a kind the host can't
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
@@ -36,8 +37,8 @@ nothing. The addons and the lock are installed into that folder by spec 015's bu
 
 A ``uv`` provider runs its command's program from its built environment's ``bin`` folder. The start builds the
 environment with the builder, from the manifest's lock when it names one, and the launch check runs first. The lock's
-bytes come from the opener of the lease that starts it (``lease(name, inputs=...)``), never from a path the host
-opens: bytes over the cap or that don't match the manifest's lock sha256 fail the start before any ``uv`` command and
+bytes come from the opener of the lease that starts it (``lease(name, report=..., inputs=...)``), never from a
+path the host opens: bytes over the cap or that don't match the manifest's lock sha256 fail the start before any ``uv`` command and
 before ``initialize`` (FR-066, FR-076). A program that isn't in the environment fails the start with
 ``provider-environment-failed``; a host with no builder refuses the lease so, before it manages the provider. The
 host's close cancels a build under way.
@@ -234,11 +235,15 @@ class ProviderHost:
         recorded no use of it (spec 011, FR-066)."""
         return self._uses.provider_use(call_id, name)
 
-    def lease(self, name: str, *, inputs: OpenedInputs | None = None) -> ProviderLease:
+    def lease(
+        self, name: str, *, report: ToolReport | None = None, inputs: OpenedInputs | None = None
+    ) -> ProviderLease:
         """A lease on the runnable provider ``name``, starting its process when none is up. ``inputs`` are the bytes
-        the call opened for the provider's files (``open_inputs``). The lease needs them: the settings files and the
+        the call opened for the provider's files (``open_inputs``), and ``report`` is that call's own report. The
+        lease needs both, and that the report is the one that opened the inputs: the settings files and the
         provider's manifest must be among them and hash to the discovery's sha256, or it holds no provider, with
-        ``infra.provider.inputs_unopened`` or ``infra.provider.manifest_changed``, and nothing is built or started.
+        ``infra.provider.inputs_unopened`` (no inputs, or those of another call) or ``infra.provider.manifest_changed``,
+        and nothing is built or started.
         When this lease starts the process, the start takes the lock of a ``uv`` provider from them. Never raises;
         after the close it runs no discovery."""
         with self._lock:
@@ -251,7 +256,7 @@ class ProviderHost:
         checked = [*self._settings_files(), manifest_file(provider, self._input_roots)]
         refusal = (
             self._presence_refusal()
-            or check_opened(name, inputs, checked)
+            or check_opened(name, inputs, checked, report)
             or _unstartable(provider, self._builder)
         )
         if refusal is not None:

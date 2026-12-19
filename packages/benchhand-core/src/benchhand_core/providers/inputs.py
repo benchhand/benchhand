@@ -19,7 +19,9 @@ and so is a settings or manifest path that had no file at discovery and has one 
 build (FR-076), which runs before any ``uv`` command.
 
 ``check_opened`` is the lease's gate: a lease is given only for opened bytes of the settings files and the
-provider's manifest that match the discovery's, and none without them (``infra.provider.inputs_unopened``).
+provider's manifest that match the discovery's, and that the same call's report opened: the bytes are bound to that
+report (``OpenedInputs.report``), so a snapshot of an earlier call can't start a provider for this one. None without
+them gives ``infra.provider.inputs_unopened``.
 """
 
 from __future__ import annotations
@@ -157,6 +159,9 @@ class OpenedInputs:
 
     data: dict[Path, bytes] = field(default_factory=dict)
     files: tuple[InputFile, ...] = ()
+    report: ToolReport | None = field(default=None, compare=False, repr=False)
+    """The report of the call that opened them. A lease takes them only with that same report: bytes of an earlier
+    call, whose files this call never opened or reported, give ``infra.provider.inputs_unopened``."""
 
     def get(self, file: InputFile) -> bytes | None:
         return self.data.get(file.real)
@@ -234,7 +239,7 @@ def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:
             continue
         opened[file.real] = _open_one(report, file)
         kept.append(file)
-    return OpenedInputs(opened, tuple(kept))
+    return OpenedInputs(opened, tuple(kept), report)
 
 
 def entry_present(path: Path) -> bool | None:
@@ -267,16 +272,23 @@ def presence_changed(looked: Iterable[tuple[Path, bool, str]]) -> ProviderFailur
 
 
 def check_opened(
-    name: str, inputs: OpenedInputs | None, files: Iterable[InputFile]
+    name: str, inputs: OpenedInputs | None, files: Iterable[InputFile], report: ToolReport | None
 ) -> ProviderFailure | None:
-    """Why a call that holds ``inputs`` may not lease the provider ``name``, or None when it may. ``files`` are the
-    settings files and the provider's manifest: each must be among the opened bytes, which must hash to the
-    discovery's sha256. No inputs at all, or a file missing from them, is ``infra.provider.inputs_unopened``; bytes
+    """Why the call whose report is ``report``, holding ``inputs``, may not lease the provider ``name``, or None when
+    it may. The inputs must be the ones this call's own report opened: ``files`` are the settings files and the
+    provider's manifest, each of which must be among the opened bytes and hash to the discovery's sha256. No inputs
+    at all, inputs another call opened, or a file missing from them, is ``infra.provider.inputs_unopened``; bytes
     that differ are ``infra.provider.manifest_changed``."""
     if inputs is None:
         return host_failure(
             INPUTS_UNOPENED,
             f"the call opened no settings or manifest file of {name} through the step interface, "
+            "so it isn't started",
+        )
+    if report is None or inputs.report is not report:
+        return host_failure(
+            INPUTS_UNOPENED,
+            f"the files of {name} weren't opened through the step interface by this call, "
             "so it isn't started",
         )
     for file in files:
