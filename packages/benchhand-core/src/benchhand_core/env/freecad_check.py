@@ -12,16 +12,21 @@ never changes the report's (FR-022). Its cases are exclusive and tried in this o
 2. No FreeCAD at any place the lookup searches, including after a declined or failed download: ``warn`` with the fix
    ``benchhand setup``, saying that drawings, assemblies and FEA stay unavailable (FR-035). Distinct from the unbuilt
    lookup of case 1.
-3. A FreeCAD that is present and refused, a ``removed`` version or an unlisted one: ``fail`` with the supported
+3. A FreeCAD whose ``--version`` read passed the probe's time limit (a fixed 5 seconds) or its output cap (64 KiB):
+   ``unknown`` with the code ``doctor.freecad.probe_timeout`` or ``doctor.freecad.probe_output`` (FR-066). It is
+   not the ``fail`` of a FreeCAD that printed no version, and under ``--allow-unsupported`` it sets
+   ``results_unknown`` like any unlisted FreeCAD.
+4. A FreeCAD that is present and refused, a ``removed`` version or an unlisted one: ``fail`` with the supported
    versions and the managed download in the fix, never ``warn``.
-4. An unlisted version that ``--allow-unsupported`` selected: ``unknown``, and ``results_unknown`` true (FR-029).
-5. A ``deprecated`` version: ``warn``.
-6. A supported version: ``pass``.
+5. An unlisted version that ``--allow-unsupported`` selected: ``unknown``, and ``results_unknown`` true (FR-029).
+6. A ``deprecated`` version: ``warn``.
+7. A supported version: ``pass``.
 
 Facts, from the check's own list: ``version``, ``location`` (a path under the home folder shown as ``~``) and
-``supported``. The lookup reads one version with ``<freecad> --version`` under its own limits (the probe declared
-here); it starts no provider and uses no network. The lookup module is imported when the check runs, because it
-imports ``benchhand_core.env.probe``, so importing it here would be circular.
+``supported``. The lookup reads one version with ``<freecad> --version`` under the doctor's probe budget (a fixed
+5 seconds and 64 KiB, lowered to the limits the probe declares here); it starts no provider and uses no network. The
+lookup module is imported when the check runs, because it imports ``benchhand_core.env.probe``, so importing it here
+would be circular.
 
 With a ``report``, the shipped supported list is read once, judged from those bytes, and reported to spec 011 under
 the named root ``package``, so the call's provenance stamp lists it (FR-058, M2)."""
@@ -40,7 +45,7 @@ from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.versions import FILE_NAME, FIX, VersionList, read_versions
 from benchhand_core.middleware.containment import NamedRoot
 
-from .probe import Probe
+from .probe import DEFAULT_PROBE_LIMITS, Probe, ProbeLimits, ProbeOutcome
 from .setup import WITHOUT_FREECAD
 
 if TYPE_CHECKING:
@@ -55,11 +60,19 @@ FREECAD_VERSIONS_PATH = f"freecad/{FILE_NAME}"
 """The supported list, relative to the ``package`` root (the ``benchhand_core`` folder)."""
 
 type FindFreeCAD = Callable[..., LookupResult]
-"""Spec 28's ``lookup``, or a test's stand-in: called as ``find(host, versions=..., allow_unsupported=...)``."""
+"""Spec 28's ``lookup``, or a test's stand-in: called as ``find(host, versions=..., allow_unsupported=...,
+probe=...)``, where ``probe`` is the version read's limits."""
 
 _SETUP_FIX = "Run benchhand setup to download a supported FreeCAD."
 _UNAVAILABLE = ", ".join(WITHOUT_FREECAD[:-1]) + " and " + WITHOUT_FREECAD[-1]
 _LIST_REASON = "The supported FreeCAD list can't be read."
+_LIMIT_FIX = "Check that freecadcmd --version ends on its own, then run benchhand doctor again."
+_TIMEOUT_CODE = "doctor.freecad.probe_timeout"
+_OUTPUT_CODE = "doctor.freecad.probe_output"
+_LIMIT_REASONS = {
+    ProbeOutcome.timeout: "FreeCAD's --version didn't end within the probe's time limit.",
+    ProbeOutcome.output: "FreeCAD's --version wrote more than the probe's output cap.",
+}
 
 
 class FreeCADCheck:
@@ -97,8 +110,17 @@ class FreeCADCheck:
         if listed.versions is None:
             return [self._check(CheckStatus.unknown, reason=_LIST_REASON, fix=FIX)]
         find = self._find if self._find is not None else _spec28_lookup()
-        result = find(host, versions=listed, allow_unsupported=self._allow_unsupported)
+        result = find(
+            host,
+            versions=listed,
+            allow_unsupported=self._allow_unsupported,
+            probe=self.probe_limits(),
+        )
         return [self._judged(result, host, listed.supported())]
+
+    def probe_limits(self) -> ProbeLimits:
+        """The limits of the version read: the doctor's fixed budget, lowered to the ones the probe declares."""
+        return self.probe.limits_within(DEFAULT_PROBE_LIMITS)
 
     def _listed(self) -> VersionList:
         if self._versions is not None:
@@ -132,6 +154,8 @@ class FreeCADCheck:
         self, result: Refused, host: Host, facts: list[DoctorFact], supported: list[str]
     ) -> DoctorCheck:
         found = _found_facts(result.candidate.version, result.candidate.executable, host)
+        if result.candidate.limit is not None:
+            return self._limited(result.candidate.limit, [*found, *facts])
         reason = (
             "The FreeCAD that was found can't be started."
             if result.status is None
@@ -145,6 +169,9 @@ class FreeCADCheck:
         self, result: Selected, host: Host, facts: list[DoctorFact], supported: list[str]
     ) -> DoctorCheck:
         found = [*_found_facts(result.version, result.executable, host), *facts]
+        if result.limit is not None:
+            self.results_unknown = True
+            return self._limited(result.limit, found)
         status = result.status.value
         if status == "supported":
             return self._check(CheckStatus.pass_, facts=found)
@@ -168,6 +195,16 @@ class FreeCADCheck:
             )
         return self._check(
             CheckStatus.unknown, reason="The FreeCAD lookup gave a status this check can't read."
+        )
+
+    def _limited(self, limit: ProbeOutcome, facts: list[DoctorFact]) -> DoctorCheck:
+        """FR-066: a version read past its time limit or output cap is ``unknown`` with the limit's code."""
+        code = _TIMEOUT_CODE if limit is ProbeOutcome.timeout else _OUTPUT_CODE
+        return self._check(
+            CheckStatus.unknown,
+            reason=_LIMIT_REASONS[limit],
+            fix=_LIMIT_FIX,
+            facts=[*facts, DoctorFact(name="code", value=code)],
         )
 
     def _check(
