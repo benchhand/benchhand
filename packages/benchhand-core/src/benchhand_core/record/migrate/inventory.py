@@ -81,7 +81,20 @@ class Inventory:
 
 
 def _outside(root: Path, link: Path, relative: str) -> Finding | None:
-    target = link.resolve()
+    try:  # strictly, as the filesystem follows it: a link through a missing folder opens nothing
+        target = link.resolve(strict=True)
+    except OSError:
+        target = link.parent / os.readlink(link)
+        if target.resolve() == root or root in target.resolve().parents:
+            return error(
+                "migrate.unsupported_layout",
+                relative,
+                f"this symbolic link points to {os.readlink(link)}, which opens no file; the dry run copies the "
+                "file a link points to",
+                action="Point the link at a file of the project, or remove it, then migrate again; nothing "
+                "changed.",
+            )
+        target = target.resolve()
     if target == root or root in target.parents:
         if target.is_dir():
             return error(
@@ -155,7 +168,7 @@ def copy_for_validation(root: Path, inventory: Inventory, target: Path) -> None:
     for relative in [*inventory.readable(), *sorted(inventory.links - set(inventory.files))]:
         if is_sealed(relative):
             continue
-        source, copy = (root / relative).resolve(), target / copied(relative)
+        source, copy = (root / relative).resolve(strict=True), target / copied(relative)
         copy.parent.mkdir(parents=True, exist_ok=True)
         if relative.endswith(".yaml"):
             copy.write_bytes(read_bounded(source, relative))

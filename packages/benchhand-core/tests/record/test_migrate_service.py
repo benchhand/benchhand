@@ -562,11 +562,15 @@ def test_a_symbolic_link_to_a_directory_is_refused(tmp_path: Path) -> None:
     ]
 
 
-def test_a_symbolic_link_to_no_file_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "target", ["../absent.md", "removed/../../README.md"], ids=["absent", "missing-folder"]
+)
+def test_a_symbolic_link_to_no_file_is_refused(tmp_path: Path, target: str) -> None:
     """The validation copy holds a linked file as a regular file with its target's bytes, so a link to nothing
-    has nothing to copy and is refused, not followed by a write."""
+    has nothing to copy and is refused, not followed by a write. A link through a folder that doesn't exist opens
+    nothing either, though a lexical `..` would land on a real file."""
     root = _copy(LAMP_ARM_HW, tmp_path / "project")
-    (root / "hw" / "missing.md").symlink_to("../absent.md")
+    (root / "hw" / "missing.md").symlink_to(target)
     result = migrate(root)
     assert [(finding.code, finding.path) for finding in result.refusals] == [
         ("migrate.unsupported_layout", "hw/missing.md")
