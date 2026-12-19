@@ -190,11 +190,12 @@ assert listed.find("1.1.4") is not None
 
 @pytest.fixture(scope="module")
 def installed_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A fresh venv with the built benchhand-contracts, benchhand-provider and benchhand-core wheels."""
+    """A fresh venv with the built benchhand-contracts, benchhand-provider, benchhand-sdk and benchhand-core
+    wheels."""
     assert UV is not None
     root = tmp_path_factory.mktemp("wheels")
     dist, venv = root / "dist", root / "venv"
-    for package in ("benchhand-contracts", "benchhand-provider", "benchhand-core"):
+    for package in ("benchhand-contracts", "benchhand-provider", "benchhand-sdk", "benchhand-core"):
         _run(root, UV, "build", "--wheel", "--quiet", "--out-dir", dist, PACKAGES / package)
     _run(root, UV, "venv", "--quiet", "--python", sys.executable, venv)
     python = venv / "bin" / "python"

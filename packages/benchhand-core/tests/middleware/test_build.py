@@ -169,7 +169,6 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
         ("evidence.digest", "bhn-f9nh"),
         ("flow.impact", "bhn-wn9bm"),
         ("record.validate", "bhn-f9nh"),
-        ("sdk.describe", "bhn-ktmb"),
         ("selection.assess", "bhn-299p8"),
     ],
 )

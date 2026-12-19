@@ -8,6 +8,9 @@ requires-python = ">=3.12"
 dependencies = [
   "benchhand-contracts",
   "benchhand-provider",
+  # The part SDK's signature listing, which sdk.describe reads (spec 016, FR-049; research R15). It has no
+  # dependency of its own and loads no kernel.
+  "benchhand-sdk",
   "pyyaml>=6.0",
   "pydantic>=2.9",
   "platformdirs>=4.14",
@@ -21,6 +24,7 @@ dependencies = [
 [tool.uv.sources]
 benchhand-contracts = { workspace = true }
 benchhand-provider = { workspace = true }
+benchhand-sdk = { workspace = true }
 
 [build-system]
 requires = ["hatchling>=1.27"]

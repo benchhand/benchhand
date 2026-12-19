@@ -1,0 +1,34 @@
+{
+  "functions": [
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.safe",
+      "name": "safe_cut",
+      "signature": "(source: Any, *tools: Any) -> Any",
+      "summary": "``source`` less every one of ``tools``, in one Boolean."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.safe",
+      "name": "safe_fuse",
+      "signature": "(source: Any, *others: Any) -> Any",
+      "summary": "The union of ``source`` and every one of ``others``, in one Boolean."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.safe",
+      "name": "safe_intersect",
+      "signature": "(source: Any, *others: Any) -> Any",
+      "summary": "The space ``source`` and every one of ``others`` share: one Boolean per other input, each step checked."
+    }
+  ]
+}

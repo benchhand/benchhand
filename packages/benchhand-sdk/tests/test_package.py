@@ -44,7 +44,8 @@ def test_the_wheel_of_benchhand_sdk_says_mpl_2_0_and_lists_no_dependency(tmp_pat
     assert [line for line in headers if line.startswith("Requires-Dist:")] == []
     assert metadata.split("\n\n", 1)[1].startswith("# benchhand-sdk\n")
     assert "benchhand_sdk-0.0.0.dist-info/licenses/LICENSE" in names
-    assert {"benchhand_sdk/__init__.py", "benchhand_sdk/_occ.py", "benchhand_sdk/safe.py"} <= set(names)
+    shipped = {"benchhand_sdk/__init__.py", "benchhand_sdk/_occ.py", "benchhand_sdk/safe.py"}
+    assert shipped | {"benchhand_sdk/describe.py", "benchhand_sdk/describe.json"} <= set(names)
 
 
 def test_benchhand_and_benchhand_kernel_depend_on_benchhand_sdk() -> None:
