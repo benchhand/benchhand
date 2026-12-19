@@ -77,13 +77,26 @@ WORKSPACE_PROVIDER_MANIFESTS = Path(__file__).resolve().parents[3] / "providers"
 benchhand-kernel, is a workspace member, so the workspace environment has it: the core must never import it."""
 
 
+def command_modules(command: list[str]) -> set[str]:
+    """The top-level module a command starts with ``-m``, and each one a ``-c`` program imports: a FreeCAD provider
+    starts as ``freecadcmd -c "import benchhand_cad_app_freecad; ..."``."""
+    modules: set[str] = set()
+    if "-m" in command[:-1]:
+        modules.add(command[command.index("-m") + 1].partition(".")[0])
+    if "-c" in command[:-1]:
+        for node in ast.walk(ast.parse(command[command.index("-c") + 1])):
+            if isinstance(node, ast.Import):
+                modules.update(alias.name.partition(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                modules.add(node.module.partition(".")[0])
+    return modules
+
+
 def manifest_modules(manifests: Iterable[Path]) -> set[str]:
-    """The top-level module each manifest in ``manifests`` starts with ``python -m``."""
+    """The top-level module each manifest in ``manifests`` starts with ``python -m``, or imports with ``-c``."""
     modules: set[str] = set()
     for manifest in manifests:
-        command = load_manifest(manifest).command
-        if "-m" in command[:-1]:
-            modules.add(command[command.index("-m") + 1].partition(".")[0])
+        modules |= command_modules(list(load_manifest(manifest).command))
     return modules
 
 
@@ -175,6 +188,48 @@ def test_benchhand_kernel_is_in_the_forbidden_set_as_the_kernel_manifests_module
     assert static_violations("from benchhand_kernel import __version__", forbidden) == [
         "benchhand_kernel: a built-in provider's package"
     ]
+
+
+def test_benchhand_cad_app_freecad_is_in_the_forbidden_set_as_the_builtin_manifests_module() -> None:
+    """FR-034: the FreeCAD provider's package is named by the shipped manifest's ``-c`` program, so no core module
+    may import it."""
+    root = Path(builtin.__file__).parent
+    assert builtin_provider_modules(root) == {"benchhand_cad_app_freecad"}
+    forbidden = forbidden_tops(root)
+    assert forbidden["benchhand_cad_app_freecad"] == BUILTIN
+    assert static_violations("from benchhand_cad_app_freecad import main", forbidden) == [
+        "benchhand_cad_app_freecad: a built-in provider's package"
+    ]
+    assert static_violations("import benchhand_cad_app_freecad.provider", forbidden) == [
+        "benchhand_cad_app_freecad.provider: a built-in provider's package"
+    ]
+
+
+def test_a_core_module_that_imports_benchhand_cad_app_freecad_fails_the_boundary(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    stand_in(site, "benchhand_cad_app_freecad")
+    environ = {**os.environ, "PYTHONPATH": str(site)}
+    extra = core_module_importing(tmp_path, "import benchhand_cad_app_freecad")
+    loaded = import_core(environ, extra)
+    assert "benchhand_core._boundary_probe" in loaded
+    forbidden = forbidden_tops(Path(builtin.__file__).parent)
+    assert loaded_violations(loaded, forbidden, environment_roots(environ)) == [
+        "benchhand_cad_app_freecad: a built-in provider's package"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (["python", "-m", "pkg.sub"], {"pkg"}),
+        (["freecadcmd", "-c", "import a.b; from c import d; from . import e"], {"a", "c"}),
+        (["python", "provider.py"], set()),
+    ],
+)
+def test_the_manifest_module_scan_reads_dash_m_and_the_imports_of_dash_c(
+    command: list[str], expected: set[str]
+) -> None:
+    assert command_modules(command) == expected
 
 
 def test_importing_every_core_module_loads_no_kernel_freecad_provider_or_environment_module() -> None:

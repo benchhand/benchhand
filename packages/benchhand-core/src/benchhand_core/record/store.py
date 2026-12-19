@@ -688,19 +688,19 @@ def _part_folder(root: Path, at: str, entry: os.DirEntry[str]) -> bool:
 def _part_folders(root: Path, directory: Path, at: str) -> tuple[list[str], list[RecordError]]:
     """The names of the folders in `directory`, the parts folder read at `at` resolved, without OS and tool junk,
     in name order: the ones the reader looks for a part.yaml in; and the refusal of each one that resolves outside
-    the project. A directory that can't be listed holds none."""
+    the project, or that can't be resolved (`record.unreadable`). A listing the system refuses raises its OSError:
+    it is no empty folder, since a part it hides would go unjudged."""
     names: list[str] = []
     refused: list[RecordError] = []
-    try:
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                try:
-                    if _part_folder(root, at, entry):
-                        names.append(entry.name)
-                except RecordError as refusal:
-                    refused.append(refusal)
-    except OSError:
-        return [], refused
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            try:
+                if _part_folder(root, at, entry):
+                    names.append(entry.name)
+            except RecordError as refusal:
+                refused.append(refusal)
+            except OSError as failure:
+                refused.append(unreadable(f"{documents.PARTS_DIR}/{entry.name}", failure))
     return sorted(names), refused
 
 
@@ -802,11 +802,10 @@ class _Reader:
         if not (self.root / self.at(documents.PARTS_DIR)).is_dir():
             self.read.errors.append(RecordMissingError(documents.PARTS_DIR, "parts directory is missing"))
             return
-        directory = self.folder(documents.PARTS_DIR)
-        if directory is None:
+        listed = self._part_listing()
+        if listed is None:
             return
-        names, refused = _part_folders(self.root, directory, self.at(documents.PARTS_DIR))
-        self.read.errors.extend(refused)
+        directory, names = listed
         limit = self.part_files
         names = _part_files(directory, names)  # one snapshot, counted and read, per pass
         if limit is not None and len(names) > limit.value:
@@ -820,6 +819,27 @@ class _Reader:
                 if part.pn == name:
                     self.read.parts[name] = part
         self._misnamed(found)
+
+    def _part_listing(self) -> tuple[Path, list[str]] | None:
+        """The parts folder, resolved, and the part folders its listing names, each entry's refusal kept; None, with
+        its error kept, for a folder that resolves outside the project, or that the system won't resolve or list
+        (`record.unreadable`): a listing that fails is no empty parts folder, which would judge no part (FR-047)."""
+        path = documents.PARTS_DIR
+        at = self.at(path)
+        try:
+            directory = project_file(self.root, path, at)
+            names, refused = _part_folders(self.root, directory, at)
+        except RecordError as refusal:
+            self.keep(refusal)
+            return None
+        except FileNotFoundError:  # removed since it was found
+            self.read.errors.append(RecordMissingError(path, "parts directory is missing"))
+            return None
+        except OSError as failure:
+            self.keep(unreadable(path, failure))
+            return None
+        self.read.errors.extend(refused)
+        return directory, names
 
     def _misnamed(self, found: dict[str, list[str]]) -> None:
         """The error of each part folder whose part.yaml states another PN, by the folders `found` per PN."""
