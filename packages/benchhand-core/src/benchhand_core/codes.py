@@ -120,13 +120,16 @@ _OWN: Mapping[str, str] = {
     "record.read_inconsistent": "the record changed while it was read, so the read is not consistent",
     "record.recovery_conflict": "an interrupted update can't be completed, because a file changed since",
     "record.schema": "a record document breaks its contract at the pointer shown",
+    "record.service_class_downgrade": "the product's service class is lower than in the frozen version",
     "record.too_large": "a record document or folder is past a size limit",
     "record.transaction_open": "an update of the record is still open in another process",
     "record.transaction_recovered": "an interrupted update of the record was completed on this read",
     "record.transaction_too_large": "an update's journal would pass the record's fixed cap, so nothing was written",
     "record.transaction_unrecoverable": "an interrupted update of the record can't be completed or undone",
+    "record.unit_dimension_mismatch": "a quantity's unit has a dimension that its field doesn't take",
     "record.unit_incomparable": "two quantities have units that can't be compared",
     "record.unit_overflow": "a quantity is too large to compare",
+    "record.unit_unknown": "a quantity's unit isn't on the unit list",
     "record.unreadable": "a record file can't be read as its format",
     "record.unused_part": "a part is in no bill of materials line",
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
@@ -275,7 +278,8 @@ _OWN: Mapping[str, str] = {
     "version.symlink": "a bundle holds a link, which is never followed",
     # cache: the user cache folder of provider environments (spec 010, A-3)
     "cache.dir_not_absolute": "BENCHHAND_CACHE_DIR isn't an absolute path, so it names no cache folder",
-    # calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
+    # annotations, calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
+    "annotations.duplicate_id": "an annotation edit repeats the id of an earlier edit in its set",
     "calibration.ambiguous": "calibrations of one tier and one date tie, so none is selected",
     "calibration.not_measured": "a calibration is estimated or calculated, so it is not a measured figure and isn't selected",
     "drawing.datum": "a drawing refers to a datum that drawing/datum_features doesn't declare",
