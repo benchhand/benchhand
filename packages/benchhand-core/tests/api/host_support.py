@@ -30,5 +30,6 @@ def call_report(host: ProviderHost) -> ToolReport:
 
 def call_lease(host: ProviderHost, name: str, report: ToolReport | None = None) -> ProviderLease:
     """A lease on ``name`` for a call that opened the provider's files through ``report``, a fresh one by default."""
-    opened = host.open_inputs(report or call_report(host), [name])
-    return host.lease(name, inputs=opened)
+    report = report or call_report(host)
+    opened = host.open_inputs(report, [name])
+    return host.lease(name, report=report, inputs=opened)

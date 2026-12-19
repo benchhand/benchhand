@@ -23,13 +23,16 @@ a switched link (``target_changed``); a lock over ``MAX_INPUT_BYTES`` is refused
 build (FR-076), which runs before any ``uv`` command.
 
 ``check_opened`` is the lease's gate: a lease is given only for opened bytes of the settings files and the
-provider's manifest that match the discovery's, and none without them (``infra.provider.inputs_unopened``).
+provider's manifest that match the discovery's, and that the same call's report opened: the bytes are bound to that
+report (``OpenedInputs.report``), so a snapshot of an earlier call can't start a provider for this one. None without
+them gives ``infra.provider.inputs_unopened``.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -164,6 +167,9 @@ class OpenedInputs:
 
     data: dict[Path, bytes] = field(default_factory=dict)
     files: tuple[InputFile, ...] = ()
+    report: ToolReport | None = field(default=None, compare=False, repr=False)
+    """The report of the call that opened them. A lease takes them only with that same report: bytes of an earlier
+    call, whose files this call never opened or reported, give ``infra.provider.inputs_unopened``."""
 
     def get(self, file: InputFile) -> bytes | None:
         return self.data.get(file.real)
@@ -255,7 +261,7 @@ def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:
         if file.real not in opened:  # one read of a path, though each owner keeps its file
             opened[file.real] = _open_one(report, file, _narrowest(files, file.real))
         kept.append(file)
-    return OpenedInputs(opened, tuple(kept))
+    return OpenedInputs(opened, tuple(kept), report)
 
 
 def entry_present(path: Path) -> bool | None:
@@ -270,6 +276,19 @@ def entry_present(path: Path) -> bool | None:
     return True
 
 
+def file_present(path: Path) -> bool | None:
+    """Whether ``path`` leads to a regular file, by ``stat``, as ``is_file`` chooses a manifest: False when nothing
+    is there or what is there isn't a regular file, None when the system won't say, such as a folder it refuses to
+    search."""
+    try:
+        found = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        return None
+    return stat.S_ISREG(found.st_mode)
+
+
 Look = tuple[Path, bool, str, bool]
 """A path discovery looked at: the path, whether it was present, what a failure calls it, and whether presence is
 ``is_file`` (a candidate discovery selects by that predicate) rather than the entry's presence by ``lstat``."""
@@ -278,11 +297,11 @@ Look = tuple[Path, bool, str, bool]
 def presence_changed(looked: Iterable[Look]) -> ProviderFailure | None:
     """The refusal of a call when a settings or manifest path discovery looked at, given as a ``Look``, now has a
     file where it had none, or has none where it had one: ``infra.provider.manifest_changed``. Presence is judged as
-    discovery judged it: ``is_file`` for a candidate it selects by that, else the entry by ``lstat``, never a link's
-    target. A path whose entry the system won't tell now is refused too, since the call can't show it is unchanged
-    (fail closed). None when nothing appeared or went."""
+    discovery judged it: a regular file by ``stat`` for a candidate it selects by ``is_file`` (``file_present``), else
+    the entry by ``lstat``, never a link's target. A path whose file or entry the system won't tell now is refused
+    too, since the call can't show it is unchanged (fail closed). None when nothing appeared or went."""
     for path, present, subject, by_file in looked:
-        now = path.is_file() if by_file else entry_present(path)
+        now = file_present(path) if by_file else entry_present(path)
         if now != present:
             why = "can't be checked" if now is None else "is gone" if present else "appeared"
             return host_failure(
@@ -337,16 +356,23 @@ def check_unchanged(files: Iterable[InputFile]) -> ProviderFailure | None:
 
 
 def check_opened(
-    name: str, inputs: OpenedInputs | None, files: Iterable[InputFile]
+    name: str, inputs: OpenedInputs | None, files: Iterable[InputFile], report: ToolReport | None
 ) -> ProviderFailure | None:
-    """Why a call that holds ``inputs`` may not lease the provider ``name``, or None when it may. ``files`` are the
-    settings files and the provider's manifest: each must be among the opened bytes, which must hash to the
-    discovery's sha256. No inputs at all, or a file missing from them, is ``infra.provider.inputs_unopened``; bytes
+    """Why the call whose report is ``report``, holding ``inputs``, may not lease the provider ``name``, or None when
+    it may. The inputs must be the ones this call's own report opened: ``files`` are the settings files and the
+    provider's manifest, each of which must be among the opened bytes and hash to the discovery's sha256. No inputs
+    at all, inputs another call opened, or a file missing from them, is ``infra.provider.inputs_unopened``; bytes
     that differ are ``infra.provider.manifest_changed``."""
     if inputs is None:
         return host_failure(
             INPUTS_UNOPENED,
             f"the call opened no settings or manifest file of {name} through the step interface, "
+            "so it isn't started",
+        )
+    if report is None or inputs.report is not report:
+        return host_failure(
+            INPUTS_UNOPENED,
+            f"the files of {name} weren't opened through the step interface by this call, "
             "so it isn't started",
         )
     for file in files:

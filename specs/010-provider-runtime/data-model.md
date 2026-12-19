@@ -189,7 +189,7 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | No pinned file name repeats | the manifest check | FR-071 |
 | A `cli` entry's name appears once in its manifest | discovery | FR-053 |
 | A `cli` entry's access matches the descriptor it runs under | the mount's tool body | FR-053 |
-| An `admin` entry doesn't run on a shared or prebuilt environment | the mount's tool body | FR-039 |
+| An `admin` entry doesn't run on an environment the host builds, until bead `bhn-oc3v9` | the mount's tool body | FR-039 |
 | A manifest appears once by resolved path, a provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
 | A manifest location is authorized by the user's file and its path stays under its root at launch | discovery | FR-074 |
 | A location on spec 009's unauthorized list is never read, built or started | discovery | FR-074 |
