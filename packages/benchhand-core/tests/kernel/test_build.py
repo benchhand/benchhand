@@ -12,7 +12,9 @@ manifest."""
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -169,6 +171,60 @@ def test_a_header_the_chosen_lock_does_not_satisfy_returns_header_incompatible_a
         )
     ]
     assert dispatch.plans == []
+
+
+def _edit_assembly(project: Path, edit: Callable[[dict[str, Any]], None]) -> None:
+    path = project / "design" / "assembly.yaml"
+    assembly = yaml.safe_load(path.read_text(encoding="utf-8"))
+    edit(assembly)
+    path.write_text(yaml.safe_dump(assembly, sort_keys=False), encoding="utf-8")
+
+
+def test_an_occupied_subassembly_on_a_cycle_of_parent_links_is_refused_and_nothing_is_written(
+    project: Path,
+) -> None:
+    def cycle(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"] += [
+            {"id": "ring-spare-a", "PN": "LMP-0011"},
+            {"id": "ring-spare-b", "PN": "LMP-0011"},
+        ]
+        assembly["subassemblies"] += [
+            {"id": "loop_a", "title": "Loop A", "parent": "loop_b", "occurrences": ["@ring-spare-a"]},
+            {"id": "loop_b", "title": "Loop B", "parent": "loop_a", "occurrences": ["@ring-spare-b"]},
+        ]
+
+    _edit_assembly(project, cycle)
+    dispatch = Dispatch()
+
+    result = build.build(project, LockEnvironments(), dispatch)
+
+    assert isinstance(result, Refused)
+    assert [(each.code, each.severity.value, each.path) for each in result.findings] == [
+        ("assembly.subassembly_cycle", "error", "design/assembly.yaml")
+    ]
+    assert dispatch.plans == []
+    assert not (project / ".benchhand").exists()
+
+
+def test_an_explicit_occurrence_with_no_part_record_and_no_bom_row_is_refused_with_unknown_part(
+    project: Path,
+) -> None:
+    def ghost(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"].append({"id": "ghost", "PN": "LMP-0099"})
+        [arm] = [each for each in assembly["subassemblies"] if each["id"] == "arm_sub"]
+        arm["occurrences"].append("@ghost")
+
+    _edit_assembly(project, ghost)
+    dispatch = Dispatch()
+
+    result = build.build(project, LockEnvironments(), dispatch)
+
+    assert isinstance(result, Refused)
+    assert [(each.code, each.severity.value, each.subject) for each in result.findings] == [
+        ("assembly.unknown_part", "error", "LMP-0099")
+    ]
+    assert dispatch.plans == []
+    assert not (project / ".benchhand").exists()
 
 
 def test_a_kernel_whose_environment_the_host_cannot_give_refuses_its_parts(project: Path) -> None:

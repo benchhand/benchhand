@@ -16,8 +16,11 @@ The checks run in this order, and each stops the build with its findings:
    ``assembly.too_large`` alone, since nothing past it can be read. So does any document the build reads that the
    reader refused as past a work bound.
 2. **Completeness** (spec 007, FR-018, ``record/rules/completeness.py``): a part folder no occurrence places and a
-   placed part number with no BOM row. A check that couldn't run, for an ``assembly.yaml`` or an inventory that
-   didn't read, is never a pass: the reader's or the inventory's errors refuse the build.
+   placed part number with no BOM row, with the findings of every rule the gate depends on: the inventory's (an
+   explicit occurrence's ``assembly.unknown_part`` is what covers its missing BOM row) and the nesting check's (a
+   cycle of parent links refuses the inventory). A check that couldn't run, for an ``assembly.yaml`` or an
+   inventory that didn't read, is never a pass: a refused inventory refuses the build, with
+   ``kernel.inventory_refused`` when no rule names why.
 3. **The headers** (FR-008, FR-072): each made part's ``model.py`` header is read once through the host's parser,
    a kernel the call names must match every part, and each header must be satisfied by the environment the chosen
    manifest's lock selects. A kernel whose environment the host can't give refuses its parts: the lock selects what
@@ -46,13 +49,14 @@ from benchhand_core.providers.environments.key import ResolvedDistribution
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTransactionError
 from benchhand_core.record.finding import error
-from benchhand_core.record.model import as_json
+from benchhand_core.record.model import Assembly, as_json
 from benchhand_core.record.rules import assembly as assembly_rules
-from benchhand_core.record.rules import completeness
+from benchhand_core.record.rules import completeness, nesting
 from benchhand_core.record.store import RecordRead, read_record
 
 MODEL_FILE = "model.py"
 RECORD_TOO_LARGE = "record.too_large"
+INVENTORY_REFUSED = "kernel.inventory_refused"
 
 
 @dataclass(frozen=True)
@@ -124,9 +128,25 @@ def _budget(read: RecordRead) -> list[Finding]:
     ]
 
 
+def _assembly_gate(read: RecordRead, assembly: Assembly) -> list[Finding]:
+    """The blocking findings of every rule FR-017's gate depends on: the inventory's, with each
+    ``assembly.unknown_part`` that completeness relies on to cover its occurrence, the nesting check's, which names
+    the cycle that refuses an inventory, and completeness's own. A refused inventory always blocks: when no rule
+    names why, the build names it."""
+    placed, problems = assembly_rules.inventory(assembly, read.parts, read.refused_parts)
+    found = [*problems, *nesting.check(assembly, placed), *completeness.check(read, placed)]
+    blocking = [each for each in found if _is_blocking(each)]
+    if placed.refused and not blocking:
+        message = (
+            f"{documents.ASSEMBLY.path}'s inventory is refused, so the record's completeness can't be checked"
+        )
+        blocking.append(error(INVENTORY_REFUSED, documents.ASSEMBLY.path, message))
+    return blocking
+
+
 def _completeness(read: RecordRead) -> list[Finding]:
-    """Spec 007's completeness findings, and the errors of whatever kept the rule from running: a rule that didn't
-    run is no pass."""
+    """Spec 007's completeness findings, the assembly findings it depends on, and the errors of whatever kept the
+    rule from running: a rule that didn't run is no pass."""
     if read.assembly is None:
         return [each for each in _document_errors(read) if _is_blocking(each)] or [
             error(
@@ -135,10 +155,7 @@ def _completeness(read: RecordRead) -> list[Finding]:
                 f"{documents.ASSEMBLY.path} isn't there, so the record's completeness can't be checked",
             )
         ]
-    placed, problems = assembly_rules.inventory(read.assembly, read.parts, read.refused_parts)
-    if placed.refused:
-        return [each for each in problems if _is_blocking(each)]
-    blocking = [each for each in completeness.check(read, placed) if _is_blocking(each)]
+    blocking = _assembly_gate(read, read.assembly)
     unread = [each for each in _document_errors(read) if _is_blocking(each)]
     return blocking + [each for each in unread if each not in blocking]
 
