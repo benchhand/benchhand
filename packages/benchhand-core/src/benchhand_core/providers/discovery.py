@@ -38,15 +38,22 @@ inside its root is read at the collapsed path, and one that collapses out of its
 link is followed, even out of the root
 (FR-074; ADR-0026). An entry point's manifest must lie under the server environment's site-packages, links
 followed: one outside it isn't read (``infra.provider.outside_root``).
+
+Presence: discovery records whether an entry was there at every manifest path it probes, whether or not it read a
+manifest from it: each built-in folder without a manifest, each nearer candidate of an entry point that held none,
+and each location the user's file lists that the loader couldn't resolve. A call then refuses, with
+``infra.provider.manifest_changed``, a manifest that appeared at one of them since, which could outrank the
+provider discovery chose. Recording a path authorizes nothing.
 """
 
 from __future__ import annotations
 
 import sysconfig
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from functools import partial
 from importlib import metadata
 from pathlib import Path, PurePosixPath
 
@@ -315,10 +322,24 @@ class _Scan:
                 )
             )
 
+    def probe(self, label: str, path: Path) -> None:
+        """Record a path discovery looked at and read no manifest from, so a call refuses a file that appears there
+        later: a manifest there could outrank the provider found instead. A path the system won't tell about is
+        left out, since no later answer could be compared with it."""
+        present = entry_present(path)
+        if present is not None:
+            self.looked.append(ManifestLook(path, present, label))
+
     def builtin(self, root: Path) -> None:
-        for folder in sorted(root.iterdir()) if root.is_dir() else []:
+        if not root.is_dir():
+            self.probe("the built-in providers folder", root)
+            return
+        for folder in sorted(root.iterdir()):
+            label = f"built-in {folder.name}"
             if (folder / MANIFEST_FILE).is_file():
-                self.add(Source.BUILTIN, f"built-in {folder.name}", folder / MANIFEST_FILE)
+                self.add(Source.BUILTIN, label, folder / MANIFEST_FILE)
+            elif folder.is_dir():
+                self.probe(label, folder / MANIFEST_FILE)
 
     def settings(self, authorized: Iterable[AuthorizedLocation]) -> None:
         """Read each location the loader authorized, resolved again now, as launch resolves it (FR-074)."""
@@ -335,11 +356,25 @@ class _Scan:
             else:
                 self.read(Source.SETTINGS, label, real, item.location, holder)
 
+    def unresolved(self, unauthorized: Iterable[UnauthorizedLocation]) -> None:
+        """Record each location the user's file lists that the loader couldn't resolve, as the path it names now: a
+        manifest created there later is the user's own and outranks an entry point's, so it isn't taken as new.
+        This authorizes nothing: the location stays on the unauthorized list."""
+        for item in unauthorized:
+            if item.reason is not UnauthorizedReason.UNRESOLVED:
+                continue
+            try:
+                named = resolve_listed(item.location, item.file.parent)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if named is not None:
+                self.probe(f"providers.manifests {item.location}", named)
+
     def entry_points(self, roots: Sequence[Path]) -> None:
         for point in sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=_entry_key):
             dist = point.dist.name if point.dist else "unknown"
             label = f"entry point {point.name} of {dist}"
-            manifest = _registered_manifest(point)
+            manifest = _registered_manifest(point, partial(self.probe, label))
             if manifest is None:
                 self._invalid(
                     label, ManifestInvalid([ManifestProblem(f"the package has no {MANIFEST_FILE}")])
@@ -374,9 +409,10 @@ def _outside_root(name: str, label: str, what: str, fix: str) -> Finding:
     )
 
 
-def _registered_manifest(point: metadata.EntryPoint) -> Path | None:
+def _registered_manifest(point: metadata.EntryPoint, missed: Callable[[Path], None]) -> Path | None:
     """The manifest of a registered package: ``benchhand-provider.toml`` in the entry point's module folder, or in
-    the nearest parent package that has one, found from the distribution's metadata. No module is imported."""
+    the nearest parent package that has one, found from the distribution's metadata. No module is imported. Each
+    nearer candidate that holds no file is given to ``missed``, and so is each when none is found."""
     if point.dist is None:
         return None
     parts = point.module.split(".")
@@ -384,6 +420,7 @@ def _registered_manifest(point: metadata.EntryPoint) -> Path | None:
         candidate = Path(str(point.dist.locate_file(PurePosixPath(*parts, MANIFEST_FILE))))
         if candidate.is_file():
             return candidate
+        missed(candidate)
         parts.pop()
     return None
 
@@ -502,6 +539,7 @@ def discover(
     scan = _Scan()
     scan.builtin(builtin_root or Path(builtin.__file__).parent)
     scan.settings(loaded.providers.authorized)
+    scan.unresolved(loaded.providers.unauthorized)
     scan.entry_points([root.resolve() for root in (roots if roots is not None else provider_roots())])
     winners, refused, findings = _by_precedence(scan.candidates)
     findings = [*scan.findings, *findings]

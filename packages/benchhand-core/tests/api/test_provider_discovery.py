@@ -665,7 +665,7 @@ def test_an_entry_point_manifest_is_resolved_once_and_that_target_is_read(
             type(self).calls += 1
             return inside.resolve() if type(self).calls == 1 else outside
 
-    monkeypatch.setattr(discovery_module, "_registered_manifest", lambda _point: Flipping(inside))
+    monkeypatch.setattr(discovery_module, "_registered_manifest", lambda _point, _missed: Flipping(inside))
     found = run(tmp_path, site)
     assert names(found) == ["gamma"]
     assert codes(found) == []
@@ -2609,6 +2609,98 @@ def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a
     assert outcome.coverage == "unknown"
     assert fake_uv.commands() == []
     assert spawned == []
+
+
+def refused_after_a_manifest_appears(
+    host: ProviderHost, tmp_path: Path, site: Path, fake_uv: FakeUv, spawned: list[list[str]]
+) -> None:
+    """The next call of ``omega``, its files opened and then leased, is refused as ``manifest_changed`` with the
+    manifest that appeared named, and nothing is built or started."""
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.open_inputs(report_of(tmp_path, site), ["omega"])
+        lease = host.lease("omega", report=(on_disk := as_on_disk(host, "omega")).report, inputs=on_disk)
+        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.manifest_changed"
+    assert refused.value.message.endswith(
+        " appeared since discovery looked for it, so the call is refused; restart to pick up the change"
+    )
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (refused.value.code, refused.value.message)
+    assert outcome.coverage == "unknown"
+    assert fake_uv.commands() == []  # nothing built
+    assert spawned == []  # nothing started
+
+
+def omega_host(tmp_path: Path, site: Path, fake_uv: FakeUv, user: str | None = None) -> ProviderHost:
+    host = host_of(
+        tmp_path, site, user, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    )
+    assert [(each.name, each.source) for each in host.discover().providers] == [("omega", Source.ENTRY_POINT)]
+    return host
+
+
+def test_a_user_listed_manifest_created_after_discovery_outranks_the_cached_entry_point_and_refuses_the_call(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register(
+        site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    host = omega_host(
+        tmp_path, site, fake_uv, listed("omega/benchhand-provider.toml")
+    )  # listed, not there yet
+    write_manifest(tmp_path / "user" / "omega", "omega", environment=UV, command=UV_PROGRAM)
+    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
+
+
+def test_a_manifest_created_after_discovery_in_a_nearer_package_of_an_entry_point_refuses_the_call(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The manifest is the parent package's; the module's own folder is the nearer place a manifest would be found.
+    register(
+        site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    host = omega_host(tmp_path, site, fake_uv)
+    write_manifest(site / "omega_pkg" / "sub", "omega", environment=UV, command=UV_PROGRAM)
+    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
+
+
+def test_a_built_in_manifest_created_after_discovery_in_a_folder_that_had_none_refuses_the_call(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register(
+        site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    (tmp_path / "builtin" / "omega").mkdir(parents=True)  # a folder with no manifest yet
+    host = omega_host(tmp_path, site, fake_uv)
+    write_manifest(tmp_path / "builtin" / "omega", "omega", environment=UV, command=UV_PROGRAM)
+    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
+
+
+def test_discovery_records_the_presence_of_every_manifest_path_it_probes(tmp_path: Path, site: Path) -> None:
+    register(site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega"))
+    (tmp_path / "builtin" / "idle").mkdir(parents=True)
+    found = run(tmp_path, site, listed("gone/benchhand-provider.toml"))
+    looked = sorted(((each.label, each.path, each.present) for each in found.looked), key=str)
+    assert looked == sorted(
+        [
+            ("built-in idle", tmp_path / "builtin" / "idle" / "benchhand-provider.toml", False),
+            (
+                "providers.manifests gone/benchhand-provider.toml",
+                tmp_path / "user" / "gone" / "benchhand-provider.toml",
+                False,
+            ),
+            (
+                "entry point omega of omega-dist",
+                site / "omega_pkg" / "sub" / "benchhand-provider.toml",
+                False,
+            ),
+            ("entry point omega of omega-dist", site / "omega_pkg" / "benchhand-provider.toml", True),
+        ],
+        key=str,
+    )
 
 
 def test_a_settings_path_whose_presence_the_system_wont_tell_refuses_the_call_before_uv_or_a_spawn(
