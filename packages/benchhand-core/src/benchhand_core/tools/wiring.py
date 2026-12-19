@@ -126,8 +126,9 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.result": _not_built("jobs.result"),  # STUB(bhn-3ca0.1)
         "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
-        "provider.cli": _placeholder("provider.cli"),  # STUB(bhn-mol-psm3.3)
-        "provider.cli_admin": _placeholder("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
+        # The body is ``provider_cli_body``. It needs a ProviderHost, which the CLI wiring of T031 builds and binds.
+        "provider.cli": _placeholder("provider.cli"),
+        "provider.cli_admin": _placeholder("provider.cli_admin"),
         "recheck.stamp": _recheck_stamp,
         "recheck.verify": _recheck_verify,
         "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)

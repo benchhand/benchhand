@@ -503,6 +503,8 @@ _OWN: Mapping[str, str] = {
     "infra.provider.spawn_failed": "the provider's process can't be started",
     "infra.provider.timeout": "the provider didn't answer in time",
     "infra.provider.unauthorized": "no runnable provider serves the hook, and a project's file names provider locations that stay unstarted",
+    "provider.cli_access_mismatch": "a provider's cli entry declares an access other than the tool it was run under allows",
+    "provider.cli_admin_shared_env": "an admin cli entry of a provider whose environment is shared or prebuilt isn't run, since it would change another provider's environment",
     "provider.cli_name_taken": "two cli entries of one provider manifest share a name, so neither is mounted",
     "provider.external_missing": "the provider needs something outside it that is missing, and says how to fix it",
     "provider.freecad_unlisted": "the FreeCAD a provider runs under isn't known to be supported or deprecated, so its verdicts are UNKNOWN",

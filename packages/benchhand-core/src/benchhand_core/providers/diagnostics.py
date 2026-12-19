@@ -51,6 +51,10 @@ FREECAD_UNLISTED = (
     "freecad-unlisted"  # the verdicts of a FreeCAD not known to be supported or deprecated (FR-077)
 )
 
+# The refusals of the provider CLI mount's tool body, which give `provider.<name>` and a status `error` (FR-039, FR-053).
+CLI_ACCESS_MISMATCH = "cli-access-mismatch"  # a `cli` entry whose declared access isn't the tool's
+CLI_ADMIN_SHARED_ENV = "cli-admin-shared-env"  # an `admin` entry on an environment that is shared or prebuilt
+
 INFRA_PREFIX = "infra.provider."
 PROVIDER_PREFIX = "provider."
 

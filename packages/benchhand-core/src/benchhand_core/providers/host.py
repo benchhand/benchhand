@@ -115,12 +115,15 @@ from benchhand_core.providers.process import Cancellation
 from benchhand_core.providers.residency import (
     ManagedProvider,
     ProviderLease,
+    ProviderUse,
     Starter,
     closed_failure,
     hand_off_close,
 )
+from benchhand_core.providers.uses import UseLedger
 
 if TYPE_CHECKING:
+    from benchhand_core.middleware.provenance import RegisteredProvider
     from benchhand_core.middleware.step import ToolReport
 
 
@@ -186,6 +189,7 @@ class ProviderHost:
         self._lock = threading.Lock()
         self._discovery: Discovery | None = None
         self._managed: dict[str, ManagedProvider] = {}
+        self._uses = UseLedger()
         self._closed = False
 
     def discover(self) -> Discovery:
@@ -209,6 +213,26 @@ class ProviderHost:
     def input_roots(self) -> InputRoots:
         """The folders of the named roots that place the files of ``input_files``."""
         return self._input_roots
+
+    @property
+    def project_root(self) -> Path:
+        """The folder a provider runs in, which a tool puts in a request's ``projectRoot``."""
+        return self._project_root
+
+    def provider(self, name: str) -> DiscoveredProvider | ProviderFailure:
+        """The runnable provider ``name``, or why it isn't: ``provider.unselected`` or ``provider.hook_missing``."""
+        discovery = self.discover()
+        found = next((each for each in discovery.providers if each.name == name), None)
+        return _not_runnable(discovery, name) if found is None else found
+
+    def record_uses(self, call_id: str, uses: Sequence[ProviderUse]) -> None:
+        """Keep the providers the call ``call_id`` used, for the provenance step to stamp (FR-066)."""
+        self._uses.record(call_id, uses)
+
+    def provider_use(self, call_id: str, name: str) -> RegisteredProvider | None:
+        """The provenance step's port: the provider ``name`` as the call ``call_id`` used it, or None when the call
+        recorded no use of it (spec 011, FR-066)."""
+        return self._uses.provider_use(call_id, name)
 
     def lease(self, name: str, *, inputs: OpenedInputs | None = None) -> ProviderLease:
         """A lease on the runnable provider ``name``, starting its process when none is up. ``inputs`` are the bytes
