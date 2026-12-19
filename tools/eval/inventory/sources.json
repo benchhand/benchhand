@@ -26447,8 +26447,8 @@
         "file": "specs/015-freecad-runtime/spec.md",
         "line": 328,
         "ref": "FR-067",
-        "text_sha256": "191ce14056c9ec3ca19748ff97a49ff248198f8a3b487c30c2fe6b1fe3e62bdf",
-        "text": "**FR-067**: Each child process that this spec starts MUST run as an argument list, with stdin from `/dev/null` and a working folder this spec names. Its environment is spec 010's allowlisted provider environment (010 A-4), with every `PYTHON*` variable and every FreeCAD path variable of the server removed, and then this spec's own values for each kind of child: - the version read and the ABI read: nothing more; - the watchdog and the FreeCAD job: `PYTHONPATH` set to the environment's `site/`, the job's own user, data and temp folders (FR-069), the job spec's path, and FreeCAD's headless settings; - the installers (`uv`, `hdiutil` and an AppImage's extraction): spec 010's builder environment. FreeCAD's stdout and stderr MUST go to pipes of their own, read under spec 010's sink caps (010 FR-073), and never to the provider's protocol stdout. The probe's marker line is read from that pipe. A fetch failure gives a typed finding with its kind and the addon's url and commit. No text is scanned or masked (ADR-0026, cut 9). Tests: a fixture `PYTHONPATH` or `FREECAD_USER_HOME` in the server's environment doesn't reach the job; a job that prints to stdout leaves the protocol stream valid, on success, on timeout and on cancel. (Source: security review S5; task review T7.)",
+        "text_sha256": "c8507a93be1d877aa93ec733d9754d5771967b334a23636b39b54648668e0ae7",
+        "text": "**FR-067**: Each child process that this spec starts MUST run as an argument list, with stdin from `/dev/null` and a working folder this spec names. Its environment is spec 010's allowlisted provider environment (010 A-4), with every `PYTHON*` variable and every FreeCAD path variable of the server removed, and then this spec's own values for each kind of child: - the version read: nothing more; - the ABI tag read: nothing more than the version read's, plus `FREECAD_USER_HOME`, `FREECAD_USER_DATA` and `FREECAD_USER_TEMP` set to three private folders in a scratch folder that is removed after the read, so FreeCAD can't start on the user's own configuration; - the watchdog and the FreeCAD job: `PYTHONPATH` set to the environment's `site/`, the job's own user, data and temp folders (FR-069), the job spec's path, and FreeCAD's headless settings; - the installers (`uv`, `hdiutil` and an AppImage's extraction): spec 010's builder environment. FreeCAD's stdout and stderr MUST go to pipes of their own, read under spec 010's sink caps (010 FR-073), and never to the provider's protocol stdout. The probe's marker line is read from that pipe. A fetch failure gives a typed finding with its kind and the addon's url and commit. No text is scanned or masked (ADR-0026, cut 9). Tests: a fixture `PYTHONPATH` or `FREECAD_USER_HOME` in the server's environment doesn't reach the job; a job that prints to stdout leaves the protocol stream valid, on success, on timeout and on cancel. (Source: security review S5; task review T7.)",
         "spec": "015"
       },
       "report_only": false
@@ -26458,7 +26458,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 335,
+        "line": 336,
         "ref": "FR-068",
         "text_sha256": "e221ef0cfadc949c7bafae610eabe00ff991c7ad3e6ebe7fc9ab243775832fb0",
         "text": "**FR-068**: A job's spec, its result and its temporary files MUST live in a scratch folder private to the call, which the runner creates in the provider process's temp folder, outside the request's `outDir`. The runner MUST remove that folder before it answers, so that `outDir` holds only the artifacts the result lists (010 FR-014). The runner MUST read the result only as a regular file at a resolved path inside the scratch folder, up to a fixed cap, on every read, the one after exit included. A FIFO, a link out of the folder or an oversized result fails the hook with `freecad.job_result_invalid`. The runtime checks the paths it reads; it doesn't detect writes FreeCAD makes elsewhere. Tests: a successful result with a listed artifact passes spec 010's host verification; a FIFO result and an oversized one are each refused without hanging. (Source: security review S6.)",
@@ -26471,7 +26471,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 336,
+        "line": 337,
         "ref": "FR-069",
         "text_sha256": "22577a8374dff20f26125a45b40c762315d41a0d16b431056c9f301fb1dfa3d0",
         "text": "**FR-069**: Equal keys MAY share the built environment's `site/` and `Mod/`, and nothing writes to them after the build. Each job MUST get its own FreeCAD user, data and temp folders, made in its scratch folder (FR-068) with `Mod` linked to the environment's `Mod/`, and removed with it. They lie outside the published environment and the user's own FreeCAD folders. Test: two concurrent jobs with one key leave the ready tree and the user's FreeCAD folders byte for byte unchanged. (Source: security review S7.)",
@@ -26484,7 +26484,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 337,
+        "line": 338,
         "ref": "FR-070",
         "text_sha256": "4e65b898c9c2a8d0b1be091ce26c91919b2f1777b6c214c1bb548e675f715fef",
         "text": "**FR-070**: The addon transfer's byte bound MUST be a fixed constant, `ADDON_FETCH_MAX_BYTES`, at 512 MiB, and not a registry entry (ADR-0026 decisions 3 and 6). `freecad.addon_fetch_timeout_s` stays a registry entry, because it is a wait. Each fetch MUST end at the earlier of its own deadline and spec 010's build deadline, and on the build's cancel signal. A passed bound MUST leave no ready marker. The key `freecad.addon_fetch_max_bytes` never shipped, so nothing is retired. Tests: a stalled transfer, an oversized one and a cancelled build each leave no marker. (Source: security review S8.)",
@@ -26497,7 +26497,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 354,
+        "line": 355,
         "ref": "SC-001",
         "text_sha256": "f71fa9dda5284f1e534d659040d3d3362226fb1bb88d7dc54133a893d376a373",
         "text": "**SC-001**: Across the lookup fixtures of User Story 1, the lookup gives the expected outcome in 100% of cases. No present-but-unsupported FreeCAD is reported absent, and an unlisted version never yields PASS.",
@@ -26510,7 +26510,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 355,
+        "line": 356,
         "ref": "SC-002",
         "text_sha256": "2560430cc3d049d3b9612c6ae560b98349b9152946e93b9b9b1001f450210a22",
         "text": "**SC-002**: On a machine without FreeCAD, the lookup answers within 2 s, starts zero provider processes and opens zero network connections.",
@@ -26523,7 +26523,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 356,
+        "line": 357,
         "ref": "SC-003",
         "text_sha256": "09d239b63d9e216a74af36b94b48113d3955ca6a2ce628b112789b781eea49d8",
         "text": "**SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 20 runs. After each reaped job, the provider answers its next request.",
@@ -26536,7 +26536,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 357,
+        "line": 358,
         "ref": "SC-004",
         "text_sha256": "7acd8eda393657191caaefeb3a882b0195b7357dd61377349b7d378d8806377c",
         "text": "**SC-004**: A digest mismatch, an escaping member, an oversize transfer or an expansion past the cap each leave no usable FreeCAD from that download. An interrupted publication leaves the earlier install usable in 100% of runs.",
@@ -26549,7 +26549,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 358,
+        "line": 359,
         "ref": "SC-005",
         "text_sha256": "15c107554af53ec6c6441d7bd528d77518d4a4925c4c66ae9e03558408489716",
         "text": "**SC-005**: An addon archive whose bytes differ from the lock's SHA-256 is refused in 100% of builds. After every build, the FreeCAD install and the user's FreeCAD folders are byte for byte unchanged.",
@@ -26562,7 +26562,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 359,
+        "line": 360,
         "ref": "SC-006",
         "text_sha256": "99dc0dd603b6889014e7f3016a0ec97c345b4070cf48f3a275b812ade9f29372",
         "text": "**SC-006**: Spec 009's swap beads `bhn-mfw8` and `bhn-unr7` and spec 010's `bhn-k9ib` pass against this spec's real lookup and download step.",
@@ -26575,7 +26575,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 360,
+        "line": 361,
         "ref": "SC-007",
         "text_sha256": "ce9aa917bf8cdc6e0b0bcefc08d0ce50a98c10213d4ceb8b0155a1de1f8a3892",
         "text": "**SC-007**: Every `supported` entry in a release has, on each listed platform, a passing compatibility-suite run for the release's host runtime, the provider's lock and the suite revision (FR-049), run on the candidate's own commit (FR-055).",
