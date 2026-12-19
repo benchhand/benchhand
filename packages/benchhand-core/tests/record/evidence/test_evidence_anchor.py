@@ -23,7 +23,7 @@ import yaml
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.digest import acceptance_digest, inventory_paths
 from benchhand_core.record.evidence.path_judge import GitView, PathJudge
-from benchhand_core.record.evidence.paths import PathQuery, Verdict
+from benchhand_core.record.evidence.paths import LEGACY_ROOT, PathQuery, Verdict
 from benchhand_core.record.evidence.reader import BuiltVersionChangedError, read_built_version
 from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.evidence.view import view
@@ -32,10 +32,9 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
-from benchhand_core.storage.legacy import LegacyTree
 
-from .conftest import seal, sha256, write_yaml
-from .digest_case import write_case
+from .conftest import seal_check, sha256, write_yaml
+from .digest_case import SEALED, write_case
 
 ANCHOR_CODES = (EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED)
 LATE_PLAN = {
@@ -71,7 +70,7 @@ def _assessed_anchor(root: Path) -> str:
 def _freeze(root: Path, anchor: str, version: str = "v1") -> None:
     frozen = {
         "version": version,
-        "manifest_sha256": sha256(root / "hw" / "versions" / "v1" / "manifest.json"),
+        "manifest_sha256": sha256(root / SEALED / "versions" / "v1" / "manifest.json"),
         "decision": "DR-001",
         "evidence_sha256": anchor,
     }
@@ -175,7 +174,7 @@ def test_a_manifest_nested_too_deep_is_an_anchor_finding_and_no_exception(
     20,000 deep, past CPython 3.12's bound."""
     root = _frozen(lamp_arm)
     depth = 20_000
-    (root / "hw" / manifest).write_text("[" * depth + "]" * depth, encoding="utf-8")
+    (root / SEALED / manifest).write_text("[" * depth + "]" * depth, encoding="utf-8")
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
     assert "nested too deep" in finding.message
@@ -190,8 +189,8 @@ MALFORMED = "does not parse"
     ("files", "bound", "shown"),
     [
         ({"result.json": "{not json"}, True, MALFORMED),
-        ({"result.json": "{}"}, True, MALFORMED),
-        ({"result.json": BROKEN_PACKET}, True, MALFORMED),
+        ({"result.json": "{}"}, True, UNSEALED),
+        ({"result.json": BROKEN_PACKET}, True, UNSEALED),
         ({"result.json": BROKEN_PACKET}, False, UNSEALED),
         ({"note.txt": "no result\n"}, True, UNSEALED),
     ],
@@ -201,14 +200,15 @@ def test_a_check_bundle_that_collection_refuses_is_an_anchor_finding(
     lamp_arm: Path, files: dict[str, str], bound: bool, shown: str
 ) -> None:
     """A sealed check bundle added after the freeze that packet collection refuses never enters the inventory,
-    so the digest alone would not show it: the refusal itself is the finding, with no digest (FR-046)."""
+    so the digest alone would not show it: the refusal itself is the finding, with no digest (FR-046). No seal
+    carried it, so one whose result.json parses is refused as unsealed, whatever it holds (audit G2)."""
     root = _frozen(lamp_arm)
-    bundle = root / "hw" / "checks" / "v1" / "late"
+    bundle = root / SEALED / "checks" / "v1" / "late"
     bundle.mkdir()
     for name, text in files.items():
         (bundle / name).write_text(text, encoding="utf-8")
-    version_sha = sha256(root / "hw" / "versions" / "v1" / "manifest.json")
-    seal(bundle, version_manifest_sha256=version_sha if bound else "f" * 64)
+    version_sha = sha256(root / SEALED / "versions" / "v1" / "manifest.json")
+    seal_check(bundle, version_manifest_sha256=version_sha if bound else "f" * 64)
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
     assert shown in finding.message and "late" not in finding.message
@@ -243,7 +243,7 @@ def test_a_bundle_citation_that_does_not_match_is_refused_by_assess_and_the_anch
 
 def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Path) -> None:
     root = _frozen(lamp_arm)
-    checks = root / "hw" / "checks" / "v1"
+    checks = root / SEALED / "checks" / "v1"
     shutil.rmtree(checks)
     checks.write_text("not a folder\n", encoding="utf-8")
     [finding] = _anchor_findings(root)
@@ -251,7 +251,7 @@ def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Pat
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [packet] = built.packet_findings
-    assert packet.message == "hw/checks/v1: is not a folder; no packet is read from it"
+    assert packet.message == f"{SEALED}/checks/v1: is not a folder; no packet is read from it"
     assert _acceptance(root)["status"] == "refused"
 
 
@@ -260,18 +260,18 @@ def test_a_checks_folder_that_fails_to_list_is_refused_and_assess_does_not_crash
 ) -> None:
     """A concurrent rename between opening the checks folder and listing it: a refusal, never an exception."""
     root = _frozen(lamp_arm)
-    listing = LegacyTree.names
+    listing = WorkingTree.names
 
-    def gone(self: LegacyTree, rel: str) -> list[str]:
-        if rel == "hw/checks/v1":
+    def gone(self: WorkingTree, rel: str) -> list[str]:
+        if rel == f"{SEALED}/checks/v1":
             raise PermissionError(13, "listing failed")
         return listing(self, rel)
 
-    monkeypatch.setattr(LegacyTree, "names", gone)
+    monkeypatch.setattr(WorkingTree, "names", gone)
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [packet] = built.packet_findings
-    assert packet.path == "hw/checks/v1" and "cannot be listed" in packet.message
+    assert packet.path == f"{SEALED}/checks/v1" and "cannot be listed" in packet.message
     assert _acceptance(root)["status"] == "refused"
 
 
@@ -289,32 +289,37 @@ def test_a_sources_folder_that_does_not_read_is_an_anchor_finding(lamp_arm: Path
 
 
 def test_a_checks_parent_that_is_no_directory_is_an_anchor_finding(lamp_arm: Path) -> None:
-    """A freeze with no packets: hw/checks as a file would read as holding none."""
-    hw = lamp_arm / "hw"
+    """A freeze with no packets: <sealed root>/checks as a file would read as holding none. v1 is sealed again with
+    no carried check, as a seal that carried none lists none; a carried check that is gone is stale instead."""
+    sealed = lamp_arm / SEALED
     write_case(lamp_arm, built_as=3)
-    shutil.rmtree(hw / "checks")
+    shutil.rmtree(sealed / "checks")
+    version = sealed / "versions/v1/manifest.json"
+    manifest = json.loads(version.read_text(encoding="utf-8"))
+    version.write_text(json.dumps({**manifest, "carried": []}, indent=1, sort_keys=True), encoding="utf-8")
     _freeze(lamp_arm, _assessed_anchor(lamp_arm))
     assert _anchor_findings(lamp_arm) == []
-    (hw / "checks").write_text("not a folder\n", encoding="utf-8")
+    (sealed / "checks").write_text("not a folder\n", encoding="utf-8")
     [finding] = _anchor_findings(lamp_arm)
     assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
 
 
 def test_a_refused_check_file_and_a_missing_cited_file_are_both_named(lamp_arm: Path) -> None:
-    """FR-046: a check file the ledger cites that is gone refuses its bundle, and the other citations are still
-    read: the finding names each missing cited file."""
+    """FR-046: a check file that is gone refuses the bundle the ledger cites, and the other citations are still
+    read: the finding names the refusal and each missing cited file. The ledger cites the carried check by its
+    bundle, since an artifact path names design/ or hw/ only, so its result.json is no cited file."""
     write_case(lamp_arm, built_as=3)
-    result = "hw/checks/v1/cad/result.json"
-    cited = {"path": result, "sha256": sha256(lamp_arm / result)}
+    bundle = f"{SEALED}/checks/v1/cad"
+    cited = {"path": bundle, "manifest_sha256": sha256(lamp_arm / bundle / "manifest.json")}
     ledger = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
-    _edit_yaml(ledger, lambda data: data["entries"][0]["artifacts"].append(cited))
+    _edit_yaml(ledger, lambda data: data["entries"][0].update(bundle=cited))
     _freeze(lamp_arm, _assessed_anchor(lamp_arm))
     assert _anchor_findings(lamp_arm) == []
-    os.remove(lamp_arm / result)
+    os.remove(lamp_arm / bundle / "result.json")
     os.remove(lamp_arm / "design" / "docs" / "readback.txt")
     [finding] = _anchor_findings(lamp_arm)
     assert UNSEALED in finding.message
-    assert finding.message.endswith("missing: design/docs/readback.txt, hw/checks/v1/cad/result.json")
+    assert finding.message.endswith("missing: design/docs/readback.txt")
 
 
 def test_a_packet_manifest_that_vanishes_after_the_probe_is_named_as_missing(
@@ -323,9 +328,9 @@ def test_a_packet_manifest_that_vanishes_after_the_probe_is_named_as_missing(
     """FR-046: a check bundle's manifest.json that is there at collection's kind probe and gone at its read is
     missing, as it is when the probe already finds it gone, so the finding names its path."""
     write_case(lamp_arm, built_as=3)
-    gone = "hw/checks/v1/cad/manifest.json"
+    gone = f"{SEALED}/checks/v1/cad/manifest.json"
     ledger = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
-    cited = {"path": "hw/checks/v1/cad", "manifest_sha256": sha256(lamp_arm / gone)}
+    cited = {"path": f"{SEALED}/checks/v1/cad", "manifest_sha256": sha256(lamp_arm / gone)}
     _edit_yaml(ledger, lambda data: data["entries"][0]["bundle"].update(cited))
     _freeze(lamp_arm, "0" * 64)
     root = lamp_arm
@@ -353,7 +358,7 @@ def test_a_file_past_the_text_cap_is_refused_by_assess_and_validate_with_no_dige
     """Every manifest and result.json is read through the one text cap, a ledger-cited one included: past it, the
     assessment forms no acceptance digest and the anchor finding is the refusal."""
     root = _frozen(lamp_arm)
-    path = root / "hw" / file
+    path = root / (LEGACY_ROOT if file.startswith("captures/") else SEALED) / file
     text = path.read_text(encoding="utf-8")
     path.write_text(text + " " * (MAX_TEXT_BYTES + 1 - len(text.encode())), encoding="utf-8")
     acceptance = _acceptance(root)
@@ -367,7 +372,7 @@ def test_a_snapshot_that_links_out_of_the_project_is_not_read(lamp_arm: Path, tm
     """A version's record/ is a link out of the project: the seal check refuses the link before it follows it, and
     nothing below it is read (ADR-0026, amendment of 2026-12-16)."""
     write_case(lamp_arm, built_as=3)
-    snapshot = lamp_arm / "hw" / "versions" / "v1" / "record"
+    snapshot = lamp_arm / SEALED / "versions" / "v1" / "record"
     outside = tmp_path / "outside-record"
     shutil.move(snapshot, outside)
     snapshot.symlink_to(outside, target_is_directory=True)
@@ -376,11 +381,11 @@ def test_a_snapshot_that_links_out_of_the_project_is_not_read(lamp_arm: Path, tm
         read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
     assert (refused.value.code, refused.value.path) == (
         "version.file_changed",
-        "hw/versions/v1/record",
+        f"{SEALED}/versions/v1/record",
     )
     assert (
         refused.value.message
-        == "hw/versions/v1/record is a symbolic link, which a sealed version never holds"
+        == f"{SEALED}/versions/v1/record is a symbolic link, which a sealed version never holds"
     )
 
 
@@ -388,14 +393,18 @@ def test_a_checks_folder_that_links_out_of_the_project_is_refused_and_not_listed
     lamp_arm: Path, tmp_path: Path
 ) -> None:
     root = _frozen(lamp_arm)
-    checks = root / "hw" / "checks" / "v1"
+    checks = root / SEALED / "checks" / "v1"
     outside = tmp_path / "outside-checks"
     shutil.move(checks, outside)
     checks.symlink_to(outside, target_is_directory=True)
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [finding] = built.packet_findings
-    assert (finding.code, finding.path) == ("storage.path_refused", "hw/checks/v1")
+    assert (finding.code, finding.path) == ("packet.invalid", f"{SEALED}/checks/v1")
+    assert finding.message == (
+        f"{SEALED}/checks/v1: cannot be listed: {SEALED}/checks/v1: resolves outside its allowed root; "
+        "no packet is read from it"
+    )
     assert _acceptance(root)["status"] == "refused"
     [anchor] = _anchor_findings(root)
     assert anchor.code == EVIDENCE_ANCHOR and UNSEALED in anchor.message
@@ -475,7 +484,7 @@ def test_a_frozen_version_whose_snapshot_was_edited_is_reported_as_a_changed_sea
     """The seal check refuses the frozen version as changed, naming the file, never as a version that is not
     built (ADR-0026, amendment of 2026-12-16)."""
     root = _frozen(lamp_arm)
-    requirements = root / "hw/versions/v1/record/requirements.yaml"
+    requirements = root / SEALED / "versions/v1/record/requirements.yaml"
     requirements.write_text(requirements.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
 
     found = [
@@ -483,6 +492,6 @@ def test_a_frozen_version_whose_snapshot_was_edited_is_reported_as_a_changed_sea
     ]
 
     assert [(f.code, f.path, f.severity.value) for f in found] == [
-        ("version.file_changed", "hw/versions/v1/record/requirements.yaml", "error")
+        ("version.file_changed", f"{SEALED}/versions/v1/record/requirements.yaml", "error")
     ]
     assert found[0].message.startswith("flow/frozen/evidence_sha256 cannot be checked: ")

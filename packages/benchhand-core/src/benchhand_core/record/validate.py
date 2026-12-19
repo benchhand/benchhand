@@ -36,6 +36,7 @@ from benchhand_core.record.rules import (
     facts,
     interfaces,
     nesting,
+    parameters,
     policy_scope,
     print_settings,
     role_checks,
@@ -114,6 +115,7 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     findings.extend(visibility_check(read, placed))
     findings.extend(completeness_check(read, placed, resolved))
     findings.extend(print_settings.check(read.parts))
+    findings.extend(parameters.check(read.parts))
     if read.annotations is not None:
         findings.extend(annotations.check(read.annotations, read, resolved, placed))
     if read.bom is not None:

@@ -11,7 +11,8 @@ memory. `sha256_regular` digests a regular file by streaming it, for cited files
 passes its own root and cap. Neither makes a link, owner, mode or identity check: a link that
 resolves inside the root is followed (ADR-0026). `read_regular_below` reads a path already resolved below a real
 folder, opening each component from the one before it with no link followed, so a component swapped for a link
-after the resolution is refused rather than followed.
+after the resolution is refused rather than followed. Each folder is opened search-only where the OS has
+O_PATH (Linux), so a folder with search but no read permission still gives a readable leaf.
 """
 
 from __future__ import annotations
@@ -24,7 +25,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 _READ = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC  # a FIFO opens at once instead of waiting for a writer
-_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# A folder is only searched, never listed. With O_PATH (Linux) opening the folder needs no read permission, and the
+# walk needs only search permission on each folder it looks a child up through, so a folder that can be traversed
+# but not listed still gives its readable leaf. Elsewhere O_RDONLY is the fallback and needs read permission on each
+# folder.
+_FOLDER = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def resolve_refusing_loops(path: Path) -> Path:

@@ -367,6 +367,12 @@ def _own(call: TransitionState, action: EnvelopeNextAction) -> GateAction:
     return GateAction(action, None if call.edge is None else call.edge.gate, call.request.version)
 
 
+def _own_on(call: TransitionState, action: EnvelopeNextAction, version: str | None) -> GateAction:
+    """`action` as one of the call's own, bound to `version`: the one in its own arguments, which a redirected call
+    names instead of the request's."""
+    return GateAction(action, None if call.edge is None else call.edge.gate, version)
+
+
 def _guide(reason: str) -> EnvelopeNextAction:
     return EnvelopeNextAction(tool=GUIDE_TOOL, reason=reason, needs_user=False)
 
@@ -1039,7 +1045,7 @@ def _void_elsewhere(call: TransitionState, gate: DerivedGate | None) -> FlowResu
         reason=f"Ask the user, then withdraw the active decision on {active}: {_describe(call.edge)}.",
         needs_user=True,
     )
-    return _refused(call, reason, [action], [finding])
+    return _refused(call, reason, [_own_on(call, action, active)], [finding])
 
 
 def _human_approval(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
@@ -1179,7 +1185,7 @@ def _human_opens(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
             reason=f"Take the human step on the provisional version: {_describe(call.edge)}.",
             needs_user=_asks(call, call.edge),
         )
-        return _refused(call, reason, [action])
+        return _refused(call, reason, [_own_on(call, action, gate.version)])
     if gate.state != "full_passed":
         reason = f"the human step of gate {gate.id} opens only after the full check passes on {gate.version}"
         action = EnvelopeNextAction(
@@ -1188,7 +1194,7 @@ def _human_opens(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
             reason=f"Run the full check on {gate.version}; the human step of gate {gate.id} opens once it passes.",
             needs_user=False,
         )
-        return _refused(call, reason, [action])
+        return _refused(call, reason, [_own_on(call, action, gate.version)])
     return None
 
 
