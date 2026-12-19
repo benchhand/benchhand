@@ -29,7 +29,7 @@ Status: run for the owner's review gate (bead `bhn-nsrm`, spec 003, `specs/003-p
 | 5 | `uv run pytest packages/benchhand-core/tests/storage -n 4 -rf` | 0 (858 passed) |
 | 6 | `uv run pytest -n 4 -rf` on the 9 test files that import `record_support` | 0 (340 passed) |
 | 7 | Command 4 with `verify-after-edit` moved before `edit` in the tool's step list | 1: `test_every_step_runs_in_order_and_gives_its_expected_outcome` fails |
-| 8 | Command 4 with each check of [the tool](#the-tool) taken out, one at a time. The checks: the nine of the first fix round, the carried list, the check binding and the storage-choice stop. Also the cut reply's status and verdict, and its payload findings | 1 each: the test of that check fails |
+| 8 | Command 4 with each check of [the tool](#the-tool) taken out, one at a time. The checks: those of the first fix round that remain, the carried list, the check binding and the storage-choice stop. Also the cut reply's status and verdict, and its payload findings | 1 each: the test of that check fails |
 | 9 | `uvx slopvac lint docs/phases/phase-2-project-storage.md --format json` | 0, 0 errors |
 | 10 | `mise x -- just hooks` | 0 |
 | 11 | `rm -r` of `$D` and of the tool's work folder, by their exact paths | 0 |
