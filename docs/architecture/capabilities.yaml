@@ -404,7 +404,7 @@ capabilities:
       uses the same rules and is not behind the flag.'
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
-      - packages/benchhand/src/benchhand/cli/app.py:44
+      - packages/benchhand/src/benchhand/cli/app.py:74
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
       - packages/benchhand-core
@@ -4980,24 +4980,24 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:31
+      - packages/benchhand/src/benchhand/cli/app.py:61
     phase: 1
     access: read
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:31
+      ref: packages/benchhand/src/benchhand/cli/app.py:61
   - name: record migrate
     capability: record-migrate
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:44
+      - packages/benchhand/src/benchhand/cli/app.py:74
     phase: 1
     access: write
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:43
+      ref: packages/benchhand/src/benchhand/cli/app.py:73
     note: Behind the record-migration feature flag, off by default; with
       it off the command refuses with feature.disabled.
   - name: mcp
