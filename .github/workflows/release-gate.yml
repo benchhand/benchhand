@@ -64,6 +64,9 @@ jobs:
         with:
           just-version: 1.59.0
       - run: uv sync --all-packages --locked
+      # The doctor-sandbox item runs `unshare` with a user namespace, which Ubuntu 24.04 limits with AppArmor.
+      - name: Allow unprivileged user namespaces for the sandbox item
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       # A release call passes its tag; the pull request run has none, so the gate checks every configured
       # candidate and lists a phase summary that is still to be written instead of failing on it.
       - name: Run the release gate (command items)
