@@ -10,16 +10,16 @@ one solid by an interior ``witness`` point or by a ``locator`` naming a feature 
 that solid, both in the native frame of the manufacturing state (the model frame for a part made as installed). A
 component with ``multiplicity`` n also takes the n - 1 other unbound solids congruent to its bound one, so the members
 of a deliberate loose kit are enumerated, never assumed. A solid's volume, area and principal moments only shortlist it:
-it is congruent once a rigid motion lays it onto the bound solid with no symmetric difference beyond the tolerance, by
-a Boolean in the kernel. The motions tried are the translation between their centres of volume and the four that take
+it is congruent once a rigid motion lays it onto the bound solid with no symmetric difference the Boolean resolves: at
+most ``RESOLVED_MM3``, an absolute floor that doesn't grow with the bulk of the part. The motions tried are the translation between their centres of volume and the four that take
 its principal frame onto the bound solid's; a solid that none of them lays on it, such as a mirror image, a plate with
 other hole spacings, or one whose equal principal moments leave its frame open and which is turned, is not confirmed.
 
 Identity is never guessed: a component ID declared twice, a witness on a surface or in two solids, a feature on several
 solids, two components on one solid, overlapping solids, a solid no component binds, and a group without exactly its
 count of confirmed congruent members are all refused with a :class:`BindingError`. Every two solids whose boxes meet are
-checked for overlap, with a tolerance scaled to the smaller of the two, so a large solid can't hide a small one's
-overlap.
+checked for overlap: any shared volume the Boolean resolves, more than the same absolute floor, is one, so neither a
+large solid nor a shallow penetration hides it. Faces that only touch share none.
 
 Solid indices are the exploration order of this one shape and name nothing outside it: no binding is stored by index,
 and a check binds again from the witness and locator points on the sealed files.
@@ -50,10 +50,11 @@ IMPLICIT = "main"
 BIND_TOLERANCE_MM = 1e-3
 """A witness this close to a boundary is ambiguous; a feature point this close lies on it."""
 CONGRUENT_REL = 1e-6
-"""The relative agreement of the volume, area and principal moments that shortlists a group member, and the largest
-symmetric difference, relative to the bound solid's volume, that confirms it."""
-OVERLAP_SLACKS = 10
-"""Two solids overlap when they share more than this many volume slacks of the smaller one."""
+"""The relative agreement of the volume, area and principal moments that shortlists a group member. It only shortlists:
+a member is confirmed by a Boolean, never by this."""
+RESOLVED_MM3 = occ.RESOLVED_MM3
+"""The largest symmetric difference that confirms a group member, and the largest shared volume of two solids that
+don't overlap: absolute, never scaled to either solid."""
 
 Vec = tuple[float, float, float]
 
@@ -159,15 +160,15 @@ def _boxes_meet(a: Solid, b: Solid) -> bool:
 
 
 def overlaps(found: Sequence[Solid]) -> list[tuple[int, int, float]]:
-    """The ``(i, j, shared volume)`` of every two solids whose interiors overlap: each two whose boxes meet, sharing
-    more than ``OVERLAP_SLACKS`` volume slacks of the smaller one."""
+    """The ``(i, j, shared volume)`` of every two solids whose interiors overlap: each two whose boxes meet and whose
+    common Boolean resolves more than ``RESOLVED_MM3``."""
     shared = []
     for i, a in enumerate(found):
         for b in found[i + 1 :]:
             if not _boxes_meet(a, b):
                 continue
-            common = occ.volume(occ.boolean("common", a.shape, [b.shape]))
-            if common > occ.volume_slack(min(a.volume_mm3, b.volume_mm3)) * OVERLAP_SLACKS:
+            common = occ.resolved_volume(occ.boolean("common", a.shape, [b.shape]))
+            if common > RESOLVED_MM3:
                 shared.append((a.index, b.index, common))
     return shared
 
@@ -179,12 +180,11 @@ def _shortlisted(a: Solid, b: Solid) -> bool:
 
 
 def _laid_on(candidate: Solid, representative: Solid) -> bool:
-    """Whether a rigid motion tried lays ``candidate`` onto ``representative`` with a symmetric difference within
-    ``CONGRUENT_REL`` of its volume. A Boolean OCCT can't carry out confirms nothing."""
-    tolerance = max(CONGRUENT_REL * representative.volume_mm3, occ.SLACK_FLOOR_MM3)
+    """Whether a rigid motion tried lays ``candidate`` onto ``representative`` with no symmetric difference the
+    Boolean resolves: at most ``RESOLVED_MM3``. A Boolean OCCT can't carry out confirms nothing."""
     for image in occ.rigid_images(candidate.shape, representative.shape):
         try:
-            if occ.symmetric_difference(image, representative.shape) <= tolerance:
+            if occ.symmetric_difference(image, representative.shape) <= RESOLVED_MM3:
                 return True
         except occ.GeometryError:
             continue

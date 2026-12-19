@@ -165,6 +165,23 @@ def test_a_small_solid_overlapping_a_large_one_is_refused() -> None:
         bind(state(large, small), [Spec("body", (100, 100, 100)), Spec("key", (-2, 12, 12))], None)
 
 
+def test_a_millimetre_penetration_between_large_solids_is_an_overlap_and_touching_faces_are_not() -> None:
+    # Two 200 mm cubes 1.5 mm into each other on every axis share 3.375 mm3, a few millionths of either cube.
+    first = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(200, 200, 200)).Shape()
+    second = BRepPrimAPI_MakeBox(gp_Pnt(198.5, 198.5, 198.5), gp_Pnt(398.5, 398.5, 398.5)).Shape()
+    touching = BRepPrimAPI_MakeBox(gp_Pnt(200, 0, 0), gp_Pnt(400, 200, 200)).Shape()
+    ((i, j, shared),) = overlaps(solids(state(first, second)))
+    assert (i, j, shared) == (0, 1, pytest.approx(3.375))
+    with pytest.raises(
+        BindingError, match=r"overlap by 3.375 mm3: a part's components are disconnected solids"
+    ):
+        bind(state(first, second), [Spec("a", (100, 100, 100)), Spec("b", (300, 300, 300))], None)
+    assert overlaps(solids(state(first, touching))) == []
+    assert (
+        len(bind(state(first, touching), [Spec("a", (100, 100, 100)), Spec("b", (300, 100, 100))], None)) == 2
+    )
+
+
 def test_a_component_id_declared_twice_is_refused() -> None:
     # Two entries named lid on two solids would both own a solid while the second overwrote the first's binding.
     with pytest.raises(BindingError) as caught:
@@ -212,6 +229,29 @@ def test_a_solid_with_the_same_measures_but_another_shape_is_no_group_member() -
     )
     plates, odd = bind(kit, [Spec("plate", (0, 3, 1), multiplicity=3), Spec("odd", (0, 23, 1))], None)
     assert ([m.index for m in plates.members], [m.index for m in odd.members]) == ([0, 2, 3], [1])
+
+
+def test_large_blocks_whose_small_holes_sit_apart_are_no_group() -> None:
+    # Two 200 x 210 x 220 mm blocks, each with two 1 mm blind holes 2 mm deep in its top, at X = +-5 from its middle on
+    # one and at X = +-30 on the other. Their measures agree within the shortlist, and laid on each other by their
+    # centres they differ by 2 pi mm3, a millionth of their volume, but the holes are 25 mm out of position.
+    def block(x0: float, offsets: tuple[float, ...]) -> Any:
+        shape = BRepPrimAPI_MakeBox(gp_Pnt(x0, 0, 0), gp_Pnt(x0 + 200, 210, 220)).Shape()
+        for x in offsets:
+            drill = BRepPrimAPI_MakeCylinder(
+                gp_Ax2(gp_Pnt(x0 + 100 + x, 105, 218), gp_Dir(0, 0, 1)), 0.5, 3
+            ).Shape()
+            shape = BRepAlgoAPI_Cut(shape, drill).Shape()
+        return shape
+
+    with pytest.raises(
+        BindingError, match=r"component block: non-equivalent grouping: .* found 0; solid 1 .* share"
+    ):
+        bind(
+            state(block(0, (-5, 5)), block(300, (-30, 30))),
+            [Spec("block", (100, 100, 100), multiplicity=2)],
+            None,
+        )
 
 
 def test_a_component_with_neither_witness_nor_locator_is_refused() -> None:

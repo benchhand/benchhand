@@ -173,6 +173,41 @@ def test_a_cross_bore_leaves_both_bores_through() -> None:
     ]
 
 
+def test_a_floor_beside_a_side_slot_closes_the_bore() -> None:
+    # A 4 mm bore up from z = 0 to a flat floor at z = 20 in a 30 mm block, and a side slot at z = 16 to 18 from the
+    # bore out through x = 40, across the seam of the wall. The slot's edges lie on the wall away from the floor, so
+    # they decide nothing about it: the floor closes the bore.
+    part = cut(box((0, 0, 0), (40, 30, 30)), drill(4, -1, 20), box((19, 14, 16), (41, 16, 18)))
+    assert holes.holes(part) == [
+        hole(1, diameter_mm=4.0, axis=UP, position=[20.0, 15.0, 0.0], depth_mm=20.0, through=False)
+    ]
+
+
+def test_a_t_junction_refuses_the_whole_call() -> None:
+    # A 3 mm bore down from the top that ends in a 4 mm cross bore has a saddle rim, so the call returns nothing,
+    # not even the cross bore or the square 4 mm bore beside them.
+    part = cut(
+        BLOCK,
+        cylinder((-1, 15, 10), (1, 0, 0), 2, 42),
+        cylinder((20, 15, 10), (0, 0, 1), 1.5, 11),
+        cylinder((35, 25, -1), (0, 0, 1), 2, 22),
+    )
+    with pytest.raises(
+        HoleError, match=r"the 3 mm bore along \(0, 0, 1\) through .*: the rim of its end toward"
+    ):
+        holes.holes(part)
+
+
+def test_a_bore_through_a_larger_cross_bore_is_refused() -> None:
+    # A 3 mm bore through an 8 mm cross bore stops on the cross bore's wall on both sides, so its inner ends' rims are
+    # saddles. They are not in a plane, so they can't settle whether the two halves join, and the call is refused.
+    part = cut(BLOCK, cylinder((-1, 15, 10), (1, 0, 0), 4, 42), cylinder((20, 15, -1), (0, 0, 1), 1.5, 22))
+    with pytest.raises(
+        HoleError, match=r"the 3 mm bore along \(0, 0, 1\) through .*: the rim of its end toward"
+    ):
+        holes.holes(part)
+
+
 def test_a_split_channel_is_no_hole_while_a_seam_split_bore_is_one() -> None:
     # A 6 mm half-round channel along the top edge, cut as two 20 mm pieces end to end; a 1.6 mm through bore cut as
     # two half-bores side by side.
@@ -241,6 +276,16 @@ def test_a_bore_whose_rim_is_partly_on_a_step_is_refused() -> None:
     with pytest.raises(
         HoleError,
         match=r"the 4 mm bore along \(0, 0, 1\) through \(20, 15, 10\): the rim of its end toward \(0, 0, 1\)",
+    ):
+        holes.holes(stepped)
+
+
+def test_a_rim_on_two_planes_a_tiny_step_apart_is_refused() -> None:
+    # The top of a 20.00005 mm block steps down 0.00005 mm at x = 20, across a 4 mm through bore: far more than the
+    # kernel's 1e-7 mm linear tolerance, so its rim is two half circles on two planes.
+    stepped = cut(box((0, 0, 0), (40, 30, 20.00005)), box((20, -1, 20), (41, 31, 21)), drill(4, -1, 21))
+    with pytest.raises(
+        HoleError, match=r"the 4 mm bore along \(0, 0, 1\) .*: the rim of its end toward \(0, 0, 1\)"
     ):
         holes.holes(stepped)
 

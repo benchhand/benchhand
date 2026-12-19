@@ -11,19 +11,23 @@ close it; faces that only follow each other along the axis (a half-round channel
 pieces) do not. A run of faces that covers less than the full circle (a slot end, a concave
 fillet, a channel open on one side) is not a hole, nor is a convex cylinder (a boss or a pin).
 
-An end of a run is open when a face across its rim reaches outside the bore radius: a boundary
-face, a lead-in chamfer or round of any angle, a slot, a cross bore, or a larger coaxial step. It
-is closed when every face across its rim stays within the radius: a flat floor, a drill point, a
-ball end, a corner radius, or the shoulder where a counterbore steps down to a smaller bore.
+An end of a run is open when every face across its rim reaches outside the bore radius: a boundary
+face, a lead-in chamfer or round of any angle, a slot, or a larger coaxial step. It is closed when
+every face across its rim stays within the radius: a flat floor, a drill point, a ball end, a corner
+radius, or the shoulder where a counterbore steps down to a smaller bore. The rim is only the edges
+in the end's plane, the ones measured exactly below. Edges elsewhere on the wall, such as a side
+slot's or a cross bore's opening, decide nothing.
 Neighbouring runs on one axis are one bore only when both facing ends are open, as in a clevis pin
 bore across its slot. Two blind holes drilled from opposite faces stay two bores. A bore open at
 both ends is through. Each coaxial step of a counterbore or stepped bore is its own bore, the
 larger one blind down to the shoulder where the smaller one starts.
 
-A bore's entry and depth are reported only where they are measured exactly: at each outer end of a bore its rim is
-arcs of circles in one plane perpendicular to the axis that close the full circle. A bore drilled at an angle to the
-face it enters, one that ends in a cross bore, or one whose rim is partly on a step has no such rim, and ``holes``
-refuses it with a :class:`HoleError` that names the bore, never reporting the bounds of its wall instead.
+A bore's entry and depth are reported only where they are measured exactly. At every end of every run, the rim is
+arcs of circles in one plane perpendicular to the axis that close the full circle, within OCCT's linear tolerance
+(1e-7 mm). The faces across those arcs must also agree on whether the end opens. A bore drilled at an angle to the
+face it enters, one that ends in a cross bore or passes through a larger one, one whose rim is partly on a step however small, or
+one whose rim faces disagree is refused. ``holes`` raises a :class:`HoleError` that names the bore, never reporting
+the bounds of its wall instead. The error refuses the whole call, so it lists no other hole of the shape either.
 
 ``holes`` lists the bores of a shape and ``bore_walls`` the faces it measured. Both take a raw OCCT shape and run on the
 OCP of the environment, 7.9 under CadQuery and 8.0 under build123d, with the same result (spec 016, FR-043). The
@@ -44,7 +48,10 @@ __all__ = ["HoleError", "bore_walls", "holes"]
 from . import _occ as occ
 
 RADIUS_TOL_MM = 1e-4  # same-radius faces; how far a face across a rim must reach outside to open it
-AXIS_TOL_MM = 1e-4  # coaxial: distance between the two axis lines; slice boundaries closer than this merge
+AXIS_TOL_MM = 1e-4  # coaxial: distance between the two axis lines
+LINEAR_TOL_MM = (
+    1e-7  # OCCT's linear tolerance (Precision::Confusion): axial cuts and rim planes closer than this merge
+)
 PARALLEL_TOL = 1e-7  # coaxial: |sin| of the angle between the two axis directions
 FULL_TURN = 2.0 * math.pi - 1e-6
 EDGE_SAMPLES = 8  # points per edge, both ends included
@@ -53,8 +60,8 @@ Vec = tuple[float, float, float]
 
 
 class HoleError(ValueError):
-    """A bore whose entry or depth the helper can't measure exactly: its rim is no full circle in a plane
-    perpendicular to its axis."""
+    """A bore whose entry or depth the helper can't measure exactly: the rim of an end is no full circle in a plane
+    perpendicular to its axis, or its faces disagree on whether the end opens."""
 
 
 def _sub(a: Vec, b: Vec) -> Vec:
@@ -176,11 +183,11 @@ def _runs(spans: list[_Span]) -> list[_Run]:
     """Maximal stretches of consecutive full-circle slices, in axial order."""
     cuts: list[float] = []
     for t in sorted(t for s in spans for t in (s.low, s.high)):
-        if not cuts or t - cuts[-1] > AXIS_TOL_MM:
+        if not cuts or t - cuts[-1] > LINEAR_TOL_MM:
             cuts.append(t)
     runs: list[_Run] = []
     for low, high in zip(cuts, cuts[1:], strict=False):
-        inside = [s for s in spans if s.low <= low + AXIS_TOL_MM and s.high >= high - AXIS_TOL_MM]
+        inside = [s for s in spans if s.low <= low + LINEAR_TOL_MM and s.high >= high - LINEAR_TOL_MM]
         if sum(s.wall.u_span for s in inside) < FULL_TURN:
             continue
         if runs and runs[-1].high == low:
@@ -235,7 +242,7 @@ def _rim(run: _Run, low_end: bool, ref: _Wall) -> list[_RimEdge]:
     end = run.low if low_end else run.high
     rim: list[_RimEdge] = []
     for span in run.spans:
-        if abs((span.low if low_end else span.high) - end) > AXIS_TOL_MM:
+        if abs((span.low if low_end else span.high) - end) > LINEAR_TOL_MM:
             continue
         middle = (span.low + span.high) / 2.0
         for edge in _edges(BRepTools.OuterWire_s(span.wall.face)):
@@ -248,70 +255,78 @@ def _rim(run: _Run, low_end: bool, ref: _Wall) -> list[_RimEdge]:
     return rim
 
 
-def _end_opens(rim: list[_RimEdge], group: list[_Wall], adjacency: occ.Adjacency) -> bool:
-    """Whether one end of a run is open: some face across its rim, other than a wall of the bore, reaches outside
-    the bore radius. An end with nothing across its rim is open."""
-    ref = group[0]
-    across = [
-        face
-        for item in rim
-        for face in adjacency.across(item.edge, item.wall.face)
-        if not any(face.IsSame(w.face) for w in group)
-    ]
-    if not across:
-        return True
-    reach = ref.radius + RADIUS_TOL_MM
-    return any(_radial(p, ref) > reach for face in across for edge in _edges(face) for p in _samples(edge))
-
-
-def _rim_is_exact(rim: list[_RimEdge], end: float, ref: _Wall) -> bool:
-    """Whether the rim is one the helper measures exactly: its edges that reach the plane perpendicular to the axis
-    at ``end`` are arcs of circles in that plane, and they close the full circle. An angled, curved or partial rim
-    is not, and neither is an empty one. An edge that never reaches the plane, such as the opening of a cross bore
-    in the wall, is no part of the rim."""
+def _plane_rim(rim: list[_RimEdge], end: float, ref: _Wall) -> list[_RimEdge] | None:
+    """The rim edges in the plane perpendicular to the axis at ``end``, when the helper measures that rim exactly: the
+    edges that reach the plane are arcs of circles in it, within the kernel's linear tolerance, and they close the full
+    circle. None for an angled, curved, partial or empty rim. An edge that never reaches the plane, such as the
+    opening of a cross bore or a slot in the wall, is no part of the rim."""
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.GeomAbs import GeomAbs_Circle
 
-    seen: list[Any] = []
+    plane: list[_RimEdge] = []
     turn = 0.0
     for item in rim:
         offsets = [abs(_axial(p, ref.origin, ref.direction) - end) for p in item.points]
-        if min(offsets) > AXIS_TOL_MM or any(item.edge.IsSame(edge) for edge in seen):
+        if min(offsets) > LINEAR_TOL_MM or any(item.edge.IsSame(other.edge) for other in plane):
             continue
-        seen.append(item.edge)
         curve = BRepAdaptor_Curve(item.edge)
-        if curve.GetType() != GeomAbs_Circle or max(offsets) > AXIS_TOL_MM:
-            return False
+        if curve.GetType() != GeomAbs_Circle or max(offsets) > LINEAR_TOL_MM:
+            return None
+        plane.append(item)
         turn += curve.LastParameter() - curve.FirstParameter()
-    return turn >= FULL_TURN
+    return plane if turn >= FULL_TURN else None
 
 
-@dataclass(frozen=True)
-class _End:
-    """One end of a run: whether it is open, and whether its rim is measured exactly."""
+def _opens(plane: list[_RimEdge], group: list[_Wall], adjacency: occ.Adjacency) -> bool | None:
+    """Whether an end with the exact rim ``plane`` is open: every face across the rim, other than a wall of the bore,
+    reaches outside the bore radius (a boundary face, a lead-in, a slot, a step), or closed: none does (a floor, a
+    drill point, a shoulder). None when the rim's faces disagree or there is none across it."""
+    ref = group[0]
+    across = [
+        face
+        for item in plane
+        for face in adjacency.across(item.edge, item.wall.face)
+        if not any(face.IsSame(w.face) for w in group)
+    ]
+    reach = ref.radius + RADIUS_TOL_MM
+    outside = [
+        any(_radial(p, ref) > reach for edge in _edges(face) for p in _samples(edge)) for face in across
+    ]
+    if not outside or any(outside) != all(outside):
+        return None
+    return outside[0]
 
-    open: bool
-    exact: bool
+
+def _end(run: _Run, low_end: bool, group: list[_Wall], adjacency: occ.Adjacency) -> bool:
+    """Whether one end of a run is open, decided only from its exact rim. Raises :class:`HoleError` for an end whose
+    rim isn't exact or whose openness that rim leaves undecided."""
+    ref = group[0]
+    plane = _plane_rim(_rim(run, low_end, ref), run.low if low_end else run.high, ref)
+    if plane is None:
+        raise _refuse(ref, run, low_end, _INEXACT)
+    opens = _opens(plane, group, adjacency)
+    if opens is None:
+        raise _refuse(ref, run, low_end, _UNDECIDED)
+    return opens
 
 
-def _end(run: _Run, low_end: bool, group: list[_Wall], adjacency: occ.Adjacency) -> _End:
-    rim = _rim(run, low_end, group[0])
-    return _End(
-        _end_opens(rim, group, adjacency), _rim_is_exact(rim, run.low if low_end else run.high, group[0])
-    )
+_INEXACT = (
+    "is no full circle in a plane perpendicular to its axis (an angled, curved or partial rim), so its entry and "
+    "depth can't be measured exactly"
+)
+_UNDECIDED = "has faces across it that disagree on whether it opens, so whether the bore ends there can't be measured exactly"
 
 
-def _refuse_rim(ref: _Wall, low: float, high: float, low_end: bool) -> HoleError:
+def _refuse(ref: _Wall, run: _Run, low_end: bool, why: str) -> HoleError:
     def where(point: Vec) -> str:
         return ", ".join(f"{round(c, 3) + 0.0:g}" for c in point)
 
-    middle = _along(ref.origin, ref.direction, (low + high) / 2.0)
+    middle = _along(ref.origin, ref.direction, (run.low + run.high) / 2.0)
     d = ref.direction
     toward = (-d[0], -d[1], -d[2]) if low_end else d
     return HoleError(
         f"the {round(2.0 * ref.radius, 3):g} mm bore along ({where(ref.direction)}) through ({where(middle)}): "
-        f"the rim of its end toward ({where(toward)}) is no full circle in a plane perpendicular to its axis "
-        "(an angled, curved or partial rim), so its entry and depth can't be measured exactly"
+        f"the rim of its end toward ({where(toward)}) {why}"
     )
 
 
@@ -326,7 +341,8 @@ def _canonical(direction: Vec) -> Vec:
 def _bores(group: list[_Wall], adjacency: occ.Adjacency) -> list[dict[str, Any]]:
     """The holes one group of coaxial walls makes: one per chain of runs joined across open ends.
 
-    Raises :class:`HoleError` when either outer end of a chain has a rim that isn't measured exactly."""
+    Raises :class:`HoleError` when an end of a run has a rim that isn't measured exactly or doesn't settle whether it
+    opens."""
     ref = group[0]
     forward = ref.direction
     back = (-forward[0], -forward[1], -forward[2])
@@ -334,19 +350,16 @@ def _bores(group: list[_Wall], adjacency: occ.Adjacency) -> list[dict[str, Any]]
     ends = [(_end(run, True, group, adjacency), _end(run, False, group, adjacency)) for run in runs]
     chains: list[list[int]] = []
     for i in range(len(runs)):
-        if chains and ends[i - 1][1].open and ends[i][0].open:
+        if chains and ends[i - 1][1] and ends[i][0]:
             chains[-1].append(i)
         else:
             chains.append([i])
     found = []
     for chain in chains:
         low, high = runs[chain[0]].low, runs[chain[-1]].high
-        low_end, high_end = ends[chain[0]][0], ends[chain[-1]][1]
-        for end, is_low in ((low_end, True), (high_end, False)):
-            if not end.exact:
-                raise _refuse_rim(ref, low, high, is_low)
+        low_open, high_open = ends[chain[0]][0], ends[chain[-1]][1]
         # Enter at the one open end; a through (or closed) bore enters from the end its canonical axis leaves.
-        enters_low = low_end.open if low_end.open != high_end.open else _canonical(forward) == forward
+        enters_low = low_open if low_open != high_open else _canonical(forward) == forward
         axis, entry = (forward, low) if enters_low else (back, high)
         found.append(
             {
@@ -354,7 +367,7 @@ def _bores(group: list[_Wall], adjacency: occ.Adjacency) -> list[dict[str, Any]]
                 "axis": [round(c, 9) + 0.0 for c in axis],
                 "position": [round(c, 6) + 0.0 for c in _along(ref.origin, forward, entry)],
                 "depth_mm": round(high - low, 6),
-                "through": low_end.open and high_end.open,
+                "through": low_open and high_open,
             }
         )
     return found
@@ -376,7 +389,8 @@ def holes(shape: Any) -> list[dict[str, Any]]:
     ``shape`` is a raw OCCT shape or a CadQuery or build123d one. Each hole has its ``id``, ``diameter_mm``, ``axis``
     (the direction it is entered along), ``position`` (where the axis enters), ``depth_mm`` and ``through``.
 
-    Raises :class:`HoleError` for a bore whose rim at either outer end is no full circle perpendicular to its axis."""
+    Raises :class:`HoleError` for a bore with a run end whose rim is no full circle perpendicular to its axis, or
+    whose rim faces disagree on whether it opens: the whole call, with no hole listed."""
     found = []
     for solid in occ.subshapes(_shape(shape), "SOLID"):
         groups = _groups(solid)

@@ -25,6 +25,10 @@ SLACK_RELATIVE = 1e-7
 """The volume slack's relative part: of the largest magnitude among the volumes compared."""
 SLACK_FLOOR_MM3 = 1e-6
 """The volume slack's absolute floor: one millionth of a cubic millimetre."""
+RESOLVED_MM3 = SLACK_FLOOR_MM3
+"""The smallest volume a Boolean result is taken to hold: a solid it gives with more than this is a real difference or
+overlap, whatever the size of the solids compared. It is the volume slack's absolute floor, a cube 0.01 mm on a side,
+far above the (10 x 1e-7 mm)^3 of OCCT's linear tolerance and far below any feature a part is made with."""
 
 
 class GeometryError(ValueError):
@@ -250,10 +254,16 @@ def rigid_images(shape: Any, onto: Any) -> list[Any]:
     return [shape.Moved(TopLoc_Location(motion)) for motion in motions]
 
 
+def resolved_volume(shape: Any) -> float:
+    """The volume in mm³ of the solids of a Boolean result, each counted by its magnitude, so no inside-out sliver
+    cancels another: 0 for an empty result."""
+    return sum(abs(volume(solid)) for solid in solids(shape))
+
+
 def symmetric_difference(a: Any, b: Any) -> float:
-    """The volume in mm³ that lies in exactly one of ``a`` and ``b``: the volumes of ``a`` cut by ``b`` and of ``b``
-    cut by ``a``. Raises :class:`GeometryError` when OCCT can't carry out either Boolean."""
-    return volume(run_boolean("cut", a, [b])) + volume(run_boolean("cut", b, [a]))
+    """The volume in mm³ that lies in exactly one of ``a`` and ``b``: the :func:`resolved_volume` of ``a`` cut by
+    ``b`` and of ``b`` cut by ``a``. Raises :class:`GeometryError` when OCCT can't carry out either Boolean."""
+    return resolved_volume(run_boolean("cut", a, [b])) + resolved_volume(run_boolean("cut", b, [a]))
 
 
 def bbox(shape: Any) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
