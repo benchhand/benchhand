@@ -94,7 +94,9 @@ def _tool_findings(tool: DeclaredTool, flags: Collection[str]) -> Iterator[Findi
     if descriptor.flag is not None and descriptor.flag not in flags:
         yield _refusal(tool, "tool.flag_unknown", f"flag {descriptor.flag} is not defined in flags.yaml")
     if descriptor.name.startswith("model.") and descriptor.flag != KERNEL_TOOLS_FLAG:
-        yield _refusal(tool, "tool.kernel_flag_missing", f"a model.* tool carries the flag {KERNEL_TOOLS_FLAG}")
+        yield _refusal(
+            tool, "tool.kernel_flag_missing", f"a model.* tool carries the flag {KERNEL_TOOLS_FLAG}"
+        )
     if not tool.payload:
         yield _refusal(tool, "tool.payload_missing", "it names no payload contract")
 
