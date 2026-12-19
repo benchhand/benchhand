@@ -336,15 +336,42 @@ class _Run:
     failed: set[str] = field(default_factory=set)
     body_ran: bool = False
     send: bool = True
+    held: _Held = field(default_factory=lambda: _Held())
+
+
+@dataclass
+class _Held:
+    """The validated arguments and input of one call, deep copied once per object, not once per step (bhn-gs4g4).
+    Validation sets them and nothing changes them after (``CallState.arguments``), so the copy of the one pair the
+    call holds is what a failing step's in-place change is undone to. A step that put in other objects gets a new
+    copy at its next snapshot. The ``source`` fields name the live objects the copy was taken of, by identity."""
+
+    source_arguments: JsonObject | None = None
+    source_input: BaseModel | None = None
+    arguments: JsonObject | None = None
+    input: BaseModel | None = None
+
+    def hold(self, call: CallState) -> None:
+        """Copy the call's arguments and input unless the copy already stands for these objects."""
+        if call.arguments is self.source_arguments and call.input is self.source_input:
+            return
+        self.source_arguments, self.source_input = call.arguments, call.input
+        self.arguments = copy.deepcopy(call.arguments)
+        self.input = None if call.input is None else call.input.model_copy(deep=True)
+
+    def restore(self, call: CallState) -> None:
+        """Give the call its own copies of the held pair, and keep the held pair for a later failure."""
+        call.arguments = copy.deepcopy(self.arguments)
+        call.input = None if self.input is None else self.input.model_copy(deep=True)
+        self.source_arguments, self.source_input = call.arguments, call.input
 
 
 @dataclass(frozen=True)
 class _Snapshot:
-    """A deep copy of what a step can change of a call, so that a step that fails leaves no change behind,
-    even one it made in place."""
+    """A copy of what a step can change of a call, so that a step that fails leaves no change behind, even one it
+    made in place. The arguments and input are the call's ``_Held`` pair, not a copy per snapshot."""
 
-    arguments: JsonObject | None
-    input: BaseModel | None
+    held: _Held
     refusal: tuple[RefusedArgument, ...] | None
     descriptor: ToolDescriptor | None
     facts: CallFacts
@@ -356,16 +383,15 @@ class _Snapshot:
     finding_owners: list[str | None]
 
     @classmethod
-    def of(cls, call: CallState) -> _Snapshot:
-        arguments = copy.deepcopy(call.arguments)
-        model = None if call.input is None else call.input.model_copy(deep=True)
+    def of(cls, run: _Run) -> _Snapshot:
+        call = run.call
+        run.held.hold(call)
         descriptor = None if call.descriptor is None else call.descriptor.model_copy(deep=True)
         envelope = None if call.envelope is None else call.envelope.model_copy(deep=True)
         report = copy.deepcopy(call.report)
         added = [finding.model_copy(deep=True) for finding in call.added]
         return cls(
-            arguments,
-            model,
+            run.held,
             call.refusal,
             descriptor,
             call.facts,
@@ -378,12 +404,8 @@ class _Snapshot:
         )
 
     def restore(self, call: CallState) -> None:
-        call.arguments, call.input, call.refusal, call.envelope = (
-            self.arguments,
-            self.input,
-            self.refusal,
-            self.envelope,
-        )
+        self.held.restore(call)
+        call.refusal, call.envelope = self.refusal, self.envelope
         call.descriptor, call.facts, call.cache_outcome, call.report = (
             self.descriptor,
             self.facts,
@@ -416,7 +438,7 @@ def _attempt(run: _Run, name: str, chain_pass: ChainPass, act: StepAct) -> Envel
     """The envelope that ends the inbound pass, or None, from one step call run in isolation."""
     if name in run.failed:
         return None
-    before = _Snapshot.of(run.call)
+    before = _Snapshot.of(run)
     try:
         answer = act(run.call)
         if before.envelope is not None and run.call.envelope is None:
@@ -440,7 +462,7 @@ def _attribute_added(call: CallState, owner: str | None) -> None:
 
 def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     """The body's envelope, or the error envelope of a body that raised or returned no envelope."""
-    before = _Snapshot.of(run.call)
+    before = _Snapshot.of(run)
     run.body_ran = True
     try:
         envelope = tool.body(run.call)

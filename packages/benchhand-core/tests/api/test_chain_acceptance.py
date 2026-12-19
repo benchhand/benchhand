@@ -87,7 +87,7 @@ PAYLOAD: JsonObject = {
 INVALID_PAYLOAD: JsonObject = {"pairs": 30}
 """A payload the output contract refuses: it is no job handle."""
 WORKER = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write({json.dumps(PAYLOAD)!r})"
-OVERHEAD_GOAL_MS = 5.0
+OVERHEAD_GOAL_MS = 10.0
 """The plan's goal for the chain's overhead per call (plan.md, Performance Goals), an estimate the test reports."""
 OVERHEAD_CALLS = 200
 

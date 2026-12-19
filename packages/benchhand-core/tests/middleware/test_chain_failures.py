@@ -599,6 +599,78 @@ def test_a_descriptor_a_failing_step_changed_in_place_is_restored() -> None:
     assert seen == [descriptor().title]
 
 
+class CountedArguments(dict[str, str]):
+    """Arguments that count each deep copy of themselves, so a test sees how often the chain copies them."""
+
+    copies = 0
+
+    def __deepcopy__(self, memo: dict[int, object]) -> CountedArguments:
+        type(self).copies += 1
+        return CountedArguments(self)
+
+
+def test_the_arguments_are_copied_once_per_call_not_once_per_step() -> None:
+    """bhn-gs4g4: the chain's snapshot before each step once copied the arguments, 16 times a call."""
+    CountedArguments.copies = 0
+    scenario = Scenario()
+
+    def check(raw: JsonObject, call: CallState) -> None:
+        call.arguments = CountedArguments(value="argument")
+
+    scenario.steps.validation.check = check  # type: ignore[attr-defined,method-assign]
+    result = call_with_body(scenario, lambda call: fresh_body_result())
+
+    assert result.status is EnvelopeStatus.ok
+    assert CountedArguments.copies == 1
+
+
+def test_arguments_two_failing_steps_and_a_failing_body_changed_in_place_are_each_restored() -> None:
+    scenario = Scenario()
+    seen: list[tuple[str, JsonObject | None]] = []
+
+    def change(call: CallState) -> None:
+        assert call.arguments is not None
+        call.arguments["value"] = "changed"
+
+    def body(call: CallState) -> Envelope:
+        seen.append(("body", dict(call.arguments or {})))
+        change(call)
+        raise StepBroke(f"body broke on {SEED}")
+
+    def telemetry_commit(call: CallState) -> None:
+        seen.append(("after the body", dict(call.arguments or {})))
+
+    scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    scenario.steps.provenance.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    scenario.steps.telemetry.commit = telemetry_commit  # type: ignore[method-assign]
+    call_with_body(scenario, body)
+
+    assert seen == [("body", RAW), ("after the body", RAW)]
+
+
+def test_arguments_a_step_replaced_are_what_a_later_failing_step_is_restored_to() -> None:
+    scenario = Scenario()
+    seen: list[JsonObject | None] = []
+    replacement: JsonObject = {"value": "replaced"}
+
+    def replace(call: CallState) -> None:
+        call.arguments = dict(replacement)
+
+    def change(call: CallState) -> None:
+        assert call.arguments is not None
+        call.arguments["value"] = "changed"
+
+    def body(call: CallState) -> Envelope:
+        seen.append(call.arguments)
+        return fresh_body_result()
+
+    scenario.steps.policy.inbound = lambda call: replace(call)  # type: ignore[method-assign,assignment,return-value]
+    scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    call_with_body(scenario, body)
+
+    assert seen == [replacement]
+
+
 def test_the_report_keeps_its_own_copy_of_a_refused_inputs_finding(tmp_path: Path) -> None:
     project, outside = tmp_path / "project", tmp_path / "outside.txt"
     project.mkdir()
