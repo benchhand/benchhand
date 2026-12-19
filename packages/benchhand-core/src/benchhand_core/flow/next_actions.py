@@ -27,8 +27,9 @@ What the gate state proposes, in order:
 
 A step names `to`, and the version: a staged gate's recorded step names the version its provisional decision is
 on, a plain edge none, and any other gate step `version`. Whether it waits for the user is the gate's own rule
-(`asks_user`): a gate step that needs an approval does. The preflight then judges the exact call the step names,
-once:
+(`asks_user`): a gate step that needs an approval does. The preflight then judges the exact call the step names.
+It judges it once, but for a step that waits for the user and names no gate view, which it judges a second time
+with the fresh view the first refusal shows (`_approved`):
 
 - a step that doesn't wait for the user, as it stands: taken, it is the step's call with `needs_user` false;
 - a step that waits for the user, with the user's approval of the gate view it shows: taken, it is the step's call

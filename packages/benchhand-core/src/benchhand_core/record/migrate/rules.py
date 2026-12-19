@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from benchhand_core.record.documents import LEGACY
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import FormatError
-from benchhand_core.record.migrate import decisions, product
+from benchhand_core.record.migrate import decisions, hand_edits, product
 from benchhand_core.record.migrate.inventory import matches
 from benchhand_core.record.migrate.renames import csv_columns, csv_numbers, yaml_keys
 from benchhand_core.record.migrate.rule import Rule
@@ -105,6 +105,31 @@ RULES: tuple[Rule, ...] = (
         transform=yaml_keys(
             (("entries", ANY, "waiver"), ("dispositions", ANY, "waiver")), {"expires": "valid_until"}
         ),
+    ),
+    Rule(
+        id="fit-limits-mm",
+        documents=(f"{LEGACY}/interfaces.yaml",),
+        changes="a fit's limits_mm key is refused until the user moves its limits into the fit's note and "
+        "deletes it; record version 3 has no field for explicit fit limits",
+        source="the test project's patched plugin (no prototype commit; prototype PR #348 is open)",
+        fixture=_fixture("fit-limits-mm"),
+        transform=hand_edits.fit_limits,
+    ),
+    Rule(
+        id="assembly-bench-sub-build",
+        documents=(f"{LEGACY}/assembly.yaml",),
+        changes="a bench step with no sub_build is refused until the user names the sub-build it opens",
+        source="the test project (no prototype commit; the sub-build form is prototype #334)",
+        fixture=_fixture("assembly-bench-sub-build"),
+        transform=hand_edits.bench_sub_build,
+    ),
+    Rule(
+        id="assembly-place-retained-by",
+        documents=(f"{LEGACY}/assembly.yaml",),
+        changes="a step whose retained_by is one step id is refused until the user writes it as a list",
+        source="the test project (no prototype commit)",
+        fixture=_fixture("assembly-place-retained-by"),
+        transform=hand_edits.retained_by_scalar,
     ),
     Rule(
         id="decision-gate",

@@ -20,7 +20,7 @@ The run reads the copy and writes nothing in it. It writes its journal measureme
 
 ## Registry entries
 
-Each entry's default and minimum come from its generated field, and its ceiling is 16 times the default (256 levels for a depth), except `providers.stderr_tail_bytes`, whose ceiling is the stderr ring's minimum. A test checks this table against the registry.
+Each entry's default and minimum come from its generated field, and its ceiling is 16 times the default (256 levels for a depth), except `providers.stderr_tail_bytes`, whose ceiling is the stderr ring's minimum, and `server.max_in_flight_calls`, whose ceiling spec 014 states as 64 (bead `bhn-mjk9u`). A test checks this table against the registry.
 
 | Name | Owner | Default | Minimum | Ceiling | Unit |
 |---|---|---|---|---|---|
@@ -39,6 +39,9 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | flow.excerpt_max_chars | 001 | 200 | 1 | 3,200 | chars |
 | flow.max_issues | 001 | 100 | 1 | 1,600 | entries |
 | flow.max_view_packets | 001 | 200 | 1 | 3,200 | entries |
+| freecad.addon_fetch_timeout_s | 015 | 600 | 1 | 9,600 | seconds |
+| freecad.probe_timeout_s | 015 | 120 | 1 | 1,920 | seconds |
+| freecad.version_read_timeout_s | 015 | 15 | 1 | 240 | seconds |
 | jobs.journal_max_rows | 004 | 20,000 | 1 | 320,000 | entries |
 | jobs.journal_retention_days | 004 | 30 | 1 | 480 | days |
 | jobs.log_max_bytes | 004 | 16,777,216 | 1 | 268,435,456 | bytes |
@@ -60,6 +63,11 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | providers.warm_pool_size | 010 | 4 | 1 | 64 | entries |
 | record.quote_max_chars | 007 | 120 | 1 | 1,920 | chars |
 | record.yaml_max_bytes | 007 | 1,048,576 | 1,024 | 4,194,304 | bytes |
+| server.max_in_flight_calls | 014 | 8 | 1 | 64 | entries |
+| server.max_request_bytes | 014 | 2,097,152 | 1,048,576 | 33,554,432 | bytes |
+| server.max_waiting_calls | 014 | 64 | 0 | 1,024 | entries |
+| server.roots_discovery_timeout_s | 014 | 2 | 1 | 32 | seconds |
+| server.shutdown_grace_s | 014 | 10 | 1 | 160 | seconds |
 
 ## Fixed constants
 
@@ -102,6 +110,7 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | env.DOWNLOAD_MAX_BYTES | 009 | 2,147,483,648 | bytes |
 | env.EXTRACT_MAX_BYTES | 009 | 8,589,934,592 | bytes |
 | env.EXTRACT_MAX_ENTRIES | 009 | 200,000 | entries |
+| freecad.ADDON_FETCH_MAX_BYTES | 015 | 536,870,912 | bytes |
 
 ## Record copy
 

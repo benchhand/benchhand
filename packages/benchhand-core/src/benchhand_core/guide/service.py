@@ -21,6 +21,11 @@ A role that the flow doesn't name is refused with ``guide.role_unknown`` and a n
 the lead (FR-015). A role with no fragment at the stage gets the lead's. With no open project the guide renders
 ``guides/open-project.md`` with status ``ok`` and the engine's next actions (FR-020).
 
+A request may name a stage (bhn-tu5g8). A stage other than the project's current one, or any stage with no project
+open, gets reference guidance: the stage's goal, the role's steps and the tools its fragment lists, with
+``reference`` true, and no open gate, next action or finding, because the engine's gate advice concerns only where
+the project is. The stage named as the current one gets the live guide.
+
 A unit names one item of the record (FR-016; research R15). The guide then lists only the open gates and next
 actions that the engine's state says concern that item, and the findings whose subject is the unit; a value in a
 next action's arguments that equals the unit doesn't count. A unit that names no item is refused with
@@ -219,17 +224,62 @@ def _guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) 
     if role not in _roles(stages):
         return _refused(request, _ROLE_REFUSAL, role)
     state = source.read()
-    unit = request.unit
     if isinstance(state, NoProject):
-        if unit is not None:
-            return _refused(request, _unit_refusal(unit, ()), unit)
-        return _no_project(reader, stages, role, state)
-    if unit is None:
+        return _without_project(request, reader, stages, role, state)
+    return _with_project(request, reader, stages, role, state)
+
+
+def _without_project(
+    request: GuideRequest, reader: GuideReader, stages: FlowStages, role: str, state: NoProject
+) -> Envelope:
+    if request.unit is not None:
+        return _refused(request, _unit_refusal(request.unit, ()), request.unit)
+    if request.stage is not None:
+        return _reference_guide(reader, stages, role, request.stage, None)
+    return _no_project(reader, stages, role, state)
+
+
+def _with_project(
+    request: GuideRequest, reader: GuideReader, stages: FlowStages, role: str, state: FlowState
+) -> Envelope:
+    unit = request.unit
+    item = None
+    if unit is not None:
+        named = [item for item in state.items if item.name == unit]
+        if len(named) != 1:
+            return _refused(request, _unit_refusal(unit, named), unit)
+        item = named[0]
+    if request.stage is not None and request.stage != state.stage:
+        return _reference_guide(reader, stages, role, request.stage, unit)
+    if unit is None or item is None:
         return _project(reader, stages, role, state, _whole(state))
-    named = [item for item in state.items if item.name == unit]
-    if len(named) != 1:
-        return _refused(request, _unit_refusal(unit, named), unit)
-    return _project(reader, stages, role, state, _narrowed(state, unit, named[0]))
+    return _project(reader, stages, role, state, _narrowed(state, unit, item))
+
+
+def _reference_guide(
+    reader: GuideReader, stages: FlowStages, role: str, stage: Stage, unit: str | None
+) -> Envelope:
+    """The guidance of a stage that isn't the project's current one, or of any stage with no project open: the
+    stage's goal, the role's steps and the tools its fragment lists, marked ``reference``. It holds no open gate,
+    no next action and no finding, because the project isn't at the stage and the engine's gate advice concerns
+    only where it is (bhn-tu5g8). ``unit`` is validated by the caller and echoed; it narrows nothing here, because
+    the steps and tools depend only on the stage and the role."""
+    fragment = _reference(stages, stage, role)
+    steps = _render(reader, fragment)
+    goal = _goal(_render(reader, _reference(stages, stage, LEAD)))
+    tools = relevant_tools(reader, checks=(), fragment=steps, next_actions=(), checks_off=())
+    payload = GuideProjectPayload(
+        stage=stage,
+        goal=goal,
+        role=role,
+        fragment=fragment,
+        reference=True,
+        unit=unit,
+        steps=steps,
+        tools=tools,
+        open_gates=[],
+    )
+    return _ok(payload, (), ())
 
 
 def _project(reader: GuideReader, stages: FlowStages, role: str, state: FlowState, view: _View) -> Envelope:

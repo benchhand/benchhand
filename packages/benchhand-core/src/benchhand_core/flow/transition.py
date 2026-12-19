@@ -113,6 +113,7 @@ from benchhand_core.flow.activation import (
     gate_context,
     read_sealed_version,
     refused_sealed_version,
+    routed_versions,
 )
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
@@ -144,7 +145,7 @@ from benchhand_core.flow.gates import (
     DerivedGate,
     counted_gate_decisions,
 )
-from benchhand_core.flow.item_states import Selector, item_states
+from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, item_states
 from benchhand_core.flow.items import Membership
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
@@ -284,6 +285,9 @@ class TransitionState:
     policy: EffectivePolicy | None = None
     context: GateContext | None = None
     sealed: dict[str, SealedVersion] = field(default_factory=dict)
+    # The item states the commitments' currency is judged on, read once in `_load`; None for a record with no
+    # commitment.
+    states: ItemStates | None = None
     # The requested version's folder, re-hashed once in `_load` for the gates, the digest and the snapshot, or why
     # its read refused; None when the request names no version.
     checked: SealedFolder | BuiltVersionError | None = None
@@ -485,6 +489,14 @@ def _sealed_version(call: TransitionState, root: Path, record: Record, label: st
     return read_sealed_version(root, record, checked, legacy_record=call.legacy_record)
 
 
+def _item_states(call: TransitionState, root: Path, record: Record) -> ItemStates | None:
+    """The item states the commitments' currency is judged on; None for a record with no commitment, which has
+    nothing to judge."""
+    if not record.product.flow.commitments:
+        return None
+    return current_item_states(root, record, Selector.of(call.flow, call.cel))
+
+
 def _load(call: TransitionState) -> FlowResult | None:
     """The record, validated, the effective policy and the gate states, read once under the project lock. Either
     one that doesn't load is the call's result."""
@@ -506,7 +518,9 @@ def _load(call: TransitionState) -> FlowResult | None:
         for label in sorted(_labels(call, read.record))
         if (found := _sealed_version(call, root, read.record, label))
     }
-    call.policy, call.sealed = loaded.policy, sealed
+    call.states = _item_states(call, root, read.record)
+    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states)
+    call.policy, call.sealed = loaded.policy, routed_versions(inputs, sealed)
     call.read_stage = read.record.product.flow.stage
     _derive(call)
     call.reopening = call.pending
@@ -517,7 +531,8 @@ def _derive(call: TransitionState) -> None:
     """The gate states of the record the call judges, and its pending VOIDs with the stage they reopen."""
     record = _record_of(call)
     assert call.policy is not None
-    call.context = gate_context(GateInputs(call.flow, record, call.policy, call.facts), call.cel, call.sealed)
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states)
+    call.context = gate_context(inputs, call.cel, call.sealed)
     call.pending, call.reopened = _pending_voids(call.context.gates, record.product.flow.stage)
 
 
@@ -681,14 +696,16 @@ def _resolve_edge(call: TransitionState) -> FlowResult | None:
 
 def _recorded_ambiguous(call: TransitionState, steps: Sequence[FlowEdge]) -> FlowResult:
     """The refusal of a call without `to` that a recorded step and another step could both take (spec 012, FR-062):
-    one call per candidate edge, with its `to` and the version."""
+    one call per candidate edge, with its `to` and the version. A candidate waits for the user as its gate says
+    (`asks_user`): a gate whose full check passed asks for its human step's approval, and a provisional step, which
+    replays plain, asks for none."""
     actions = [
         GateAction(
             EnvelopeNextAction(
                 tool=TRANSITION_TOOL,
                 arguments={"to": edge.to.value, "version": call.request.version},
                 reason=f"A candidate step: {_describe(edge)}; name it with `to`.",
-                needs_user=False,
+                needs_user=_asks(call, edge),
             ),
             edge.gate,
             call.request.version,
@@ -1463,7 +1480,8 @@ def _derived_after(call: TransitionState) -> tuple[DerivedGate, ...]:
     except RecordError:  # no id is left: the write refuses with the allocator's finding
         return _context_of(call).gates
     record = _with(_record_of(call), _numbered(call.decision, key), _written_stage(call))
-    return gate_context(GateInputs(call.flow, record, call.policy, call.facts), call.cel, call.sealed).gates
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states)
+    return gate_context(inputs, call.cel, call.sealed).gates
 
 
 def _written_stage(call: TransitionState) -> Stage:

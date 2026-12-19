@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/contracts.describe.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/server/contracts-describe.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "contracts.describe arguments, provisional",
+  "description": "Provisional: the arguments of contracts.describe, which reads a schema bundled with the installed package and writes nothing (spec 014, FR-048). The root carries the ContractsDescribeTool descriptor, and the payload is DescribePayload. An $id that isn't published, or a field that isn't an enumerated property of it, is refused with flow.guide as the next action, never a payload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id"
+  ],
+  "properties": {
+    "schema_id": {
+      "$ref": "#/$defs/server.contracts-describe.published_schema_id"
+    },
+    "field": {
+      "description": "A JSON Pointer (RFC 6901) into the schema to an enumerated property; absent asks for the whole schema",
+      "type": "string",
+      "pattern": "^(/([^~/]|~[01])*)*$"
+    }
+  },
+  "examples": [
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
+      "field": "/$defs/stage"
+    }
+  ],
+  "$defs": {
+    "server.contracts-describe.published_schema_id": {
+      "description": "A published schema's $id: https://benchhand.github.io/benchhand/contracts/<dir>/<name>.schema.json, with no fragment",
+      "type": "string",
+      "pattern": "^https://benchhand\\.github\\.io/benchhand/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$"
+    }
+  }
+}

@@ -186,8 +186,10 @@ lint-go: (_need "go") (_need "golangci-lint")
     cd {{celcheck}} && GOTOOLCHAIN=local golangci-lint run ./...
 
 # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
-reuse: (_need "reuse")
-    reuse lint
+# `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is
+# not a mise tool: mise's pipx backend failed on the self-hosted pool. The extra is the encoding detector reuse needs.
+reuse:
+    uvx --from 'reuse[charset-normalizer]==6.3.0' reuse lint
 
 # Spelling in source, docs and config (_typos.toml lists what is left out and why).
 spell: (_need "typos")
@@ -290,7 +292,7 @@ test-shard-no-cov group splits:
 
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
-# merge queue's eight shards and a pull request's six.
+# shard count `select-runner-tests` sets.
 test-shards-complete splits:
     #!/usr/bin/env bash
     set -euo pipefail
