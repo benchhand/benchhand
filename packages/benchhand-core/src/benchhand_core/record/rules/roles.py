@@ -243,17 +243,22 @@ def _scene_path(role: Role, group: ContextGroup | None, product_path: TreePath |
     return (PRODUCT_GROUP, *(product_path or ()))
 
 
+def sourcing_of(part: Part | None) -> tuple[MakeBuy | None, PurchasedClass | None]:
+    """The sourcing of `part`: its make_buy and, for a bought part, its class, `other` when it states none (FR-036);
+    no sourcing for a PN with no part record."""
+    if part is None:
+        return None, None
+    if part.make_buy is MakeBuy.buy:
+        return part.make_buy, part.purchased_class or PurchasedClass.other
+    return part.make_buy, None
+
+
 def _resolve(
     occurrence: Occurrence, stated: _Stated, part: Part | None, named: set[str], container: TreePath | None
 ) -> ResolvedOccurrence:
-    sourcing = part.make_buy if part is not None else None
+    sourcing, purchased = sourcing_of(part)
     role = _role(stated, part)
     group = _context_group(stated.context_group, sourcing) if role is Role.context else None
-    purchased = (
-        (part.purchased_class or PurchasedClass.other)
-        if part is not None and sourcing is MakeBuy.buy
-        else None
-    )
     product_path = _product_path(role, sourcing, purchased, container)
     return ResolvedOccurrence(
         id=occurrence.id,

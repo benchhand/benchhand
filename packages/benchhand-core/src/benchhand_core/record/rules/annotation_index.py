@@ -22,9 +22,11 @@ a fit, and its hole a hole, a heat-set bore is a hole, and a critical surface of
 record has no way to state a slot, so a callout on a slot can't be confirmed.
 
 A step's occurrence reference resolves through the assembly inventory (rules/assembly.py), so a PN placed more
-than once names no occurrence.
-STUB(bhn-0hfs): references resolve against the assembly contract as it is now, by operation id; spec 006's step
-ids and stable identity replace that (spec 005 T027).
+than once names no occurrence. A step resolves by spec 006's step id: the id of an assembly operation, whichever of
+its 13 kinds (ADR-0021). An occurrence's role, context group, sourcing, purchased-part class and stable identity
+(`PN@occurrence`, FR-052) are spec 006's resolution of it (rules/roles.py, ResolvedOccurrence). A part the
+resolution doesn't reach, such as one no subassembly places, takes its sourcing from its part record by the same
+rule (roles.sourcing_of).
 """
 
 from __future__ import annotations
@@ -35,12 +37,13 @@ from typing import Any
 
 from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
 from benchhand_contracts.models.record.interfaces_schema import Face, Interface, Surface
+from benchhand_contracts.models.record.part_schema import MakeBuy, PurchasedClass
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordMissingError
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory
-from benchhand_core.record.rules.roles import ResolvedOccurrence
+from benchhand_core.record.rules.roles import ResolvedOccurrence, sourcing_of
 from benchhand_core.record.store import RecordRead
 
 JsonMap = Mapping[str, Any]
@@ -48,6 +51,8 @@ JsonMap = Mapping[str, Any]
 Feature = tuple[str, str]
 # A feature declared on a component of its part, or on no component (None).
 Scoped = tuple[str, str, str | None]
+# A part's make_buy and, for a bought part, its purchased-part class.
+Sourcing = tuple[MakeBuy, PurchasedClass | None]
 
 
 @dataclass(frozen=True)
@@ -67,8 +72,11 @@ class RecordIndex:
     joints: frozenset[str] | None
     steps: Mapping[str, JsonMap] | None  # each assembly step by its id
     interfaces: frozenset[str] | None
-    # each occurrence's resolved role and context group, by its id; empty when the roles can't resolve
-    roles: Mapping[str, tuple[Role, ContextGroup | None]]
+    # spec 006's resolution of each occurrence, by its id; empty when the roles can't resolve
+    resolved: Mapping[str, ResolvedOccurrence]
+    sourced: Mapping[
+        str, Sourcing
+    ]  # each part record's sourcing, by its number, for a part no occurrence resolves
 
     def has_part(self, pn: str) -> bool:
         return pn in self.parts or pn in self.unread_parts
@@ -86,8 +94,9 @@ class RecordIndex:
         """The role and context group of the occurrence `ref` names (a PN for an implicit one), or its part's
         default (rules/roles.py): an existing part is context in the existing group, any other a product."""
         ident = ref[1:] if ref.startswith("@") else ref
-        if ident in self.roles:
-            return self.roles[ident]
+        found = self.resolved.get(ident)
+        if found is not None:
+            return found.role, found.context_group
         part = self.parts.get(ref)
         if part is None:
             return None
@@ -97,11 +106,27 @@ class RecordIndex:
             else (Role.product, None)
         )
 
-    def sourcing(self, ref: str) -> str | None:
-        """The make_buy of the part `ref` names, directly or through its occurrence; None when unknown."""
-        pn = (self.occurrences or {}).get(ref[1:]) if ref.startswith("@") else ref
-        part = self.parts.get(pn) if pn is not None else None
-        return None if part is None else part.get("make_buy")
+    def sourcing(self, ref: str) -> Sourcing | None:
+        """The make_buy and purchased-part class of the part `ref` names, directly or through its occurrence, as
+        spec 006 resolves them; None when unknown."""
+        ident = ref[1:] if ref.startswith("@") else ref
+        found = self.resolved.get(ident)
+        if found is not None:
+            return None if found.sourcing is None else (found.sourcing, found.purchased_class)
+        pn = (self.occurrences or {}).get(ident) if ref.startswith("@") else ref
+        return self.sourced.get(pn) if pn is not None else None
+
+    def identity(self, ref: str) -> str | None:
+        """The stable identity of the part or occurrence `ref` names (spec 006, FR-052): spec 006's resolution's
+        `PN@occurrence` for an occurrence, the part number for a part; None for an occurrence the resolution doesn't
+        hold and a part the record lacks."""
+        if ref.startswith("@"):
+            found = self.resolved.get(ref[1:])
+            return None if found is None else found.identity
+        found = self.resolved.get(ref)
+        if found is not None:
+            return found.identity
+        return ref if self.has_part(ref) else None
 
 
 def _unavailable(read: RecordRead, path: str) -> bool:
@@ -313,5 +338,15 @@ def index(
         joints=assembly.joints,
         steps=assembly.steps,
         interfaces=_interface_ids(read),
-        roles={ident: (found.role, found.context_group) for ident, found in (resolved or {}).items()},
+        resolved=dict(resolved or {}),
+        sourced=_sourced(read),
     )
+
+
+def _sourced(read: RecordRead) -> dict[str, Sourcing]:
+    sourced: dict[str, Sourcing] = {}
+    for pn, part in read.parts.items():
+        make_buy, purchased = sourcing_of(part)
+        if make_buy is not None:
+            sourced[pn] = (make_buy, purchased)
+    return sourced
