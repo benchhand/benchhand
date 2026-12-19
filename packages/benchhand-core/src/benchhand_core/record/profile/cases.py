@@ -4,49 +4,91 @@
 
 """The authored analysis cases that the FEA-off conflict reads (spec 005, FR-009, FR-047 and FR-083).
 
-`authored_cases(root)` lists `design/analysis/cases/` and reads nothing in it. Each entry of the folder, OS and tool
-junk aside (`ignore.is_junk`), is an authored case. A case folder `<ID>/`, where migrate copies the prototype's
+`authored_cases(root)` lists `design/analysis/cases/`. Each entry of the folder, OS and tool junk aside
+(`ignore.is_junk`), is an authored case. A case folder `<ID>/`, where migrate copies the prototype's
 `hw/analysis/cases/<ID>/case.yaml`, is a real folder (by `lstat`, no link followed) whose name is a case id; any
-other entry, a file, a link or a folder whose name is no case id, is an authored case with no name safe to show.
-The listing doesn't tell an FEA case from a stack-up case: the prototype told them apart by the contents of
-`case.yaml`, and a case folder declares no type the listing could see, so every case counts.
+other entry, a file, a link or a folder whose name is no case id, is an authored case with no name safe to show, and
+counts as an FEA case without being read.
+
+A case folder holds an FEA case or a stack-up case, and its `case.yaml` tells them apart, as the prototype did
+(`reference/skills/cad-record/tests/test_validate.py`, `test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case`):
+a mapping that names `contributors` and neither `step` nor `loads` is a stack-up case and isn't returned, so it
+conflicts with nothing. Anything else is returned as an FEA case, so a case that can't be told apart stays a conflict
+(fail closed): one that names `step` or `loads`, one that names both kinds of key or neither, and a `case.yaml` that
+isn't a mapping. A `case.yaml` that is absent, can't be read, isn't YAML, or is past a byte, depth or alias bound of
+the record reader (`store.read_yaml`) is returned too, and gives its named finding at `case.yaml`, beside the conflict
+at the folder. Only a case folder is read, once, and only while FEA is off.
 
 The folder is resolved inside the project before it is listed, and the listing visits at most `PROFILE_CASE_LIMIT`
-entries, junk included. Past it, the result is one `record.too_large` that names the folder and the bound, and no
-case. A folder that is truly absent, missing inside a folder that exists, holds no case. A folder that resolves
-outside the project, can't be listed, or is present as a link whose target is missing gives its named finding and
-no case, so a listing that fails never passes as an empty one."""
+entries, junk included. Past it, the result is one refusal that names the folder and the bound, and no case. A
+folder that is truly absent, missing inside a folder that exists, holds no case. A folder that resolves outside the
+project, can't be listed, or is present as a link whose target is missing gives its named finding and no case, so a
+listing that fails never passes as an empty one."""
 
 from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError, WorkLimit
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.record.store import project_file, unreadable
+from benchhand_core.record.store import project_file, read_yaml, unreadable
 
 CASES_DIR = f"{documents.DESIGN}/analysis/cases"
 CASE_ID = re.compile(r"[a-z][a-z0-9_-]*")
 """The pattern of an analysis case id (`contracts/record/interfaces.tsp`, `stack_case`), so a safe label (FR-082)."""
+STACK_UP_KEY = "contributors"
+"""The key of a stack-up case's `case.yaml`, the tolerance stack's contributors."""
+FEA_KEYS = frozenset({"step", "loads"})
+"""The keys of an FEA case's `case.yaml`: its geometry and its loads."""
 PROFILE_CASE_LIMIT = WorkLimit("record.profile_case_entries", 2_000, "entries")
 """The most entries of `design/analysis/cases/` that the profile check visits, junk included (FR-083)."""
 
 
 def authored_cases(root: Path) -> tuple[tuple[str | None, ...], list[Finding]]:
-    """The authored cases of the project at `root`, and the finding of a listing that failed. Each case folder is
-    its id, in name order; None, last and once, stands for every other authored entry, whose name isn't shown."""
+    """The authored FEA cases of the project at `root`, and the findings of a listing or a `case.yaml` that failed.
+    Each case folder that isn't a stack-up case is its id, in name order; None, last and once, stands for every other
+    authored entry, whose name isn't shown."""
     try:
-        return _listed(project_file(root, CASES_DIR)), []
+        listed = _listed(project_file(root, CASES_DIR))
     except FileNotFoundError as failure:
         return (), [] if _absent(root) else unreadable(CASES_DIR, failure).findings()
     except RecordError as refusal:
         return (), refusal.findings()
     except OSError as failure:
         return (), unreadable(CASES_DIR, failure).findings()
+    return _fea_cases(root, listed)
+
+
+def _fea_cases(root: Path, listed: tuple[str | None, ...]) -> tuple[tuple[str | None, ...], list[Finding]]:
+    """`listed` without its stack-up cases, and the finding of each `case.yaml` that failed to read."""
+    kept: list[str | None] = []
+    findings: list[Finding] = []
+    for name in listed:
+        if name is None:
+            kept.append(name)
+            continue
+        stack_up, found = _is_stack_up(root, f"{CASES_DIR}/{name}/case.yaml")
+        findings += found
+        if not stack_up:
+            kept.append(name)
+    return tuple(kept), findings
+
+
+def _is_stack_up(root: Path, path: str) -> tuple[bool, list[Finding]]:
+    """Whether the `case.yaml` at `path` is a stack-up case, and the finding of a read that failed. Only a mapping
+    that names the stack-up key and no FEA key is one."""
+    try:
+        case = read_yaml(root, path)
+    except RecordError as failure:
+        return False, failure.findings()
+    if not isinstance(case, Mapping):
+        return False, []
+    return STACK_UP_KEY in case and FEA_KEYS.isdisjoint(case), []
 
 
 def _absent(root: Path) -> bool:

@@ -446,6 +446,20 @@ def _parse(spec: DocumentSpec, text: str) -> Any:
         raise RecordReadError.from_format(spec.path, error) from error
 
 
+def read_yaml(root: Path, path: str) -> Any:
+    """The YAML value of the file `path` under `root`, read and parsed with the record's bounds: its bytes
+    (`byte_limit`), depth and aliases. RecordTooLargeError past one, `RecordReadError` for text that isn't YAML or
+    can't be read, RecordMissingError for an absent file and `record.path_refused` for one outside the project. The
+    value is no document of the record, so no contract is applied."""
+    text = read_text(root, path)
+    try:
+        return parse_yaml(text)
+    except TooLarge as refusal:
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
+    except FormatError as error:
+        raise RecordReadError.from_format(path, error) from error
+
+
 def read_document(root: Path, spec: DocumentSpec) -> Any:
     """One document as its model (a CSV file as a list of row models), checked against its contract;
     product.yaml also against the record version."""

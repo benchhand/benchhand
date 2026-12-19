@@ -9,10 +9,12 @@ Ported from the `Conflicts` cases of `reference/skills/cad-record/tests/test_flo
 differs from the oracle, and why:
 
 - The oracle's gate took the parsed documents and FEA case ids; here the check reads the record from disk, and an
-  authored FEA case is an entry of `design/analysis/cases/`, listed and never parsed. The oracle's
+  authored case is an entry of `design/analysis/cases/`. The oracle's
   `test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case` told the case types apart by `case.yaml`'s
-  contents; a case folder declares no type the listing could see, so here a stack-up case conflicts with FEA off
-  too, whether or not an interface cites it.
+  contents, and so does the check, by a bounded read of each case folder's `case.yaml`: a case that names
+  `contributors` and neither `step` nor `loads` is a stack-up case and conflicts with nothing, and whether or not an
+  interface cites it is of no weight. A case that is ambiguous, or whose `case.yaml` doesn't read, stays a conflict
+  and a read that fails is a named finding (bead bhn-48zhx).
 - A conflict is one `profile.conflict` per pair: it sits at the record value the profile conflicts with, by file and
   pointer, and its message names the profile field, so no two findings of the code share a location (FR-083). The
   oracle's `refuse` flag has no counterpart: every conflict is an error, and whether it blocks at a stage is spec
@@ -39,6 +41,7 @@ from benchhand_core.record.finding import Finding
 from benchhand_core.record.profile.cases import CASES_DIR as CASES
 from benchhand_core.record.profile.cases import PROFILE_CASE_LIMIT
 from benchhand_core.record.profile.check import check_profile
+from benchhand_core.record.store import MAX_DOCUMENT_BYTES
 
 CONFLICT = "profile.conflict"
 PRODUCT = documents.PRODUCT.path
@@ -165,6 +168,12 @@ def test_fea_off_conflicts_with_each_fea_case_and_requirement_at_its_own_locatio
     ]
 
 
+def test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case(printing: Path) -> None:
+    author_case(printing, "arm_stack", STACK_CASE)
+    answer(printing, fea={"enabled": False})
+    assert check_profile(printing) == []
+
+
 def test_a_case_an_interface_cites_as_its_stack_up_case_still_conflicts_and_os_junk_is_no_case(
     printing: Path,
 ) -> None:
@@ -182,9 +191,71 @@ def test_a_case_an_interface_cites_as_its_stack_up_case_still_conflicts_and_os_j
     edit(printing, INTERFACES, stacked)
     answer(printing, fea={"enabled": False})
     assert [(path, subject) for _kind, path, _at, subject, _other in found(printing)] == [
-        (f"{CASES}/arm_stack", "arm_stack"),
         (f"{CASES}/bracket_load", "bracket_load"),
     ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "contributors: []\nstep: bracket.step\n",  # both kinds of key
+        "contributors: []\nloads: []\n",
+        "name: unknown\n",  # neither
+        "{}\n",
+        "- contributors\n",  # not a mapping
+        "",
+    ],
+)
+def test_a_case_that_is_not_plainly_a_stack_up_case_conflicts(printing: Path, text: str) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("contributors: [unclosed\n", "record.unreadable"),
+        ("\ufffe: [\n", "record.unreadable"),
+        ("deep: " + "[" * 65 + "]" * 65 + "\n", "record.work_limit"),
+        ("a: &a [x]\nb: [" + ", ".join(["*a"] * 1001) + "]\n", "record.work_limit"),
+    ],
+)
+def test_a_case_yaml_that_does_not_read_is_a_named_finding_and_a_conflict(
+    printing: Path, text: str, code: str
+) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert [(item.code, item.path) for item in check_profile(printing)] == [
+        (code, f"{CASES}/arm_stack/case.yaml"),
+        (CONFLICT, f"{CASES}/arm_stack"),
+    ]
+
+
+def test_a_case_folder_with_no_case_yaml_is_a_named_finding_and_a_conflict(printing: Path) -> None:
+    (printing / CASES / "arm_stack").mkdir(parents=True)
+    answer(printing, fea={"enabled": False})
+    assert [(item.code, item.path) for item in check_profile(printing)] == [
+        ("record.missing", f"{CASES}/arm_stack/case.yaml"),
+        (CONFLICT, f"{CASES}/arm_stack"),
+    ]
+
+
+def test_a_case_yaml_past_the_byte_cap_is_refused_unread_and_still_conflicts(printing: Path) -> None:
+    author_case(printing, "arm_stack", STACK_CASE)
+    (printing / CASES / "arm_stack" / "case.yaml").write_text(
+        STACK_CASE + "#" + "x" * MAX_DOCUMENT_BYTES.value, encoding="utf-8"
+    )
+    answer(printing, fea={"enabled": False})
+    assert [(item.code, item.path, item.subject) for item in check_profile(printing)] == [
+        ("record.work_limit", f"{CASES}/arm_stack/case.yaml", MAX_DOCUMENT_BYTES.name),
+        (CONFLICT, f"{CASES}/arm_stack", "arm_stack"),
+    ]
+
+
+def test_a_case_yaml_is_read_only_while_fea_is_off(printing: Path) -> None:
+    author_case(printing, "arm_stack", "contributors: [unclosed\n")
+    assert check_profile(printing) == []
 
 
 def test_entries_that_are_no_case_folder_with_a_case_id_conflict_once_at_the_case_folder(
