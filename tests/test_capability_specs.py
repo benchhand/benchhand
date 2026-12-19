@@ -328,7 +328,61 @@ def test_the_selection_change_impact_spec_has_the_block_sections_of_its_plan() -
         "SI-8",
     ]
     assert sorted(spec.block_sections()) == sorted(block["id"] for block in spec.blocks)
-    assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 23)]
+
+
+KERNEL_CAPABILITIES = ["model-build", "model-export", "model-inspect", "model-diff", "part-sdk"]
+
+
+def _build_kernel_interface() -> Any:
+    index = load_index(REPO_ROOT)
+    return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "build-kernel-interface")
+
+
+def test_the_specs_index_lists_the_build_kernel_interface_spec_and_not_its_capabilities_as_unspecced() -> (
+    None
+):
+    index = load_index(REPO_ROOT)
+    spec = _build_kernel_interface()
+
+    assert (REPO_ROOT / SPECS_DIR / "build-kernel-interface.md").is_file()
+    assert "build-kernel-interface" in index.specs
+    assert spec.capabilities == KERNEL_CAPABILITIES
+    assert [c for c in KERNEL_CAPABILITIES if c in index.not_yet_specced or c in index.speckit] == []
+
+
+def test_the_generated_page_names_the_build_kernel_interface_spec_for_its_phase_4_capabilities() -> None:
+    page = (REPO_ROOT / PAGE_FILE).read_text(encoding="utf-8")
+
+    others = next(line for line in page.splitlines() if line.startswith("The specs also cover"))
+    for capability in KERNEL_CAPABILITIES:
+        assert f"`{capability}` (build-kernel-interface)" in others
+    assert (
+        "| [build-kernel-interface](build-kernel-interface.md) | Build kernel interface | in-progress | "
+        "`model-build`, `model-export`, `model-inspect`, `model-diff`, `part-sdk` | 10 | 1 S, 5 M, 4 L |"
+    ) in page.splitlines()
+
+
+def test_the_build_kernel_interface_spec_closes_or_defers_every_register_entry_joined_to_it() -> None:
+    spec = _build_kernel_interface()
+
+    assert joined_issues(spec, load_sources(REPO_ROOT)) == ["IR-130", "IR-160", "IR-162", "IR-202", "IR-227"]
+    assert spec.closes == []
+    assert sorted((entry["id"], entry["to"]) for entry in spec.defers) == [
+        ("IR-130", "step-import"),
+        ("IR-160", "assembly-steps-and-coupons"),
+        ("IR-162", "product-scene-structure"),
+        ("IR-202", "job-journal"),
+        ("IR-227", "product-scene-structure"),
+    ]
+
+
+def test_the_build_kernel_interface_spec_has_a_block_section_for_each_block_of_its_plan() -> None:
+    spec = _build_kernel_interface()
+
+    assert [block["id"] for block in spec.blocks] == [f"BK-{n}" for n in range(1, 11)]
+    assert sorted(spec.block_sections()) == sorted(block["id"] for block in spec.blocks)
+    assert [len(spec.block_sections()[block]) for block in sorted(spec.block_sections())] == [1] * 10
+    assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 26)]
 
 
 def _freecad_runtime() -> Any:
