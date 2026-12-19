@@ -2,18 +2,28 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Unpacking a managed FreeCAD download inside its staging folder (spec 015, FR-015 to FR-017 and FR-021; SC-004;
-spec 009 FR-068; ADR-0026): the tar and zip rules of the addon archive, the dmg's counting copy out of a read-only
-mount with a detach on every path, and the AppImage's own extraction under a monitor. Each call passes the
-archive's sha256 and an absolute deadline. A stand-in ``hdiutil`` on ``PATH`` and a stand-in AppImage take the
-place of the real tools, so these run on Linux. Every refusal leaves nothing outside the staging folder."""
+"""The managed FreeCAD download (spec 015, FR-013 to FR-019, FR-021, FR-044, FR-054, FR-064, FR-065; SC-004; spec 009
+FR-068; ADR-0026).
+
+The first half unpacks a download inside its staging folder: the tar and zip rules of the addon archive, the dmg's
+counting copy out of a read-only mount with a detach on every path, and the AppImage's own extraction under a monitor.
+Each call passes the archive's sha256 and an absolute deadline. A stand-in ``hdiutil`` on ``PATH`` and a stand-in
+AppImage take the place of the real tools, so these run on Linux. Every refusal leaves nothing outside the staging
+folder.
+
+The second half, from "The download step", runs the step of ``benchhand_core.freecad.install`` against a local
+transport: the offer, consent, the sha256 check before anything is unpacked, the bounds, one atomic publication, a
+retry, two installers and a killed one."""
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import hashlib
 import io
+import json
 import os
+import ssl
 import stat
 import subprocess
 import sys
@@ -23,14 +33,26 @@ import time
 import warnings
 import zipfile
 from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 
+import benchhand_core
 import pytest
 from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.env.freecad_versions_schema import FreecadVersionStatus
 from benchhand_core.env import limits as env_limits
-from benchhand_core.freecad import unpack
+from benchhand_core.freecad import install, unpack
+from benchhand_core.freecad.host import ROOT_VARIABLE, Host
+from benchhand_core.freecad.install import (
+    AlreadyInstalled,
+    Failed,
+    Installed,
+    install_offered,
+    install_pinned,
+)
+from benchhand_core.freecad.lookup import Absent, Selected, lookup
 from benchhand_core.freecad.unpack import (
     ExtractRefused,
     extract_appimage,
@@ -38,6 +60,7 @@ from benchhand_core.freecad.unpack import (
     extract_tar,
     extract_zip,
 )
+from benchhand_core.freecad.versions import VersionList, read_versions
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the managed formats are macOS and Linux only")
 
@@ -977,3 +1000,1309 @@ def test_reaping_a_killed_group_is_bounded(monkeypatch: pytest.MonkeyPatch) -> N
         assert time.monotonic() - started < 5
     finally:
         subprocess.Popen.wait(process)
+
+
+# The download step: ``benchhand_core.freecad.install`` against a local transport.
+
+IMAGE = b"""#!/bin/sh
+[ "$1" = "--appimage-extract" ] || exit 2
+mkdir -p squashfs-root/usr/bin
+echo '#!/bin/sh' > squashfs-root/usr/bin/freecadcmd
+echo "echo 'FreeCAD 1.1.4, Libs: 1.1.4R39000'" >> squashfs-root/usr/bin/freecadcmd
+chmod 755 squashfs-root/usr/bin/freecadcmd
+"""
+BROKEN_IMAGE = b"#!/bin/sh\nexit 3\n"
+NO_COMMAND_IMAGE = b'#!/bin/sh\n[ "$1" = "--appimage-extract" ] || exit 2\nmkdir -p squashfs-root/usr/bin\n'
+SPILLING_IMAGE = (
+    b'#!/bin/sh\n[ "$1" = "--appimage-extract" ] || exit 2\nmkdir squashfs-root\ni=0\n'
+    b"while :; do i=$((i+1)); : > squashfs-root/e$i; sleep 0.01; done\n"
+)
+LINUX_X86 = "linux-x86_64"
+LINUX_URL = "https://example.com/1.1.4/linux-x86_64.appimage"
+FREECADCMD = "squashfs-root/usr/bin/freecadcmd"
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _entry(version: str, status: str, *downloads: tuple[str, str, str]) -> str:
+    """The TOML of one list entry with a download ``(platform, kind, sha256)`` for each platform."""
+    text = (
+        f'[[versions]]\nversion = "{version}"\nstatus = "{status}"\nrelease_url = "https://example.com/{version}"\n'
+        f'checksums_url = "https://example.com/{version}/"\n'
+    )
+    for name, kind, sha in downloads:
+        text += (
+            f'\n[[versions.platforms]]\nname = "{name}"\nkind = "{kind}"\n'
+            f'url = "https://example.com/{version}/{name}.{kind}"\nsha256 = "{sha}"\n'
+        )
+    return text + "\n"
+
+
+def _listing(*entries: str) -> VersionList:
+    listed = read_versions("\n".join(entries).encode())
+    assert listed.findings == ()
+    return listed
+
+
+def _listing_of(image: bytes, status: str = "supported") -> VersionList:
+    return _listing(_entry("1.1.4", status, (LINUX_X86, "appimage", _sha(image))))
+
+
+def _host(tmp_path: Path, *, system: str = "linux", machine: str = "x86_64", **environ: str) -> Host:
+    return Host(
+        system=system,
+        machine=machine,
+        home=tmp_path / "home",
+        environ={"PATH": os.environ["PATH"], **environ},
+        data_dir=tmp_path / "data",
+    )
+
+
+class _Blocks:
+    def __init__(self, blocks: Iterator[bytes], pause: float) -> None:
+        self.blocks = blocks
+        self.pause = pause
+
+    def read(self, size: int, /) -> bytes:
+        time.sleep(self.pause)
+        return next(self.blocks, b"")
+
+    def close(self) -> None:
+        pass
+
+
+class Served:
+    """A local transport: the blocks ``blocks()`` makes for each open, with ``pause`` seconds before each read, and
+    ``on_open`` run at each open. It records the urls it was asked for."""
+
+    def __init__(
+        self,
+        blocks: Callable[[], Iterator[bytes]] = lambda: iter([IMAGE]),
+        *,
+        pause: float = 0.0,
+        on_open: Callable[[], None] | None = None,
+    ) -> None:
+        self.blocks = blocks
+        self.pause = pause
+        self.on_open = on_open
+        self.opened: list[str] = []
+
+    def __call__(self, url: str, timeout_s: float) -> contextlib.closing[_Blocks]:
+        self.opened.append(url)
+        if self.on_open is not None:
+            self.on_open()
+        return contextlib.closing(_Blocks(self.blocks(), self.pause))
+
+
+def _served(data: bytes) -> Served:
+    return Served(lambda: iter([data]))
+
+
+def _names(root: Path) -> list[str]:
+    return sorted(path.name for path in root.iterdir())
+
+
+def _record_text(version: str, sha256: str = "ab" * 32) -> str:
+    return json.dumps(
+        {
+            "version": version,
+            "platform": LINUX_X86,
+            "kind": "appimage",
+            "url": f"https://example.com/{version}/linux-x86_64.appimage",
+            "sha256": sha256,
+            "freecadcmd": FREECADCMD,
+            "installed_at": "2026-12-01T10:00:00Z",
+        }
+    )
+
+
+def _existing_install(host: Host, version: str, sha256: str = "ab" * 32) -> Path:
+    """An install of ``version`` that an earlier run published."""
+    folder = host.managed_root / version
+    command = folder / FREECADCMD
+    command.parent.mkdir(parents=True)
+    command.write_text(f"#!/bin/sh\necho 'FreeCAD {version}'\n", encoding="utf-8")
+    command.chmod(0o755)
+    (folder / "install.json").write_text(_record_text(version, sha256), encoding="utf-8")
+    return folder
+
+
+def _state(folder: Path) -> dict[str, tuple[str, int]]:
+    """Every path under ``folder`` with its bytes or link target and its modification time."""
+    found: dict[str, tuple[str, int]] = {}
+    for path in sorted(folder.rglob("*")):
+        content = os.readlink(path) if path.is_symlink() else "" if path.is_dir() else path.read_text()
+        found[str(path.relative_to(folder))] = (content, path.lstat().st_mtime_ns)
+    return found
+
+
+def _failed(result: object, code: str) -> Failed:
+    assert isinstance(result, Failed), result
+    assert result.finding.code == code
+    return result
+
+
+def test_select_platform_version(tmp_path: Path) -> None:
+    """FR-014: the newest ``supported`` version that has a download for this platform is the one fetched. A newer
+    version with no download here, a ``candidate``, a ``deprecated`` and a ``removed`` one are not offered."""
+    sha = _sha(IMAGE)
+    listed = _listing(
+        _entry("1.3.0", "supported", ("macos-arm64", "dmg", sha)),
+        _entry("1.2.0", "candidate", (LINUX_X86, "appimage", sha)),
+        _entry("1.1.4", "supported", (LINUX_X86, "appimage", sha), ("linux-aarch64", "appimage", sha)),
+        _entry("1.1.0", "supported", (LINUX_X86, "appimage", sha)),
+        _entry("1.0.0", "deprecated", (LINUX_X86, "appimage", sha)),
+        _entry("0.21.2", "removed", (LINUX_X86, "appimage", sha)),
+    )
+    on_x86 = _served(IMAGE)
+    assert isinstance(
+        install_offered(_host(tmp_path / "x86"), consent=True, versions=listed, transport=on_x86), Installed
+    )
+    assert on_x86.opened == [LINUX_URL]
+
+    on_arm = _served(IMAGE)
+    install_offered(
+        _host(tmp_path / "arm", machine="aarch64"), consent=True, versions=listed, transport=on_arm
+    )
+    assert on_arm.opened == ["https://example.com/1.1.4/linux-aarch64.appimage"]
+
+    on_mac = Served(lambda: iter([b"not a disk image"]))
+    install_offered(
+        _host(tmp_path / "mac", system="macos", machine="arm64"),
+        consent=True,
+        versions=listed,
+        transport=on_mac,
+    )
+    assert on_mac.opened == ["https://example.com/1.3.0/macos-arm64.dmg"]
+
+    nowhere = Served()
+    refused = install_offered(
+        _host(tmp_path / "risc", machine="riscv64"), consent=True, versions=listed, transport=nowhere
+    )
+    assert _failed(refused, "freecad.unsupported_version").finding.message == (
+        "no supported FreeCAD has a download for this machine, so none was offered"
+    )
+    assert nowhere.opened == []
+
+
+def test_install_location(tmp_path: Path) -> None:
+    """FR-014, FR-044, research R4: ``<user data folder of benchhand>/freecad/<version>``, or under the folder that
+    ``BENCHHAND_FREECAD_ROOT`` names. The record is the one the lookup reads, and it finds the install."""
+    listed = _listing_of(IMAGE)
+    host = _host(tmp_path)
+
+    result = install_offered(host, consent=True, versions=listed, transport=_served(IMAGE))
+
+    folder = tmp_path / "data" / "freecad" / "1.1.4"
+    assert isinstance(result, Installed)
+    assert result.folder == folder
+    assert {**result.record.model_dump(mode="json"), "installed_at": ""} == {
+        "version": "1.1.4",
+        "platform": LINUX_X86,
+        "kind": "appimage",
+        "url": LINUX_URL,
+        "sha256": _sha(IMAGE),
+        "freecadcmd": FREECADCMD,
+        "installed_at": "",
+    }
+    assert json.loads((folder / "install.json").read_text()) == result.record.model_dump(mode="json")
+    assert _names(tmp_path / "data" / "freecad") == [".1.1.4.lock", "1.1.4"]
+    found = lookup(host, versions=listed)
+    assert isinstance(found, Selected)
+    assert (found.executable, found.source.value, found.version) == (folder / FREECADCMD, "managed", "1.1.4")
+
+    elsewhere = _host(tmp_path / "other", **{ROOT_VARIABLE: str(tmp_path / "shared")})
+    moved = install_offered(elsewhere, consent=True, versions=listed, transport=_served(IMAGE))
+    assert isinstance(moved, Installed)
+    assert moved.folder == tmp_path / "shared" / "1.1.4"
+    assert not (tmp_path / "other" / "data").exists()
+
+
+def test_staging_lies_inside_the_managed_root(tmp_path: Path) -> None:
+    """FR-065: the staging folder is a folder of the managed root, so the one rename stays on one filesystem; it
+    is gone afterwards."""
+    host = _host(tmp_path)
+    seen: list[list[str]] = []
+    served = Served(on_open=lambda: seen.append(_names(host.managed_root)))
+
+    install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=served)
+
+    assert len(seen) == 1
+    assert len(seen[0]) == 2
+    assert seen[0][0] == ".1.1.4.lock"
+    assert seen[0][1].startswith(".staging-1.1.4-")
+    assert _names(host.managed_root) == [".1.1.4.lock", "1.1.4"]
+
+
+def test_sha256_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FR-015, SC-004: a download that isn't the listed bytes is refused before anything is unpacked, and leaves no
+    usable FreeCAD."""
+    host = _host(tmp_path)
+    ran: list[str] = []
+    monkeypatch.setattr(install, "extract_appimage", lambda *args, **kwargs: ran.append("unpacked"))
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE + b"!"))
+
+    refused = _failed(result, "freecad.download_digest_mismatch")
+    assert refused.finding.message == (
+        f"the download of FreeCAD 1.1.4 has sha256 {_sha(IMAGE + b'!')}, not the listed {_sha(IMAGE)}; "
+        "nothing was unpacked"
+    )
+    assert ran == []
+    assert _names(host.managed_root) == [".1.1.4.lock"]
+    assert isinstance(lookup(host, versions=_listing_of(IMAGE)), Absent)
+
+
+FAILURES = {
+    "transport": (IMAGE, "freecad.download_failed"),
+    "digest": (b"#!/bin/sh\nexit 0\n", "freecad.download_digest_mismatch"),
+    "extraction": (BROKEN_IMAGE, "freecad.extract_refused"),
+    "layout": (NO_COMMAND_IMAGE, "freecad.extract_refused"),
+    "caps": (SPILLING_IMAGE, "freecad.extract_refused"),
+}
+
+
+@pytest.mark.parametrize("cause", FAILURES)
+def test_failure_cleans_staging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str) -> None:
+    """FR-016: a failed step removes its staging and leaves the install of another version as it was. The causes
+    are a transfer that breaks, a sha256 mismatch, an AppImage that fails, one without ``freecadcmd`` and one
+    that writes past the fixed entry cap."""
+    image, code = FAILURES[cause]
+    host = _host(tmp_path)
+    earlier = _existing_install(host, "1.1.3")
+    before = _state(earlier)
+    monkeypatch.setattr(env_limits, "EXTRACT_MAX_ENTRIES", 20)
+
+    def broken() -> Iterator[bytes]:
+        yield image[:10]
+        raise ConnectionResetError("connection reset by peer")
+
+    served = Served(broken) if cause == "transport" else _served(image)
+    listed = _listing(
+        _entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(IMAGE if cause == "digest" else image)))
+    )
+    if cause == "digest":
+        served = _served(image)
+
+    failed = _failed(install_offered(host, consent=True, versions=listed, transport=served), code)
+
+    assert failed.finding.severity is Severity.error
+    assert _names(host.managed_root) == [".1.1.4.lock", "1.1.3"]
+    assert _state(earlier) == before
+
+
+def test_transfer_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FR-017: the step's one deadline, ``DOWNLOAD_TIMEOUT_S``, ends a transfer that doesn't finish, and its staging is
+    removed."""
+    assert env_limits.DOWNLOAD_TIMEOUT_S == 1800
+    monkeypatch.setattr(env_limits, "DOWNLOAD_TIMEOUT_S", 0.5)
+    host = _host(tmp_path)
+    slow = Served(lambda: iter(lambda: b"x" * 1024, b""), pause=0.1)
+
+    started = time.monotonic()
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=slow)
+
+    failed = _failed(result, "freecad.download_limit")
+    assert "passed its 0.5-second limit" in failed.finding.message
+    assert time.monotonic() - started < 10
+    assert _names(host.managed_root) == [".1.1.4.lock"]
+
+
+def test_a_second_installer_waits_for_the_version_lock_only_until_the_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    monkeypatch.setattr(env_limits, "DOWNLOAD_TIMEOUT_S", 0.3)
+    host = _host(tmp_path)
+    host.managed_root.mkdir(parents=True)
+    served = Served()
+    with (host.managed_root / ".1.1.4.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=served)
+
+    _failed(result, "freecad.download_limit")
+    assert served.opened == []
+    assert _names(host.managed_root) == [".1.1.4.lock"]
+
+
+def test_fetch_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FR-017: a download past ``DOWNLOAD_MAX_BYTES`` is stopped as the bytes arrive, whatever the server says, and a
+    download of exactly the cap installs."""
+    assert env_limits.DOWNLOAD_MAX_BYTES == 2_147_483_648
+    host = _host(tmp_path)
+    monkeypatch.setattr(env_limits, "DOWNLOAD_MAX_BYTES", 10_000)
+    read: list[int] = []
+
+    def endless() -> Iterator[bytes]:
+        while True:
+            read.append(1)
+            yield b"x" * 1024
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=Served(endless))
+
+    failed = _failed(result, "freecad.download_limit")
+    assert "larger than 10,000 bytes" in failed.finding.message
+    assert len(read) == 10
+    assert _names(host.managed_root) == [".1.1.4.lock"]
+
+    monkeypatch.setattr(env_limits, "DOWNLOAD_MAX_BYTES", len(IMAGE))
+    assert isinstance(
+        install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE)), Installed
+    )
+
+
+def test_publish_destination_link_refused(tmp_path: Path) -> None:
+    """FR-065: a link at ``freecad/<version>`` is refused, before the transfer and again just before the rename, and
+    what it points to is never written."""
+    host = _host(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("mine")
+    host.managed_root.mkdir(parents=True)
+    destination = host.managed_root / "1.1.4"
+    destination.symlink_to(elsewhere)
+    served = Served()
+
+    before = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=served)
+
+    _failed(before, "freecad.install_conflict")
+    assert served.opened == []
+    assert destination.is_symlink()
+    assert os.readlink(destination) == str(elsewhere)
+
+    destination.unlink()
+    during = Served(on_open=lambda: destination.symlink_to(elsewhere))
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=during)
+
+    refused = _failed(result, "freecad.install_conflict")
+    assert "appeared while the install was staged" in refused.finding.message
+    assert os.readlink(destination) == str(elsewhere)
+    assert _names(elsewhere) == ["keep.txt"]
+    assert _names(host.managed_root) == [".1.1.4.lock", "1.1.4"]
+
+
+def test_interrupted_publish_keeps_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FR-016, FR-018: a rename that fails leaves the install of another version as it was, publishes nothing and
+    removes its staging."""
+    host = _host(tmp_path)
+    earlier = _existing_install(host, "1.1.3")
+    before = _state(earlier)
+
+    def refuse(*arguments: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(install, "rename_noreplace", refuse)
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    failed = _failed(result, "freecad.download_failed")
+    assert "No space left on device" in failed.finding.message
+    assert _state(earlier) == before
+    assert _names(host.managed_root) == [".1.1.4.lock", "1.1.3"]
+
+
+def test_same_version_install_is_a_noop(tmp_path: Path) -> None:
+    """FR-065: a version with a valid ``install.json`` of the same sha256 is ``already_installed``: nothing is
+    fetched, and the install, its record and its times stay as they were."""
+    host = _host(tmp_path)
+    listed = _listing_of(IMAGE)
+    first = install_offered(host, consent=True, versions=listed, transport=_served(IMAGE))
+    assert isinstance(first, Installed)
+    before = _state(first.folder)
+    served = Served()
+
+    again = install_offered(host, consent=True, versions=listed, transport=served)
+
+    assert again == AlreadyInstalled(first.record, first.folder)
+    assert served.opened == []
+    assert _state(first.folder) == before
+    assert _names(host.managed_root) == [".1.1.4.lock", "1.1.4"]
+
+
+@pytest.mark.parametrize("case", ["no-record", "bad-record", "other-sha256", "other-version", "a-file"])
+def test_unrecorded_version_folder_refused(tmp_path: Path, case: str) -> None:
+    """FR-065: a ``freecad/<version>`` that holds no valid record of this download is ``freecad.install_conflict``,
+    names the folder, and stays as it is."""
+    host = _host(tmp_path)
+    folder = _existing_install(host, "1.1.4", sha256=_sha(b"another build"))
+    record = folder / "install.json"
+    if case == "no-record":
+        record.unlink()
+    elif case == "bad-record":
+        record.write_text('{"version": "1.1.4"}')
+    elif case == "other-version":
+        record.write_text(_record_text("1.1.3", _sha(IMAGE)))
+    elif case == "a-file":
+        for path in sorted(folder.rglob("*"), reverse=True):
+            path.rmdir() if path.is_dir() else path.unlink()
+        folder.rmdir()
+        folder.write_text("not an install")
+    before = _state(folder) if folder.is_dir() else folder.read_text()
+    served = Served()
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=served)
+
+    conflict = _failed(result, "freecad.install_conflict")
+    assert str(folder) in conflict.finding.message
+    assert conflict.finding.message.endswith(
+        "so FreeCAD wasn't installed there and the folder was left as it is"
+    )
+    assert served.opened == []
+    assert (_state(folder) if folder.is_dir() else folder.read_text()) == before
+
+
+CHILD = """
+import contextlib, json, os, signal, sys, time
+from pathlib import Path
+from benchhand_core.freecad import install
+from benchhand_core.freecad.host import Host
+from benchhand_core.freecad.versions import read_versions
+
+args = json.loads(sys.argv[1])
+host = Host(system="linux", machine="x86_64", home=Path(args["home"]), environ={"PATH": os.environ["PATH"]},
+            data_dir=Path(args["data"]))
+listed = read_versions(Path(args["list"]).read_bytes())
+image = Path(args["image"]).read_bytes()
+
+
+class Source:
+    sent = False
+
+    def read(self, size, /):
+        if self.sent:
+            return b""
+        Path(args["started"]).write_text("started")
+        time.sleep(args["pause"])
+        self.sent = True
+        return image
+
+    def close(self):
+        pass
+
+
+def transport(url, timeout_s):
+    with open(args["opened"], "a") as log:
+        log.write(url + "\\n")
+    return contextlib.closing(Source())
+
+
+if args["kill"]:
+    original = install._publish
+
+    def publish(*arguments):
+        if args["kill"] == "before":
+            os.kill(os.getpid(), signal.SIGKILL)
+        original(*arguments)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    install._publish = publish
+print(type(install.install_offered(host, consent=True, versions=listed, transport=transport)).__name__)
+"""
+
+
+class Installer:
+    """One process that runs the step with a local transport, its progress kept in files under ``tmp_path``."""
+
+    def __init__(self, tmp_path: Path, name: str, *, pause: float = 0.0, kill: str = "") -> None:
+        image = tmp_path / "image"
+        image.write_bytes(IMAGE)
+        listing = tmp_path / "list.toml"
+        listing.write_text(_entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(IMAGE))))
+        self.started = tmp_path / f"{name}.started"
+        self.opened = tmp_path / f"{name}.opened"
+        arguments = {
+            "home": str(tmp_path / "home"),
+            "data": str(tmp_path / "data"),
+            "list": str(listing),
+            "image": str(image),
+            "started": str(self.started),
+            "opened": str(self.opened),
+            "pause": pause,
+            "kill": kill,
+        }
+        self.process = subprocess.Popen(
+            [sys.executable, "-c", CHILD, json.dumps(arguments)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+
+    def finish(self) -> tuple[int, str]:
+        output, _ = self.process.communicate(timeout=120)
+        return self.process.returncode, output.strip()
+
+    def fetched(self) -> list[str]:
+        return self.opened.read_text().split() if self.opened.exists() else []
+
+
+def test_two_installers_one_version(tmp_path: Path) -> None:
+    """FR-065: two processes install one version. The second waits for the first one's lock, finds its install and
+    changes nothing: one transfer, one install, outcomes ``Installed`` and ``AlreadyInstalled``."""
+    first = Installer(tmp_path, "first", pause=1.5)
+    deadline = time.monotonic() + 60
+    while not first.started.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    second = Installer(tmp_path, "second")
+
+    assert first.finish() == (0, "Installed")
+    assert second.finish() == (0, "AlreadyInstalled")
+    assert first.fetched() == [LINUX_URL]
+    assert second.fetched() == []
+    root = tmp_path / "data" / "freecad"
+    assert _names(root) == [".1.1.4.lock", "1.1.4"]
+    assert isinstance(lookup(_host(tmp_path), versions=_listing_of(IMAGE)), Selected)
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_kill_before_and_after_publish(tmp_path: Path, when: str) -> None:
+    """FR-065: a kill before the rename leaves the earlier state, and a kill after it leaves a usable install. A
+    lookup follows each, and a rerun removes the abandoned staging."""
+    host = _host(tmp_path)
+    earlier = _existing_install(host, "1.1.3")
+    before = _state(earlier)
+    listed = _listing(
+        _entry("1.1.3", "supported", (LINUX_X86, "appimage", _sha(IMAGE))),
+        _entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(IMAGE))),
+    )
+
+    killed = Installer(tmp_path, "killed", kill=when)
+    assert killed.finish() == (-9, "")
+
+    root = host.managed_root
+    abandoned = [name for name in _names(root) if name.startswith(".staging-1.1.4-")]
+    assert len(abandoned) == 1
+    assert _state(earlier) == before
+    found = lookup(host, versions=listed)
+    assert isinstance(found, Selected)
+    assert found.version == ("1.1.4" if when == "after" else "1.1.3")
+    assert (root / "1.1.4").exists() is (when == "after")
+
+    rerun = Installer(tmp_path, "rerun")
+
+    assert rerun.finish() == (0, "Installed" if when == "before" else "AlreadyInstalled")
+    assert rerun.fetched() == ([LINUX_URL] if when == "before" else [])
+    assert _names(root) == [".1.1.4.lock", "1.1.3", "1.1.4"]
+    assert _state(earlier) == before
+    after = lookup(host, versions=listed)
+    assert isinstance(after, Selected)
+    assert after.version == "1.1.4"
+
+
+def test_abandoned_staging_of_another_version_is_removed_only_when_its_lock_is_free(tmp_path: Path) -> None:
+    import fcntl
+
+    host = _host(tmp_path)
+    root = host.managed_root
+    root.mkdir(parents=True)
+    free = root / f".staging-1.0.0-{'a' * 16}"
+    busy = root / f".staging-1.0.1-{'b' * 16}"
+    other = root / ".staging-notes"
+    for folder in (free, busy, other):
+        (folder / "inner").mkdir(parents=True)
+    with (root / ".1.0.1.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    assert not free.exists()
+    assert busy.exists()
+    assert other.exists()
+
+
+def test_a_call_without_consent_opens_no_connection(tmp_path: Path) -> None:
+    """FR-013: with no consent the step fetches nothing and opens no connection, and writes nothing."""
+    host = _host(tmp_path)
+    listed = _listing_of(IMAGE)
+    served = Served()
+    entry = listed.find("1.1.4")
+    assert entry is not None
+
+    offered = install_offered(host, consent=False, versions=listed, transport=served)
+    pinned = install_pinned(host, entry, consent=False, transport=served)
+
+    for result in (offered, pinned):
+        declined = _failed(result, "setup.freecad_declined")
+        assert declined.finding.message == (
+            "FreeCAD 1.1.4 wasn't downloaded: no consent was given, so nothing was fetched"
+        )
+    assert served.opened == []
+    assert not (tmp_path / "data").exists()
+
+
+def test_the_suite_installs_a_candidate_and_the_setup_offer_never_does(tmp_path: Path) -> None:
+    """FR-054: the suite's install path takes a ``candidate`` entry with consent; the setup offer doesn't offer
+    one. A ``deprecated`` or ``removed`` entry, and an entry with no download for this platform, are refused."""
+    sha = _sha(IMAGE)
+    listed = _listing(
+        _entry("1.2.0", "candidate", (LINUX_X86, "appimage", sha), ("linux-aarch64", "appimage", sha)),
+        _entry("1.0.0", "deprecated", (LINUX_X86, "appimage", sha)),
+        _entry("0.21.2", "removed", (LINUX_X86, "appimage", sha)),
+        _entry("1.3.0", "candidate", ("macos-arm64", "dmg", sha)),
+    )
+    host = _host(tmp_path)
+    assert listed.versions is not None
+    by_version = {entry.version: entry for entry in listed.versions.versions}
+    assert by_version["1.2.0"].status is FreecadVersionStatus.candidate
+    served = Served()
+
+    assert _failed(
+        install_offered(host, consent=True, versions=listed, transport=served), "freecad.unsupported_version"
+    )
+    for version in ("1.0.0", "0.21.2"):
+        _failed(
+            install_pinned(host, by_version[version], consent=True, transport=served),
+            "freecad.unsupported_version",
+        )
+    elsewhere = _failed(
+        install_pinned(host, by_version["1.3.0"], consent=True, transport=served),
+        "freecad.unsupported_version",
+    )
+    assert (
+        elsewhere.finding.message == "FreeCAD 1.3.0 has no download for linux-x86_64, so it wasn't installed"
+    )
+    assert served.opened == []
+    assert not host.managed_root.exists()
+
+    result = install_pinned(host, by_version["1.2.0"], consent=True, transport=served)
+
+    assert isinstance(result, Installed)
+    assert result.record.version == "1.2.0"
+    assert served.opened == ["https://example.com/1.2.0/linux-x86_64.appimage"]
+
+
+def test_a_dmg_download_installs_through_the_stand_in_hdiutil(tmp_path: Path, hdiutil: Path) -> None:
+    """FR-064: a macOS download is mounted and copied out by the dmg walk, and the record names the bundle's
+    ``freecadcmd``."""
+    command = b"#!/bin/sh\necho 'FreeCAD 1.1.4, Libs: 1.1.4R39000'\n"
+    image = _image(tmp_path, {"Contents/Resources/bin/freecadcmd": command})
+    (tmp_path / "in" / "tree" / "FreeCAD.app" / "Contents" / "Resources" / "bin" / "freecadcmd").chmod(0o755)
+    data = image.read_bytes()
+    listed = _listing(_entry("1.1.4", "supported", ("macos-arm64", "dmg", _sha(data))))
+    host = _host(tmp_path, system="macos", machine="arm64")
+
+    result = install_offered(host, consent=True, versions=listed, transport=_served(data))
+
+    assert isinstance(result, Installed)
+    assert (result.record.kind.value, result.record.freecadcmd) == (
+        "dmg",
+        "FreeCAD.app/Contents/Resources/bin/freecadcmd",
+    )
+    assert _names(host.managed_root) == [".1.1.4.lock", "1.1.4"]
+    assert _names(result.folder) == ["FreeCAD.app", "install.json"]
+    found = lookup(host, versions=listed)
+    assert isinstance(found, Selected)
+    assert found.executable == result.folder / result.record.freecadcmd
+    assert hdiutil.read_text().splitlines()[-1] == "detach .mount"
+
+
+def test_the_default_transport_fetches_only_https() -> None:
+    """The default transport refuses a url that isn't https before it opens any connection."""
+    with (
+        pytest.raises(OSError, match="the download of a.AppImage has a URL that isn't https"),
+        install.fetch_https("http://127.0.0.1:9/a.AppImage", time.monotonic() + 1.0),
+    ):
+        pass
+
+
+# The review's round-one cases (#708): the pin, the lock links, a runnable record, durability, the transfer bounds,
+# the no-replace rename and the cleanup of staging the extraction locked.
+
+
+def test_the_suite_installs_the_download_its_own_entry_pins_when_two_releases_share_a_platform(
+    tmp_path: Path,
+) -> None:
+    """FR-015, FR-054: the suite's path takes the entry alone and installs the download that entry lists for this
+    platform, checked against that entry's sha256, so one release is never installed under another's version."""
+    newer = IMAGE + b"# 1.2.0\n"
+    listed = _listing(
+        _entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(IMAGE))),
+        _entry("1.2.0", "candidate", (LINUX_X86, "appimage", _sha(newer))),
+    )
+    host = _host(tmp_path)
+    entry = listed.find("1.2.0")
+    assert entry is not None
+    served = Served(lambda: iter([newer]))
+
+    result = install_pinned(host, entry, consent=True, transport=served)
+
+    assert isinstance(result, Installed)
+    assert served.opened == ["https://example.com/1.2.0/linux-x86_64.appimage"]
+    assert (result.record.version, result.record.sha256) == ("1.2.0", _sha(newer))
+    assert _names(host.managed_root) == [".1.2.0.lock", "1.2.0"]
+
+
+def test_the_suite_refuses_the_other_releases_bytes_against_the_pinned_sha256(tmp_path: Path) -> None:
+    """FR-015, FR-054: served the bytes of the 1.1.4 release that shares the platform, the suite's install of the
+    1.2.0 entry checks them against 1.2.0's own sha256 and refuses them, so the other release is never installed as
+    1.2.0."""
+    newer = IMAGE + b"# 1.2.0\n"
+    listed = _listing(
+        _entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(IMAGE))),
+        _entry("1.2.0", "candidate", (LINUX_X86, "appimage", _sha(newer))),
+    )
+    host = _host(tmp_path)
+    entry = listed.find("1.2.0")
+    assert entry is not None
+    served = _served(IMAGE)
+
+    result = install_pinned(host, entry, consent=True, transport=served)
+
+    refused = _failed(result, "freecad.download_digest_mismatch")
+    assert refused.finding.message == (
+        f"the download of FreeCAD 1.2.0 has sha256 {_sha(IMAGE)}, not the listed {_sha(newer)}; nothing was unpacked"
+    )
+    assert served.opened == ["https://example.com/1.2.0/linux-x86_64.appimage"]
+    assert _names(host.managed_root) == [".1.2.0.lock"]
+
+
+@pytest.mark.parametrize("case", ["dangling link", "pipe"])
+def test_a_version_lock_that_is_not_a_regular_file_is_refused_and_nothing_is_made_through_it(
+    tmp_path: Path, case: str
+) -> None:
+    """A ``.<version>.lock`` that is a link, even one to a missing file, or a pipe is ``freecad.install_conflict``:
+    the lock is opened without following a link, so nothing is created where the link points, and the path stays."""
+    host = _host(tmp_path)
+    root = host.managed_root
+    root.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    lock = root / ".1.1.4.lock"
+    if case == "pipe":
+        os.mkfifo(lock)
+    else:
+        lock.symlink_to(outside / "made.lock")
+    served = Served()
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=served)
+
+    refused = _failed(result, "freecad.install_conflict")
+    assert refused.finding.message.startswith(f"{lock} is a link or not a regular file")
+    assert served.opened == []
+    assert _names(outside) == []
+    assert lock.is_symlink() if case == "dangling link" else stat.S_ISFIFO(lock.lstat().st_mode)
+    assert _names(root) == [".1.1.4.lock"]
+
+
+def test_an_abandoned_stage_whose_lock_is_a_dangling_link_is_left_and_nothing_is_made_through_it(
+    tmp_path: Path,
+) -> None:
+    """The lock of an abandoned staging folder of another version is opened without following a link: a dangling
+    link there makes no file where it points, and the folder stays, with a ``freecad.staging_left`` note."""
+    host = _host(tmp_path)
+    root = host.managed_root
+    abandoned = root / f".staging-1.0.0-{'a' * 16}"
+    (abandoned / "inner").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / ".1.0.0.lock").symlink_to(outside / "made.lock")
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    assert _names(outside) == []
+    assert abandoned.is_dir()
+    assert isinstance(result, Installed)
+    assert [(note.code, note.severity) for note in result.notes] == [
+        ("freecad.staging_left", Severity.warning)
+    ]
+    assert result.notes[0].message == (
+        f"the staging folder {abandoned} was left: its version lock .1.0.0.lock is a link or not a regular file"
+    )
+
+
+NOT_EXECUTABLE_IMAGE = IMAGE.replace(b"chmod 755", b"chmod 644")
+
+
+def test_a_freecadcmd_the_lookup_cannot_run_is_never_recorded(tmp_path: Path) -> None:
+    """A correctly pinned download whose ``freecadcmd`` lost its execute bit is refused before the record is
+    written, by the lookup's own test, so a retry downloads again rather than trusting a record the lookup skips."""
+    host = _host(tmp_path)
+    listed = _listing_of(NOT_EXECUTABLE_IMAGE)
+
+    for _ in range(2):
+        served = _served(NOT_EXECUTABLE_IMAGE)
+        refused = _failed(
+            install_offered(host, consent=True, versions=listed, transport=served), "freecad.extract_refused"
+        )
+        assert refused.finding.message == (
+            "the download wasn't installed: the archive unpacked, but its freecadcmd is not an executable file; "
+            "its layout is not one benchhand knows"
+        )
+        assert served.opened == [LINUX_URL]
+        assert _names(host.managed_root) == [".1.1.4.lock"]
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="names each synced descriptor through /proc")
+def test_every_file_and_folder_of_the_install_is_synced_before_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-065: each file and folder of the unpacked tree is synced while it is still in staging, so before the
+    rename, and the managed root last, after it: after a system crash, a record never outlives its files."""
+    host = _host(tmp_path)
+    synced: list[Path] = []
+    fsync = os.fsync
+
+    def spy(descriptor: int) -> None:
+        synced.append(Path(os.readlink(f"/proc/self/fd/{descriptor}")))
+        fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", spy)
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    assert isinstance(result, Installed)
+    root = host.managed_root.resolve()
+    assert synced[-1] == root
+    (staging,) = {
+        root / path.relative_to(root).parts[0]
+        for path in synced
+        if path.is_relative_to(root) and path != root
+    }
+    assert staging.name.startswith(".staging-1.1.4-")
+    tree = result.folder
+    payload = {
+        staging / "install" / path.relative_to(tree)
+        for path in [tree, *tree.rglob("*")]
+        if not path.is_symlink() and path.name != "install.json"
+    }
+    assert staging / "install" / FREECADCMD in payload
+    assert payload - set(synced) == set()
+
+
+def test_a_sync_that_fails_after_the_rename_is_unconfirmed_not_a_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sync of the managed root that fails after the rename is neither ``Installed`` nor ``Failed``: the outcome
+    is ``Unconfirmed``, whose ``freecad.install_unconfirmed`` error says the install is in place and why its
+    durability is not confirmed."""
+    host = _host(tmp_path)
+    real = install.sync_folder
+
+    def failing(folder: Path) -> None:
+        if Path(folder) == host.managed_root:
+            raise OSError(5, "Input/output error")
+        real(folder)
+
+    monkeypatch.setattr(install, "sync_folder", failing)
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    assert type(result).__name__ == "Unconfirmed"
+    assert isinstance(result, install.Unconfirmed)
+    folder = host.managed_root / "1.1.4"
+    assert (result.folder, result.finding.code, result.finding.severity) == (
+        folder,
+        "freecad.install_unconfirmed",
+        Severity.error,
+    )
+    assert result.finding.message == (
+        f"FreeCAD 1.1.4 was published at {folder}, but the managed folder couldn't be synced after it "
+        "(Input/output error), so the install may not survive a system crash"
+    )
+    found = lookup(host, versions=_listing_of(IMAGE))
+    assert isinstance(found, Selected)
+    assert found.executable == folder / FREECADCMD
+
+
+@pytest.fixture(scope="session")
+def certificate(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """A self-signed certificate for 127.0.0.1 and its key."""
+    folder = tmp_path_factory.mktemp("certificate")
+    cert, key = folder / "cert.pem", folder / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"]
+        + ["-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"]
+        + ["-keyout", str(key), "-out", str(cert)],
+        check=True,
+        capture_output=True,
+    )
+    return cert, key
+
+
+class HttpsServer:
+    """A local HTTPS server on 127.0.0.1 whose ``routes`` answer each path; it records the paths asked for.
+    ``release`` ends a route that holds its connection open."""
+
+    def __init__(self, certificate: tuple[Path, Path]) -> None:
+        self.routes: dict[str, Callable[[BaseHTTPRequestHandler], None]] = {}
+        self.requests: list[str] = []
+        self.release = threading.Event()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
+                owner.requests.append(self.path)
+                with contextlib.suppress(OSError):
+                    owner.routes[self.path](self)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(*certificate)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.server.socket = context.wrap_socket(
+            self.server.socket, server_side=True, do_handshake_on_connect=False
+        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def url(self, path: str) -> str:
+        return f"https://127.0.0.1:{self.server.server_address[1]}{path}"
+
+    def serve(self, path: str, data: bytes) -> None:
+        def route(handler: BaseHTTPRequestHandler) -> None:
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
+
+        self.routes[path] = route
+
+    def close(self) -> None:
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(10)
+
+
+@pytest.fixture
+def https(certificate: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> Iterator[HttpsServer]:
+    """The server, trusted by this process's default context and reached without a proxy."""
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate[0]))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    for name in ("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    server = HttpsServer(certificate)
+    yield server
+    server.close()
+
+
+def _listing_at(url: str, data: bytes) -> VersionList:
+    """A list whose one supported 1.1.4 has its linux-x86_64 download at ``url``, pinned to ``data``."""
+    return _listing(
+        _entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(data))).replace(
+            "https://example.com/1.1.4/linux-x86_64.appimage", url
+        )
+    )
+
+
+def test_the_default_transport_ends_a_trickling_download_at_the_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, https: HttpsServer
+) -> None:
+    """FR-017: a server that sends one byte every 50 ms, so that no single socket read ever times out, is ended at
+    the step's deadline, not once a full block has arrived."""
+
+    def trickle(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Length", "10000000")
+        handler.end_headers()
+        give_up = time.monotonic() + 10
+        while time.monotonic() < give_up and not https.release.is_set():
+            handler.wfile.write(b"x")
+            handler.wfile.flush()
+            time.sleep(0.05)
+
+    https.routes["/FreeCAD.AppImage"] = trickle
+    monkeypatch.setattr(env_limits, "DOWNLOAD_TIMEOUT_S", 1.5)
+    host = _host(tmp_path)
+
+    started = time.monotonic()
+    result = install_offered(host, consent=True, versions=_listing_at(https.url("/FreeCAD.AppImage"), IMAGE))
+
+    _failed(result, "freecad.download_limit")
+    assert time.monotonic() - started < 5
+    assert _names(host.managed_root) == [".1.1.4.lock"]
+
+
+def test_the_default_transport_reads_zero_bytes_of_a_redirects_body(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, https: HttpsServer
+) -> None:
+    """FR-017: a redirect is closed without draining it, which reads zero bytes of its body and so keeps within the
+    bound on the bytes a download reads. One that announces a megabyte, sends ten bytes and holds its connection
+    open is followed at once, so it can neither pass the byte cap uncounted nor stall the step."""
+
+    def redirect(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(302)
+        handler.send_header("Location", "/FreeCAD.AppImage")
+        handler.send_header("Content-Length", "1000000")
+        handler.end_headers()
+        handler.wfile.write(b"r" * 10)
+        handler.wfile.flush()
+        https.release.wait(60)
+
+    https.routes["/start"] = redirect
+    https.serve("/FreeCAD.AppImage", IMAGE)
+    monkeypatch.setattr(env_limits, "DOWNLOAD_TIMEOUT_S", 4.0)
+    host = _host(tmp_path)
+
+    started = time.monotonic()
+    result = install_offered(host, consent=True, versions=_listing_at(https.url("/start"), IMAGE))
+
+    assert isinstance(result, Installed), result
+    assert time.monotonic() - started < 3
+    assert https.requests == ["/start", "/FreeCAD.AppImage"]
+
+
+def test_the_default_transport_refuses_a_redirect_that_isnt_https(tmp_path: Path, https: HttpsServer) -> None:
+    def redirect(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(302)
+        handler.send_header("Location", f"http://127.0.0.1:{https.server.server_address[1]}/FreeCAD.AppImage")
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+
+    https.routes["/FreeCAD_1.1.4.AppImage"] = redirect
+    host = _host(tmp_path)
+
+    result = install_offered(
+        host, consent=True, versions=_listing_at(https.url("/FreeCAD_1.1.4.AppImage"), IMAGE)
+    )
+
+    refused = _failed(result, "freecad.download_failed")
+    assert refused.finding.message == (
+        "FreeCAD 1.1.4 wasn't installed: the download of FreeCAD_1.1.4.AppImage was redirected to a URL that "
+        "isn't https"
+    )
+    assert https.requests == ["/FreeCAD_1.1.4.AppImage"]
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://127.0.0.1:abc/FreeCAD.AppImage",
+        "https://127.0.0.1:99999/FreeCAD.AppImage",
+        "https://[::1/FreeCAD",
+    ],
+    ids=["port not a number", "port out of range", "host unclosed"],
+)
+def test_the_default_transport_refuses_a_malformed_redirect_with_a_message_free_of_its_url(
+    tmp_path: Path, https: HttpsServer, location: str
+) -> None:
+    """A redirect to an ``https`` URL whose port or host the parser refuses is ``freecad.download_failed``, not an
+    exception out of the step, and its message never quotes the URL."""
+
+    def redirect(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(302)
+        handler.send_header("Location", location)
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+
+    https.routes["/FreeCAD_1.1.4.AppImage"] = redirect
+    host = _host(tmp_path)
+
+    result = install_offered(
+        host, consent=True, versions=_listing_at(https.url("/FreeCAD_1.1.4.AppImage"), IMAGE)
+    )
+
+    refused = _failed(result, "freecad.download_failed")
+    assert refused.finding.message == (
+        "FreeCAD 1.1.4 wasn't installed: the download of FreeCAD_1.1.4.AppImage was redirected to a malformed URL"
+    )
+    assert https.requests == ["/FreeCAD_1.1.4.AppImage"]
+    assert _names(host.managed_root) == [".1.1.4.lock"]
+
+
+def test_a_deadline_that_passes_during_the_last_sync_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-017: the deadline is checked before each sync of the tree and again before the record is written and the
+    tree renamed, so a deadline that passes during the tree's last sync is ``freecad.download_limit``: nothing is
+    published, and the staging is removed."""
+    syncs: list[Path] = []
+    passed: list[bool] = [False]
+    last: list[int] = [0]
+
+    def spied(sync: Callable[[Path], None]) -> Callable[[Path], None]:
+        def spy(path: Path) -> None:
+            sync(path)
+            if ".staging-" in str(path):
+                syncs.append(Path(path))
+                passed[0] = passed[0] or len(syncs) == last[0]
+
+        return spy
+
+    monkeypatch.setattr(install, "sync_file", spied(install.sync_file))
+    monkeypatch.setattr(install, "sync_folder", spied(install.sync_folder))
+    counted = install_offered(
+        _host(tmp_path / "counted"), consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE)
+    )
+    assert isinstance(counted, Installed)
+    last[0], syncs[:] = len(syncs), []
+    clock = SimpleNamespace(
+        monotonic=lambda: time.monotonic() + (1e9 if passed[0] else 0.0), sleep=time.sleep
+    )
+    monkeypatch.setattr(install, "time", clock)
+    host = _host(tmp_path / "run")
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    _failed(result, "freecad.download_limit")
+    assert (len(syncs), passed[0]) == (last[0], True)
+    assert _names(host.managed_root) == [".1.1.4.lock"]
+
+
+def test_an_empty_folder_made_after_the_look_at_the_destination_is_never_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-065: the publication is a no-replace rename, so an empty ``<version>`` folder that appears after every
+    look at the destination, here one that ``os.path.lexists`` is made to miss, refuses it with
+    ``freecad.install_conflict`` and stays as it is."""
+    host = _host(tmp_path)
+    destination = host.managed_root / "1.1.4"
+    lexists = os.path.lexists
+    monkeypatch.setattr(os.path, "lexists", lambda path: Path(path) != destination and lexists(path))
+    served = Served(on_open=destination.mkdir)
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=served)
+
+    refused = _failed(result, "freecad.install_conflict")
+    assert "appeared while the install was staged" in refused.finding.message
+    assert destination.is_dir()
+    assert list(destination.iterdir()) == []
+    assert _names(host.managed_root) == [".1.1.4.lock", "1.1.4"]
+
+
+LOCKING_IMAGE = (
+    b'#!/bin/sh\n[ "$1" = "--appimage-extract" ] || exit 2\nmkdir -p squashfs-root/locked/inner\n'
+    b": > squashfs-root/locked/inner/f\n: > squashfs-root/e0\nchmod 000 squashfs-root/locked\n"
+    b"i=0\nwhile :; do i=$((i+1)); : > squashfs-root/e$i; sleep 0.01; done\n"
+)
+ROOT_READS_ALL = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads a folder of mode 000"
+)
+
+
+@ROOT_READS_ALL
+def test_staging_the_extraction_left_unreadable_is_removed(tmp_path: Path) -> None:
+    """An AppImage that locks a folder of its tree fails the extraction closed, and the step itself makes the
+    folder its owner's again and removes the staging: no test restores the permissions."""
+    host = _host(tmp_path)
+
+    result = install_offered(
+        host, consent=True, versions=_listing_of(LOCKING_IMAGE), transport=_served(LOCKING_IMAGE)
+    )
+
+    refused = _failed(result, "freecad.extract_refused")
+    assert "the extracted tree can't be measured" in refused.finding.message
+    assert _names(host.managed_root) == [".1.1.4.lock"]
+    assert refused.notes == ()
+
+
+@ROOT_READS_ALL
+def test_an_abandoned_staging_folder_left_unreadable_is_removed_by_the_next_run(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    locked = host.managed_root / f".staging-1.1.4-{'c' * 16}" / "install" / "squashfs-root" / "locked"
+    (locked / "inner").mkdir(parents=True)
+    (locked / "inner" / "f").write_text("x")
+    locked.chmod(0)
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    assert isinstance(result, Installed)
+    assert result.notes == ()
+    assert _names(host.managed_root) == [".1.1.4.lock", "1.1.4"]
+
+
+@ROOT_READS_ALL
+def test_a_staging_folder_swapped_for_a_link_while_it_is_repaired_is_left_and_the_links_target_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The repair of an abandoned staging folder opens each of its folders without following a link and changes a
+    mode through no link: a locked folder of it that is renamed aside and replaced by a link to a folder outside, just
+    before its mode is changed, leaves that folder's mode as it was. The staging folder is left, with a
+    ``freecad.staging_left`` note."""
+    host = _host(tmp_path)
+    abandoned = host.managed_root / f".staging-1.1.4-{'c' * 16}"
+    locked = abandoned / "install" / "locked"
+    (locked / "inner").mkdir(parents=True)
+    locked.chmod(0)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept").write_text("x")
+    outside.chmod(0o500)
+    chmod = os.chmod
+
+    def swap_then_chmod(path: Any, mode: int, *args: Any, **kwargs: Any) -> None:
+        if Path(path).name == "locked" and not locked.is_symlink():
+            locked.rename(
+                locked.with_name("aside")
+            )  # in its own folder: moving a locked folder elsewhere fails
+            locked.symlink_to(outside)
+        chmod(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "chmod", swap_then_chmod)
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    monkeypatch.undo()
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o500
+    assert _names(outside) == ["kept"]
+    assert locked.is_symlink()
+    assert isinstance(result, Installed)
+    assert [(note.code, note.message) for note in result.notes] == [
+        (
+            "freecad.staging_left",
+            f"the staging folder {abandoned} was left: its folder locked turned into a link or a file while it was "
+            "repaired",
+        )
+    ]
+    for folder in (outside, locked.with_name("aside")):
+        folder.chmod(0o700)
+
+
+def test_staging_that_cannot_be_removed_is_reported_not_passed_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A staging folder that still can't be removed once it is made writable is a ``freecad.staging_left`` note on
+    the outcome, which stays what it was: here the install is in place."""
+    host = _host(tmp_path)
+
+    def refuse(path: object, *args: object, **kwargs: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(install.shutil, "rmtree", refuse)
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    assert isinstance(result, Installed)
+    (staging,) = [name for name in _names(host.managed_root) if name.startswith(".staging-1.1.4-")]
+    assert [(note.code, note.message) for note in result.notes] == [
+        (
+            "freecad.staging_left",
+            f"the staging folder {host.managed_root / staging} was left: it couldn't be removed (Permission denied)",
+        )
+    ]
+
+
+def _imports_the_step(source: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import) and any(
+            alias.name.endswith("freecad.install") for alias in node.names
+        ):
+            return True
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module.endswith("freecad.install") or (
+                module.endswith("freecad") and any(alias.name == "install" for alias in node.names)
+            ):
+                return True
+    return False
+
+
+def test_a_module_that_imports_the_download_step_is_found() -> None:
+    assert _imports_the_step("import benchhand_core.freecad.install")
+    assert _imports_the_step("from benchhand_core.freecad.install import install_offered")
+    assert _imports_the_step("from benchhand_core.freecad import install")
+    assert _imports_the_step("from benchhand_core.freecad import install as step")
+    assert not _imports_the_step("from benchhand_core.freecad import lookup, unpack")
+    assert not _imports_the_step("from benchhand_core.freecad.lookup import lookup")
+
+
+def test_no_tool_or_mcp_module_imports_the_download_step() -> None:
+    """FR-019: only spec 009's ``setup`` runs the step. No module under ``benchhand_core.tools`` and none of the
+    middleware that dispatches MCP calls imports it."""
+    package = Path(benchhand_core.__file__).parent
+    scanned = [*(package / "tools").rglob("*.py"), *(package / "middleware").rglob("*.py")]
+    assert len(scanned) > 10
+    assert [str(path.relative_to(package)) for path in scanned if _imports_the_step(path.read_text())] == []
