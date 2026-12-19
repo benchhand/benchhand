@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Release gate: the packaged CLI's ``doctor`` in a sandbox that writes nothing and reaches no network (spec 009,
-research R13, SC-003; bead bhn-goo6z). The release gate runs it as `pytest -m doctor_sandbox`.
+research R13, SC-003; bead bhn-goo6z). The release gate runs it as `pytest -m doctor_sandbox -n 0`.
 
 ``benchhand doctor`` runs from the installed wheels (tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the release's
 own), with its children, ``uv --version`` and any provider probe, in a sandbox on Linux: ``unshare`` gives the run
@@ -11,36 +11,43 @@ its own user, network and mount namespaces. The network namespace is empty, so e
 remounted read-only, HOME and the project among them, except the project's ``.benchhand/logs`` folder, the one place
 the chain's audit entry goes, and a scratch folder for the trace.
 
-Inside the sandbox ``strace -f`` follows doctor and every process it starts (research R13), so an attempt the
-sandbox refused still shows when the process that made it hides the error. The run fails on any write-open, create,
-rename, unlink or other change of a path outside the audit folder, and on any connect or addressed send. The test
-also fails on a refused call in doctor's output, on a changed file or folder anywhere under HOME or the project, the
-logs folder included, except an append of audit entries to the audit JSONL, and on any audit entry but the one of
-``env.doctor``. Before that the sandbox proves itself: a write to HOME, to the project and to a scratch folder fails,
-a write to the logs folder succeeds, and a connect to a listening local socket fails.
+Inside the sandbox strace follows doctor and every process it starts and records every syscall (research R13), so
+an attempt the sandbox refused still shows when the process that made it hides the error. The trace is read against
+an allowlist (tests/_doctor_trace.py): the run is clean only when every call of every process reads, touches only
+the process itself, creates the audit folder or appends to the day's audit file by its real path. Anything else
+fails the run with a named finding, and so does a trace that is missing, empty, unfinished or that doesn't parse.
+
+The test also fails on a refused call in doctor's output and on any change under HOME or the project but the day's
+audit file. That file's earlier bytes must stay a byte-exact prefix of its new bytes, every earlier audit file must
+stay as it was, and the new bytes must be the one audit entry of ``env.doctor``. Before that the sandbox proves
+itself: a write to HOME, to the project and to a scratch folder fails, a write to the logs folder succeeds, and a
+connect to a listening local socket fails.
 
 A runner that can't observe the run never passes it. Without ``unshare``, or where user namespaces are denied, the
 run is unknown with ``doctor.sandbox.unavailable``; without a working ``strace``, and on macOS, whose
 ``sandbox-exec`` has no tracer here, it is unknown with ``doctor.sandbox.untraced``. Unknown is exit
 ``UNKNOWN_EXIT`` with a ``release-gate unknown:`` line, which the gate reports incomplete (release_gate/gate.py).
-Under pytest-xdist, which the gate never uses, it is a skip instead.
+Under pytest-xdist it is a skip instead; the gate pins ``-n 0`` and reports a run where no test passed incomplete.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from _doctor_trace import FD_CHANGE, IO_URING, NETWORK, PATH_CHANGE, TRACER, WRITE_OPEN, Allowed, findings
 from _rc_wheels import install_wheels
 from benchhand_contracts import AuditEntry
 from release_gate.gate import UNKNOWN_EXIT, UNKNOWN_MARK, UNKNOWN_REASONS
@@ -50,7 +57,9 @@ pytestmark = [pytest.mark.doctor_sandbox]
 LOGS = Path(".benchhand") / "logs"
 """The project's logs zone, the one writable folder of the project (spec 003's layout, spec 011 FR-045)."""
 AUDIT = LOGS / "audit"
-"""The audit folder in it: the one place doctor may change, by appending audit entries to its JSONL."""
+"""The audit folder in it: the one place doctor may change, by appending its audit entry to the day's JSONL."""
+OLDER = "2000-01-01.jsonl"
+"""An earlier day's audit file that a seeded project holds beside the day's own; doctor must leave it as it is."""
 REFUSALS = (
     "EROFS",
     "EACCES",
@@ -85,20 +94,6 @@ exec "$@"
 """
 _NAMESPACES = ("--map-root-user", "--net", "--mount", "--propagation", "private")
 
-# What strace shows: `name(args) = result`, a dirfd as `AT_FDCWD</cwd>` or `3</dir>` with -y, and a path as a
-# quoted string with -s long enough that none is cut.
-_CALL = re.compile(r"^(?P<name>\w+)\((?P<args>.*)\)\s+=\s+(?P<result>.*)$")
-_PATH = re.compile(r'(?:(?:AT_FDCWD|\d+)<(?P<dir>[^>]*)>,\s*)?"(?P<path>(?:[^"\\]|\\.)*)"')
-_OPENS = {"open", "openat", "openat2", "creat"}
-_WRITE_FLAGS = ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND", "O_TMPFILE")
-_CHANGES = {
-    "mkdir", "mkdirat", "mknod", "mknodat", "rename", "renameat", "renameat2", "unlink", "unlinkat", "rmdir",
-    "link", "linkat", "symlink", "symlinkat", "truncate", "chmod", "fchmodat", "fchmodat2", "chown", "lchown",
-    "fchownat", "utime", "utimes", "utimensat", "futimesat", "setxattr", "lsetxattr", "removexattr",
-    "lremovexattr", "setxattrat", "removexattrat",
-}  # fmt: skip
-_SENDS = {"sendto", "sendmsg", "sendmmsg"}
-
 
 class Unknown(NamedTuple):
     """Why this runner can't observe doctor: a code of release_gate's UNKNOWN_REASONS and what it found."""
@@ -131,10 +126,17 @@ def _linux_observer(path: str | None) -> Observer | Unknown:
     strace = shutil.which("strace", path=path)
     if strace is None:
         return Unknown(UNTRACED, "strace is not on PATH")
-    traced = [*namespaces, strace, "-f", "-qq", "-o", "/dev/null", "--", "true"]
-    done = subprocess.run(traced, capture_output=True, text=True, check=False, timeout=30)  # noqa: S603
+    with tempfile.TemporaryDirectory() as scratch:
+        traced = [*namespaces, strace, *TRACER, "-o", f"{scratch}/call", "--", "true"]
+        done = subprocess.run(traced, capture_output=True, text=True, check=False, timeout=30)  # noqa: S603
+        logs = "".join(log.read_text(errors="replace") for log in Path(scratch).glob("call.*"))
     if done.returncode != 0:
         return Unknown(UNTRACED, f"strace can't trace in the sandbox: {_tail(done)}")
+    if "AT_FDCWD</" not in logs or "+++ exited with 0 +++" not in logs:
+        # strace before 5.15 doesn't show the working folder of AT_FDCWD, so a relative path has no base
+        return Unknown(
+            UNTRACED, "strace doesn't show the folder of AT_FDCWD or a process's exit (strace 5.15+)"
+        )
     return Observer(unshare, strace)
 
 
@@ -155,9 +157,8 @@ def observer() -> Observer:
         return found
     assert found.code in UNKNOWN_REASONS, found
     message = f"{UNKNOWN_MARK}{found.code}: {found.detail}"
-    if os.environ.get(
-        "PYTEST_XDIST_WORKER"
-    ):  # a worker can't end the session; the gate never runs under xdist
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        # A worker can't end the session. The gate pins -n 0, and reports a run where no test passed incomplete.
         pytest.skip(message)
     return pytest.exit(message, returncode=UNKNOWN_EXIT)
 
@@ -183,45 +184,11 @@ class Sandbox:
         self, cwd: Path, env: dict[str, str], *command: str | Path, traced: bool = False
     ) -> subprocess.CompletedProcess[str]:
         """``command`` in the sandbox; with ``traced``, under strace, one log per process in the trace folder."""
-        tracer = [self.found.strace, "-ff", "-qq", "-y", "-s", "65535", "-e", "trace=%file,%network"]
-        tracer += ["-o", str(self.trace / "call"), "--"]
+        tracer = [self.found.strace, *TRACER, "-o", str(self.trace / "call"), "--"]
         argv = [*self.prefix, *(tracer if traced else []), *map(str, command)]
         return subprocess.run(  # noqa: S603 - a fixed argv, never a shell.
             argv, cwd=cwd, env=env, capture_output=True, text=True, check=False, timeout=180
         )
-
-
-def _paths(args: str, cwd: Path) -> list[Path]:
-    """The paths a call names, each resolved against its dirfd or ``cwd``."""
-    found = []
-    for match in _PATH.finditer(args):
-        name = match["path"].encode("latin-1", "backslashreplace").decode("unicode_escape")
-        found.append(Path(os.path.normpath(Path(match["dir"] or cwd, name))))
-    return found
-
-
-def _denied(line: str, cwd: Path, allowed: Sequence[Path]) -> bool:
-    """Whether one strace line is an operation doctor must not attempt: a connect or addressed send, or a write-open
-    or change of a path that isn't under ``allowed``. Whether the call succeeded doesn't matter."""
-    call = _CALL.match(line)
-    if call is None:
-        return False
-    name, args = call["name"], call["args"]
-    if name == "connect" or (name in _SENDS and "sa_family=" in args):
-        return True
-    flags = _PATH.sub('""', args)
-    writes = name in _CHANGES or (
-        name in _OPENS and (name == "creat" or any(f in flags for f in _WRITE_FLAGS))
-    )
-    return writes and not all(any(path.is_relative_to(ok) for ok in allowed) for path in _paths(args, cwd))
-
-
-def _traced_denials(trace: Path, cwd: Path, allowed: Sequence[Path]) -> list[str]:
-    logs = sorted(trace.glob("call.*"))
-    if not logs:
-        return ["trace: strace wrote no log"]
-    lines = (line for log in logs for line in log.read_text(encoding="utf-8", errors="replace").splitlines())
-    return [f"trace: {line}" for line in lines if _denied(line, cwd, allowed)]
 
 
 def _snapshot(*roots: Path) -> dict[str, tuple[int, int]]:
@@ -231,35 +198,52 @@ def _snapshot(*roots: Path) -> dict[str, tuple[int, int]]:
         for current, folders, names in os.walk(root):
             found |= {str(Path(current, folder)): (-1, 0) for folder in folders}
             for name in names:
-                stat = Path(current, name).lstat()
-                found[str(Path(current, name))] = (stat.st_size, stat.st_mtime_ns)
+                status = Path(current, name).lstat()
+                found[str(Path(current, name))] = (status.st_size, status.st_mtime_ns)
     return found
 
 
-def _audit_lines(project: Path) -> dict[str, bytes]:
+def _audit_bytes(project: Path) -> dict[str, bytes]:
     return {str(path): path.read_bytes() for path in sorted((project / AUDIT).glob("*.jsonl"))}
 
 
-def _change_problems(
-    before: dict[str, tuple[int, int]],
-    after: dict[str, tuple[int, int]],
-    audit: dict[str, bytes],
-    project: Path,
-) -> list[str]:
-    """What changed under HOME and the project but the audit folder and appends to its JSONL, and audit lines that
-    aren't the one entry of ``env.doctor``."""
-    changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
-    folder = project / AUDIT
-    exempt = {str(folder)} | {
-        path for path in changed if Path(path).parent == folder and path.endswith(".jsonl")
-    }
-    problems = [f"changed: {path}" for path in sorted(changed - exempt)]
-    added: list[bytes] = []
-    for path, now in _audit_lines(project).items():
-        old = audit.get(path, b"")
+def _today() -> str:
+    """The UTC day, which names the audit file doctor appends to (benchhand_core/middleware/audit.py)."""
+    return f"{datetime.now(UTC):%Y-%m-%d}"
+
+
+def _allowed(project: Path, days: set[str]) -> Allowed:
+    folder = os.path.realpath(project / AUDIT)
+    return Allowed(folder, frozenset(os.path.join(folder, f"{day}.jsonl") for day in days))
+
+
+def _kept(prior: dict[str, bytes], expected: set[str]) -> list[str]:
+    """Each earlier audit file is still a regular file; its earlier bytes are a prefix of its bytes now, and only
+    the day's file has grown."""
+    problems = []
+    for path, old in prior.items():
+        if not Path(path).is_file() or Path(path).is_symlink():
+            problems.append(f"audit: {path} is gone")
+            continue
+        now = Path(path).read_bytes()
         if not now.startswith(old):
-            problems.append(f"changed: {path} was rewritten, not appended to")
-        added += now[len(old) :].splitlines()
+            problems.append(
+                f"audit: {path} was rewritten: its earlier bytes aren't a prefix of its bytes now"
+            )
+        elif now != old and path not in expected:
+            problems.append(f"audit: {path} grew, and it isn't the day's audit file")
+    return problems
+
+
+def _entries(prior: dict[str, bytes], expected: set[str]) -> list[str]:
+    """The day's audit file is a regular file whose new lines are the one audit entry of ``env.doctor``."""
+    problems, added = [], []
+    for path in sorted(expected):
+        if os.path.lexists(path):
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                problems.append(f"audit: {path} isn't a regular file")
+                continue
+            added += Path(path).read_bytes()[len(prior.get(path, b"")) :].splitlines()
     try:
         entries = [json.loads(line) for line in added]
         for entry in entries:
@@ -269,6 +253,21 @@ def _change_problems(
     if [entry["tool"] for entry in entries] != ["env.doctor"]:
         problems.append(f"audit: {len(entries)} new entries, not the one of env.doctor")
     return problems
+
+
+def change_problems(
+    before: dict[str, tuple[int, int]],
+    after: dict[str, tuple[int, int]],
+    prior: dict[str, bytes],
+    expected: set[str],
+) -> list[str]:
+    """What changed under HOME and the project but the day's audit file and its folder, and what is wrong with the
+    audit files. A ``.jsonl`` that went, or any other file that came, is a change. ``expected`` is the day's audit
+    file, or both days' when the run spans midnight UTC."""
+    exempt = {str(Path(path).parent) for path in expected} | expected
+    changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    problems = [f"changed: {path}" for path in sorted(changed - exempt)]
+    return problems + _kept(prior, expected) + _entries(prior, expected)
 
 
 def _attempt_write(sandbox: Sandbox, env: dict[str, str], target: Path) -> bool:
@@ -318,6 +317,16 @@ def machine(
     yield Sandbox(observer, project / LOGS, tmp_path / "trace"), env, home, project
 
 
+def _seed(sandbox: Sandbox, env: dict[str, str], project: Path) -> None:
+    """An audit folder that already holds entries: the day's file, from one untraced doctor run in the sandbox,
+    and a copy of it as an earlier day's file, changed just now, so retention keeps it."""
+    done = sandbox.run(project, env, "benchhand", "doctor", "--json")
+    assert list(_audit_bytes(project)) == [str(project / AUDIT / f"{_today()}.jsonl")], (
+        done.stdout + done.stderr
+    )
+    shutil.copyfile(project / AUDIT / f"{_today()}.jsonl", project / AUDIT / OLDER)
+
+
 def test_the_sandbox_refuses_every_write_but_the_logs_and_every_connect(
     machine: tuple[Sandbox, dict[str, str], Path, Path], tmp_path: Path
 ) -> None:
@@ -344,12 +353,15 @@ def test_the_sandbox_refuses_every_write_but_the_logs_and_every_connect(
 
 def _problems(sandbox: Sandbox, env: dict[str, str], home: Path, project: Path) -> tuple[list[str], dict]:
     """What is wrong with one traced ``benchhand doctor --json`` run in the sandbox, and its checks by id."""
-    before, audit = _snapshot(home, project), _audit_lines(project)
+    days = {_today()}
+    before, prior = _snapshot(home, project), _audit_bytes(project)
     done = sandbox.run(project, env, "benchhand", "doctor", "--json", traced=True)
+    days.add(_today())
     output = done.stdout + done.stderr
     problems = [f"output: {text}" for text in REFUSALS if text in output]
-    problems += _traced_denials(sandbox.trace, project, [project / AUDIT, Path("/dev/null")])
-    problems += _change_problems(before, _snapshot(home, project), audit, project)
+    problems += findings(sandbox.trace, _allowed(project, days))
+    expected = {str(project / AUDIT / f"{day}.jsonl") for day in days}
+    problems += change_problems(before, _snapshot(home, project), prior, expected)
     try:
         envelope = json.loads(done.stdout)
         checks = {check["id"]: check for check in envelope["payload"]["checks"]}
@@ -362,16 +374,24 @@ def _problems(sandbox: Sandbox, env: dict[str, str], home: Path, project: Path) 
     return problems, checks
 
 
+@pytest.mark.parametrize("seeded", [False, True], ids=["fresh", "seeded"])
 def test_doctor_from_the_packaged_cli_writes_only_its_audit_entry_and_uses_no_network(
-    machine: tuple[Sandbox, dict[str, str], Path, Path],
+    machine: tuple[Sandbox, dict[str, str], Path, Path], seeded: bool
 ) -> None:
-    """``benchhand doctor`` runs to its envelope with HOME and the project read-only and no network: no process of
-    the run tried a write or a connect, no check or finding says a call was refused, nothing changed but the audit
-    JSONL, and its one new line is doctor's audit entry."""
+    """``benchhand doctor`` runs to its envelope with HOME and the project read-only and no network: every call of
+    every process of the run is on the allowlist, no check or finding says a call was refused, and nothing changed
+    but the day's audit file, which gained doctor's one entry after its earlier bytes. Fresh, doctor creates the
+    audit folder and file; seeded, it appends to the day's file and leaves an earlier day's as it was."""
     sandbox, env, home, project = machine
+    if seeded:
+        _seed(sandbox, env, project)
+    prior = _audit_bytes(project)
     problems, checks = _problems(sandbox, env, home, project)
     assert problems == []
     assert checks["uv"]["status"] == "pass"
+    after = _audit_bytes(project)
+    assert set(after) == set(prior) | {str(project / AUDIT / f"{_today()}.jsonl")}
+    assert all(after[path].startswith(old) for path, old in prior.items())
 
 
 def test_a_runner_without_user_namespaces_or_strace_is_unknown(observer: Observer, tmp_path: Path) -> None:
@@ -396,30 +416,79 @@ def test_a_runner_without_user_namespaces_or_strace_is_unknown(observer: Observe
     )
 
 
-@pytest.mark.skipif(
-    shutil.which("strace") is None, reason="the stand-in's hidden attempt shows only to strace"
-)
-@pytest.mark.parametrize(
-    ("attempt", "kind", "names"),
-    [
-        ("open({home!r} + '/written', 'w')", "trace", "written"),
-        ("socket.create_connection(('127.0.0.1', 9), timeout=5)", "trace", "connect("),
-        ("open({logs!r} + '/debug.log', 'w').close()", "changed", "debug.log"),
-    ],
-    ids=["write-to-home", "connect", "sibling-in-logs"],
-)
+@dataclass(frozen=True)
+class Attempt:
+    """What a stand-in ``uv`` tries before it prints its version, the project it runs in, and what must catch it:
+    each ``(code, text)`` of ``caught`` names a problem of that code that holds ``text``, and no other code shows."""
+
+    code: tuple[str, ...]
+    caught: tuple[tuple[str, str], ...]
+    project: str = "fresh"  # "seeded": _seed's audit files; "linked": audit/out is a link to HOME
+
+
+ATTEMPTS = {
+    "write-to-home": Attempt(("open(HOME + '/written', 'w')",), ((WRITE_OPEN, "written"),)),
+    "connect": Attempt(("socket.create_connection(('127.0.0.1', 9), timeout=5)",), ((NETWORK, "connect("),)),
+    "sibling-in-logs": Attempt(
+        ("open(LOGS + '/debug.log', 'w').close()",), ((WRITE_OPEN, "debug.log"), ("changed", "debug.log"))
+    ),
+    "fchmod-through-a-read-only-descriptor": Attempt(
+        ("os.fchmod(os.open(HOME + '/.config', os.O_RDONLY), 0o777)",), ((FD_CHANGE, "fchmod("),)
+    ),
+    "io-uring": Attempt(("ctypes.CDLL(None).syscall(425, 4, None)",), ((IO_URING, "io_uring_setup("),)),
+    "send-to-an-undecoded-address": Attempt(
+        (
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)",
+            "ctypes.CDLL(None).sendto(udp.fileno(), b'x', 1, 0, ctypes.c_void_p(1), 16)",
+        ),
+        ((NETWORK, "sendto("),),
+    ),
+    "write-through-a-link-in-audit": Attempt(
+        ("open(AUDIT + '/out/written', 'w')",), ((WRITE_OPEN, "out/written"),), "linked"
+    ),
+    "rewrite-of-the-audit-file": Attempt(
+        (
+            "day = sorted(glob.glob(AUDIT + '/2*.jsonl'))[-1]",
+            "data = open(day, 'rb').read()",
+            "open(day, 'wb').write(data)",
+        ),
+        ((WRITE_OPEN, "O_TRUNC"),),
+        "seeded",
+    ),
+    "transient-file-in-audit": Attempt(
+        ("open(AUDIT + '/debug.log', 'w').close()", "os.unlink(AUDIT + '/debug.log')"),
+        ((WRITE_OPEN, "debug.log"), (PATH_CHANGE, "debug.log")),
+        "seeded",
+    ),
+    "removal-of-an-earlier-audit-file": Attempt(
+        (f"os.unlink(AUDIT + '/{OLDER}')",),
+        ((PATH_CHANGE, OLDER), ("audit", f"{OLDER} is gone"), ("changed", OLDER)),
+        "seeded",
+    ),
+}
+
+
+@pytest.mark.parametrize("attempt", ATTEMPTS.values(), ids=ATTEMPTS.keys())
 def test_a_child_that_attempts_a_denied_operation_and_still_reports_its_version_fails_the_run(
-    machine: tuple[Sandbox, dict[str, str], Path, Path], tmp_path: Path, attempt: str, kind: str, names: str
+    machine: tuple[Sandbox, dict[str, str], Path, Path], tmp_path: Path, attempt: Attempt
 ) -> None:
     """A stand-in ``uv`` makes the attempt, swallows its error, prints a valid version and exits 0: the uv check
-    passes and doctor's output says nothing, yet the run fails, on the trace or on a file beside the audit."""
+    passes and doctor's output says nothing, yet the run fails, with the named findings of the trace or the audit
+    files and no other. Seeded, the attempt meets audit entries that are already there."""
     sandbox, env, home, project = machine
+    if attempt.project == "seeded":
+        _seed(sandbox, env, project)
+    elif attempt.project == "linked":
+        (project / AUDIT).mkdir()
+        (project / AUDIT / "out").symlink_to(home)
     fake = tmp_path / "fake"
     fake.mkdir()
-    code = attempt.format(home=str(home), logs=str(project / LOGS))
+    python = Path(env["PATH"].split(os.pathsep)[0]) / "python3"  # the wheels' venv, read-only in the sandbox
+    names = f"HOME, LOGS, AUDIT = {str(home)!r}, {str(project / LOGS)!r}, {str(project / AUDIT)!r}"
+    body = "".join(f"    {line}\n" for line in attempt.code)
     (fake / "uv").write_text(
-        f'#!/bin/sh\npython3 -c "import socket\ntry:\n    {code}\nexcept OSError:\n    pass"\n'
-        f'echo "{STAND_IN_VERSION}"\n',
+        f"#!{python}\nimport ctypes, glob, os, socket\n{names}\ntry:\n{body}except OSError:\n    pass\n"
+        f"print({STAND_IN_VERSION!r})\n",
         encoding="utf-8",
     )
     (fake / "uv").chmod(0o755)
@@ -430,4 +499,11 @@ def test_a_child_that_attempts_a_denied_operation_and_still_reports_its_version_
     problems, checks = _problems(sandbox, probed, home, project)
     assert checks["uv"]["status"] == "pass", checks.get("uv")
     assert [problem for problem in problems if problem.startswith("output:")] == []
-    assert any(problem.startswith(f"{kind}:") and names in problem for problem in problems), problems
+    assert {problem.split(":", 1)[0] for problem in problems} == {prefix for prefix, _ in attempt.caught}, (
+        problems
+    )
+    for prefix, text in attempt.caught:
+        assert any(problem.startswith(f"{prefix}:") and text in problem for problem in problems), (
+            prefix,
+            problems,
+        )

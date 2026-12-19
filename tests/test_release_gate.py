@@ -40,8 +40,13 @@ def config(**changes: object) -> dict:
     return base
 
 
+PASSED = "3 passed in 0.12s"
+"""What a trusted command prints when its tests pass: pytest's summary."""
+
+
 class Runner:
-    """Answers each argv from a table and records what ran. An argv not in the table exits 0 with no output."""
+    """Answers each argv from a table and records what ran. An argv not in the table exits 0, with pytest's summary
+    of passed tests for a trusted command and no output otherwise."""
 
     def __init__(self, answers: dict[tuple[str, ...], tuple[int, str]] | None = None) -> None:
         self.answers = answers or {}
@@ -49,7 +54,8 @@ class Runner:
 
     def __call__(self, argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
         self.ran.append(tuple(argv))
-        code, out = self.answers.get(tuple(argv), (0, ""))
+        trusted = tuple(argv) in gate.TRUSTED_COMMANDS.values()
+        code, out = self.answers.get(tuple(argv), (0, PASSED if trusted else ""))
         return subprocess.CompletedProcess(list(argv), code, out, "bd: boom" if code else "")
 
 
@@ -147,11 +153,57 @@ def test_an_unknown_exit_is_incomplete_only_with_a_registered_reason() -> None:
         assert (by_id(results)["acceptance-rc1"].status, exit_code(results)) == (FAIL, 1), output
 
 
-@pytest.mark.skipif(shutil.which("uv") is None, reason="the doctor-sandbox item runs under uv")
-def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(tmp_path: Path) -> None:
-    """The real doctor-sandbox module, on a runner whose ``unshare`` can't create a user namespace (an Ubuntu 24.04
-    runner without the sysctl), ends unknown before it builds a wheel, and the gate reports it incomplete with
-    ``doctor.sandbox.unavailable``: not a pass, and not the failure of a sandbox preflight."""
+@pytest.mark.parametrize(
+    ("output", "status", "evidence"),
+    [
+        (PASSED, PASS, "exit 0"),
+        ("1 passed, 13 skipped, 2 warnings in 3.10s", PASS, "exit 0"),
+        ("========== 1 passed in 3.10s ==========", PASS, "exit 0"),
+        ("ssssss\n6 skipped in 0.40s", INCOMPLETE, "exit 0: unknown, pytest.none_passed: 6 skipped"),
+        (
+            "14 skipped, 7194 deselected in 2.00s",
+            INCOMPLETE,
+            "pytest.none_passed: 14 skipped, 7194 deselected",
+        ),
+        ("0 passed, 2 skipped in 1.00s", INCOMPLETE, "pytest.none_passed: 0 passed, 2 skipped"),
+        ("", INCOMPLETE, "exit 0: unknown, pytest.none_passed: no pytest summary in the output"),
+    ],
+    ids=[
+        "passed",
+        "passed-and-skipped",
+        "verbose",
+        "all-skipped",
+        "skipped-and-deselected",
+        "zero",
+        "no-summary",
+    ],
+)
+def test_an_exit_of_0_passes_only_when_a_test_passed(output: str, status: str, evidence: str) -> None:
+    """An all-skipped run, such as pytest-xdist workers that skip where the observer can't run, exits 0 and is
+    never a pass: the gate reports it incomplete with the registered pytest.none_passed."""
+    argv = gate.TRUSTED_COMMANDS["doctor-sandbox"]
+    results = run_gate(config(), Runner({argv: (0, output)}), commands_only=True)
+    item = by_id(results)["doctor-sandbox"]
+    assert (item.status, exit_code(results)) == (status, {PASS: 0, INCOMPLETE: 2}[status]), item
+    assert evidence in item.evidence, item
+    assert gate.NONE_PASSED in gate.UNKNOWN_REASONS
+
+
+def _sandbox_module(env: dict[str, str], ran: list[tuple[str, ...]]) -> gate.Runner:
+    """The gate's runner for the doctor-sandbox item: the pinned argv, its pytest run with this interpreter."""
+
+    def run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        ran.append(tuple(argv))
+        inner = [sys.executable, "-m", "pytest", *argv[4:], "tests/test_release_doctor_sandbox.py"]
+        return subprocess.run(
+            inner, cwd=ROOT, env=env, capture_output=True, text=True, check=False, timeout=120
+        )
+
+    return run
+
+
+def _denied_bin(tmp_path: Path) -> Path:
+    """A PATH folder whose ``unshare`` can't create a user namespace, beside the real ``uv``."""
     denied = tmp_path / "bin"
     denied.mkdir()
     (denied / "unshare").write_text(
@@ -160,19 +212,26 @@ def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(
     )
     (denied / "unshare").chmod(0o755)
     (denied / "uv").symlink_to(shutil.which("uv") or "uv")
+    return denied
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="the doctor-sandbox item runs under uv")
+@pytest.mark.parametrize("inherited", ["", "-n 6"], ids=["serial", "xdist-inherited"])
+def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(
+    tmp_path: Path, inherited: str
+) -> None:
+    """The real doctor-sandbox module, on a runner whose ``unshare`` can't create a user namespace (an Ubuntu 24.04
+    runner without the sysctl), ends unknown before it builds a wheel, and the gate reports it incomplete with
+    ``doctor.sandbox.unavailable``: not a pass, and not the failure of a sandbox preflight. An inherited
+    ``PYTEST_ADDOPTS=-n 6`` changes nothing: the pinned ``-n 0`` keeps the run serial, so it still exits 77."""
     env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTEST_", "COV_"))}
-    env["PATH"] = os.pathsep.join([str(denied), "/usr/bin", "/bin"])
+    env["PATH"] = os.pathsep.join([str(_denied_bin(tmp_path)), "/usr/bin", "/bin"])
+    if inherited:
+        env["PYTEST_ADDOPTS"] = inherited
     ran: list[tuple[str, ...]] = []
-
-    def sandbox_module(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
-        ran.append(tuple(argv))
-        inner = [sys.executable, "-m", "pytest", *argv[4:], "tests/test_release_doctor_sandbox.py"]
-        return subprocess.run(
-            inner, cwd=ROOT, env=env, capture_output=True, text=True, check=False, timeout=120
-        )
-
     item = gate.check_command(
-        sandbox_module, {"id": "doctor-sandbox", "run": list(gate.TRUSTED_COMMANDS["doctor-sandbox"])}
+        _sandbox_module(env, ran),
+        {"id": "doctor-sandbox", "run": list(gate.TRUSTED_COMMANDS["doctor-sandbox"])},
     )
     assert ran == [gate.TRUSTED_COMMANDS["doctor-sandbox"]]
     code = "doctor.sandbox.untraced" if sys.platform == "darwin" else "doctor.sandbox.unavailable"

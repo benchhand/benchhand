@@ -46,20 +46,29 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc1": ("uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"),
     "acceptance-rc2": ("uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"),
     "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
-    "doctor-sandbox": ("uv", "run", "--locked", "pytest", "-m", "doctor_sandbox", "-p", "no:cacheprovider"),
-}
+    # -n 0 overrides an inherited PYTEST_ADDOPTS=-n N: a pytest-xdist worker can't end the run unknown (exit 77),
+    # so an observer that can't run would only skip.
+    "doctor-sandbox": (
+        "uv", "run", "--locked", "pytest", "-m", "doctor_sandbox", "-p", "no:cacheprovider", "-n", "0",
+    ),
+}  # fmt: skip
 
 # A command that can't observe what it checks on this runner exits UNKNOWN_EXIT and names one of these reasons in
 # its output as `release-gate unknown: <code>: <detail>`. The gate reports it incomplete, never a pass. An exit of
-# UNKNOWN_EXIT that names no registered reason is a failure.
+# UNKNOWN_EXIT that names no registered reason is a failure. A command that exits 0 without a test that passed, every
+# test skipped or no summary to say, is incomplete with NONE_PASSED.
 UNKNOWN_EXIT = 77
 UNKNOWN_MARK = "release-gate unknown: "
+NONE_PASSED = "pytest.none_passed"
 UNKNOWN_REASONS: dict[str, str] = {
+    NONE_PASSED: "pytest exited 0, but its summary shows no test that passed: every test skipped, or no summary",
     "doctor.sandbox.unavailable": "the runner can't set up the doctor sandbox (unshare with user, network and mount "
     "namespaces on Linux)",
     "doctor.sandbox.untraced": "the runner has no process tracer (strace on Linux) that follows doctor and its "
     "children in the sandbox",
 }
+_SUMMARY = re.compile(r"^=*\s*(?P<counts>\d+ [a-z]+(?:, \d+ [a-z]+)*) in [\d.]+s\b", re.MULTILINE)
+"""pytest's last line, `6 passed, 2 skipped in 3.10s`, with or without the `=` around it."""
 _UNKNOWN_LINE = re.compile(re.escape(UNKNOWN_MARK) + r"([a-z][a-z_.]*): (.*?)(?: !+)?$", re.MULTILINE)
 
 _ISSUE_KEYS: dict[str, type] = {"id": str, "status": str, "labels": list}
@@ -254,8 +263,18 @@ def _unknown_reason(output: str) -> str | None:
     return None
 
 
+def _none_passed(output: str) -> str | None:
+    """Why a pytest run that exited 0 isn't a pass, as `<code>: <detail>`, or None when a test passed."""
+    summaries = _SUMMARY.findall(output)
+    if not summaries:
+        return f"{NONE_PASSED}: no pytest summary in the output"
+    counts = summaries[-1]
+    return None if re.search(r"\b[1-9]\d* passed\b", counts) else f"{NONE_PASSED}: {counts}"
+
+
 def check_command(runner: Runner, entry: dict) -> Result:
-    """Run one trusted command; a missing program, or an unknown exit with a registered reason, is incomplete."""
+    """Run one trusted command; a missing program, an unknown exit with a registered reason, or an exit of 0 where
+    no test passed, is incomplete."""
     argv: list[str] = entry["run"]
     title = str(entry.get("title") or entry["id"])
     if shutil.which(argv[0]) is None:
@@ -263,6 +282,9 @@ def check_command(runner: Runner, entry: dict) -> Result:
     done = runner(argv)
     command = f"`{' '.join(argv)}` exit {done.returncode}"
     if done.returncode == 0:
+        vacuous = _none_passed(done.stdout) if "pytest" in argv else None
+        if vacuous is not None:
+            return Result(entry["id"], title, INCOMPLETE, f"{command}: unknown, {vacuous}")
         return Result(entry["id"], title, PASS, command)
     reason = _unknown_reason(f"{done.stdout}\n{done.stderr}") if done.returncode == UNKNOWN_EXIT else None
     if reason is not None:
