@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The FreeCAD provider (spec 015, FR-026, FR-056, FR-060): the one source of its manifest, which spec 010's built-in
+# discovery reads as package data without starting anything. Its code is the distribution benchhand-freecad, at
+# providers/freecad, whose version this file's `version` is (tests/test_freecad_package.py checks that). It declares
+# only the kind `cli` and its `probe` entry until a hook spec adds the first `cad-app` hook. Not resident (FR-043).
+# requirements.lock, beside this file, is the provider's lock for FreeCAD 1.1.4's CPython 3.11; `just freecad-lock`
+# writes it and sets the sha256 below.
+name = "freecad"
+version = "0.0.0"
+summary = "Runs FreeCAD headless under its own Python and reports what the FreeCAD in use can do."
+kinds = ["cli"]
+command = ["freecadcmd", "-c", "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"]
+resident = false
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "cli"
+id = "run"
+
+[environment]
+kind = "freecad"
+
+[environment.lock]
+path = "requirements.lock"
+sha256 = "9a1ef682c5510c70ce17cb0ab717c2f9f479d149064e2263bab0b475a0b5195d"
+
+[needs]
+freecad = true
+chromium = false
+network = false
+
+[[cli]]
+name = "probe"
+summary = "Check the FreeCAD in use: its version, its Python and its modules."

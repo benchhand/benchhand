@@ -9,7 +9,8 @@ requires-python = ">=3.12"
 package = false
 
 [tool.uv.workspace]
-members = ["packages/*", "providers/kernel"]
+# providers/freecad by name, not providers/*: providers/sheet-flatmat is its own uv project (spec 015, FR-060).
+members = ["packages/*", "providers/kernel", "providers/freecad"]
 
 [dependency-groups]
 dev = [
@@ -37,7 +38,7 @@ line-length = 110
 target-version = "py312"
 # benchhand-contracts and benchhand-provider install under a provider's own Python, such as FreeCAD 1.1.4's 3.11, so
 # ruff reports any newer syntax in them (packages/benchhand-contracts/tests/test_python311.py).
-per-file-target-version = { "packages/benchhand-contracts/**" = "py311", "packages/benchhand-provider/**" = "py311", "packages/benchhand-sdk/**" = "py311" }
+per-file-target-version = { "packages/benchhand-contracts/**" = "py311", "packages/benchhand-provider/**" = "py311", "packages/benchhand-sdk/**" = "py311", "providers/freecad/**" = "py311" }
 extend-exclude = [
   "reference",
   # Spec Kit v1.4.5, written by `specify init`; refreshed by `specify`, not edited here.

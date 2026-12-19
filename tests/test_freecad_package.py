@@ -1,0 +1,414 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The FreeCAD provider's package, manifest, lock and entry point (spec 015, FR-026, FR-032, FR-043, FR-046, FR-056,
+FR-060; task T012).
+
+These run in the workspace environment, which has no FreeCAD. The tests marked ``wheel`` build wheels and install them
+in a fresh environment, as `just test-wheel` does. The runner, the probe and the conformance run against the shipped
+manifest are later tasks (T013 to T018).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+import zipfile
+from pathlib import Path
+
+import benchhand_core.providers.builtin as builtin_package
+import pytest
+from benchhand_core.config import ConfigPaths, load_config
+from benchhand_core.freecad.lock import read_lock
+from benchhand_core.providers.discovery import discover
+from benchhand_core.providers.manifests import load_manifest
+
+REPO = Path(__file__).resolve().parents[1]
+PACKAGE = REPO / "providers" / "freecad"
+BUILTIN = Path(builtin_package.__file__).resolve().parent
+MANIFEST = BUILTIN / "freecad" / "benchhand-provider.toml"
+LOCK = BUILTIN / "freecad" / "requirements.lock"
+LOCK_PROJECT = PACKAGE / "lock"
+UV = shutil.which("uv")
+CONTRACTS = "https://benchhand.github.io/benchhand/contracts"
+
+
+def _toml(path: Path) -> dict[str, object]:
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _version_mismatch(manifest: Path, workspace_member: Path) -> str | None:
+    """Why the manifest's version isn't the workspace member's, or None when it is (FR-060)."""
+    pinned = _toml(manifest)["version"]
+    member = _toml(workspace_member)["project"]["version"]  # type: ignore[index]
+    return (
+        None
+        if pinned == member
+        else f"the manifest pins benchhand-freecad {pinned}, the workspace has {member}"
+    )
+
+
+# The workspace ---------------------------------------------------------------------------------------------------
+
+
+def test_the_root_workspace_lists_providers_freecad_by_name_and_leaves_sheet_flatmat_out() -> None:
+    root = _toml(REPO / "pyproject.toml")
+    members = root["tool"]["uv"]["workspace"]["members"]  # type: ignore[index]
+    assert members == ["packages/*", "providers/kernel", "providers/freecad"]
+    locked = _toml(REPO / "uv.lock")
+    assert locked["manifest"]["members"] == [  # type: ignore[index]
+        "benchhand",
+        "benchhand-contracts",
+        "benchhand-core",
+        "benchhand-freecad",
+        "benchhand-kernel",
+        "benchhand-provider",
+        "benchhand-sdk",
+        "benchhand-workspace",
+    ]
+    package = next(entry for entry in locked["package"] if entry["name"] == "benchhand-freecad")  # type: ignore[union-attr]
+    assert package["source"] == {"editable": "providers/freecad"}
+    assert package["dependencies"] == [{"name": "benchhand-provider"}]
+    assert (REPO / "providers" / "sheet-flatmat" / "pyproject.toml").is_file()
+    assert all(entry["name"] != "benchhand-sheet-flatmat" for entry in locked["package"])  # type: ignore[union-attr]
+
+
+def test_the_workspace_environment_has_benchhand_freecad_and_importing_it_loads_no_freecad_or_runtime() -> (
+    None
+):
+    from importlib.metadata import version
+
+    assert version("benchhand-freecad") == "0.0.0"
+    code = (
+        "import sys, benchhand_cad_app_freecad as p; "
+        "loaded = [m for m in ('FreeCAD', 'benchhand_provider', 'benchhand_cad_app_freecad.provider') if m in sys.modules]; "
+        "print(p.__file__, loaded)"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, cwd="/")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split(" ", 1)[1].strip() == "[]"
+    assert Path(done.stdout.split(" ", 1)[0]).is_relative_to(PACKAGE)
+
+
+def test_the_package_is_mpl_2_0_with_pypi_metadata_python_3_11_and_an_empty_hooks_folder() -> None:
+    project = _toml(PACKAGE / "pyproject.toml")["project"]
+    assert project["name"] == "benchhand-freecad"  # type: ignore[index]
+    assert project["license"] == "MPL-2.0"  # type: ignore[index]
+    assert project["license-files"] == ["LICENSE"]  # type: ignore[index]
+    assert project["requires-python"] == ">=3.11"  # type: ignore[index]
+    assert project["dependencies"] == ["benchhand-provider"]  # type: ignore[index]
+    assert project["readme"] == "README.md"  # type: ignore[index]
+    assert {"description", "authors", "keywords", "classifiers", "urls"} <= set(project)  # type: ignore[arg-type]
+    hooks = PACKAGE / "src" / "benchhand_cad_app_freecad" / "hooks"
+    assert sorted(path.name for path in hooks.iterdir() if path.name != "__pycache__") == ["__init__.py"]
+    assert (PACKAGE / "LICENSE").read_bytes() == (REPO / "LICENSE").read_bytes()
+
+
+# The manifest ----------------------------------------------------------------------------------------------------
+
+
+def test_the_one_manifest_is_built_in_package_data_of_kind_cli_with_the_probe_entry_and_needs_freecad() -> (
+    None
+):
+    assert sorted(
+        path.relative_to(REPO).as_posix() for path in REPO.glob("providers/**/benchhand-provider.toml")
+    ) == ["providers/sheet-flatmat/benchhand-provider.toml"]
+    assert MANIFEST.relative_to(REPO).as_posix() == (
+        "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
+    )
+    manifest = load_manifest(MANIFEST)
+    assert manifest.name == "freecad"
+    assert [kind.value for kind in manifest.kinds] == ["cli"]
+    assert [(hook.kind.value, hook.id) for hook in manifest.hooks] == [("cli", "run")]
+    assert manifest.environment.kind == "freecad"
+    assert [(entry.name, entry.access.value) for entry in manifest.cli or []] == [("probe", "read")]
+    assert manifest.needs.freecad is True
+    assert (manifest.needs.chromium, manifest.needs.network) == (False, False)
+    assert manifest.resident is False
+    assert manifest.command == [
+        "freecadcmd",
+        "-c",
+        "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()",
+    ]
+
+
+def test_manifest_pins_the_workspace_version() -> None:
+    assert _version_mismatch(MANIFEST, PACKAGE / "pyproject.toml") is None
+
+
+def test_the_version_check_fails_when_the_manifest_and_the_workspace_member_differ(tmp_path: Path) -> None:
+    manifest = tmp_path / "benchhand-provider.toml"
+    manifest.write_text(
+        MANIFEST.read_text(encoding="utf-8").replace('version = "0.0.0"', 'version = "0.1.0"', 1)
+    )
+    assert _version_mismatch(manifest, PACKAGE / "pyproject.toml") == (
+        "the manifest pins benchhand-freecad 0.1.0, the workspace has 0.0.0"
+    )
+
+
+def test_spec_010s_built_in_discovery_lists_the_manifest_and_imports_nothing_of_the_provider(
+    tmp_path: Path,
+) -> None:
+    code = (
+        "import sys, json\n"
+        "from pathlib import Path\n"
+        "from benchhand_core.config import ConfigPaths, load_config\n"
+        "from benchhand_core.providers.discovery import discover\n"
+        "tmp = Path(sys.argv[1])\n"
+        "paths = ConfigPaths(user_file=tmp / 'u.toml', project_file=tmp / 'p.toml', home=tmp / 'home')\n"
+        "found = discover(load_config(paths), roots=[])\n"
+        "print(json.dumps({'providers': [p.name for p in found.providers], 'findings': [f.code for f in found.findings],\n"
+        "  'kinds': [k.value for p in found.providers for k in p.manifest.kinds],\n"
+        "  'imported': [m for m in ('benchhand_cad_app_freecad', 'FreeCAD') if m in sys.modules]}))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, check=False, cwd=tmp_path
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == (
+        '{"providers": ["freecad"], "findings": [], "kinds": ["cli"], "imported": []}'
+    )
+
+
+def test_discovery_lists_the_shipped_manifest_as_a_built_in_with_its_probe_entry(tmp_path: Path) -> None:
+    paths = ConfigPaths(
+        user_file=tmp_path / "u.toml", project_file=tmp_path / "p.toml", home=tmp_path / "home"
+    )
+    found = discover(load_config(paths), roots=[])
+    (provider,) = found.providers
+    assert provider.source.value == "builtin"
+    assert provider.path == MANIFEST
+    assert [item.name for item in provider.cli] == ["probe"]
+    assert found.findings == ()
+
+
+# The lock --------------------------------------------------------------------------------------------------------
+
+
+def test_the_lock_matches_the_manifests_sha256_and_pins_every_package_by_hash() -> None:
+    manifest = _toml(MANIFEST)
+    data = LOCK.read_bytes()
+    assert manifest["environment"]["lock"] == {  # type: ignore[index]
+        "path": "requirements.lock",
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    lock = read_lock(data, expected_sha256=hashlib.sha256(data).hexdigest())
+    pinned = {package.name: package.version for package in lock.packages}
+    assert pinned["pydantic-core"] == "2.50.5"
+    assert pinned["jsonschema-rs"] == "0.66.1"
+    assert pinned["msgspec"] == "0.23.0"
+    assert len(pinned) == 13
+    assert all(package.sha256 for package in lock.packages)
+    assert lock.addons == ()
+    assert not {"benchhand-freecad", "benchhand-provider", "benchhand-contracts"} & set(pinned)
+
+
+def test_the_lock_has_a_cp311_wheel_of_each_compiled_package_for_the_three_platforms() -> None:
+    locked = _toml(LOCK_PROJECT / "uv.lock")
+    assert locked["requires-python"] == "==3.11.*"
+    wheels = {
+        entry["name"]: [wheel["url"].rsplit("/", 1)[1] for wheel in entry.get("wheels", [])]
+        for entry in locked["package"]  # type: ignore[union-attr]
+    }
+    for name, stem in (("pydantic-core", "pydantic_core"), ("msgspec", "msgspec"), ("rpds-py", "rpds_py")):
+        cp311 = [wheel for wheel in wheels[name] if f"{stem}-" in wheel and "-cp311-cp311-" in wheel]
+        assert any("macosx_11_0_arm64" in wheel for wheel in cp311), name
+        assert any("x86_64" in wheel and "manylinux" in wheel for wheel in cp311), name
+        assert any("aarch64" in wheel and "manylinux" in wheel for wheel in cp311), name
+    assert not [wheel for name in wheels for wheel in wheels[name] if "win" in wheel.rsplit("-", 1)[-1]]
+
+
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_lock_is_the_export_of_its_uv_lock_and_the_manifest_names_its_sha256() -> None:
+    done = subprocess.run(
+        [sys.executable, str(LOCK_PROJECT / "freecad_lock.py"), "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=REPO,
+    )
+    assert (done.returncode, done.stdout.strip()) == (0, "the FreeCAD lock is current"), done.stderr
+
+
+# The entry point -------------------------------------------------------------------------------------------------
+
+
+def _provider_module():  # noqa: ANN202 - the module under test
+    return importlib.import_module("benchhand_cad_app_freecad.provider")
+
+
+def test_the_provider_registers_exactly_the_probe_entry_and_declares_freecad_as_a_need() -> None:
+    provider = _provider_module().make_provider()
+    assert provider.name == "freecad"
+    assert provider.version == "0.0.0"
+    assert sorted(provider._hooks) == ["cli/run"]  # noqa: SLF001 - the registration is the thing under test
+    assert provider.options.needs.freecad is True
+    assert provider.options.max_in_flight == 1
+
+
+def test_the_entry_point_is_main_in_the_package_and_dunder_main_calls_it() -> None:
+    import benchhand_cad_app_freecad
+
+    assert callable(benchhand_cad_app_freecad.main)
+    source = (PACKAGE / "src" / "benchhand_cad_app_freecad" / "__main__.py").read_text(encoding="utf-8")
+    assert "from benchhand_cad_app_freecad import main\n\nmain()" in source
+
+
+# Wheels (just test-wheel) ---------------------------------------------------------------------------------------
+
+
+def _run(*command: str | Path, cwd: Path, env: dict[str, str] | None = None) -> str:
+    done = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, f"{command}:\n{done.stdout}{done.stderr}"
+    return done.stdout
+
+
+def _clean_env() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key not in ("PYTHONPATH", "VIRTUAL_ENV")}
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_uv_build_of_benchhand_freecad_gives_a_wheel_with_license_mpl_2_0(tmp_path: Path) -> None:
+    assert UV is not None
+    _run(UV, "build", "--wheel", "--quiet", "--out-dir", tmp_path, PACKAGE, cwd=tmp_path, env=_clean_env())
+    (wheel,) = tmp_path.glob("*.whl")
+    assert wheel.name == "benchhand_freecad-0.0.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel) as archive:
+        names = set(archive.namelist())
+        metadata = archive.read("benchhand_freecad-0.0.0.dist-info/METADATA").decode()
+    assert "License-Expression: MPL-2.0" in metadata.splitlines()
+    assert "Requires-Python: >=3.11" in metadata.splitlines()
+    assert "Requires-Dist: benchhand-provider" in metadata.splitlines()
+    assert "benchhand_freecad-0.0.0.dist-info/licenses/LICENSE" in names
+    assert {
+        "benchhand_cad_app_freecad/__init__.py",
+        "benchhand_cad_app_freecad/__main__.py",
+        "benchhand_cad_app_freecad/provider.py",
+        "benchhand_cad_app_freecad/hooks/__init__.py",
+    } <= names
+    assert not [name for name in names if name.endswith((".toml", ".lock")) and "dist-info" not in name]
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_locked_contracts_wheel_imports_under_freecad_python(tmp_path: Path) -> None:
+    """The exact locked packages go into an environment's ``site/`` with ``uv pip install --require-hashes``, the
+    workspace's own benchhand-contracts as a wheel with its sha256 in the lock text, as the environment build adds it
+    until it's published. CPython 3.11 then imports the ``provider/freecad-job`` bindings (``bhn-vmsq``)."""
+    assert UV is not None
+    env = _clean_env()
+    dist, site = tmp_path / "dist", tmp_path / "site"
+    _run(
+        UV,
+        "build",
+        "--wheel",
+        "--quiet",
+        "--out-dir",
+        dist,
+        REPO / "packages" / "benchhand-contracts",
+        cwd=tmp_path,
+        env=env,
+    )
+    (wheel,) = dist.glob("*.whl")
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        f"{LOCK.read_text(encoding='utf-8')}benchhand-contracts @ {wheel.as_uri()} --hash=sha256:{digest}\n"
+    )
+    _run(
+        UV,
+        "pip",
+        "install",
+        "--quiet",
+        "--python",
+        "3.11",
+        "--target",
+        site,
+        "--require-hashes",
+        "--no-deps",
+        "-r",
+        requirements,
+        cwd=tmp_path,
+        env=env,
+    )
+    script = (
+        "import json, sys\n"
+        "from importlib.resources import files\n"
+        "assert sys.version_info[:2] == (3, 11), sys.version\n"
+        "import benchhand_contracts\n"
+        "assert benchhand_contracts.__file__.startswith(sys.argv[1]), benchhand_contracts.__file__\n"
+        "from benchhand_contracts import validate\n"
+        "from benchhand_contracts.models.provider.freecad_job_schema import FreecadJob, JobResult\n"
+        "cases = json.loads((files('benchhand_contracts') / 'examples' / 'provider' / 'freecad-job.examples.json').read_text())\n"
+        "example = cases['cases'][0]['valid'][0]\n"
+        f"validate('{CONTRACTS}/provider/freecad-job.schema.json', example)\n"
+        "result = FreecadJob.model_validate(example).root\n"
+        "assert isinstance(result, JobResult), result\n"
+        "print(result.status.value)\n"
+    )
+    out = _run(
+        UV,
+        "run",
+        "--python",
+        "3.11",
+        "--no-project",
+        "--no-sync",
+        "python",
+        "-c",
+        script,
+        site,
+        cwd=tmp_path,
+        env={**env, "PYTHONPATH": str(site)},
+    )
+    assert out.strip() == "failed"
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_discovery_from_installed_wheels_lists_the_manifest_without_importing_the_provider(
+    tmp_path: Path,
+) -> None:
+    assert UV is not None
+    env = _clean_env()
+    dist, venv = tmp_path / "dist", tmp_path / "venv"
+    for name in ("benchhand-contracts", "benchhand-provider", "benchhand-core"):
+        _run(
+            UV,
+            "build",
+            "--wheel",
+            "--quiet",
+            "--out-dir",
+            dist,
+            REPO / "packages" / name,
+            cwd=tmp_path,
+            env=env,
+        )
+    _run(UV, "venv", "--quiet", "--python", sys.executable, venv, cwd=tmp_path, env=env)
+    python = venv / "bin" / "python"
+    _run(UV, "pip", "install", "--quiet", "--python", python, *dist.glob("*.whl"), cwd=tmp_path, env=env)
+    script = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "import benchhand_core\n"
+        "from benchhand_core.config import ConfigPaths, load_config\n"
+        "from benchhand_core.providers.discovery import discover\n"
+        "assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__\n"
+        "assert sys.modules.get('benchhand_cad_app_freecad') is None\n"
+        "tmp = Path(sys.argv[2])\n"
+        "paths = ConfigPaths(user_file=tmp / 'u.toml', project_file=tmp / 'p.toml', home=tmp / 'home')\n"
+        "found = discover(load_config(paths))\n"
+        "(provider,) = found.providers\n"
+        "print(json.dumps([provider.name, provider.source.value, [k.value for k in provider.manifest.kinds],\n"
+        "  provider.manifest.environment.kind, provider.manifest.needs.freecad, provider.manifest.resident,\n"
+        "  [c.name for c in provider.cli], [f.code for f in found.findings],\n"
+        "  sorted(m for m in ('benchhand_cad_app_freecad', 'FreeCAD') if m in sys.modules)]))\n"
+    )
+    out = _run(python, "-c", script, REPO, tmp_path, cwd=tmp_path, env=env)
+    assert out.strip() == '["freecad", "builtin", ["cli"], "freecad", true, false, ["probe"], [], []]'

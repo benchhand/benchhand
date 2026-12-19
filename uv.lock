@@ -17,6 +17,7 @@ members = [
     "benchhand",
     "benchhand-contracts",
     "benchhand-core",
+    "benchhand-freecad",
     "benchhand-kernel",
     "benchhand-provider",
     "benchhand-sdk",
@@ -212,6 +213,17 @@ requires-dist = [
     { name = "rfc8785", specifier = ">=0.1.4" },
     { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
 ]
+
+[[package]]
+name = "benchhand-freecad"
+version = "0.0.0"
+source = { editable = "providers/freecad" }
+dependencies = [
+    { name = "benchhand-provider" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "benchhand-provider", editable = "packages/benchhand-provider" }]
 
 [[package]]
 name = "benchhand-kernel"
