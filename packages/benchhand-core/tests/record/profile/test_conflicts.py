@@ -2,21 +2,22 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The conflicts between the project profile and the record (spec 005, FR-009, FR-047 and FR-082; SC-001).
+"""The conflicts between the project profile and the record (spec 005, FR-009, FR-047, FR-082 and FR-083; SC-001).
 
 Ported from the `Conflicts` cases of `reference/skills/cad-record/tests/test_flow_profile_gate.py`, through
 `check_profile` on a copy of the lamp-arm record whose profile the recorder wrote at every default. Where the port
 differs from the oracle, and why:
 
-- The oracle's gate took the parsed documents and FEA case ids; here the check reads the record from disk.
-- A conflict is one `profile.conflict` per pair: its pointer is the profile field, and its message names the record
-  value it conflicts with, by file and pointer. The oracle's `refuse` flag has no counterpart: every conflict is an
-  error, and whether it blocks at a stage is spec 001's (005-M10).
-- The oracle's FEA-off case also conflicted with an authored FEA case (`hw/analysis/cases/<ID>/case.yaml`). Record
-  version 3 has no FEA case file, contract or reader yet, so that half has no test; the requirement half has.
-- The oracle's one print-in-place case for declining print-in-place or an unchecked overhang is two kinds here.
-- The oracle's safety case is two kinds here: `safety_off` for the service class and `regulated_off` for the
-  rigor, which record version 3 keeps in design/policy.yaml.
+- The oracle's gate took the parsed documents and FEA case ids; here the check reads the record from disk, and an
+  authored FEA case is an entry of `design/analysis/cases/`, listed and never parsed.
+- A conflict is one `profile.conflict` per pair: it sits at the record value the profile conflicts with, by file and
+  pointer, and its message names the profile field, so no two findings of the code share a location (FR-083). The
+  oracle's `refuse` flag has no counterpart: every conflict is an error, and whether it blocks at a stage is spec
+  001's (005-M10).
+- The oracle's one print-in-place case for declining print-in-place or an unchecked overhang is two kinds here, at
+  the joint and at its gap features.
+- The oracle's safety case names `safety_off` for the service class and `regulated_off` for the rigor, which record
+  version 3 keeps in design/policy.yaml; a record under both gives one finding per answer that names both.
 - `a list the record holds as something else counts as empty and never crashes`: record version 3 reads every
   document against its contract first, so such a list is that file's named read finding, and no conflict.
 """
@@ -32,9 +33,13 @@ import pytest
 import yaml
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding
+from benchhand_core.record.profile.cases import CASES_DIR as CASES
+from benchhand_core.record.profile.cases import PROFILE_CASE_LIMIT
 from benchhand_core.record.profile.check import check_profile
 
 CONFLICT = "profile.conflict"
+PRODUCT = documents.PRODUCT.path
+FEA = "/flow/profile/fea/enabled"
 FDM = "/flow/profile/processes/fdm"
 REQUIREMENTS = documents.REQUIREMENTS.path
 INTERFACES = documents.INTERFACES.path
@@ -81,18 +86,27 @@ def offer_print_in_place(root: Path, xy: Any = "calibrated", z: Any = "calibrate
 
 
 def other(finding: Finding) -> str:
-    """The record location a conflict names beside its own."""
+    """The location a conflict names beside its own."""
     return finding.message.rsplit("it conflicts with ", 1)[1]
 
 
-def found(root: Path) -> list[tuple[str, str | None, str | None, str]]:
-    """Each finding of the check, which must all be conflicts: its kind, its pointer, its subject, the other
-    location."""
+def found(root: Path) -> list[tuple[str, str | None, str | None, str | None, str]]:
+    """Each finding of the check, which must all be conflicts at distinct locations: its kind, its path, its
+    pointer, its subject, the other location."""
     findings = check_profile(root)
-    assert [(item.code, item.path) for item in findings] == [(CONFLICT, documents.PRODUCT.path)] * len(
-        findings
-    )
-    return [(item.message.split(":", 1)[0], item.pointer, item.subject, other(item)) for item in findings]
+    assert {item.code for item in findings} <= {CONFLICT}
+    assert len({(item.path, item.pointer) for item in findings}) == len(findings)
+    return [
+        (item.message.split(":", 1)[0], item.path, item.pointer, item.subject, other(item))
+        for item in findings
+    ]
+
+
+def author_case(root: Path, name: str) -> None:
+    """An authored analysis case, as migrate copies the prototype's `hw/analysis/cases/<ID>/case.yaml`."""
+    folder = root / CASES / name
+    folder.mkdir(parents=True)
+    (folder / "case.yaml").write_text("id: bracket\n", encoding="utf-8")
 
 
 def add_joint(interfaces: Any, index: int = 0) -> None:
@@ -118,12 +132,86 @@ def test_fea_off_conflicts_with_a_requirement_that_fea_verifies(printing: Path) 
     assert check_profile(printing) == []
     edit(printing, REQUIREMENTS, verified_by_fea)
     assert found(printing) == [
-        (
-            "fea_off",
-            "/flow/profile/fea/enabled",
-            "REQ-001",
-            f"{REQUIREMENTS} at /requirements/0/verification/step",
-        )
+        ("fea_off", REQUIREMENTS, "/requirements/0/verification/step", "REQ-001", f"{PRODUCT} at {FEA}")
+    ]
+
+
+def test_fea_off_conflicts_with_an_authored_fea_case(printing: Path) -> None:
+    author_case(printing, "bracket_load")
+    assert check_profile(printing) == []
+    answer(printing, fea={"enabled": False})
+    case = f"{CASES}/bracket_load"
+    assert found(printing) == [("fea_off", case, None, "bracket_load", f"{PRODUCT} at {FEA}")]
+
+
+def test_fea_off_conflicts_with_each_fea_case_and_requirement_at_its_own_location(printing: Path) -> None:
+    for name in ("bracket_load", "arm_tip"):
+        author_case(printing, name)
+    edit(printing, REQUIREMENTS, verified_by_fea)
+    answer(printing, fea={"enabled": False})
+    assert [(kind, path, at) for kind, path, at, _subject, _other in found(printing)] == [
+        ("fea_off", REQUIREMENTS, "/requirements/0/verification/step"),
+        ("fea_off", f"{CASES}/arm_tip", None),
+        ("fea_off", f"{CASES}/bracket_load", None),
+    ]
+
+
+def test_a_stack_up_case_an_interface_cites_and_os_junk_are_no_fea_case(printing: Path) -> None:
+    author_case(printing, "hinge_stack")
+    author_case(printing, "bracket_load")
+    (printing / CASES / ".DS_Store").write_bytes(b"")
+
+    def stacked(interfaces: Any) -> None:
+        interfaces["interfaces"][0]["functional"]["variation"] = {
+            "stack_case": "hinge_stack",
+            "contributors": ["manufacture"],
+            "method": "worst_case",
+        }
+
+    edit(printing, INTERFACES, stacked)
+    answer(printing, fea={"enabled": False})
+    assert [(path, subject) for _kind, path, _at, subject, _other in found(printing)] == [
+        (f"{CASES}/bracket_load", "bracket_load")
+    ]
+
+
+def test_cases_whose_names_are_no_case_id_conflict_once_at_the_case_folder(printing: Path) -> None:
+    author_case(printing, f"Bracket {SECRET}")
+    (printing / CASES / "notes.md").write_text(SECRET, encoding="utf-8")
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", CASES, None, None, f"{PRODUCT} at {FEA}")]
+    assert SECRET not in json.dumps([finding.model_dump(mode="json") for finding in check_profile(printing)])
+
+
+def test_a_case_folder_that_cant_be_listed_is_a_named_finding_while_fea_is_off(printing: Path) -> None:
+    (printing / CASES).parent.mkdir(parents=True)
+    (printing / CASES).write_text("", encoding="utf-8")
+    assert check_profile(printing) == []
+    answer(printing, fea={"enabled": False})
+    assert [(finding.code, finding.path) for finding in check_profile(printing)] == [
+        ("record.unreadable", CASES)
+    ]
+
+
+def test_a_case_folder_that_resolves_outside_the_project_is_refused(printing: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    (outside / "bracket_load").mkdir(parents=True)
+    (printing / CASES).parent.mkdir(parents=True)
+    (printing / CASES).symlink_to(outside, target_is_directory=True)
+    answer(printing, fea={"enabled": False})
+    assert [(finding.code, finding.path) for finding in check_profile(printing)] == [
+        ("record.path_refused", CASES)
+    ]
+
+
+def test_a_case_folder_past_its_entry_bound_gives_one_refusal_and_no_conflict(printing: Path) -> None:
+    (printing / CASES).mkdir(parents=True)
+    for index in range(PROFILE_CASE_LIMIT.value + 1):
+        (printing / CASES / f"case_{index}").write_bytes(b"")
+    answer(printing, fea={"enabled": False})
+    findings = check_profile(printing)
+    assert [(finding.code, finding.path, finding.subject) for finding in findings] == [
+        ("record.too_large", CASES, PROFILE_CASE_LIMIT.name)
     ]
 
 
@@ -138,9 +226,10 @@ def test_stack_up_off_conflicts_with_a_critical_interface(printing: Path) -> Non
     assert found(printing) == [
         (
             "stack_up_off",
-            "/flow/profile/stack_up",
+            INTERFACES,
+            "/interfaces/1/functional/critical",
             "IF-002",
-            f"{INTERFACES} at /interfaces/1/functional/critical",
+            f"{PRODUCT} at /flow/profile/stack_up",
         )
     ]
 
@@ -149,12 +238,7 @@ def test_stack_up_off_conflicts_with_a_critical_interface(printing: Path) -> Non
 def test_fea_on_conflicts_with_a_light_or_no_critique(printing: Path, critique: str) -> None:
     answer(printing, critique=critique)
     assert found(printing) == [
-        (
-            "fea_without_critique",
-            "/flow/profile/critique",
-            None,
-            f"{documents.PRODUCT.path} at /flow/profile/fea/enabled",
-        )
+        ("fea_without_critique", PRODUCT, FEA, None, f"{PRODUCT} at /flow/profile/critique")
     ]
 
 
@@ -177,7 +261,13 @@ def test_support_free_printing_conflicts_with_a_part_that_plans_supports(printin
 
     edit(printing, part, supported)
     assert found(printing) == [
-        ("supports_free", f"{FDM}/supports", "LMP-0001", f"{part} at /intent/route/0/supports/strategy")
+        (
+            "supports_free",
+            part,
+            "/intent/route/0/supports/strategy",
+            "LMP-0001",
+            f"{PRODUCT} at {FDM}/supports",
+        )
     ]
 
 
@@ -186,9 +276,10 @@ def test_a_print_in_place_joint_conflicts_with_declining_print_in_place(printing
     assert found(printing) == [
         (
             "pip_not_offered",
-            f"{FDM}/print_in_place",
+            INTERFACES,
+            "/interfaces/0/functional/print_in_place/0",
             "IF-001",
-            f"{INTERFACES} at /interfaces/0/functional/print_in_place/0",
+            f"{PRODUCT} at {FDM}/print_in_place",
         )
     ]
     offer_print_in_place(printing)
@@ -202,28 +293,42 @@ def test_a_print_in_place_joint_conflicts_with_an_unchecked_overhang(printing: P
     assert found(printing) == [
         (
             "pip_overhang_unchecked",
-            f"{FDM}/overhang_deg",
+            INTERFACES,
+            "/interfaces/0/functional/print_in_place/0/gap_features",
             "IF-001",
-            f"{INTERFACES} at /interfaces/0/functional/print_in_place/0",
+            f"{PRODUCT} at {FDM}/overhang_deg",
         )
     ]
+
+
+def test_a_declined_joint_with_an_unchecked_overhang_gives_two_conflicts_at_two_locations(
+    printing: Path,
+) -> None:
+    edit(printing, INTERFACES, add_joint)
+    answer(printing, processes__fdm__overhang_deg="off")
+    joint = "/interfaces/0/functional/print_in_place/0"
+    assert [(kind, at) for kind, _path, at, _subject, _other in found(printing)] == [
+        ("pip_not_offered", joint),
+        ("pip_overhang_unchecked", f"{joint}/gap_features"),
+    ]
+
+
+def add_clearance_joint(interfaces: Any) -> None:
+    hinge = {
+        **interfaces["interfaces"][0],
+        "id": "IF-006",
+        "type": "clearance",
+        "pair": ["LMP-0001", "LMP-0004"],
+        "min_clearance_mm": 0.2,
+    }
+    hinge["functional"] = {**hinge["functional"], "print_in_place": [JOINT]}
+    interfaces["interfaces"].append(hinge)
 
 
 def test_a_print_in_place_joint_conflicts_with_a_required_play_tighter_than_the_clearance(
     printing: Path,
 ) -> None:
-    def clearance(interfaces: Any) -> None:
-        hinge = {
-            **interfaces["interfaces"][0],
-            "id": "IF-006",
-            "type": "clearance",
-            "pair": ["LMP-0001", "LMP-0004"],
-            "min_clearance_mm": 0.2,
-        }
-        hinge["functional"] = {**hinge["functional"], "print_in_place": [JOINT]}
-        interfaces["interfaces"].append(hinge)
-
-    edit(printing, INTERFACES, clearance)
+    edit(printing, INTERFACES, add_clearance_joint)
     offer_print_in_place(printing, xy=0.2)
     assert check_profile(printing) == []
     offer_print_in_place(printing, xy=0.2, z=0.3)
@@ -231,9 +336,10 @@ def test_a_print_in_place_joint_conflicts_with_a_required_play_tighter_than_the_
     assert findings == [
         (
             "pip_play_too_tight",
-            f"{FDM}/pip_clearance_mm/z",
+            INTERFACES,
+            "/interfaces/5/min_clearance_mm",
             "IF-006",
-            f"{INTERFACES} at /interfaces/5/min_clearance_mm",
+            f"{PRODUCT} at {FDM}/pip_clearance_mm/z",
         )
     ]
     assert (
@@ -242,42 +348,80 @@ def test_a_print_in_place_joint_conflicts_with_a_required_play_tighter_than_the_
     )
 
 
+def test_two_print_in_place_clearances_wider_than_the_play_give_one_conflict_naming_both(
+    printing: Path,
+) -> None:
+    edit(printing, INTERFACES, add_clearance_joint)
+    offer_print_in_place(printing, xy=0.3, z=0.4)
+    (finding,) = check_profile(printing)
+    assert (finding.code, finding.path, finding.pointer) == (
+        CONFLICT,
+        INTERFACES,
+        "/interfaces/5/min_clearance_mm",
+    )
+    assert "xy of 0.3 mm and z of 0.4 mm are wider than an interface's required clearance" in finding.message
+    assert (
+        other(finding) == f"{PRODUCT} at {FDM}/pip_clearance_mm/xy and {PRODUCT} at {FDM}/pip_clearance_mm/z"
+    )
+
+
 def safety_critical(product: Any) -> None:
     product["use_case"]["service_class"] = {**KNOWN, "value": "safety_critical"}
 
 
+SERVICE = f"{PRODUCT} at /use_case/service_class/value"
+RIGOR = f"{documents.POLICY.path} at /rigor"
+
+
+def regulated(root: Path) -> None:
+    edit(root, documents.POLICY.path, lambda policy: policy.update(policy_version=1, rigor="regulated"))
+
+
 def test_a_safety_critical_service_class_conflicts_with_an_off_answer(printing: Path) -> None:
-    edit(printing, documents.PRODUCT.path, safety_critical)
+    edit(printing, PRODUCT, safety_critical)
     assert check_profile(printing) == []
     answer(printing, processes__fdm__warp="off")
-    service = f"{documents.PRODUCT.path} at /use_case/service_class/value"
-    assert found(printing) == [("safety_off", f"{FDM}/warp", None, service)]
+    assert found(printing) == [("safety_off", PRODUCT, f"{FDM}/warp", None, SERVICE)]
 
 
 def test_a_safety_critical_service_class_conflicts_with_every_off_and_light_answer(printing: Path) -> None:
-    edit(printing, documents.PRODUCT.path, safety_critical)
+    edit(printing, PRODUCT, safety_critical)
     edit(printing, REQUIREMENTS, verified_by_fea)
     answer(printing, fea={"enabled": False}, critique="light", processes__fdm__warp="off")
-    service = f"{documents.PRODUCT.path} at /use_case/service_class/value"
     assert found(printing) == [
-        (
-            "fea_off",
-            "/flow/profile/fea/enabled",
-            "REQ-001",
-            f"{REQUIREMENTS} at /requirements/0/verification/step",
-        ),
-        ("safety_off", "/flow/profile/fea/enabled", None, service),
-        ("safety_off", "/flow/profile/critique", None, service),
-        ("safety_off", f"{FDM}/warp", None, service),
+        ("fea_off", REQUIREMENTS, "/requirements/0/verification/step", "REQ-001", f"{PRODUCT} at {FEA}"),
+        ("safety_off", PRODUCT, FEA, None, SERVICE),
+        ("safety_off", PRODUCT, "/flow/profile/critique", None, SERVICE),
+        ("safety_off", PRODUCT, f"{FDM}/warp", None, SERVICE),
+    ]
+
+
+def test_a_safety_critical_light_critique_and_fea_without_critique_sit_at_two_locations(
+    printing: Path,
+) -> None:
+    edit(printing, PRODUCT, safety_critical)
+    answer(printing, critique="light")
+    assert [(kind, at) for kind, _path, at, _subject, _other in found(printing)] == [
+        ("fea_without_critique", FEA),
+        ("safety_off", "/flow/profile/critique"),
     ]
 
 
 def test_regulated_rigor_conflicts_with_an_off_answer(printing: Path) -> None:
     answer(printing, stack_up="off")
     assert check_profile(printing) == []
-    edit(printing, documents.POLICY.path, lambda policy: policy.update(policy_version=1, rigor="regulated"))
+    regulated(printing)
+    assert found(printing) == [("regulated_off", PRODUCT, "/flow/profile/stack_up", None, RIGOR)]
+
+
+def test_an_off_answer_under_both_safety_and_regulated_rigor_gives_one_conflict_naming_both(
+    printing: Path,
+) -> None:
+    edit(printing, PRODUCT, safety_critical)
+    regulated(printing)
+    answer(printing, stack_up="off")
     assert found(printing) == [
-        ("regulated_off", "/flow/profile/stack_up", None, f"{documents.POLICY.path} at /rigor")
+        ("safety_off and regulated_off", PRODUCT, "/flow/profile/stack_up", None, f"{SERVICE} and {RIGOR}")
     ]
 
 

@@ -40,7 +40,7 @@ Partly ported:
 - `skills/cad-record/scripts/assembly_operations.py`: Ported: the normalizer, the sequence, the order checks and the access plan (spec 006 B3). Left out here: check_joints, whose port is record/evidence/joints.py (Phase 2).
 - `skills/cad-record/scripts/check_packet.py`: Ported: the seal and binding checks of a published packet (reader.py), and whether a sealed packet counts and what its outcomes show (packets.py). Left out: building and publishing a packet (`build`, `emit`), which the check producers do (Phase 4).
 - `skills/cad-record/scripts/evidence.py`: Ported: the assessment of one built version and its acceptance digest. Left out: the stage gates and the selection gate (Phase 2); release policy, stamped packets and version acceptance (Phase 4); producer orchestration and the CLI, which go to the tool that runs the checks, not yet named.
-- `skills/cad-record/scripts/flow_profile_gate.py`: Ported: the profile findings and the conflicts with the record (spec 005, research R1 and R12). Left out: the stage from which a finding blocks, which spec 001's flow rules place (005-M10), and the FEA-off conflict with an authored FEA case, which waits on an FEA case file in record version 3 (Phase 4). The bare-word check (`unquoted`) is gone: the record reader judges a value by its field's contract.
+- `skills/cad-record/scripts/flow_profile_gate.py`: Ported: the profile findings and the conflicts with the record (spec 005, research R1 and R12). The FEA-off conflict with an authored FEA case lists design/analysis/cases/ and parses no case.yaml, so every case that no interface cites as its stack-up case counts. Left out: the stage from which a finding blocks, which spec 001's flow rules place (005-M10). The bare-word check (`unquoted`) is gone: the record reader judges a value by its field's contract.
 - `skills/cad-record/scripts/guidelines.py`: Ported: discovery, validation and applicability of the guideline sets, and their digests. Phase 4 owns limit resolution and its trace (`resolve_guidelines`, `write_trace`), and the calibration flag and packet keys; the process checks and stack-up use them. Phase 2 owns the shipped-set copies a version build makes (`snapshot_files`). Phase 3 owns the pin warnings that machine_profile.py reports.
 - `skills/cad-record/scripts/manufacturing_intent.py`: Ported: the expected obligations, the use-case assessment and joint property resolution; the record contracts and the record store do its schema and unit checks. Left out: route and capability resolution for the process checks (`part_route`, `capability_limit`, Phase 4); the use-case question templates (`use_case_questions`, `blank_use_case`), for the record.* tools (Phase 3); the x-plausible value warnings validate.py reports (`plausibility_problems`), which no phase names.
 - `skills/cad-record/scripts/schema_registry.py`: Ported: the document and `$ref` validators over the published schemas. Left out: the validator with one extra keyword (`keyword_validator`), which reads the x-plausible value warnings; no phase names those warnings.
@@ -833,27 +833,28 @@ flowchart LR
         h13["benchhand-core/record/evidence/paths.py"]
         h14["benchhand-core/record/evidence/path_judge.py"]
         h15["flow/checks-by-iteration.celpolicy"]
-        h16["benchhand-core/record/profile/check.py"]
-        h17["benchhand-core/record/profile/conflicts.py"]
-        h18["benchhand-core/record/evidence/guidelines.py"]
-        h19["benchhand-core/record/evidence/guideline_files.py"]
-        h20["benchhand-core/flow/impact.py"]
-        h21["benchhand-core/record/documents.py"]
-        h22["benchhand-core/record/machine_profile.py"]
-        h23["benchhand-core/record/evidence/obligations.py"]
-        h24["benchhand-core/record/evidence/use_case.py"]
-        h25["benchhand-core/record/evidence/joints.py"]
-        h26["benchhand-core/record/versions/prune.py"]
-        h27["benchhand-core/record/release/"]
-        h28["benchhand-core/record/sarif.py"]
-        h29["benchhand-contracts/validation.py"]
-        h30["benchhand-core/record/selection.py"]
-        h31["benchhand-core/middleware/cache.py"]
-        h32["benchhand-core/record/validate.py"]
-        h33["dropped: replaced by the strict reader in record/formats.py (`parse_yaml`), which refuses a duplicate or non-text key and keeps dates as text; the prototype's libyaml fast path isn't carried over"]
-        h34["benchhand-core/record/ignore.py"]
-        h35["benchhand-core/record/migrate/inventory.py"]
-        h36["contracts/record/"]
+        h16["benchhand-core/record/profile/cases.py"]
+        h17["benchhand-core/record/profile/check.py"]
+        h18["benchhand-core/record/profile/conflicts.py"]
+        h19["benchhand-core/record/evidence/guidelines.py"]
+        h20["benchhand-core/record/evidence/guideline_files.py"]
+        h21["benchhand-core/flow/impact.py"]
+        h22["benchhand-core/record/documents.py"]
+        h23["benchhand-core/record/machine_profile.py"]
+        h24["benchhand-core/record/evidence/obligations.py"]
+        h25["benchhand-core/record/evidence/use_case.py"]
+        h26["benchhand-core/record/evidence/joints.py"]
+        h27["benchhand-core/record/versions/prune.py"]
+        h28["benchhand-core/record/release/"]
+        h29["benchhand-core/record/sarif.py"]
+        h30["benchhand-contracts/validation.py"]
+        h31["benchhand-core/record/selection.py"]
+        h32["benchhand-core/middleware/cache.py"]
+        h33["benchhand-core/record/validate.py"]
+        h34["dropped: replaced by the strict reader in record/formats.py (`parse_yaml`), which refuses a duplicate or non-text key and keeps dates as text; the prototype's libyaml fast path isn't carried over"]
+        h35["benchhand-core/record/ignore.py"]
+        h36["benchhand-core/record/migrate/inventory.py"]
+        h37["contracts/record/"]
     end
     p0 -->|"P2"| h0
     p0 -->|"P2"| h1
@@ -873,34 +874,35 @@ flowchart LR
     p12 -->|"P2"| h15
     p13 -->|"P2"| h16
     p13 -->|"P2"| h17
+    p13 -->|"P2"| h18
     p14 -->|"P4"| h4
-    p15 -->|"P1"| h18
     p15 -->|"P1"| h19
-    p16 -->|"P2"| h20
-    p17 -->|"P2"| h21
-    p18 -->|"P3"| h22
-    p19 -->|"P1"| h23
+    p15 -->|"P1"| h20
+    p16 -->|"P2"| h21
+    p17 -->|"P2"| h22
+    p18 -->|"P3"| h23
     p19 -->|"P1"| h24
     p19 -->|"P1"| h25
-    p20 -->|"P2"| h26
-    p21 -->|"P4"| h27
-    p22 -->|"P3"| h28
-    p23 -->|"P1"| h29
-    p24 -->|"P2"| h30
+    p19 -->|"P1"| h26
+    p20 -->|"P2"| h27
+    p21 -->|"P4"| h28
+    p22 -->|"P3"| h29
+    p23 -->|"P1"| h30
+    p24 -->|"P2"| h31
     p25 -->|"P2"| h0
-    p26 -->|"P2"| h31
-    p27 -->|"P1"| h32
-    p28 -. dropped .-> h33
+    p26 -->|"P2"| h32
+    p27 -->|"P1"| h33
+    p28 -. dropped .-> h34
     p29 -->|"P4"| h4
     p30 -->|"phase open"| h12
     p31 -->|"P3"| h8
-    p32 -->|"P1"| h21
-    p32 -->|"P1"| h34
+    p32 -->|"P1"| h22
     p32 -->|"P1"| h35
+    p32 -->|"P1"| h36
     p32 -->|"P1"| h7
     p33 -->|"P2"| h1
-    p34 -->|"P1"| h36
-    p35 -->|"P3"| h28
+    p34 -->|"P1"| h37
+    p35 -->|"P3"| h29
     class p0 planned
     class p1 partial
     class p2 partial
@@ -970,10 +972,11 @@ flowchart LR
     class h30 home
     class h31 home
     class h32 home
-    class h33 dropped
-    class h34 home
+    class h33 home
+    class h34 dropped
     class h35 home
     class h36 home
+    class h37 home
     classDef ported fill:#d8f3dc,stroke:#2d6a4f
     classDef partial fill:#f1faf3,stroke:#2d6a4f,stroke-width:2px,stroke-dasharray: 6 3
     classDef inprogress fill:#fff3bf,stroke:#b08900

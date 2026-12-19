@@ -41,14 +41,17 @@ Where the port differs from the oracle, and why (SC-001):
   them.
 - `SchemaContract.test_fdm_is_the_iso_52900_material_extrusion_category`: record version 3 maps no profile process
   to an ISO/ASTM 52900 category. `contracts/record/product.tsp` declares the union and nothing uses it yet.
-- `BareYaml`: the prototype read YAML 1.1, where a bare `on` or `off` is a boolean, and blocked a bare word in a
-  field of more than two states (`flow.profile_unquoted`). The record reader of version 3 judges such a word by the
-  field's contract, so a bare word where a string is due is the product's named read finding (ported below), and
-  the recorder writes every string quoted (`test_record.py`). `flow.profile_unquoted` has no counterpart.
+- `BareYaml`: the prototype read YAML 1.1, where a bare `on`, `off`, `yes` or `no` is a boolean. A bare word in a
+  two-state field is its value here too (`a_bare_word_is_the_value_of_a_two_state_field`, ported below). The
+  prototype blocked a bare word in a field of more than two states (`flow.profile_unquoted`). The record reader of
+  version 3 judges such a word by the field's contract, so a bare word where a string is due is the product's named
+  read finding (ported below), and the recorder writes every string quoted (`test_record.py`).
+  `flow.profile_unquoted` has no counterpart.
 """
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -57,8 +60,10 @@ import pytest
 import yaml
 from benchhand_core.record import documents, validate
 from benchhand_core.record.finding import Finding
+from benchhand_core.record.model import as_json
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.profile.recorder import Recording, record_profile
+from benchhand_core.record.store import read_record
 
 PRODUCT = documents.PRODUCT.path
 FDM = "processes/fdm"
@@ -335,6 +340,64 @@ def test_a_bare_word_where_a_string_is_due_is_the_products_named_finding(machini
     findings = check_profile(machining)
     assert {(finding.code, finding.path) for finding in findings} == {("record.schema", PRODUCT)}
     assert "/flow/profile/stack_up" in {finding.pointer for finding in findings}
+
+
+def test_a_parts_folder_that_is_a_regular_file_is_a_named_finding(machining: Path) -> None:
+    assert read_record(machining).parts == {}
+    parts = machining / documents.PARTS_DIR
+    shutil.rmtree(parts)
+    parts.write_text("", encoding="utf-8")
+    assert codes(check_profile(machining)) == [("record.missing", documents.PARTS_DIR, None)]
+
+
+BARE = [
+    (
+        '      enabled: true\n      mode: "accurate"\n',
+        '      enabled: on\n      mode: "accurate"\n',
+        "fea/enabled",
+        True,
+    ),
+    ('      enabled: true\n      mode: "accurate"\n', "      enabled: off\n", "fea/enabled", False),
+    ("        cosmetic_faces: false\n", "        cosmetic_faces: on\n", f"{FDM}/cosmetic_faces", True),
+    ("        cosmetic_faces: false\n", "        cosmetic_faces: off\n", f"{FDM}/cosmetic_faces", False),
+    ("        print_in_place: false\n", "        print_in_place: yes\n", f"{FDM}/print_in_place", True),
+    ("        print_in_place: false\n", "        print_in_place: no\n", f"{FDM}/print_in_place", False),
+    (
+        '    stack_up: "auto"\n',
+        '    stack_up: "auto"\n    storage_results_in_git: yes\n',
+        "storage_results_in_git",
+        True,
+    ),
+    (
+        '    stack_up: "auto"\n',
+        '    stack_up: "auto"\n    storage_results_in_git: no\n',
+        "storage_results_in_git",
+        False,
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("line", "bare", "at", "value"),
+    BARE,
+    ids=[f"{at}={bare.split(': ')[-1].split()[0]}" for _l, bare, at, _v in BARE],
+)
+def test_a_bare_word_is_the_value_of_a_two_state_field(
+    printing: Path, line: str, bare: str, at: str, value: bool
+) -> None:
+    file = printing / PRODUCT
+    text = file.read_text(encoding="utf-8").replace('"asked-accepted-default"', '"user"')
+    clearances = f'      {FDM}/pip_clearance_mm/xy: "user"\n      {FDM}/pip_clearance_mm/z: "user"\n'
+    text = text.replace("    asked:\n", f"    asked:\n{clearances}")
+    assert text.count(line) == 1
+    file.write_text(text.replace(line, bare), encoding="utf-8")
+    read = read_record(printing)
+    assert read.product is not None
+    node: Any = as_json(read.product)["flow"]["profile"]
+    for key in at.split("/"):
+        node = node[key]
+    assert node is value
+    assert check_profile(printing) == []
 
 
 # --- scope ----------------------------------------------------------------------------------------------------

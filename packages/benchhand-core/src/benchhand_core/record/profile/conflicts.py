@@ -2,38 +2,44 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The conflicts between the project profile and the rest of the record (spec 005, FR-009; research R12).
+"""The conflicts between the project profile and the rest of the record (spec 005, FR-009 and FR-083; research R12).
 
 Each kind of FR-009 is one function of `KINDS`, which `conflicts` runs in turn. A kind gives one `profile.conflict`
-for each pair it finds: the profile field, as the finding's path and pointer, and the record value it conflicts
-with, which the message names by its file and JSON Pointer, with a safe label (a PN, a requirement or interface id)
-as its subject. A finding never quotes a record string (FR-082).
+for each pair it finds. The finding sits at the record value the profile conflicts with, by its file and JSON
+Pointer, with a safe label (a PN, a requirement, interface or case id) as its subject, and its message names the
+profile field. Two findings of one code never share a location (FR-083): each requirement, interface, joint, part
+operation and case is its own location. A conflict of two profile fields sits at one of them, and one under a
+safety-critical service class or the regulated rigor sits at the off or light answer, naming the service class, the
+rigor or both. A finding never quotes a record string (FR-082).
 
 The kinds and their names, as the prototype's `flow_profile_gate.conflicts` gave them:
 
-- `fea_off`: FEA off against a requirement whose verification step is `fea`;
+- `fea_off`: FEA off against a requirement whose verification step is `fea`, or an authored case under
+  `design/analysis/cases/` (`cases.authored_cases`) that no interface cites as its stack-up case;
 - `stack_up_off`: stack-up off against a critical interface;
 - `fea_without_critique`: FEA on against a light or no critique;
 - `supports_free`: support-free printing against a part whose FDM operation plans supports;
 - `pip_not_offered`, `pip_overhang_unchecked`, `pip_play_too_tight`: a print-in-place joint against declining
-  print-in-place, an unchecked overhang, or a required clearance tighter than a print-in-place clearance;
+  print-in-place, an unchecked overhang over its gap, or a required clearance tighter than a print-in-place
+  clearance;
 - `safety_off`, `regulated_off`: any off or light answer under a safety-critical service class, or under the
   regulated rigor of design/policy.yaml.
 
-The prototype's FEA-off conflict also held against an authored FEA case (`hw/analysis/cases/<ID>/case.yaml`). Record
-version 3 has no FEA case file, contract or reader yet, so that half isn't checked here.
+The prototype read an authored FEA case's `case.yaml` for its FEA step. The check lists the case folder only and
+parses no case, so each case an interface doesn't cite as its stack-up case counts as an FEA case.
 
 Every function takes the documents as their files state them (`as_json`) and reads a value of the wrong shape as
 absent, so no input crashes it (FR-047)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer
+from benchhand_core.record.profile.cases import CASE_ID, CASES_DIR
 
 CONFLICT = "profile.conflict"
 PROFILE = ("flow", "profile")
@@ -53,13 +59,15 @@ PLANNED_SUPPORTS = frozenset({"reachable_noncritical", "finished_critical"})
 
 @dataclass(frozen=True)
 class Record:
-    """The documents a conflict reads, each as its file states it; a document that didn't read is None."""
+    """The documents a conflict reads, each as its file states it; a document that didn't read is None. `cases`
+    are the names of the authored cases (`cases.authored_cases`)."""
 
     product: Mapping[str, Any]
     requirements: Any = None
     interfaces: Any = None
     parts: Mapping[str, Any] = field(default_factory=dict)
     policy: Any = None
+    cases: tuple[str, ...] = ()
 
     @property
     def profile(self) -> Any:
@@ -67,6 +75,8 @@ class Record:
 
 
 Where = tuple[str | int, ...]
+Place = tuple[str, Where | None]
+"""A location: a project path, and the path into that document, or None for the file as a whole."""
 
 
 def conflicts(record: Record) -> list[Finding]:
@@ -95,14 +105,24 @@ def items(node: Any, *keys: str) -> Iterator[tuple[int, Mapping[str, Any]]]:
         yield from ((index, item) for index, item in enumerate(found) if isinstance(item, Mapping))
 
 
+def _shown(place: Place) -> str:
+    path, where = place
+    return path if where is None else f"{path} at {pointer(*where)}"
+
+
 def conflict(
-    name: str, field_at: Where, other: tuple[str, Where], why: str, subject: str | None = None
+    name: str, place: Place, others: Sequence[Place], why: str, subject: str | None = None
 ) -> Finding:
-    """One conflict of kind `name`: the profile field at `field_at` against the value at `other`, a project path
-    and the path into that document."""
-    path, where = other
-    message = f"{name}: {why}; it conflicts with {path} at {pointer(*where)}"
-    return error(CONFLICT, documents.PRODUCT.path, message, pointer=pointer(*field_at), subject=subject)
+    """One conflict of kind `name` at `place`, against each of `others`, which the message names."""
+    path, where = place
+    message = f"{name}: {why}; it conflicts with {' and '.join(_shown(other) for other in others)}"
+    found_at = None if where is None else pointer(*where)
+    return error(CONFLICT, path, message, pointer=found_at, subject=subject)
+
+
+def profile_field(*keys: str) -> Place:
+    """The location of the profile field at `keys` below the product."""
+    return documents.PRODUCT.path, keys
 
 
 def _label(item: Mapping[str, Any]) -> str | None:
@@ -116,47 +136,60 @@ def _fea_enabled(record: Record) -> object:
 
 
 def fea_off(record: Record) -> Iterator[Finding]:
-    """FEA off against each requirement that FEA verifies."""
+    """FEA off against each requirement that FEA verifies, and each authored FEA case."""
     if _fea_enabled(record) is not False:
         return
+    enabled = profile_field(*PROFILE, "fea", "enabled")
     for index, requirement in items(record.requirements, "requirements"):
         if at(requirement, "verification", "step") == "fea":
             where = ("requirements", index, "verification", "step")
             why = "flow.profile turns FEA off, but a requirement is verified by FEA"
-            yield conflict(
-                "fea_off",
-                (*PROFILE, "fea", "enabled"),
-                (documents.REQUIREMENTS.path, where),
-                why,
-                _label(requirement),
-            )
+            place = (documents.REQUIREMENTS.path, where)
+            yield conflict("fea_off", place, [enabled], why, _label(requirement))
+    for path, subject in _fea_cases(record):
+        why = "flow.profile turns FEA off, but the record holds an authored FEA case"
+        yield conflict("fea_off", (path, None), [enabled], why, subject)
+
+
+def _fea_cases(record: Record) -> list[tuple[str, str | None]]:
+    """The location of each authored case that no interface cites as its stack-up case, with its id as the
+    subject. A case whose name is no case id is the case folder's, once, since its name isn't safe to show."""
+    stack = {at(interface, "functional", "variation", "stack_case") for _i, interface in _interfaces(record)}
+    found: dict[str, str | None] = {}
+    for name in record.cases:
+        if CASE_ID.fullmatch(name) is None:
+            found[CASES_DIR] = None
+        elif name not in stack:
+            found[f"{CASES_DIR}/{name}"] = name
+    return sorted(found.items())
+
+
+def _interfaces(record: Record) -> Iterator[tuple[int, Mapping[str, Any]]]:
+    return items(record.interfaces, "interfaces")
 
 
 def stack_up_off(record: Record) -> Iterator[Finding]:
     """Stack-up off against each interface known to be critical."""
     if at(record.profile, "stack_up") != "off":
         return
-    for index, interface in items(record.interfaces, "interfaces"):
+    for index, interface in _interfaces(record):
         critical = at(interface, "functional", "critical")
         if at(critical, "status") == "known" and at(critical, "value") is True:
-            where = ("interfaces", index, "functional", "critical")
+            place = (documents.INTERFACES.path, ("interfaces", index, "functional", "critical"))
             why = "flow.profile turns stack-up off, but an interface is critical"
             yield conflict(
-                "stack_up_off",
-                (*PROFILE, "stack_up"),
-                (documents.INTERFACES.path, where),
-                why,
-                _label(interface),
+                "stack_up_off", place, [profile_field(*PROFILE, "stack_up")], why, _label(interface)
             )
 
 
 def fea_without_critique(record: Record) -> Iterator[Finding]:
-    """FEA on against a light or no critique."""
+    """FEA on against a light or no critique, at the FEA setting: a safety-critical conflict can sit at the
+    critique."""
     critique = at(record.profile, "critique")
     if _fea_enabled(record) is True and critique in ("light", "off"):
         why = f"flow.profile runs FEA with critique {critique}, so no full review checks its result"
-        other = (documents.PRODUCT.path, (*PROFILE, "fea", "enabled"))
-        yield conflict("fea_without_critique", (*PROFILE, "critique"), other, why)
+        place = profile_field(*PROFILE, "fea", "enabled")
+        yield conflict("fea_without_critique", place, [profile_field(*PROFILE, "critique")], why)
 
 
 def supports_free(record: Record) -> Iterator[Finding]:
@@ -166,14 +199,14 @@ def supports_free(record: Record) -> Iterator[Finding]:
     for pn, part in record.parts.items():
         for index, operation in items(part, "intent", "route"):
             if at(operation, "kind") == "fdm" and at(operation, "supports", "strategy") in PLANNED_SUPPORTS:
-                where = ("intent", "route", index, "supports", "strategy")
+                place = (documents.part(pn).path, ("intent", "route", index, "supports", "strategy"))
                 why = "flow.profile asks for support-free printing, but a part's FDM operation plans supports"
-                yield conflict("supports_free", (*FDM, "supports"), (documents.part(pn).path, where), why, pn)
+                yield conflict("supports_free", place, [profile_field(*FDM, "supports")], why, pn)
 
 
 def _joints(record: Record) -> Iterator[tuple[Where, Mapping[str, Any]]]:
     """Each print-in-place joint of an interface: its path in interfaces.yaml, and its interface."""
-    for index, interface in items(record.interfaces, "interfaces"):
+    for index, interface in _interfaces(record):
         for joint, _item in items(interface, "functional", "print_in_place"):
             yield ("interfaces", index, "functional", "print_in_place", joint), interface
 
@@ -184,40 +217,52 @@ def pip_not_offered(record: Record) -> Iterator[Finding]:
         return
     for where, interface in _joints(record):
         why = "flow.profile declines print-in-place, but an interface prints a joint in place"
-        other = (documents.INTERFACES.path, where)
-        yield conflict("pip_not_offered", (*FDM, "print_in_place"), other, why, _label(interface))
+        place = (documents.INTERFACES.path, where)
+        others = [profile_field(*FDM, "print_in_place")]
+        yield conflict("pip_not_offered", place, others, why, _label(interface))
 
 
 def pip_overhang_unchecked(record: Record) -> Iterator[Finding]:
-    """An unchecked overhang against each print-in-place joint, whose gap is printed over."""
+    """An unchecked overhang against the gap features of each print-in-place joint, which are printed over."""
     if at(record.product, *FDM, "overhang_deg") != "off":
         return
     for where, interface in _joints(record):
-        why = "flow.profile leaves the overhang unchecked, but an interface prints a joint in place"
-        other = (documents.INTERFACES.path, where)
-        yield conflict("pip_overhang_unchecked", (*FDM, "overhang_deg"), other, why, _label(interface))
+        why = "flow.profile leaves the overhang unchecked, but an interface prints a joint's gap over it"
+        place = (documents.INTERFACES.path, (*where, "gap_features"))
+        others = [profile_field(*FDM, "overhang_deg")]
+        yield conflict("pip_overhang_unchecked", place, others, why, _label(interface))
 
 
 def _number(value: object) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
+def _wider(record: Record, required: float) -> list[tuple[str, float]]:
+    """Each axis whose numeric print-in-place clearance is wider than `required`, with that clearance."""
+    clearances = ((axis, _number(at(record.product, *FDM, "pip_clearance_mm", axis))) for axis in ("xy", "z"))
+    return [
+        (axis, clearance) for axis, clearance in clearances if clearance is not None and required < clearance
+    ]
+
+
 def pip_play_too_tight(record: Record) -> Iterator[Finding]:
-    """A print-in-place interface whose required clearance is tighter than a numeric print-in-place clearance."""
-    for index, interface in items(record.interfaces, "interfaces"):
+    """A print-in-place interface whose required clearance is tighter than a numeric print-in-place clearance:
+    one finding per interface, naming each axis that is wider."""
+    for index, interface in _interfaces(record):
         required = _number(at(interface, "min_clearance_mm"))
         if required is None or not list(items(interface, "functional", "print_in_place")):
             continue
-        for axis in ("xy", "z"):
-            clearance = _number(at(record.product, *FDM, "pip_clearance_mm", axis))
-            if clearance is not None and required < clearance:
-                why = (
-                    f"the print-in-place clearance {axis} of {clearance:g} mm is wider than an interface's "
-                    f"required clearance of {required:g} mm"
-                )
-                other = (documents.INTERFACES.path, ("interfaces", index, "min_clearance_mm"))
-                field_at = (*FDM, "pip_clearance_mm", axis)
-                yield conflict("pip_play_too_tight", field_at, other, why, _label(interface))
+        wider = _wider(record, required)
+        if wider:
+            widths = " and ".join(f"{axis} of {clearance:g} mm" for axis, clearance in wider)
+            verb = "is" if len(wider) == 1 else "are"
+            why = (
+                f"the print-in-place clearance {widths} {verb} wider than an interface's required clearance "
+                f"of {required:g} mm"
+            )
+            place = (documents.INTERFACES.path, ("interfaces", index, "min_clearance_mm"))
+            others = [profile_field(*FDM, "pip_clearance_mm", axis) for axis, _clearance in wider]
+            yield conflict("pip_play_too_tight", place, others, why, _label(interface))
 
 
 def _off_answers(record: Record) -> Iterator[tuple[Where, str]]:
@@ -229,27 +274,30 @@ def _off_answers(record: Record) -> Iterator[tuple[Where, str]]:
             yield (*PROFILE, *path), value
 
 
-def _strict(name: str, record: Record, other: tuple[str, Where], reason: str) -> Iterator[Finding]:
-    for field_at, value in _off_answers(record):
-        why = (
-            f"flow.profile answers {value} at {pointer(*field_at)}, and {reason} leaves no check off or light"
-        )
-        yield conflict(name, field_at, other, why)
-
-
-def safety_off(record: Record) -> Iterator[Finding]:
-    """Each off or light answer under a safety-critical service class."""
+def _strict(record: Record) -> Iterator[tuple[str, Place, str]]:
+    """Each reason the record leaves no check off or light: its kind, its location and how a message words it."""
     service = at(record.product, "use_case", "service_class")
     if at(service, "status") == "known" and at(service, "value") == "safety_critical":
-        other = (documents.PRODUCT.path, ("use_case", "service_class", "value"))
-        yield from _strict("safety_off", record, other, "a safety-critical service class")
-
-
-def regulated_off(record: Record) -> Iterator[Finding]:
-    """Each off or light answer under the regulated rigor of design/policy.yaml."""
+        place = (documents.PRODUCT.path, ("use_case", "service_class", "value"))
+        yield "safety_off", place, "a safety-critical service class"
     if at(record.policy, "rigor") == "regulated":
-        other = (documents.POLICY.path, ("rigor",))
-        yield from _strict("regulated_off", record, other, "the regulated rigor")
+        yield "regulated_off", (documents.POLICY.path, ("rigor",)), "the regulated rigor"
+
+
+def strict_off(record: Record) -> Iterator[Finding]:
+    """Each off or light answer under a safety-critical service class, the regulated rigor of design/policy.yaml,
+    or both: one finding per answer, at the answer, that names each."""
+    reasons = list(_strict(record))
+    if not reasons:
+        return
+    name = " and ".join(kind for kind, _place, _words in reasons)
+    words = " and ".join(words for _kind, _place, words in reasons)
+    verb = "leaves" if len(reasons) == 1 else "leave"
+    for field_at, value in _off_answers(record):
+        why = (
+            f"flow.profile answers {value} at {pointer(*field_at)}, and {words} {verb} no check off or light"
+        )
+        yield conflict(name, (documents.PRODUCT.path, field_at), [place for _k, place, _w in reasons], why)
 
 
 KINDS: tuple[tuple[str, Callable[[Record], Iterator[Finding]]], ...] = (
@@ -260,6 +308,5 @@ KINDS: tuple[tuple[str, Callable[[Record], Iterator[Finding]]], ...] = (
     ("pip_not_offered", pip_not_offered),
     ("pip_overhang_unchecked", pip_overhang_unchecked),
     ("pip_play_too_tight", pip_play_too_tight),
-    ("safety_off", safety_off),
-    ("regulated_off", regulated_off),
+    ("safety_off and regulated_off", strict_off),
 )

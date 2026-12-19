@@ -7,7 +7,8 @@
 `check_profile(root)` reads the record once and returns findings only, each at the location of the offending value:
 
 - the read errors of every file it reads: product.yaml, requirements.yaml, interfaces.yaml, design/policy.yaml,
-  each part file and the cited decision, so a malformed input is a named finding, never a crash or a pass (FR-047);
+  the parts folder and each part file, the cited decision and, while the profile turns FEA off, the listing of
+  design/analysis/cases/, so a malformed input is a named finding, never a crash or a pass (FR-047);
 - `profile.missing`, a product with no `flow.profile`;
 - `profile.decision_missing`, a profile that cites no decision; a cited decision with no readable record is
   `decision.reference`, and one that doesn't approve `decision.not_approving` with the approvals reason, both by
@@ -36,6 +37,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordMissingError
 from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import as_json
+from benchhand_core.record.profile.cases import authored_cases
 from benchhand_core.record.profile.conflicts import PROFILE, Record, at, conflicts
 from benchhand_core.record.profile.questions import Field, applicable
 from benchhand_core.record.rules.decisions import profile_citation
@@ -68,11 +70,19 @@ def check_profile(root: Path) -> list[Finding]:
     parts = {pn: as_json(part) for pn, part in read.parts.items()}
     findings += _citation(cited, read)
     findings += _asked(product, parts)
+    cases, listing = authored_cases(root) if at(profile, "fea", "enabled") is False else ((), [])
+    findings += listing
+    findings += conflicts(_record(read, product, parts, cases))
+    return findings
+
+
+def _record(
+    read: RecordRead, product: Mapping[str, Any], parts: Mapping[str, Any], cases: tuple[str, ...]
+) -> Record:
     policy = None if read.policy is None else as_json(read.policy)
     requirements = None if read.requirements is None else as_json(read.requirements)
     interfaces = None if read.interfaces is None else as_json(read.interfaces)
-    findings += conflicts(Record(product, requirements, interfaces, parts, policy))
-    return findings
+    return Record(product, requirements, interfaces, parts, policy, cases)
 
 
 def _read_errors(read: RecordRead, cited: str | None) -> list[Finding]:
@@ -85,6 +95,7 @@ def _read_errors(read: RecordRead, cited: str | None) -> list[Finding]:
         if (
             path in INPUTS
             or path == documents.POLICY.path
+            or path == documents.PARTS_DIR
             or path.startswith(f"{documents.PARTS_DIR}/")
             or (decision is not None and path.startswith(decision))
             or not path.startswith(f"{documents.DESIGN}/")

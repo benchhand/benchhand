@@ -124,11 +124,17 @@ _OWN: Mapping[str, str] = {
     "part.support_on_cosmetic_face": "an approved pose's support contact lies on a cosmetic face that no trade-off names",
     "part.tradeoff_dangling": "a support trade-off names no cosmetic surface of the part, or no contact region on it",
     "part.tradeoff_duplicate": "two support trade-offs of an operation name one surface and one contact region",
-    # profile: recording the project profile
+    # profile: recording and checking the project profile
     "profile.answer_conflict": "a project-start question is both answered and accepted as its default",
     "profile.answer_missing": "a project-start question is neither answered nor accepted as its default",
+    "profile.conflict": "the project profile turns a check off or light that the record needs, or contradicts it",
+    "profile.decision_missing": "the project profile cites no decision",
+    "profile.default_changed": "a profile field marked as its accepted default holds another value",
     "profile.layout_unsupported": "product.yaml has a layout the profile can't be recorded into as text",
+    "profile.missing": "the product records no project profile: the project-start questions are unanswered",
+    "profile.not_asked": "a project-start question that applies to the product has no asked entry",
     "profile.option_skipped": "an answer is given for a question that doesn't apply to the product",
+    "profile.storage_superseded": "the product holds a legacy storage yes or no and no storage.sealed_binaries",
     # record: reading, validating and writing the record
     "record.busy": "another process holds the record's lock",
     "record.changed_on_disk": "a record file changed on disk after an update read it, so nothing was written",

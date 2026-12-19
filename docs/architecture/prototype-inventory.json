@@ -22334,13 +22334,14 @@
    "area": "cad-record",
    "map_entry": "skills/cad-record/scripts/flow_profile_gate.py",
    "home": [
+    "packages/benchhand-core/src/benchhand_core/record/profile/cases.py",
     "packages/benchhand-core/src/benchhand_core/record/profile/check.py",
     "packages/benchhand-core/src/benchhand_core/record/profile/conflicts.py"
    ],
    "phase": 2,
    "status": "partial",
    "reason": "",
-   "note": "Ported: the profile findings and the conflicts with the record (spec 005, research R1 and R12). Left out: the stage from which a finding blocks, which spec 001's flow rules place (005-M10), and the FEA-off conflict with an authored FEA case, which waits on an FEA case file in record version 3 (Phase 4). The bare-word check (`unquoted`) is gone: the record reader judges a value by its field's contract.",
+   "note": "Ported: the profile findings and the conflicts with the record (spec 005, research R1 and R12). The FEA-off conflict with an authored FEA case lists design/analysis/cases/ and parses no case.yaml, so every case that no interface cites as its stack-up case counts. Left out: the stage from which a finding blocks, which spec 001's flow rules place (005-M10). The bare-word check (`unquoted`) is gone: the record reader judges a value by its field's contract.",
    "inferred": true,
    "summary": "The gate on product.yaml `flow.profile`, the user's answers to the project-start questions: what a",
    "entry_points": [],
