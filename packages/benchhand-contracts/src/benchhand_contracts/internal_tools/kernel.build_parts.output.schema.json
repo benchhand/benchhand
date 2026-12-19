@@ -1027,10 +1027,10 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
     },
     "jobs.job.JobKind": {
-      "description": "What the job does, named by whoever starts it, for example collision/sweep.",
+      "description": "What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.",
       "type": "string",
       "maxLength": 64,
-      "pattern": "^[a-z][a-z0-9./-]{0,63}$"
+      "pattern": "^[a-z][a-z0-9./_-]{0,63}$"
     },
     "jobs.job.JobProgress": {
       "description": "The last progress the job reported: the same fraction and message as a provider $/progress notification. Both are null until the first report.",
@@ -1094,7 +1094,7 @@
     },
     "kernel.build-jobs": {
       "title": "A build's internal child jobs, provisional",
-      "description": "Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's KernelBuildResult output by reference, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor",
+      "description": "Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's `kernel/build` output without any path, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor",
       "x-status": "provisional",
       "x-version": "0.1.0",
       "type": "object",
@@ -1109,8 +1109,8 @@
           "$ref": "#/$defs/kernel.build-jobs.KernelProvider"
         },
         "output": {
-          "description": "The provider's KernelBuildResult output, as it replied",
-          "$ref": "#/$defs/provider.protocol.KernelBuildOutput"
+          "description": "What the provider replied, without any path: each part's diagnostics or each model's name, and the kernel",
+          "$ref": "#/$defs/kernel.build-jobs.BuildJobOutput"
         },
         "artifacts": {
           "description": "Each verified artifact, at most 32,000: four per model of the largest assemble request",
@@ -1135,8 +1135,7 @@
                 "pn": "LMP-0003",
                 "status": "pass",
                 "seconds": 1.8,
-                "warnings": [],
-                "record": "parts/LMP-0003/build.json"
+                "warnings": []
               }
             ]
           },
@@ -1165,13 +1164,7 @@
             },
             "models": [
               {
-                "model": "LMP-0003",
-                "files": [
-                  {
-                    "path": "/work/lamp/out/models/LMP-0003/product.step",
-                    "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
-                  }
-                ]
+                "model": "LMP-0003"
               }
             ]
           },
@@ -1211,6 +1204,41 @@
       "maxLength": 64,
       "pattern": "^[a-z][a-z0-9-]*$"
     },
+    "kernel.build-jobs.BuildJobAssembleOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "kernel",
+        "models"
+      ],
+      "properties": {
+        "stage": {
+          "const": "assemble"
+        },
+        "kernel": {
+          "$ref": "#/$defs/provider.protocol.KernelIdentity"
+        },
+        "models": {
+          "description": "One per tree, in request order; the files are named by the artifacts, not here",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "$ref": "#/$defs/provider.protocol.KernelModelName"
+              }
+            }
+          }
+        }
+      }
+    },
     "kernel.build-jobs.BuildJobModelArtifact": {
       "description": "An exported model's verified file: product-step, scene-step, product-glb or scene-glb",
       "type": "object",
@@ -1223,7 +1251,7 @@
       ],
       "properties": {
         "model": {
-          "$ref": "#/$defs/kernel.build-jobs.BuildJobModelName"
+          "$ref": "#/$defs/provider.protocol.KernelModelName"
         },
         "role": {
           "$ref": "#/$defs/kernel.build-jobs.BuildJobArtifactRole"
@@ -1245,11 +1273,16 @@
         }
       ]
     },
-    "kernel.build-jobs.BuildJobModelName": {
-      "description": "An exported model's name, an assembly or subassembly id or a part number: provider/protocol's KernelModelName written out, because that scalar is x-inline and so has no $defs entry to $ref. tests/test_kernel_contracts.py holds the two equal",
-      "type": "string",
-      "maxLength": 64,
-      "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+    "kernel.build-jobs.BuildJobOutput": {
+      "description": "The provider's `kernel/build` output as a child's result states it: the same stage and kernel, and for each part or model what it says of itself, but never a path. The record path of a part and the files of a model stay with the host, which verified them: the artifacts name them by role, sha256 and size (FR-060; research R18)",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/kernel.build-jobs.BuildJobPartsOutput"
+        },
+        {
+          "$ref": "#/$defs/kernel.build-jobs.BuildJobAssembleOutput"
+        }
+      ]
     },
     "kernel.build-jobs.BuildJobPartArtifact": {
       "description": "A part's verified file: step, glb, manufacture-step or record",
@@ -1284,6 +1317,115 @@
           "bytes": 812
         }
       ]
+    },
+    "kernel.build-jobs.BuildJobPartResult": {
+      "description": "One part's build as the provider reported it, the diagnostics of provider/protocol's KernelPartResult and not its record's path",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "status",
+        "warnings"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/provider.protocol.KernelPartNumber"
+        },
+        "status": {
+          "$ref": "#/$defs/provider.protocol.KernelPartStatus"
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "error": {
+          "description": "The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/provider.protocol.KernelCode",
+              "not": {
+                "const": "kernel.agreement_unknown"
+              }
+            },
+            "message": {
+              "$ref": "#/$defs/provider.protocol.KernelText"
+            },
+            "file": {
+              "description": "The file, relative to the project root",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^[^/\\\\][^\\\\]*$",
+              "not": {
+                "pattern": "(^|/)\\.\\.(/|$)"
+              }
+            },
+            "line": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "warnings": {
+          "description": "Kernel warnings, for diagnosis only (FR-046)",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/provider.protocol.KernelText"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "fail"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "error"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "error"
+          ]
+        }
+      }
+    },
+    "kernel.build-jobs.BuildJobPartsOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "kernel",
+        "parts"
+      ],
+      "properties": {
+        "stage": {
+          "const": "parts"
+        },
+        "kernel": {
+          "$ref": "#/$defs/provider.protocol.KernelIdentity"
+        },
+        "parts": {
+          "description": "One per requested part, in request order. A fail carries its error and a pass has none; neither carries a record path",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/kernel.build-jobs.BuildJobPartResult"
+          }
+        }
+      }
     },
     "kernel.build-jobs.KernelProvider": {
       "description": "One of the two kernel providers, by its manifest's name",
@@ -1337,204 +1479,11 @@
         }
       ]
     },
-    "provider.protocol.KernelAbsPath": {
-      "description": "An absolute POSIX path of at most 4,096 characters: AbsPath, bounded",
-      "type": "string",
-      "pattern": "^/",
-      "maxLength": 4096,
-      "minLength": 2
-    },
-    "provider.protocol.KernelBuildAssembleOutput": {
-      "type": "object",
-      "properties": {
-        "stage": {
-          "const": "assemble"
-        },
-        "kernel": {
-          "$ref": "#/$defs/provider.protocol.KernelIdentity"
-        },
-        "models": {
-          "description": "One per tree, in request order; each file is the request's destination and is also listed as an artifact",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "model": {
-                "description": "An exported model: an assembly or subassembly id, or a part number",
-                "type": "string",
-                "maxLength": 64,
-                "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
-              },
-              "files": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/provider.protocol.KernelFileRef"
-                },
-                "maxItems": 4,
-                "minItems": 1
-              }
-            },
-            "required": [
-              "model",
-              "files"
-            ],
-            "additionalProperties": false
-          },
-          "maxItems": 8000,
-          "minItems": 1
-        }
-      },
-      "required": [
-        "stage",
-        "kernel",
-        "models"
-      ],
-      "additionalProperties": false,
-      "examples": [
-        {
-          "stage": "assemble",
-          "kernel": {
-            "name": "build123d",
-            "version": "0.9.1"
-          },
-          "models": [
-            {
-              "model": "lamp",
-              "files": [
-                {
-                  "path": "/work/lamp/out/models/lamp/product.step",
-                  "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
-                },
-                {
-                  "path": "/work/lamp/out/models/lamp/scene.step",
-                  "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    "provider.protocol.KernelBuildOutput": {
-      "description": "What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran",
-      "oneOf": [
-        {
-          "$ref": "#/$defs/provider.protocol.KernelBuildPartsOutput"
-        },
-        {
-          "$ref": "#/$defs/provider.protocol.KernelBuildAssembleOutput"
-        }
-      ],
-      "examples": [
-        {
-          "stage": "parts",
-          "kernel": {
-            "name": "cadquery",
-            "version": "2.5.2"
-          },
-          "parts": [
-            {
-              "pn": "LMP-0004",
-              "status": "pass",
-              "seconds": 1.8,
-              "warnings": [],
-              "record": "parts/LMP-0004/build.json"
-            }
-          ]
-        }
-      ]
-    },
-    "provider.protocol.KernelBuildPartsOutput": {
-      "type": "object",
-      "properties": {
-        "stage": {
-          "const": "parts"
-        },
-        "kernel": {
-          "$ref": "#/$defs/provider.protocol.KernelIdentity"
-        },
-        "parts": {
-          "description": "One per requested part, in request order (FR-002)",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/provider.protocol.KernelPartResult"
-          },
-          "maxItems": 5000,
-          "minItems": 1
-        }
-      },
-      "required": [
-        "stage",
-        "kernel",
-        "parts"
-      ],
-      "additionalProperties": false,
-      "examples": [
-        {
-          "stage": "parts",
-          "kernel": {
-            "name": "build123d",
-            "version": "0.9.1"
-          },
-          "parts": [
-            {
-              "pn": "LMP-0003",
-              "status": "pass",
-              "seconds": 2.4,
-              "warnings": [
-                "fillet radius clamped to 0.4 mm on a cosmetic edge"
-              ],
-              "record": "parts/LMP-0003/build.json"
-            },
-            {
-              "pn": "LMP-0006",
-              "status": "pass",
-              "seconds": 1.1,
-              "warnings": [],
-              "record": "parts/LMP-0006/build.json"
-            },
-            {
-              "pn": "LMP-0007",
-              "status": "fail",
-              "seconds": 0.6,
-              "error": {
-                "code": "kernel.glb_disagrees",
-                "message": "the GLB of LMP-0007 does not depict its STEP shape"
-              },
-              "warnings": []
-            }
-          ]
-        }
-      ]
-    },
     "provider.protocol.KernelCode": {
       "description": "A finding or error code, such as kernel.glb_disagrees",
       "type": "string",
       "maxLength": 128,
       "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
-    },
-    "provider.protocol.KernelFileRef": {
-      "description": "A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)",
-      "type": "object",
-      "properties": {
-        "path": {
-          "$ref": "#/$defs/provider.protocol.KernelAbsPath"
-        },
-        "sha256": {
-          "$ref": "#/$defs/provider.protocol.Sha256"
-        }
-      },
-      "required": [
-        "path",
-        "sha256"
-      ],
-      "additionalProperties": false,
-      "examples": [
-        {
-          "path": "/work/lamp/out/parts/LMP-0003/part.step",
-          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
-        }
-      ]
     },
     "provider.protocol.KernelIdentity": {
       "description": "The kernel a provider ran, as it reports it: the kernel's name and version, and nothing more (FR-005). The pinned distributions never come from a provider's reply: the host takes them from the selected environment's resolved inputs, which spec 010's accessor gives, and the provenance stamp is checked against those (FR-072). A reply that names pins is refused, because the model is closed",
@@ -1561,6 +1510,12 @@
         }
       ]
     },
+    "provider.protocol.KernelModelName": {
+      "description": "An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+    },
     "provider.protocol.KernelName": {
       "description": "The kernel a part's model.py declares in its inline header (FR-008)",
       "enum": [
@@ -1572,135 +1527,6 @@
       "description": "A part number, as `KernelBuildPart` has it",
       "type": "string",
       "pattern": "^[A-Z0-9][A-Z0-9-]{1,31}$"
-    },
-    "provider.protocol.KernelPartResult": {
-      "description": "One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)",
-      "type": "object",
-      "properties": {
-        "pn": {
-          "$ref": "#/$defs/provider.protocol.KernelPartNumber"
-        },
-        "status": {
-          "$ref": "#/$defs/provider.protocol.KernelPartStatus"
-        },
-        "seconds": {
-          "type": "number",
-          "minimum": 0
-        },
-        "error": {
-          "description": "The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown",
-          "type": "object",
-          "properties": {
-            "code": {
-              "$ref": "#/$defs/provider.protocol.KernelCode",
-              "not": {
-                "const": "kernel.agreement_unknown"
-              }
-            },
-            "message": {
-              "$ref": "#/$defs/provider.protocol.KernelText"
-            },
-            "file": {
-              "description": "The file, relative to the project root",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4096,
-              "pattern": "^[^/\\\\][^\\\\]*$",
-              "not": {
-                "pattern": "(^|/)\\.\\.(/|$)"
-              }
-            },
-            "line": {
-              "type": "integer",
-              "minimum": 1
-            }
-          },
-          "required": [
-            "code",
-            "message"
-          ],
-          "additionalProperties": false
-        },
-        "warnings": {
-          "description": "Kernel warnings, for diagnosis only (FR-046)",
-          "type": "array",
-          "maxItems": 64,
-          "items": {
-            "$ref": "#/$defs/provider.protocol.KernelText"
-          }
-        },
-        "record": {
-          "description": "The part's PartBuildRecord, the request's outputs.record relative to `outDir`",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096,
-          "pattern": "^[^/\\\\][^\\\\]*$",
-          "not": {
-            "pattern": "(^|/)\\.\\.(/|$)"
-          }
-        }
-      },
-      "required": [
-        "pn",
-        "status",
-        "warnings"
-      ],
-      "additionalProperties": false,
-      "if": {
-        "properties": {
-          "status": {
-            "const": "fail"
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "error"
-        ],
-        "not": {
-          "required": [
-            "record"
-          ]
-        }
-      },
-      "else": {
-        "required": [
-          "record"
-        ],
-        "not": {
-          "required": [
-            "error"
-          ]
-        }
-      },
-      "examples": [
-        {
-          "pn": "LMP-0005",
-          "status": "fail",
-          "error": {
-            "code": "kernel.model_raised",
-            "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
-            "file": "design/parts/LMP-0005/model.py",
-            "line": 42
-          },
-          "warnings": []
-        },
-        {
-          "pn": "LMP-0006",
-          "status": "pass",
-          "warnings": [],
-          "record": "parts/LMP-0006/build.json"
-        },
-        {
-          "pn": "LMP-0008",
-          "status": "fail",
-          "error": {
-            "code": "kernel.worker_died",
-            "message": "the worker building LMP-0008 exited with signal 9"
-          },
-          "warnings": []
-        }
-      ]
     },
     "provider.protocol.KernelPartStatus": {
       "description": "A part's build: pass or fail",

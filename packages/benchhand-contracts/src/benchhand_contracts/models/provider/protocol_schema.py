@@ -331,6 +331,13 @@ class KernelText(RootModel[str]):
     """
 
 
+class KernelCode(RootModel[str]):
+    root: Annotated[str, Field(max_length=128, pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]
+    """
+    A finding or error code, such as kernel.glb_disagrees
+    """
+
+
 class KernelFileRef(ContractModel):
     """
     A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
@@ -472,33 +479,6 @@ class KernelPartRequest(ContractModel):
     """
 
 
-class Output(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    model: Annotated[str, Field(max_length=64, pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
-    """
-    An exported model: an assembly or subassembly id, or a part number
-    """
-    product_step: Annotated[str, Field(alias="productStep", max_length=4096, min_length=2, pattern="^/")]
-    """
-    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
-    """
-    scene_step: Annotated[str, Field(alias="sceneStep", max_length=4096, min_length=2, pattern="^/")]
-    """
-    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
-    """
-    product_glb: Annotated[str, Field(alias="productGlb", max_length=4096, min_length=2, pattern="^/")]
-    """
-    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
-    """
-    scene_glb: Annotated[str, Field(alias="sceneGlb", max_length=4096, min_length=2, pattern="^/")]
-    """
-    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
-    """
-
-
 class Source(Enum):
     built = "built"
     reused = "reused"
@@ -578,6 +558,33 @@ class Error(ContractModel):
     line: Annotated[int | None, Field(ge=1)] = None
 
 
+class KernelPartDiagnostics(ContractModel):
+    """
+    What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    status: KernelPartStatus
+    seconds: Annotated[float | None, Field(ge=0.0)] = None
+    error: Error | None = None
+    """
+    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown
+    """
+    warnings: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1, max_length=4000)]], Field(max_length=64)
+    ]
+    """
+    Kernel warnings, for diagnosis only (FR-046)
+    """
+
+
 class KernelPartResult(ContractModel):
     """
     One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
@@ -616,7 +623,7 @@ class Model(ContractModel):
     )
     model: Annotated[str, Field(max_length=64, pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
     """
-    An exported model: an assembly or subassembly id, or a part number
+    An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
     """
     files: Annotated[list[KernelFileRef], Field(max_length=4, min_length=1)]
 
@@ -659,7 +666,7 @@ class Part(ContractModel):
     material: Annotated[str | None, Field(max_length=128, min_length=1)] = None
 
 
-class Output2(ContractModel):
+class Output(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -687,7 +694,7 @@ class KernelExportInput(ContractModel):
     geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
     parts: Annotated[list[Part], Field(max_length=5000, min_length=1)]
     formats: Annotated[list[KernelExportFormat], Field(max_length=2, min_length=1)]
-    outputs: Annotated[list[Output2], Field(max_length=10000, min_length=1)]
+    outputs: Annotated[list[Output], Field(max_length=10000, min_length=1)]
     """
     Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
     """
@@ -1666,6 +1673,33 @@ class KernelBuildPartsInput(ContractModel):
     """
 
 
+class Output1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    model: Annotated[str, Field(max_length=64, pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
+    """
+    An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
+    """
+    product_step: Annotated[str, Field(alias="productStep", max_length=4096, min_length=2, pattern="^/")]
+    """
+    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+    """
+    scene_step: Annotated[str, Field(alias="sceneStep", max_length=4096, min_length=2, pattern="^/")]
+    """
+    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+    """
+    product_glb: Annotated[str, Field(alias="productGlb", max_length=4096, min_length=2, pattern="^/")]
+    """
+    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+    """
+    scene_glb: Annotated[str, Field(alias="sceneGlb", max_length=4096, min_length=2, pattern="^/")]
+    """
+    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+    """
+
+
 class KernelBuildPartsOutput(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1724,6 +1758,33 @@ class InitializeResult(ContractModel):
     runtime: runtime_schema.RuntimeReport | None = None
     """
     The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport.
+    """
+
+
+class KernelBuildOutput(RootModel[KernelBuildPartsOutput | KernelBuildAssembleOutput]):
+    root: Annotated[
+        KernelBuildPartsOutput | KernelBuildAssembleOutput,
+        Field(
+            discriminator="stage",
+            examples=[
+                {
+                    "stage": "parts",
+                    "kernel": {"name": "cadquery", "version": "2.5.2"},
+                    "parts": [
+                        {
+                            "pn": "LMP-0004",
+                            "status": "pass",
+                            "seconds": 1.8,
+                            "warnings": [],
+                            "record": "parts/LMP-0004/build.json",
+                        }
+                    ],
+                }
+            ],
+        ),
+    ]
+    """
+    What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
     """
 
 
@@ -1910,7 +1971,7 @@ class KernelBuildAssembleInput(ContractModel):
     One per exported model, an assembly or a single part
     """
     geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    outputs: Annotated[list[Output], Field(max_length=8000, min_length=1)]
+    outputs: Annotated[list[Output1], Field(max_length=8000, min_length=1)]
     """
     One per tree, each path made by the host under `outDir/models/<model>/` before dispatch (FR-069)
     """
@@ -1927,7 +1988,7 @@ class ExportTree(ContractModel):
     )
     model: Annotated[str, Field(max_length=64, pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
     """
-    An exported model: an assembly or subassembly id, or a part number
+    An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
     """
     product: ExportTreeNode
     scene: ExportTreeNode

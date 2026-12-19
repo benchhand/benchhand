@@ -14,19 +14,19 @@ export type BuildJobArtifact = BuildJobPartArtifact | BuildJobModelArtifact;
  */
 export type BuildJobArtifactRole = string;
 /**
- * An exported model's name, an assembly or subassembly id or a part number: provider/protocol's KernelModelName written out, because that scalar is x-inline and so has no $defs entry to $ref. tests/test_kernel_contracts.py holds the two equal
+ * The provider's `kernel/build` output as a child's result states it: the same stage and kernel, and for each part or model what it says of itself, but never a path. The record path of a part and the files of a model stay with the host, which verified them: the artifacts name them by role, sha256 and size (FR-060; research R18)
  */
-export type BuildJobModelName = string;
+export type BuildJobOutput = BuildJobPartsOutput | BuildJobAssembleOutput;
 
 /**
- * Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's KernelBuildResult output by reference, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor
+ * Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's `kernel/build` output without any path, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor
  */
 export interface BuildJobResult {
   provider: KernelProvider;
   /**
-   * The provider's KernelBuildResult output, as it replied
+   * What the provider replied, without any path: each part's diagnostics or each model's name, and the kernel
    */
-  output: KernelBuildPartsOutput | KernelBuildAssembleOutput;
+  output: BuildJobPartsOutput | BuildJobAssembleOutput;
   /**
    * Each verified artifact, at most 32,000: four per model of the largest assemble request
    *
@@ -34,16 +34,16 @@ export interface BuildJobResult {
    */
   artifacts: BuildJobArtifact[];
 }
-export interface KernelBuildPartsOutput {
+export interface BuildJobPartsOutput {
   stage: "parts";
   kernel: KernelIdentity;
   /**
-   * One per requested part, in request order (FR-002)
+   * One per requested part, in request order. A fail carries its error and a pass has none; neither carries a record path
    *
    * @minItems 1
    * @maxItems 5000
    */
-  parts: [KernelPartResult, ...KernelPartResult[]];
+  parts: [BuildJobPartResult, ...BuildJobPartResult[]];
 }
 /**
  * The kernel a provider ran, as it reports it: the kernel's name and version, and nothing more (FR-005). The pinned distributions never come from a provider's reply: the host takes them from the selected environment's resolved inputs, which spec 010's accessor gives, and the provenance stamp is checked against those (FR-072). A reply that names pins is refused, because the model is closed
@@ -56,9 +56,9 @@ export interface KernelIdentity {
   version: string;
 }
 /**
- * One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
+ * One part's build as the provider reported it, the diagnostics of provider/protocol's KernelPartResult and not its record's path
  */
-export interface KernelPartResult {
+export interface BuildJobPartResult {
   /**
    * A part number, as `KernelBuildPart` has it
    */
@@ -94,16 +94,12 @@ export interface KernelPartResult {
    * Items: A message or a warning: 1 to 4,000 characters, as a $/log message
    */
   warnings: string[];
-  /**
-   * The part's PartBuildRecord, the request's outputs.record relative to `outDir`
-   */
-  record?: string;
 }
-export interface KernelBuildAssembleOutput {
+export interface BuildJobAssembleOutput {
   stage: "assemble";
   kernel: KernelIdentity;
   /**
-   * One per tree, in request order; each file is the request's destination and is also listed as an artifact
+   * One per tree, in request order; the files are named by the artifacts, not here
    *
    * @minItems 1
    * @maxItems 8000
@@ -111,48 +107,17 @@ export interface KernelBuildAssembleOutput {
   models: [
     {
       /**
-       * An exported model: an assembly or subassembly id, or a part number
+       * An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
        */
       model: string;
-      /**
-       * @minItems 1
-       * @maxItems 4
-       */
-      files:
-        | [KernelFileRef]
-        | [KernelFileRef, KernelFileRef]
-        | [KernelFileRef, KernelFileRef, KernelFileRef]
-        | [KernelFileRef, KernelFileRef, KernelFileRef, KernelFileRef];
     },
     ...{
       /**
-       * An exported model: an assembly or subassembly id, or a part number
+       * An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
        */
       model: string;
-      /**
-       * @minItems 1
-       * @maxItems 4
-       */
-      files:
-        | [KernelFileRef]
-        | [KernelFileRef, KernelFileRef]
-        | [KernelFileRef, KernelFileRef, KernelFileRef]
-        | [KernelFileRef, KernelFileRef, KernelFileRef, KernelFileRef];
     }[]
   ];
-}
-/**
- * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
- */
-export interface KernelFileRef {
-  /**
-   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
-   */
-  path: string;
-  /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-   */
-  sha256: string;
 }
 /**
  * A part's verified file: step, glb, manufacture-step or record
@@ -173,7 +138,10 @@ export interface BuildJobPartArtifact {
  * An exported model's verified file: product-step, scene-step, product-glb or scene-glb
  */
 export interface BuildJobModelArtifact {
-  model: BuildJobModelName;
+  /**
+   * An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
+   */
+  model: string;
   role: BuildJobArtifactRole;
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
@@ -203,7 +171,7 @@ export interface KernelBuildPartsInput {
    * The workers the host granted at dispatch: kernel.build_workers, capped by the parts and by the server-wide bound (FR-018, FR-067)
    */
   workers: number;
-  font?: KernelFileRef1;
+  font?: KernelFileRef;
 }
 /**
  * One part to build (FR-002, FR-008, FR-025, FR-026)
@@ -218,7 +186,7 @@ export interface KernelPartRequest {
    */
   name?: string;
   /**
-   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+   * The part's model.py
    */
   model: string;
   /**
@@ -272,9 +240,9 @@ export interface KernelPartRequest {
   expectedSolids: number;
 }
 /**
- * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ * The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070)
  */
-export interface KernelFileRef1 {
+export interface KernelFileRef {
   /**
    * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
    */
@@ -318,7 +286,7 @@ export interface KernelBuildAssembleInput {
   outputs: [
     {
       /**
-       * An exported model: an assembly or subassembly id, or a part number
+       * An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
        */
       model: string;
       /**
@@ -340,7 +308,7 @@ export interface KernelBuildAssembleInput {
     },
     ...{
       /**
-       * An exported model: an assembly or subassembly id, or a part number
+       * An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
        */
       model: string;
       /**
@@ -367,7 +335,7 @@ export interface KernelBuildAssembleInput {
  */
 export interface ExportTree {
   /**
-   * An exported model: an assembly or subassembly id, or a part number
+   * An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
    */
   model: string;
   product: ExportTreeNode;
@@ -440,7 +408,20 @@ export interface PartGeometry {
    * A part number, as `KernelBuildPart` has it
    */
   pn: string;
-  step: KernelFileRef;
-  glb: KernelFileRef;
+  step: KernelFileRef1;
+  glb: KernelFileRef1;
   source: "built" | "reused";
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef1 {
+  /**
+   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+   */
+  path: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sha256: string;
 }

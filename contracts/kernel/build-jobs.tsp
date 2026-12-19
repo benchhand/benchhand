@@ -5,8 +5,8 @@
 // The internal child jobs of a build (spec 016, FR-057, FR-060, FR-061; research R16, R18; data-model.md,
 // kernel/build-jobs): the build coordinator runs one kernel.build_parts job per kernel provider with parts to
 // build, then one kernel.build_assemble job, under the parent model.build job. Each child input names its stage's
-// params of Provider.Protocol.KernelBuildParams by $ref and copies no field of it; the child result names the
-// provider's output by $ref. The two descriptors are private: x-tool-registry "internal" puts them in the internal
+// params of Provider.Protocol.KernelBuildParams by $ref and copies no field of it; the child result states the
+// provider's output without its paths. The two descriptors are private: x-tool-registry "internal" puts them in the internal
 // tool registry, which only the build coordinator's chain loads, so no surface lists or dispatches them (FR-060).
 // Spec 011's descriptor contract is unchanged. Each child kind is an own-tool kind of jobs/job, named after its
 // descriptor with . read as / (FR-061).
@@ -56,7 +56,7 @@ const KernelBuildAssembleTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's KernelBuildResult output by reference, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor */
+/** Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's `kernel/build` output without any path, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor */
 @summary("A build's internal child jobs, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json")
 @extension("x-version", "0.1.0")
@@ -64,12 +64,49 @@ const KernelBuildAssembleTool: Tool.Descriptor.ToolDescriptor = #{
 model BuildJobResult {
   provider: KernelProvider;
 
-  /** The provider's KernelBuildResult output, as it replied */
-  output: Provider.Protocol.KernelBuildOutput;
+  /** What the provider replied, without any path: each part's diagnostics or each model's name, and the kernel */
+  output: BuildJobOutput;
 
   /** Each verified artifact, at most 32,000: four per model of the largest assemble request */
   @maxItems(32000)
   artifacts: BuildJobArtifact[];
+}
+
+/** The provider's `kernel/build` output as a child's result states it: the same stage and kernel, and for each part or model what it says of itself, but never a path. The record path of a part and the files of a model stay with the host, which verified them: the artifacts name them by role, sha256 and size (FR-060; research R18) */
+@oneOf
+union BuildJobOutput {
+  BuildJobPartsOutput,
+  BuildJobAssembleOutput,
+}
+
+model BuildJobPartsOutput {
+  stage: "parts";
+  kernel: Provider.Protocol.KernelIdentity;
+
+  /** One per requested part, in request order. A fail carries its error and a pass has none; neither carries a record path */
+  @minItems(1)
+  @maxItems(5000)
+  parts: BuildJobPartResult[];
+}
+
+/** One part's build as the provider reported it, the diagnostics of provider/protocol's KernelPartResult and not its record's path */
+@extension("if", #{ properties: #{ status: #{ `const`: "fail" } } })
+@extension("then", #{ required: #["error"] })
+@extension("else", #{ not: #{ required: #["error"] } })
+model BuildJobPartResult {
+  ...Provider.Protocol.KernelPartDiagnostics;
+}
+
+model BuildJobAssembleOutput {
+  stage: "assemble";
+  kernel: Provider.Protocol.KernelIdentity;
+
+  /** One per tree, in request order; the files are named by the artifacts, not here */
+  @minItems(1)
+  @maxItems(8000)
+  models: {
+    `model`: Provider.Protocol.KernelModelName;
+  }[];
 }
 
 /** One of the two kernel providers, by its manifest's name */
@@ -117,18 +154,13 @@ model BuildJobPartArtifact {
 
 /** An exported model's verified file: product-step, scene-step, product-glb or scene-glb */
 model BuildJobModelArtifact {
-  `model`: BuildJobModelName;
+  `model`: Provider.Protocol.KernelModelName;
   role: BuildJobArtifactRole;
   sha256: Provider.Protocol.Sha256;
 
   @minValue(0)
   bytes: integer;
 }
-
-/** An exported model's name, an assembly or subassembly id or a part number: provider/protocol's KernelModelName written out, because that scalar is x-inline and so has no $defs entry to $ref. tests/test_kernel_contracts.py holds the two equal */
-@maxLength(64)
-@pattern("^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")
-scalar BuildJobModelName extends string;
 
 /** An artifact's role, as the provider protocol's Artifact states it */
 @maxLength(64)
@@ -234,7 +266,6 @@ scalar BuildJobArtifactRole extends string;
           status: "pass",
           seconds: 1.8,
           warnings: #[],
-          record: "parts/LMP-0003/build.json",
         }
       ],
     },
@@ -261,17 +292,7 @@ scalar BuildJobArtifactRole extends string;
     output: #{
       stage: "assemble",
       kernel: #{ name: "build123d", version: "0.13.0" },
-      models: #[
-        #{
-          `model`: "LMP-0003",
-          files: #[
-            #{
-              path: "/work/lamp/out/models/LMP-0003/product.step",
-              sha256: "4444444444444444444444444444444444444444444444444444444444444444",
-            }
-          ],
-        }
-      ],
+      models: #[#{ `model`: "LMP-0003" }],
     },
     artifacts: #[
       #{
