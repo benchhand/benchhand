@@ -848,12 +848,14 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   spec 011, FR-066; ADR-0026 cut 10.)
 - **FR-083**: The profile check and the annotation rules MUST bound their work with fixed constants, not
   settings. Each file is read as a regular file up to the fixed text cap of 4 MiB and parsed by the bounded YAML
-  loader, at depth 64 and 1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8). The number of references
-  resolved (`ANNOTATION_REFERENCE_LIMIT`, 10,000) and of part files read (`PROFILE_PART_FILE_LIMIT`, 2,000) are
+  loader, at depth 64 and 1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8). The annotation work
+  (`ANNOTATION_REFERENCE_LIMIT`, 10,000), counted from a document's shape before any lookup as one per set's subject
+  and, per edit, the references it names or one for an edit that names none, and the part files read
+  (`PROFILE_PART_FILE_LIMIT`, 2,000), counted once per read pass from the one set of part files that pass reads, are
   constants in the code. Exhausting a bound MUST give one named refusal finding, of severity error. It names the
   document and the bound, and the check gives no partial pass. Within the bounds, the number of findings MUST
-  follow from them. No check gives two findings of one code at one location, and each location is a resolved
-  reference, a question, or a part file read. None of these bounds is an entry in a limit registry, a field of
+  follow from them. No check gives two findings of one code at one location, and each location is a set, an
+  edit or a reference an edit names, a question, or a part file read. None of these bounds is an entry in a limit registry, a field of
   `benchhand.toml` or a `--limit` value. (Source: security review S6; specs 003 and 007, work bounds; ADR-0026.)
 
 **Annotation edits, envelope evidence, validators and storage**

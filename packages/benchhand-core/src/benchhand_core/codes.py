@@ -170,6 +170,7 @@ _OWN: Mapping[str, str] = {
     "record.unreadable": "a record file can't be read as its format",
     "record.unused_part": "a part is in no bill of materials line",
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
+    "record.work_limit": "the profile check or the annotation rules stopped at a work bound: the document, or its count of references or part files, is past it, so nothing is judged",
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "freecad.absent": "no supported FreeCAD is found: no override, no managed install and none on PATH",

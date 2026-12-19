@@ -129,12 +129,14 @@ class _Lease:
 
 @dataclass(frozen=True)
 class _Outcome:
-    """How a provider's last job ended: its key and pinned files when known, and its failure."""
+    """How a provider's last job ended: its key, pinned files and the folders its build makes when known, and its
+    failure."""
 
     warm_up: WarmState
     key: EnvironmentKey | None
     failure: ProviderFailure | None = None
     files: tuple[PinnedFileRef, ...] = ()
+    layout: tuple[str, ...] = ()
 
 
 def _closed_failure() -> EnvironmentBuildFailure:
@@ -463,10 +465,11 @@ class EnvironmentWarmer:
             del self._builds[resolved.key]
         key = None if resolved is None else resolved.key
         files = () if resolved is None else resolved.file_refs()
+        layout = () if resolved is None else resolved.layout
         for name in job.providers:
             if self._by_provider.get(name) is job:
                 del self._by_provider[name]
-            self._outcomes[name] = _Outcome(_state_of(failure), key, failure, files)
+            self._outcomes[name] = _Outcome(_state_of(failure), key, failure, files, layout)
         self._changed.notify_all()
 
     def _spawn(self, target: Callable[..., None], args: tuple[object, ...], name: str) -> None:
@@ -501,7 +504,9 @@ class EnvironmentWarmer:
     def _availability(self, outcome: _Outcome) -> Availability | Literal["unavailable"]:
         if outcome.key is None:
             return "unavailable"
-        ready = locate_environment(outcome.key, outcome.files, cache=self._builder.cache).found
+        ready = locate_environment(
+            outcome.key, outcome.files, cache=self._builder.cache, layout=outcome.layout
+        ).found
         return "unavailable" if ready is None else ready.availability
 
     def queued(self) -> tuple[str, ...]:
