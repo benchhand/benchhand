@@ -14,9 +14,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.product_schema import SealedBinaries
-from benchhand_core.storage import ProjectLayout
+from benchhand_core.record.model import MANUFACTURING_DOCUMENTS
+from benchhand_core.storage import ProjectLayout, ignores
 from benchhand_core.storage.ignores import (
     BINARY_EXTENSIONS,
     GITATTRIBUTES,
@@ -492,6 +494,96 @@ def test_record_ignored_outside_git_judges_the_record_s_own_gitignore_alone(tmp_
 
     assert left_out == frozenset({"drawings/sub/a.dwg", "sources/old.bak", "sources/drop.pdf"})
     assert sorted(entry.name for entry in tmp_path.iterdir()) == ["outside"]  # nothing written beside it
+
+
+def _left_out(project: Path, paths: list[str], environ: dict[str, str] = _GIT_ENV) -> frozenset[str]:
+    left_out = record_ignored(ProjectLayout(project), paths, environ=environ)
+    assert isinstance(left_out, frozenset), left_out
+    return left_out
+
+
+def test_record_ignored_is_the_same_in_git_when_a_rule_outside_the_record_prunes_design(
+    project: Path, tmp_path: Path
+) -> None:
+    """P2 (delta3), FR-017: the repository's `/design/` rule stops git reading `design/.gitignore` there, but the
+    record's own rules are judged alone in both modes, so the same files are left out in and outside git."""
+    (project / ".gitignore").write_bytes(b"/design/\n")
+    outside = tmp_path / "outside"
+    paths = [".gitignore", "sources/drop.pdf", "keep.yaml"]
+    for root in (project, outside):
+        _plant(root, "design/.gitignore", b"*.pdf\n")
+        for path in paths[1:]:
+            _plant(root, f"design/{path}")
+
+    assert _left_out(project, paths) == _left_out(outside, paths) == frozenset({"sources/drop.pdf"})
+
+
+def test_record_ignored_takes_no_user_setting_or_template_into_its_scratch_repository(tmp_path: Path) -> None:
+    """P2 (delta3): a user's `core.excludesFile` and `init.templateDir`, each with a `sources/` rule that would stop
+    git reading `design/sources/.gitignore`, don't reach the scratch repository the record's rules are judged in."""
+    settings = tmp_path / "settings"
+    _plant(settings, "excludes", b"sources/\n")
+    _plant(settings, "template/info/exclude", b"sources/\n")
+    config = settings / "gitconfig"
+    config.write_text(
+        f"[core]\n\texcludesFile = {settings / 'excludes'}\n[init]\n\ttemplateDir = {settings / 'template'}\n"
+    )
+    outside = tmp_path / "outside"
+    _plant(outside, "design/sources/.gitignore", b"*.bak\n")
+    _plant(outside, "design/sources/old.bak")
+    environ = {**_GIT_ENV, "GIT_CONFIG_GLOBAL": str(config)}
+
+    assert _left_out(outside, ["sources/.gitignore", "sources/old.bak"], environ) == frozenset(
+        {"sources/old.bak"}
+    )
+
+
+@pytest.mark.parametrize("ignores_case", [True, False])
+def test_record_ignored_matches_case_as_the_project_s_file_system_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignores_case: bool
+) -> None:
+    """P2 (delta3): the scratch repository can stand on another file system than the project. Git there matches
+    `*.PDF` as the project's file system would, so `drop.pdf` is left out only where that one ignores case."""
+    monkeypatch.setattr(ignores, "_ignores_case", lambda _folder: ignores_case, raising=False)
+    outside = tmp_path / "outside"
+    _plant(outside, "design/.gitignore", b"*.PDF\n")
+    _plant(outside, "design/drop.pdf")
+
+    expected = frozenset({"drop.pdf"}) if ignores_case else frozenset()
+    assert _left_out(outside, [".gitignore", "drop.pdf"]) == expected
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "product.yaml",
+        "requirements.yaml",
+        "bom.csv",
+        "verification.csv",
+        "parts/LMP-0001/part.yaml",
+        f"manufacturing/{MANUFACTURING_DOCUMENTS[0]}.yaml",
+        "manufacturing/guidelines/sheet-metal.yaml",
+        "decisions/DR-001-material.md",
+    ],
+)
+def test_record_ignored_refuses_a_rule_that_excludes_a_record_document(tmp_path: Path, document: str) -> None:
+    """P1 (delta3): only a file the record reader never opens may be left out; a rule that excludes a record
+    document is `ignores.record_document_ignored`, naming the document alone. The YAML and Markdown files the
+    same rules exclude beside a part, among the decisions and below the guidelines are supporting files."""
+    outside = tmp_path / "outside"
+    supporting = ["parts/LMP-0001/notes.yaml", "decisions/notes.md", "manufacturing/guidelines/old/a.yaml"]
+    _plant(outside, "design/.gitignore", f"/{document}\nnotes.*\n/manufacturing/guidelines/old/\n".encode())
+    for path in [document, *supporting]:
+        _plant(outside, f"design/{path}")
+
+    refused = record_ignored(ProjectLayout(outside), [".gitignore", document, *supporting], environ=_GIT_ENV)
+
+    assert isinstance(refused, Finding)
+    assert refused.code == "ignores.record_document_ignored"
+    assert refused.message == (
+        "The record's own ignore rules exclude record documents that the record reader opens: "
+        f"design/{document}. Nothing was written."
+    )
 
 
 def test_record_ignored_with_a_git_that_can_t_run_is_git_unavailable(project: Path) -> None:

@@ -356,6 +356,27 @@ def test_a_record_gitignore_that_ignores_no_record_file_lets_setup_run(tmp_path:
     assert outcome.main_line == "trunk"
 
 
+def test_a_record_gitignore_that_excludes_a_record_document_refuses_setup(tmp_path: Path) -> None:
+    """P1 (delta3): the next seal would refuse a snapshot without `requirements.yaml`, so setup refuses it too, before
+    it writes."""
+    project = _project(tmp_path / "project", branch="trunk")
+    (project / "design/requirements.yaml").write_text("requirements: []\n")
+    (project / "design/.gitignore").write_text("requirements.yaml\n")
+    product_before = (project / "design/product.yaml").read_bytes()
+
+    refused = _refusal(storage.setup(ProjectLayout(project)))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.record_document_ignored",
+            "The record's own ignore rules exclude record documents that the record reader opens: "
+            "design/requirements.yaml. Nothing was written.",
+        )
+    ]
+    assert (project / "design/product.yaml").read_bytes() == product_before
+    assert not (project / ".benchhand/.gitignore").exists()
+
+
 def test_a_rule_that_ignores_the_next_version_s_manifest_refuses_setup(tmp_path: Path) -> None:
     """P2 (hbkqab r1): setup plans the next version's `manifest.json` and `build.json` as the seal does, so a rule
     in `sealed/versions/` that hides every version's manifest refuses it before it writes."""

@@ -39,7 +39,8 @@ may be copied from here into code (ADR-0017). Field names below are the planned 
 
 A version folder holds `record/`, the snapshot of `design/` at its own relative paths. Every file of `record/`
 is a required member, tracked in git whatever its extension (FR-015, FR-027). A file that the record's own
-`.gitignore` excludes is not part of the record, so `record/` leaves it out (FR-071). It also holds `build/`, the
+`.gitignore` excludes is not part of the record, so `record/` leaves it out (FR-071); a record document is never
+left out, and a rule that excludes one refuses the seal. It also holds `build/`, the
 staged build's outputs, and `build.json`, the staged build manifest that the build digest hashes. Only the
 generated binaries of `build/` follow the storage choice.
 

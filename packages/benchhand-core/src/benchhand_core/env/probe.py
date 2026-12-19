@@ -134,12 +134,11 @@ def probe_environment(environ: Mapping[str, str]) -> dict[str, str]:
 def _start(command: Sequence[str], environment: Mapping[str, str], stdin: bytes) -> subprocess.Popen[bytes]:
     """Start ``command`` in a session of its own. Its stdin is ``/dev/null``, or a temporary file that holds
     ``stdin`` when that is non-empty: the child reads it at its own pace, so no writer can block on a full pipe."""
-    feed = None
-    if stdin:
-        feed = tempfile.TemporaryFile()  # noqa: SIM115 - closed below, once the child holds its own descriptor
-        feed.write(stdin)
-        feed.seek(0)
+    feed = tempfile.TemporaryFile() if stdin else None  # noqa: SIM115 - closed below, after the child's start
     try:
+        if feed is not None:
+            feed.write(stdin)
+            feed.seek(0)
         return subprocess.Popen(  # noqa: S603 - a fixed, resolved argv, never a shell.
             list(command),
             stdin=subprocess.DEVNULL if feed is None else feed,

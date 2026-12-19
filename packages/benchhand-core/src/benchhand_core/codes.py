@@ -452,6 +452,7 @@ _OWN: Mapping[str, str] = {
     "guide.unit_unknown": "the record holds no item of the unit's name",
     # ignores: the managed ignore files of the project
     "ignores.converted": "Git would convert files that a version tracks at checkout",
+    "ignores.record_document_ignored": "the record's own ignore rules exclude a record document the reader opens",
     "ignores.restored": "a managed file differed from its managed content and was restored",
     "ignores.shadowed": "Git ignores files that a version would track, despite the managed exceptions",
     # impact: the impact comparison of two versions

@@ -235,6 +235,33 @@ def test_an_output_outside_build_is_refused(layout: ProjectLayout) -> None:
     assert listing(layout.staging / "job-1") == ["build"]
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "/etc/product.yaml",
+        "../product.yaml",
+        "parts/../product.yaml",
+        "./product.yaml",
+        "parts//part.yaml",
+        "parts\\part.yaml",
+        "parts/",
+        "",
+    ],
+)
+def test_an_input_key_that_is_not_a_relative_path_below_design_is_refused(
+    layout: ProjectLayout, key: str
+) -> None:
+    """P1 (delta3): each input key names a record file by its normalized POSIX path below `design/`; an absolute
+    one, one with a `.`, `..` or empty segment and one with a backslash are refused, with no `build.json`."""
+    writer = finished(layout)
+
+    with pytest.raises(StagingError) as caught:
+        writer.complete({"product.yaml": INPUT, key: INPUT}, completed_at=FIXED)
+
+    assert caught.value.code == "storage.path_refused"
+    assert "build.json" not in listing(layout.staging / "job-1")
+
+
 def test_only_names_that_match_a_job_id_are_judged(layout: ProjectLayout) -> None:
     complete(finished(layout, "job-1"))
     # What a seal assembles, and what spec 004's start is removing, each holding a build.json, are no builds.

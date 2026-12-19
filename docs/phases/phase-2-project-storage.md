@@ -6,16 +6,16 @@ SPDX-License-Identifier: MPL-2.0
 
 # Phase 2: the storage run on a copy of a real record
 
-Status: run for the owner's review gate (bead `bhn-nsrm`, spec 003, `specs/003-project-storage/quickstart.md` scenario 11). Written 2026-12-19 against `main` at `707c9ffc2`, which holds Phase 2 parts B1 to B10 of spec 003 and the swap `bhn-fz5a`. The run used a copy of the test project's record. The original was only read. The gate was rerun the same day on `impl/bhn-nsrm`, after `main` was merged and option A was built; the outcomes and timings below are the rerun's. This page gives commands, exit codes, counts, codes and timings, and no value or line from the record (constitution X).
+Status: run for the owner's review gate (bead `bhn-nsrm`, spec 003, `specs/003-project-storage/quickstart.md` scenario 11). Written 2026-12-19 against `main` at `707c9ffc2`, which holds Phase 2 parts B1 to B10 of spec 003 and the swap `bhn-fz5a`. The run used a copy of the test project's record. The original was only read. The gate was rerun the same day on `impl/bhn-nsrm`, after `main` was merged and option A was built, and again after the last review round on option A (fix 4, on top of `d71642048`); the outcomes and timings below are the last rerun's. This page gives commands, exit codes, counts, codes and timings, and no value or line from the record (constitution X).
 
 ## Verdict
 
 - **The gate rerun passes: all 14 steps of the tool give the expected outcome on the real record copy**, the clone's verification included. The rerun ran on 2026-12-19 after `main` was merged into `impl/bhn-nsrm` and the owner's option A was built. See [Outcomes](#outcomes-on-the-record-copy).
-- **The owner chose option A on 2026-12-19.** A file that the record's own ignore rules (a `.gitignore` inside `design/`) exclude is not part of the record. The seal's snapshot and setup's tracking check leave it out, and the seal's record-changed comparisons ignore it on both sides, the build's inputs included. Git names the deciding rule (`git check-ignore --no-index --verbose`). Outside git, the record's own `.gitignore` files are judged alone in a scratch repository, so the snapshot is the same in and outside git (FR-017). FR-071's `ignores.shadowed` still applies to a rule outside the record that hides `.benchhand/` or the sealed copy. Spec 003 FR-015, FR-019 and FR-071 and `data-model.md` record the decision.
+- **The owner chose option A on 2026-12-19.** A file that the record's own ignore rules (a `.gitignore` inside `design/`) exclude is not part of the record. The seal's snapshot and setup's tracking check leave it out, and the seal's record-changed comparisons ignore it on both sides, the build's inputs included. Git names the deciding rule (`git check-ignore --no-index --verbose`). In and outside git alike, the record's own `.gitignore` files are judged alone in an isolated scratch repository, so the snapshot is the same in and outside git (FR-017). Only a file the record reader never opens may be left out: a record rule that excludes a record document refuses setup and the seal with `ignores.record_document_ignored`. FR-071's `ignores.shadowed` still applies to a rule outside the record that hides `.benchhand/` or the sealed copy. Spec 003 FR-015, FR-019 and FR-071 and `data-model.md` record the decision.
 - **Before option A, the rerun refused at the seal** with `ignores.shadowed`, from a folder rule in the record's top `.gitignore`. The first run, before `main` placed the record's rule files in the tracking check, had sealed every file and failed in the clone. See [Findings](#findings), item 1.
 - **The record copy was converted first.** The test project's record is a prototype `hw/` record. Unconverted, the setup refuses it with `record.version_unsupported`. The run passes `--convert-prototype`, which writes migrate's dry-run changes to `design/` although migrate refused one file. See [Findings](#findings), item 3.
 - **The staged-build writer wrote the build.** Phase 2 has no kernel provider, so no kernel ran. The build holds one text output and one generated binary that the tool makes up.
-- **The seal is slower than the plan's estimate, and the estimate assumes a smaller record.** See [Timings](#timings).
+- **The seal now meets the plan's estimate, on a record larger than the one it assumes.** See [Timings](#timings).
 
 ## Commands and exit codes
 
@@ -25,9 +25,9 @@ Status: run for the owner's review gate (bead `bhn-nsrm`, spec 003, `specs/003-p
 |---|---|---|
 | 1 | `rsync -a --exclude versions --exclude checks --exclude releases --exclude .cad <test project>/hw/ "$D/record/"` | 0 |
 | 2 | `PYTHONPATH=tools/storage_run uv run python -m storage_run --record-copy "$D/record" --convert-prototype`, run twice | 0 and 0: `all 14 steps gave the expected outcome` |
-| 3 | `uv run pytest tests/test_storage_run.py -n 4 -rf` | 0 (25 passed) |
-| 4 | `uv run pytest packages/benchhand-core/tests/storage -n 4 -rf` | 0 (906 passed, 2 skipped) |
-| 5 | The new option A tests on the source of `55118931` and of the merge before the change | each fails |
+| 3 | `uv run --all-packages pytest tests/test_storage_run.py -n 4` | 0 (26 passed) |
+| 4 | `uv run pytest tests/storage tests/env -n 4` in `packages/benchhand-core` | 0 (1,168 passed, 2 skipped) |
+| 5 | The tests of the last review round on the source of `d71642048` | each fails |
 | 6 | Earlier round, not rerun: `uv run pytest -n 4 -rf` on the 9 test files that import `record_support` | 0 (340 passed) |
 | 7 | Earlier round, not rerun: command 3 with `verify-after-edit` moved before `edit` in the tool's step list | 1: `test_every_step_runs_in_order_and_gives_its_expected_outcome` fails |
 | 8 | Earlier round, not rerun: command 3 with each check of [the tool](#the-tool) taken out, one at a time. The checks: those of the first fix round that remain, the carried list, the check binding and the storage-choice stop. Also the cut reply's status and verdict, and its payload findings | 1 each: the test of that check fails |
@@ -98,27 +98,27 @@ The plan's performance goals are estimates (`specs/003-project-storage/plan.md`,
 
 | Step | Plan estimate | Second run | First run |
 |---|---|---|---|
-| convert (two copies of the record and migrate's dry run) | none | 9.5 s | 9.0 s |
-| repository (`git add` and commit of the copy) | none | 1.2 s | 1.2 s |
-| setup | none | 0.46 s | 0.71 s |
-| build (the writer hashes `design/` at start and at completion) | none | 2.6 s | 2.5 s |
-| each staged result | none | 0.03 to 0.04 s | 0.02 to 0.03 s |
-| seal | under 2 s, for a lamp-arm-sized record with about 400 outputs | **3.5 s** | **3.0 s** |
-| `version.verify` call on the original | under 1 s | 0.32 s and 0.17 s | 0.19 s and 0.19 s |
-| `version.verify` call in the clone | under 1 s | 0.64 s | 0.16 s |
-| commit, clone | none | 0.9 s, 0.7 s | 0.7 s, 0.5 s |
-| the whole tool | none | 22 s | 20 s |
+| convert (two copies of the record and migrate's dry run) | none | 27.9 s | 12.3 s |
+| repository (`git add` and commit of the copy) | none | 0.9 s | 0.9 s |
+| setup | none | 0.45 s | 0.50 s |
+| build (the writer hashes `design/` at start and at completion) | none | 2.2 s | 2.3 s |
+| each staged result | none | 0.03 to 0.04 s | 0.03 to 0.04 s |
+| seal | under 2 s, for a lamp-arm-sized record with about 400 outputs | 1.7 s | 1.6 s |
+| `version.verify` call on the original | under 1 s | 0.16 s and 0.13 s | 0.15 s and 0.10 s |
+| `version.verify` call in the clone | under 1 s | 0.16 s | 0.12 s |
+| commit, clone | none | 0.6 s, 0.4 s | 0.5 s, 0.4 s |
+| the whole tool | none | 36 s | 21 s |
 
-The verify goal is met. The seal goal isn't, and isn't a fair test of its estimate. The seal still walks and asks git about all 1,292 record files, and the 178 it seals are over 4 times lamp-arm's 41. Before option A it sealed every file, about 1.1 GB, in 17.4 s on a warm cache. The tool doesn't measure the database open or the lock goals; the storage tests and the API test cover those.
+Both goals are met. The seal goal isn't a fair test of its estimate: the seal walks and asks git about all 1,292 record files, and the 178 it seals are over 4 times lamp-arm's 41. The second run's convert step took three times the first's, and the whole tool 36 s; the other steps took about as long in both runs. Before option A it sealed every file, about 1.1 GB, in 17.4 s on a warm cache. The tool doesn't measure the database open or the lock goals; the storage tests and the API test cover those.
 
 ## Findings
 
 1. **Resolved by option A. Nested ignore rules in the record hid its sealed snapshot from git (FR-026 to FR-031, SC-002, SC-003).** Nested ignore rules in the record hid snapshot files. The seal copies them into `.benchhand/sealed/versions/v1/record/`, where they apply below the snapshot. A deeper ignore file overrides a parent's rule in git, so the managed rule that tracks every file under `sealed/versions/*/record/` loses. Git offers 178 of the 1,292 snapshot files. The clone lacks the other 1,114, and `version.verify` fails there with `version.file_missing`. The storage tests don't catch this, because no fixture carries an ignore file in its record. Once `main` placed the record's rule files in the tracking check, the seal refused instead, with `ignores.shadowed`. The owner's option A, of 2026-12-19, leaves a file the record's own rules exclude out of the record: those files weren't tracked in the design record either. `tests/test_storage_run.py` runs a synthetic record with such a folder through every step.
 2. **On a large record, `version.verify`'s envelope can't say why it failed.** With 1,292 record files, the result is over its size bound (`chain.result.over_bound`), and the provenance stamp is saved apart (`chain.provenance.stamp_saved`). The fallback result holds the verdict, but no bundle and none of the storage findings. In the clone the envelope says `fail` and gives no `version.file_missing`. The saved result holds the rest, through `result.retrieve` (spec 011). Whether a verify result should name its failures within the bound is a question for specs 003 and 011.
 3. **The test project's record doesn't migrate cleanly (ADR-0021).** In the first run, migrate refused the assembly on schema validation with `record.schema`. That is the hand edit `docs/phases/phase-2-assembly-kinds.md` foresaw, a record-format gap outside storage. In this rerun, on the merged `main`, the one refusal is `migrate.copy_too_large` on a motion result file instead. The storage steps ran on the converted copy. No storage step parses the assembly record. The build and the seal read its bytes like every other record file, to hash and snapshot them.
-4. **The seal timing misses the plan's estimate**, on a record that the seal still walks in full. See [Timings](#timings).
+4. **Resolved. The seal timing missed the plan's estimate** in the first rerun, at 3.0 s and 3.5 s; the last rerun's seal took 1.6 s and 1.7 s. See [Timings](#timings).
 
-Option A changed the seal, setup's tracking check, `ignores.record_ignored` and the probe runner, which now takes the paths `git check-ignore --stdin` reads.
+Option A changed the seal, setup's tracking check, `ignores.record_ignored` and the probe runner, which now takes the paths `git check-ignore --stdin` reads. The last review round added the refusal of an excluded record document, the refusal of a build input key that isn't a relative path below `design/`, and the isolated scratch repository in both modes.
 
 ## Open stubs
 

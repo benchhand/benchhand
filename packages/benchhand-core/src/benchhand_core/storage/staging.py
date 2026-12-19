@@ -38,7 +38,7 @@ import json
 import os
 import secrets
 import shutil
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +57,7 @@ from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.inside import NotRegularFileError, inside, read_regular, sha256_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
+from benchhand_core.storage.objects import escaped
 from benchhand_core.storage.record_changes import check_record_unchanged
 
 BUILD_GONE = "staging.build_gone"
@@ -335,9 +336,17 @@ class BuildWriter:
         `build.json` records the sum of the outputs' sizes as `output_bytes` (FR-064).
         A folder that is gone gives `staging.build_gone`, with no `build.json` and nothing recreated; a full disk
         gives `storage.disk_full`, with no `build.json`. A record that changed since `start` raises
-        `RecordChangedError` (`version.record_changed`), with no `build.json`."""
+        `RecordChangedError` (`version.record_changed`), with no `build.json`. An input key that isn't a
+        normalized relative POSIX path below `design/` is refused with `storage.path_refused`, before anything is
+        hashed (`refused_input_keys`)."""
         with self._guard():
             self._require_open()
+            if refused := refused_input_keys(inputs):
+                raise self._error(
+                    PATH_REFUSED,
+                    f"the build inputs name {_named_keys(refused)}, which are not relative paths below design/",
+                    "name each record file the build read by its POSIX path below design/",
+                )
             outputs, output_bytes = self._hash_outputs()
             manifest = StagedBuildManifest(
                 job_id=self.job_id,
@@ -384,6 +393,41 @@ class BuildWriter:
             with contextlib.suppress(OSError):
                 sync_folder(self.folder)
             raise
+
+
+def _normal_key(key: str) -> bool:
+    return (
+        bool(key)
+        and "\\" not in key
+        and not key.startswith("/")
+        and all(part not in ("", ".", "..") for part in key.split("/"))
+    )
+
+
+def refused_input_keys(inputs: Iterable[str]) -> list[str]:
+    """The build-input keys, sorted, that aren't a normalized relative POSIX path below `design/`: an absolute one,
+    one with a `.` or `..` segment or an empty one, and one with a backslash. `BuildWriter.complete` refuses them,
+    and so does the seal when it reads a `build.json`."""
+    return sorted(key for key in inputs if not _normal_key(key))
+
+
+def _named_keys(keys: Sequence[str]) -> str:
+    shown = ", ".join(escaped(key) for key in keys[:5])
+    return f"{shown} and {len(keys) - 5} more" if len(keys) > 5 else shown
+
+
+def input_keys_refused(layout: ProjectLayout, build: CompletedBuild) -> StagingError | None:
+    """`storage.path_refused` on the `build.json` of `build` when one of its input keys isn't a normalized relative
+    POSIX path below `design/` (`refused_input_keys`); None when every key is."""
+    refused = refused_input_keys(build.manifest.inputs)
+    if not refused:
+        return None
+    return StagingError(
+        PATH_REFUSED,
+        _relative(layout, layout.staged_build_manifest(build.job_id)),
+        f"the build inputs name {_named_keys(refused)}, which are not relative paths below design/",
+        "run the build again, naming each record file it read by its POSIX path below design/",
+    )
 
 
 def _check_part_outputs(manifest: StagedBuildManifest) -> None:

@@ -25,7 +25,7 @@ from benchhand_core.middleware import Envelope
 from benchhand_core.middleware.findings import RESULT_OVER_BOUND
 from benchhand_core.record import documents
 from benchhand_core.record.store import document_from_text
-from benchhand_core.storage.hashing import snapshot
+from benchhand_core.storage.hashing import record_paths, snapshot
 from benchhand_core.storage.ignores import record_ignored
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.verify import BYTES_ABSENT
@@ -79,12 +79,13 @@ class StagedInventory:
 def staged_inventory(layout: ProjectLayout, job_id: str, subjects: Iterable[str]) -> StagedInventory:
     """The staged build `job_id`'s inventory, with each of `subjects` that has a staged result."""
     staged = layout.staged_build(job_id)
-    record = snapshot(layout.root)
-    ignored = record_ignored(layout, tuple(record))
+    walked = record_paths(layout.root)
+    ignored = record_ignored(layout, walked)
     left_out = (
         ignored if isinstance(ignored, frozenset) else frozenset()
-    )  # a git that can't answer refuses the seal
-    version_files = {f"record/{path}": sha256 for path, sha256 in record.items() if path not in left_out}
+    )  # a git that can't answer, or an excluded record document, refuses the seal
+    record = snapshot(layout.root, leave_out=left_out)
+    version_files = {f"record/{path}": sha256 for path, sha256 in record.items()}
     version_files |= {f"build/{path}": sha256 for path, sha256 in file_digests(staged / "build").items()}
     version_files["build.json"] = _sha256(staged / "build.json")
     results = {subject: staged / "results" / "checks" / subject for subject in subjects}

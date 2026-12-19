@@ -758,6 +758,9 @@ def test_a_sealed_file_git_ignores_despite_the_managed_exceptions_refuses_the_se
     assert _tree(layout.root / ".benchhand") == before
 
 
+_LAYOUT_RECORD = ["parts/LMP-0001/part.yaml", "product.yaml", "sources/datasheet.pdf"]  # the fixture's record
+
+
 def _sealed_record(layout: ProjectLayout) -> list[str]:
     """The record files the manifest of v1 lists, by their path below `record/`."""
     manifest = json.loads((layout.sealed_version("v1") / "manifest.json").read_bytes())
@@ -772,13 +775,15 @@ def test_a_record_gitignore_leaves_the_files_it_excludes_out_of_the_seal_at_any_
     included."""
     _git_project(layout)
     (layout.design / ".gitignore").write_text("*.pdf\n")
-    (layout.design / "parts/.gitignore").write_text("part.yaml\n")
+    (layout.design / "parts/LMP-0001/.gitignore").write_text("*.stl\n")
+    (layout.design / "parts/LMP-0001/old.stl").write_bytes(STL)
     _build(layout)
 
     outcome = _sealed(seal.seal(layout))
 
-    assert _sealed_record(layout) == [".gitignore", "parts/.gitignore", "product.yaml"]
-    assert outcome.inputs == ("design/.gitignore", "design/parts/.gitignore", "design/product.yaml")
+    kept = [".gitignore", "parts/LMP-0001/.gitignore", "parts/LMP-0001/part.yaml", "product.yaml"]
+    assert _sealed_record(layout) == kept
+    assert outcome.inputs == tuple(f"design/{path}" for path in kept)
     assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
 
 
@@ -920,8 +925,8 @@ def test_a_negated_record_rule_keeps_its_file_in_the_seal(layout: ProjectLayout)
 @pytest.mark.parametrize(
     ("rules", "sealed"),
     [
-        ("*.yaml\n!product.yaml\n", [".gitignore", "product.yaml", "sources/datasheet.pdf"]),  # reopened
-        ("!product.yaml\n*.yaml\n", [".gitignore", "sources/datasheet.pdf"]),  # the later rule wins
+        ("*.pdf\n!datasheet.pdf\n", [".gitignore", *_LAYOUT_RECORD]),  # reopened
+        ("!datasheet.pdf\n*.pdf\n", [".gitignore", *_LAYOUT_RECORD[:2]]),  # the later rule wins
     ],
 )
 def test_a_record_gitignore_s_negation_reopens_a_file_only_after_the_rule_it_undoes(
@@ -1001,6 +1006,118 @@ def test_a_record_gitignore_that_ignores_no_snapshot_file_seals(layout: ProjectL
 
     assert outcome.version == "v1"
     assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+
+
+@pytest.mark.parametrize("in_git", [True, False])
+def test_a_build_input_file_replaced_by_a_record_ignored_folder_is_a_record_change(
+    layout: ProjectLayout, in_git: bool
+) -> None:
+    """P1 (delta3): `/fixture/` ignores only a folder, so the file `design/fixture` is a build input. Replaced by a
+    folder before the seal, with a rule file of its own, the input is still judged as the file it was: its removal
+    is a record change, not a record-ignored path."""
+    if in_git:
+        _git_project(layout)
+    (layout.design / ".gitignore").write_text("/fixture/\n")
+    (layout.design / "fixture").write_bytes(b"jig\n")
+    _build(layout)
+    (layout.design / "fixture").unlink()
+    (layout.design / "fixture").mkdir()
+    (layout.design / "fixture/.gitignore").write_text("*.bak\n")
+    (layout.design / "fixture/jig.step").write_text("ISO-10303-21;\n")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.subject) for f in refused.findings] == [("version.record_changed", "design/")]
+    assert "removed: fixture" in refused.findings[0].message
+    assert "jig.step" not in refused.findings[0].message
+    assert _versions(layout) == []
+
+
+def test_a_record_gitignore_that_excludes_a_record_document_refuses_the_seal(layout: ProjectLayout) -> None:
+    """P1 (delta3): a record rule that excludes `requirements.yaml`, a document the record reader opens, would seal
+    a snapshot without it, so the seal refuses before it writes anything."""
+    _git_project(layout)
+    (layout.design / "requirements.yaml").write_text("requirements: []\n")
+    (layout.design / ".gitignore").write_text("requirements.yaml\n")
+    _build(layout)
+    before = _tree(layout.root / ".benchhand")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.record_document_ignored",
+            "The record's own ignore rules exclude record documents that the record reader opens: "
+            "design/requirements.yaml. Nothing was written.",
+        )
+    ]
+    assert _tree(layout.root / ".benchhand") == before
+
+
+def _add_input(layout: ProjectLayout, key: str) -> None:
+    """Rewrite job-1's `build.json` with one more input, `key`, as a hand-edited or foreign `build.json` holds."""
+    path = layout.staged_build_manifest("job-1")
+    document = json.loads(path.read_bytes())
+    document["inputs"][key] = STL_SHA
+    path.write_bytes(json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
+
+
+def test_a_build_json_whose_input_key_is_absolute_refuses_the_seal_and_writes_nothing_outside(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    """P1 (delta3): an absolute input key is no record path. The seal refuses it with `storage.path_refused` before
+    anything is judged, so the folder it names, another checkout's with a `.gitignore`, is never written."""
+    other = tmp_path / "other-checkout"
+    other.mkdir()
+    (other / ".gitignore").write_text("*.log\n")
+    os.utime(other / ".gitignore", ns=(0, 0))
+    _build(layout)
+    _add_input(layout, f"{other}/part.yaml")
+    before = _tree(layout.root / ".benchhand")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.path) for f in refused.findings] == [
+        ("storage.path_refused", ".benchhand/staging/job-1/build.json")
+    ]
+    assert f"{other}/part.yaml" in refused.findings[0].message
+    assert (other / ".gitignore").stat().st_mtime_ns == 0
+    assert _tree(layout.root / ".benchhand") == before
+
+
+def test_a_record_gitattributes_that_a_record_rule_excludes_is_never_placed_and_the_seal_goes_on(
+    layout: ProjectLayout,
+) -> None:
+    """P2 (delta3): `parts/LMP-0001/.gitattributes`, beside a kept part, is record-ignored, so the version won't hold
+    it, and its conversion can't refuse the seal; the rule file the record keeps is placed as before."""
+    _git_project(layout)
+    (layout.design / ".gitignore").write_text("parts/LMP-0001/.gitattributes\n")
+    (layout.design / "parts/LMP-0001/.gitattributes").write_text("*.yaml eol=crlf\n")
+    _build(layout)
+
+    _sealed(seal.seal(layout))
+
+    assert _sealed_record(layout) == [".gitignore", *_LAYOUT_RECORD]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_an_unreadable_record_ignored_file_doesn_t_block_the_seal(layout: ProjectLayout) -> None:
+    """P2 (delta3): step 7 leaves the record-ignored files out before it hashes, so one that can't be read is
+    never opened."""
+    _git_project(layout)
+    (layout.design / ".gitignore").write_text("/drawings/\n")
+    (layout.design / "drawings").mkdir()
+    locked_file = layout.design / "drawings/bracket.dwg"
+    locked_file.write_bytes(b"AC1032\n")
+    _build(layout)
+    locked_file.chmod(0)
+    try:
+        outcome = _sealed(seal.seal(layout))
+    finally:
+        locked_file.chmod(0o644)
+
+    assert outcome.version == "v1"
+    assert "drawings/bracket.dwg" not in _sealed_record(layout)
 
 
 def test_a_git_project_with_the_managed_files_seals_and_its_version_verifies(layout: ProjectLayout) -> None:

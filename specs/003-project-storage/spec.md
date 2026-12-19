@@ -441,7 +441,10 @@ seal the same label, merge them, and validate.
 - **FR-019**: The seal MUST be refused when a record file differs from the record inputs that the staged
   build recorded, or changes while the seal runs. The refusal MUST name each changed path and the record
   root, and its next action MUST be a rebuild. A build during which a record file changes MUST fail and name
-  the same. The build inputs may list a record-ignored file; the seal leaves it out of every comparison.
+  the same. The build inputs may list a record-ignored file; the seal leaves it out of every comparison. Each
+  input is judged as the file it was at build time, so an input replaced by a record-ignored folder is removed.
+  An input key that isn't a normalized relative POSIX path below `design/` is refused with
+  `storage.path_refused`, by the build and by the seal.
   (Source: bead `bhn-dap`, from prototype bead `benchhand-ovek`; owner decision, 2026-11-28, the separate seal;
   owner decision, 2026-12-19, option A, bhn-nsrm.)
 - **FR-020**: A sealed version MUST verify against its own sealed bytes after any later change to the record
@@ -819,7 +822,12 @@ seal the same label, merge them, and validate.
 - **FR-071** (from #200): Setup and the seal MUST report `ignores.shadowed` when `git check-ignore` shows a
   sealed text path ignored despite the managed exceptions. A file that the record's own ignore rules exclude
   is not part of the record: the snapshot leaves it out, and FR-071 applies only to rules from outside the
-  record. FR-071 still applies to a rule outside the record that hides `.benchhand/` or the sealed copy.
+  record. Only a file the record reader never opens may be left out: setup and the seal MUST refuse with
+  `ignores.record_document_ignored` when a record rule excludes a record document, such as `requirements.yaml`,
+  a part's `part.yaml`, a decision or a guideline set. Git judges the record's own `.gitignore` files alone, in
+  an isolated scratch repository, in and outside git alike (FR-017). FR-071 still applies to a rule outside the
+  record that hides `.benchhand/` or the sealed copy; a record rule file that a record rule excludes isn't
+  placed.
   (Source: PR #200; ADR-0026; owner decision, 2026-12-19, option A, bhn-nsrm.)
 - **FR-072**: A version's `manifest.json` MUST list the check bundles the seal carried into it, in `carried`, each
   by kind and subject, sorted by kind and then subject, and empty when it carried none. The seal writes the list

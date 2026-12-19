@@ -43,9 +43,10 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
   snapshot will put it (`record_rule_files`), under its canonical name: the project's file system looks each name
   up, so on a case-insensitive volume a `.GitIgnore` counts, as it does for git there. The rule files above the
   version are read by the same lookup; git reads `$GIT_DIR/info/exclude` itself. A rule file in a build output or
-  a carried result isn't placed. A record file that the record's own `.gitignore` excludes isn't part of the
-  record (`record_ignored`): the snapshot leaves it out before the check, so only a rule from outside the record
-  can shadow a snapshot file.
+  a carried result isn't placed, nor is a record rule file that a record rule excludes. A record file that the
+  record's own `.gitignore` excludes isn't part of the record (`record_ignored`, which git judges in an isolated
+  scratch repository that holds only those rules): the snapshot leaves it out before the check, so only a rule
+  from outside the record can shadow a snapshot file. A record document that a record rule excludes refuses.
 - The storage choice is the caller's: this module doesn't read `design/product.yaml`. `None` is the spec
   default for a record with no choice (data-model.md, FR-028); callers must propagate read and validation
   failures and never pass `None` for them.
@@ -67,6 +68,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 
 from benchhand_core.env.probe import ProbeLimits, ProbeOutcome, run_probe
+from benchhand_core.record.documents import DESIGN, is_record_document
 from benchhand_core.storage.atomic import sync_folder, write_atomic
 from benchhand_core.storage.git import GIT_UNAVAILABLE, NOT_A_REPOSITORY, GitUnavailable, current_branch
 from benchhand_core.storage.inside import (
@@ -277,6 +279,7 @@ def restore_managed_files(
 
 IGNORES_SHADOWED = "ignores.shadowed"
 IGNORES_CONVERTED = "ignores.converted"
+RECORD_DOCUMENT_IGNORED = "ignores.record_document_ignored"
 
 # The checkout conversions of gitattributes(5) that change a hashed byte, as `git check-attr` names them.
 _CONVERSIONS = ("text", "eol", "filter", "working-tree-encoding", "ident")
@@ -357,20 +360,39 @@ def _rule_file(path: Path) -> bytes | None:
         raise GitUnavailable(f"the rule file {escaped(str(path))} can't be read") from None
 
 
-def record_rule_files(layout: ProjectLayout, record: str, paths: Iterable[str]) -> dict[str, Path]:
-    """The record's own `.gitignore` and `.gitattributes`: for each folder of `design/` that holds one of the record
-    files `paths`, POSIX paths below `design/`, each rule file that the project's file system finds there under its
-    canonical name, keyed by the project-relative path below the snapshot folder `record` that git will read it at,
-    with the file it is copied from. On a case-insensitive volume `.GitIgnore` is found as `.gitignore`, as git
-    finds it there, and is keyed by the canonical name; on a case-sensitive one it is no rule file."""
-    folders = sorted({PurePosixPath(path).parent for path in paths})
-    found: dict[str, Path] = {}
-    for folder in folders:
-        for name in (GITIGNORE, GITATTRIBUTES):
-            source = layout.design / folder / name
-            if source.is_file():
-                found[(PurePosixPath(record) / folder / name).as_posix()] = source
+def _same_file(one: Path, other: Path) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
+
+
+def _rule_files_among(
+    layout: ProjectLayout, paths: Iterable[str], names: Sequence[str]
+) -> dict[PurePosixPath, Path]:
+    """The rule files among the record files `paths`, POSIX paths below `design/` as the walk names them: each file
+    of one of the canonical `names`, or that the project's file system finds under one, keyed by its folder and
+    canonical name, with the file it is read from. On a case-insensitive volume `.GitIgnore` is found as
+    `.gitignore`, as git finds it there; on a case-sensitive one it is no rule file."""
+    found: dict[PurePosixPath, Path] = {}
+    for path in paths:
+        relative = PurePosixPath(path)
+        for name in names:
+            source = layout.design / relative.parent / name
+            if relative.name == name or (
+                relative.name.lower() == name and _same_file(source, layout.design / relative)
+            ):
+                found[relative.parent / name] = source
     return found
+
+
+def record_rule_files(layout: ProjectLayout, record: str, paths: Iterable[str]) -> dict[str, Path]:
+    """The record's own `.gitignore` and `.gitattributes` that the snapshot will hold: each one among the kept record
+    files `paths`, POSIX paths below `design/`, keyed by the project-relative path below the snapshot folder
+    `record` that git will read it at, under its canonical name, with the file it is copied from. A rule file that a
+    record rule excludes isn't in `paths`, so it is never placed."""
+    found = _rule_files_among(layout, paths, (GITIGNORE, GITATTRIBUTES))
+    return {(PurePosixPath(record) / key).as_posix(): source for key, source in found.items()}
 
 
 _CHECK_IGNORE_VERBOSE = ("check-ignore", "--no-index", "--verbose", "--stdin", "-z")
@@ -378,18 +400,19 @@ _VERBOSE_FIELDS = 4  # `-z --verbose`: the rule's source, its line, its pattern 
 
 
 def _left_out(
-    cwd: Path, top: Path, tree: str, paths: Sequence[str], environ: Mapping[str, str]
+    scratch: Path, tree: str, paths: Sequence[str], options: Sequence[str], environ: Mapping[str, str]
 ) -> frozenset[str]:
-    """The record files among `paths`, asked of git in `cwd` as `<tree>/<path>`, whose deciding rule isn't negated
-    and stands in a `.gitignore` below `cwd`/`tree`; git names a rule's source relative to the work tree's `top`."""
+    """The record files among `paths`, asked of git, with `options`, in the `scratch` repository as `<tree>/<path>`,
+    whose deciding rule isn't negated and stands in a `.gitignore` below `scratch`/`tree`."""
     asked = b"".join(os.fsencode(f"{tree}/{path}") + b"\0" for path in paths)
     codes = frozenset({_IGNORED, _NONE_IGNORED})
-    fields = _git_answer(cwd, _CHECK_IGNORE_VERBOSE, environ, codes, stdin=asked).split(b"\0")
-    design = cwd / tree
+    arguments = [*options, *_CHECK_IGNORE_VERBOSE]
+    fields = _git_answer(scratch, arguments, _isolated(environ), codes, stdin=asked).split(b"\0")
+    design = scratch / tree
     left_out: set[str] = set()
     for at in range(0, len(fields) - _VERBOSE_FIELDS + 1, _VERBOSE_FIELDS):
         source, _, pattern, path = fields[at : at + _VERBOSE_FIELDS]
-        rule_file = top / os.fsdecode(source)
+        rule_file = scratch / os.fsdecode(source)
         if (
             not pattern.startswith(b"!")
             and rule_file.name == GITIGNORE
@@ -399,46 +422,99 @@ def _left_out(
     return frozenset(left_out)
 
 
-def _copy_record_gitignores(layout: ProjectLayout, target: Path, paths: Sequence[str]) -> None:
-    """Copy to `target` each `.gitignore` that the project's file system finds in `design/` or a folder of it that
-    holds one of `paths`, under its canonical name and at its path below `design/`."""
-    folders = {PurePosixPath()} | {folder for path in paths for folder in PurePosixPath(path).parents}
-    for folder in sorted(folders):
-        data = _rule_file(layout.design / folder / GITIGNORE)
-        if data is not None:
-            (target / folder).mkdir(parents=True, exist_ok=True)
-            (target / folder / GITIGNORE).write_bytes(data)
+_ISOLATED_GIT = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def _isolated(environ: Mapping[str, str]) -> dict[str, str]:
+    """`environ` without git's own variables, which can name another repository, and with no user or system git
+    settings, so a scratch repository holds only the rules copied into it."""
+    kept = {name: value for name, value in environ.items() if not name.startswith("GIT_")}
+    return {**kept, **_ISOLATED_GIT}
+
+
+def _ignores_case(folder: Path) -> bool:
+    """Whether the file system of `folder` finds it by its name in the other case."""
+    flipped = folder.with_name(folder.name.swapcase())
+    return flipped.name != folder.name and _same_file(folder, flipped)
+
+
+def _layers(paths: Iterable[str]) -> Iterator[list[str]]:
+    """`paths` in groups, deepest first, in which no path is a folder above another: in a scratch tree that holds only
+    rule files, git then finds each asked path as a file, as a build input or a walked file was, never as a folder."""
+    remaining = sorted(set(paths))
+    while remaining:
+        folders = {parent.as_posix() for path in remaining for parent in PurePosixPath(path).parents}
+        yield [path for path in remaining if path not in folders]
+        remaining = [path for path in remaining if path in folders]
+
+
+def _judge_layer(
+    layout: ProjectLayout,
+    layer: Sequence[str],
+    rules: Mapping[PurePosixPath, Path],
+    environ: Mapping[str, str],
+) -> frozenset[str]:
+    """The record-ignored files of `layer`, judged in an isolated scratch repository that holds the record's own
+    `.gitignore` files `rules`, but those at or below a path of `layer`, which can't judge it."""
+    tree = layout.design.relative_to(layout.root).as_posix()
+    leaves = {PurePosixPath(path) for path in layer}
+    with tempfile.TemporaryDirectory(prefix="benchhand-record-ignored-") as folder:
+        scratch = Path(folder).resolve()
+        _git_answer(scratch, ("init", "-q", "--template="), _isolated(environ), frozenset({0}))
+        for key, source in rules.items():
+            data = None if leaves & {key.parent, *key.parent.parents} else _rule_file(source)
+            if data is not None:
+                (scratch / tree / key.parent).mkdir(parents=True, exist_ok=True)
+                (scratch / tree / key).write_bytes(data)
+        case = "true" if _ignores_case(layout.design) else "false"
+        options = ("-c", f"core.ignorecase={case}", "-c", f"{_EXCLUDES_FILE}={os.devnull}")
+        return _left_out(scratch, tree, layer, options, environ)
 
 
 def _record_ignored(
-    layout: ProjectLayout, paths: Sequence[str], environ: Mapping[str, str]
+    layout: ProjectLayout, walked: Sequence[str], staged: Iterable[str], environ: Mapping[str, str]
 ) -> frozenset[str]:
-    tree = layout.design.relative_to(layout.root).as_posix()
-    if current_branch(layout.root, environ=environ) is not NOT_A_REPOSITORY:
-        root = layout.root.resolve(strict=True)
-        top, _ = _repository(root, environ)
-        return _left_out(root, top, tree, paths, environ)
-    with tempfile.TemporaryDirectory(prefix="benchhand-record-ignored-") as folder:
-        scratch = Path(folder).resolve()
-        _git_answer(scratch, ("init", "-q"), environ, frozenset({0}))
-        _copy_record_gitignores(layout, scratch / tree, paths)
-        return _left_out(scratch, scratch, tree, paths, environ)
+    rules = _rule_files_among(layout, walked, (GITIGNORE,))
+    left_out: set[str] = set()
+    for layer in _layers([*walked, *staged]):
+        left_out |= _judge_layer(layout, layer, rules, environ)
+    return frozenset(left_out)
+
+
+def _documents_ignored(left_out: frozenset[str]) -> Finding | None:
+    documents_left_out = sorted(path for path in left_out if is_record_document(f"{DESIGN}/{path}"))
+    if not documents_left_out:
+        return None
+    return _tracking_finding(
+        RECORD_DOCUMENT_IGNORED,
+        "The record's own ignore rules exclude record documents that the record reader opens",
+        [f"{DESIGN}/{path}" for path in documents_left_out],
+        "Remove the rule that excludes them from the .gitignore inside design/, then try again.",
+    )
 
 
 def record_ignored(
-    layout: ProjectLayout, paths: Sequence[str], *, environ: Mapping[str, str] = os.environ
+    layout: ProjectLayout,
+    walked: Sequence[str],
+    *,
+    staged: Iterable[str] = (),
+    environ: Mapping[str, str] = os.environ,
 ) -> frozenset[str] | Finding:
-    """The record files among `paths`, POSIX paths below `design/`, that the record's own ignore rules exclude:
-    those whose deciding rule, as `git check-ignore --no-index --verbose` names it, is a pattern that isn't
-    negated, in a `.gitignore` inside `design/`. Such a file isn't part of the record: the seal's snapshot, its
-    record-changed comparisons and setup's tracking check leave it out. A file that a rule from outside the record
-    ignores stays, for `check_tracking` to refuse (FR-071). Outside git, git judges the record's own `.gitignore`
-    files alone, copied into a scratch repository, so the same record gives the same snapshot in and outside git
-    (FR-017). A git that can't answer is the `version.git_unavailable` finding."""
+    """The record files among `walked`, the record walk's POSIX paths below `design/`, and the build inputs `staged`,
+    that the record's own ignore rules exclude: those whose deciding rule, as `git check-ignore --no-index
+    --verbose` names it, is a pattern that isn't negated, in a `.gitignore` inside `design/`. Such a file isn't part
+    of the record: the seal's snapshot, its record-changed comparisons and setup's tracking check leave it out. In
+    and outside git alike, git judges the record's own `.gitignore` files alone, found among `walked` and copied
+    into an isolated scratch repository, so the same record gives the same snapshot (FR-017); a rule from outside
+    the record is `check_tracking`'s to refuse (FR-071). Each path is judged as a file, whatever stands at it now.
+    A record document the reader opens (`documents.is_record_document`) is never left out: one that a record rule
+    excludes is the `ignores.record_document_ignored` finding. A git that can't answer is the
+    `version.git_unavailable` finding."""
     try:
-        return _record_ignored(layout, paths, environ) if paths else frozenset()
+        left_out = _record_ignored(layout, walked, staged, environ)
     except GitUnavailable as unavailable:
         return _git_unavailable_finding(unavailable.reason)
+    return _documents_ignored(left_out) or left_out
 
 
 def _rule_folders(layout: ProjectLayout, root: Path, top: Path) -> tuple[Path, list[Path]]:

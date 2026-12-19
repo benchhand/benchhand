@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -137,6 +138,34 @@ def test_a_record_whose_own_gitignore_excludes_a_folder_runs_through_leaving_it_
     assert result.stopped_at is None
     commit = next(step for step in result.steps if step.name == "commit")
     assert ": 3 of 3 record snapshot files, " in commit.outcome
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_an_unreadable_record_ignored_file_is_never_hashed_and_the_run_goes_through(tmp_path: Path) -> None:
+    """P2 (delta3): the staged inventory leaves the record-ignored files out before it hashes, as the seal does, so
+    a file below the ignored `drawings/` that can't be read blocks neither."""
+    record = make_record(tmp_path)
+    (record / "drawings").mkdir()
+    (record / "drawings" / "sheet.svg").write_text("<svg/>\n", encoding="utf-8")
+    (record / ".gitignore").write_text("/drawings/\n", encoding="utf-8")
+    original = storage_run.ACTIONS["seal"]
+    locked: list[Path] = []
+
+    def lock_the_ignored_file_then_seal(state: storage_run.Run) -> storage_run.Outcome:
+        locked.append(state.project / "design/drawings/sheet.svg")
+        locked[0].chmod(0)
+        return original(state)
+
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setitem(storage_run.ACTIONS, "seal", lock_the_ignored_file_then_seal)
+            result = run(record, tmp_path / "work", convert_record=False)
+    finally:
+        for path in locked:
+            path.chmod(0o644)
+
+    assert locked
+    assert result.stopped_at is None, result.steps[-1].outcome
 
 
 def _git(folder: Path, *args: str) -> None:

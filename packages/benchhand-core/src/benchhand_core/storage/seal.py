@@ -135,6 +135,7 @@ from benchhand_core.storage.staging import (
     BUILD_FOLDER,
     CompletedBuild,
     hand_back,
+    input_keys_refused,
     staged_builds_in_order,
     take_results,
 )
@@ -446,11 +447,14 @@ def _check_tracking(
 ) -> frozenset[str]:
     """Before any write: git tracks every file the version plans to hold as written, under the record's own rule
     files where the snapshot will put them (FR-071). Returns the record-ignored files, found among the record's
-    files and the build's inputs, which the snapshot leaves out."""
+    files and the build's inputs, which the snapshot leaves out. A build input key that isn't a relative path below
+    `design/` refuses first, with `storage.path_refused`."""
+    if (refused := input_keys_refused(layout, build)) is not None:
+        raise _Refused(refused.finding())
     version = layout.sealed_version(label).relative_to(layout.root).as_posix()
     binaries = set(build.manifest.binaries)
     walked = record_paths(layout.root)  # the names alone: step 4 hashes the bytes it reads
-    left_out = record_ignored(layout, sorted({*walked, *build.manifest.inputs}), environ=environ)
+    left_out = record_ignored(layout, walked, staged=build.manifest.inputs, environ=environ)
     if isinstance(left_out, Finding):
         raise _Refused(left_out)
     record = [path for path in walked if path not in left_out]
@@ -553,7 +557,7 @@ def _assemble(  # noqa: PLR0913 - the seal's held state, its plan and the record
         cancelled=cancelled,
         prefix=SEAL_ASSEMBLY_PREFIX,
     )
-    current = _without(snapshot(layout.root), left_out)  # step 7
+    current = snapshot(layout.root, leave_out=left_out)  # step 7
     check_record_unchanged(_without(build.manifest.inputs, left_out), current)
     _write_intent(layout, build, label, judgement.carried, attempt)  # step 8
     return staged, tuple(sorted(RECORD_ROOT + key.removeprefix(_RECORD) for key in record)), judgement
