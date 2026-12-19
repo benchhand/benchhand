@@ -266,6 +266,16 @@ Each is an error and credits nothing. The assessment forms no digest after any o
 Both findings point at `/flow/frozen/evidence_sha256` in `product.yaml`. The rule lives in
 `record/rules/evidence_anchor.py`.
 
+### Service-class downgrade (FR-048)
+
+| Rule | Finding code | FR |
+| --- | --- | --- |
+| a frozen record's product service class is lower than the frozen version's | `record.service_class_downgrade`, a warning naming both classes, at `/use_case/service_class` in `product.yaml` | FR-048 |
+| the frozen version doesn't read | none: no baseline, and the anchor and `version.verify` report why | FR-026, FR-048 |
+
+The rule lives in `record/rules/service_downgrade.py` and the comparison in `record/evidence/service_downgrade.py`,
+which change impact (`flow.impact`, spec 013) also calls for its `service_class_downgrade` item.
+
 ## State
 
 Validate and the assessment hold no state, apart from the session's fixed `git` path (FR-042). The service-class table

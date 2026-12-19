@@ -171,6 +171,8 @@ ignore_names = [
   "log_message",         # http.server's logging hook, silenced in the tests
   "daemon_threads",      # socketserver.ThreadingMixIn reads it
   "evolve",              # LegacyValidator.evolve (benchhand_contracts/_legacy_engine.py), called by jsonschema
+  "parent_schema",       # jsonschema-rs's KeywordValidator protocol names it (validation.py _XDimension); unused
+  "schema_path",         # the same protocol's third argument of a keyword's constructor
   # The profile digest (benchhand_core/cel/profile.py); called by the profile generator once bhn-8un lands and by
   # the CEL host (spec 002 B3).
   "profile_canonical_json",

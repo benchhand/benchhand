@@ -51,7 +51,7 @@ TABLE = REPO / "packages/benchhand-core/src/benchhand_core/record/evidence/data/
 GENERATED = (
     *(
         f"packages/benchhand-contracts/src/benchhand_contracts/{kind}/"
-        for kind in ("models", "schemas", "examples")
+        for kind in ("models", "schemas", "examples", "tools")
     ),
     "ui/shared/contracts/",
 )

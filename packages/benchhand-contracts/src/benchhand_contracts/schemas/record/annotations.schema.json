@@ -1,0 +1,1617 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/record/annotations.schema.json",
+  "title": "benchhand annotation edits (design/annotations.yaml), provisional",
+  "description": "Provisional: the user's annotation edits, design/annotations.yaml (spec 005, FR-034 to FR-042 and FR-084). The file is optional, and a record without it is valid. It holds only what the user edited, per subject: a part number or a subassembly id. The tools derive the annotation set (AnnotationSet) and never store it here. Each edit carries an id, unique in its subject's set, and an op: add keeps a new entry on every derivation, replace replaces the derived entry that its key names, and remove hides it. A note is added only. Validation checks that each edit id appears once in its set, which the schema can't",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_version",
+    "sets"
+  ],
+  "properties": {
+    "record_version": {
+      "$ref": "common.schema.json#/$defs/record_version"
+    },
+    "sets": {
+      "description": "Each subject's edits, by its part number or subassembly id",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/annotation_subject"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/edit_set"
+      }
+    }
+  },
+  "examples": [
+    {
+      "record_version": 3,
+      "sets": {
+        "arm_sub": {
+          "groups": [
+            {
+              "id": "buy_pins",
+              "op": "add",
+              "entry": {
+                "id": "buy",
+                "kind": "sourcing",
+                "sourcing": {
+                  "make_buy": "buy",
+                  "purchased_class": "bearings_and_shafts"
+                },
+                "members": [
+                  "LMP-0005",
+                  "LMP-0006"
+                ]
+              }
+            },
+            {
+              "id": "drop_construction",
+              "op": "remove",
+              "key": "construction"
+            }
+          ],
+          "callouts": [
+            {
+              "id": "callout_elbow_bore",
+              "op": "replace",
+              "key": {
+                "PN": "LMP-0002",
+                "feature": {
+                  "feature": "elbow_bore"
+                },
+                "feature_kind": "fit"
+              },
+              "entry": {
+                "target": {
+                  "PN": "LMP-0002",
+                  "feature": {
+                    "feature": "elbow_bore"
+                  },
+                  "feature_kind": "fit"
+                },
+                "label": {
+                  "PN": "LMP-0002",
+                  "name": "Lower link",
+                  "material": "Aluminum 6061-T6",
+                  "finish": "As machined; deburred"
+                }
+              }
+            }
+          ],
+          "notes": [
+            {
+              "id": "press_note",
+              "op": "add",
+              "entry": {
+                "scope": "set",
+                "text": "Support the hub on the press bed when pressing the pins."
+              }
+            }
+          ],
+          "assembly_steps": [
+            {
+              "id": "first_step",
+              "op": "add",
+              "entry": {
+                "number": 1,
+                "step": "press_base_pin",
+                "adds": [
+                  "LMP-0005"
+                ],
+                "fasteners": []
+              }
+            }
+          ]
+        },
+        "LMP-0002": {
+          "materials": [
+            {
+              "id": "link_material",
+              "op": "add",
+              "entry": {
+                "body": {
+                  "PN": "LMP-0002"
+                },
+                "material": "Aluminum 6061-T6"
+              }
+            }
+          ],
+          "finishes": [
+            {
+              "id": "link_bed_face",
+              "op": "add",
+              "entry": {
+                "target": {
+                  "PN": "LMP-0002",
+                  "feature": {
+                    "feature": "hub_top"
+                  }
+                },
+                "roughness": {
+                  "value": 1.6,
+                  "units": "um"
+                }
+              }
+            }
+          ],
+          "welds": [
+            {
+              "id": "hub_weld",
+              "op": "add",
+              "entry": {
+                "joint": "J-001",
+                "callout": "Fillet weld 3 mm all round"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "annotation_subject": {
+      "description": "What an annotation set belongs to: a part, by its number, or an assembly, by its subassembly id",
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/pn"
+        },
+        {
+          "$ref": "assembly.schema.json#/$defs/subassembly_id"
+        }
+      ]
+    },
+    "edit_set": {
+      "description": "One subject's edits, by entry kind. An edit id appears once across all of them",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/group_edit"
+          }
+        },
+        "callouts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/callout_edit"
+          }
+        },
+        "materials": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/material_edit"
+          }
+        },
+        "finishes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/finish_edit"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/note_edit"
+          }
+        },
+        "welds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/weld_edit"
+          }
+        },
+        "assembly_steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/assembly_step_edit"
+          }
+        }
+      }
+    },
+    "edit_op": {
+      "description": "What an edit does: add a new entry, replace the derived entry its key names, or remove that entry",
+      "enum": [
+        "add",
+        "replace",
+        "remove"
+      ]
+    },
+    "group_edit": {
+      "description": "An edit of a group; its key is the group's id",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "op"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "op": {
+          "$ref": "#/$defs/edit_op"
+        },
+        "key": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "entry": {
+          "$ref": "#/$defs/group"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "add"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "entry"
+            ],
+            "not": {
+              "required": [
+                "key"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "replace"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key",
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remove"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key"
+            ],
+            "not": {
+              "required": [
+                "entry"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "callout_edit": {
+      "description": "An edit of a callout; its key is the callout's target",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "op"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "op": {
+          "$ref": "#/$defs/edit_op"
+        },
+        "key": {
+          "$ref": "#/$defs/callout_target"
+        },
+        "entry": {
+          "$ref": "#/$defs/callout"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "add"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "entry"
+            ],
+            "not": {
+              "required": [
+                "key"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "replace"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key",
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remove"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key"
+            ],
+            "not": {
+              "required": [
+                "entry"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "material_edit": {
+      "description": "An edit of a body's material; its key is the body",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "op"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "op": {
+          "$ref": "#/$defs/edit_op"
+        },
+        "key": {
+          "$ref": "#/$defs/material_body"
+        },
+        "entry": {
+          "$ref": "#/$defs/material"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "add"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "entry"
+            ],
+            "not": {
+              "required": [
+                "key"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "replace"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key",
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remove"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key"
+            ],
+            "not": {
+              "required": [
+                "entry"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "finish_edit": {
+      "description": "An edit of a surface finish; its key is the finish's target",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "op"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "op": {
+          "$ref": "#/$defs/edit_op"
+        },
+        "key": {
+          "$ref": "#/$defs/finish_target"
+        },
+        "entry": {
+          "$ref": "#/$defs/finish"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "add"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "entry"
+            ],
+            "not": {
+              "required": [
+                "key"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "replace"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key",
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remove"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key"
+            ],
+            "not": {
+              "required": [
+                "entry"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "note_edit": {
+      "description": "A note the user adds. A note is added only, so it has no key",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "op",
+        "entry"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "op": {
+          "const": "add"
+        },
+        "entry": {
+          "$ref": "#/$defs/note"
+        }
+      }
+    },
+    "weld_edit": {
+      "description": "An edit of a weld callout; its key is the weld's joint",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "op"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "op": {
+          "$ref": "#/$defs/edit_op"
+        },
+        "key": {
+          "$ref": "#/$defs/weld_joint"
+        },
+        "entry": {
+          "$ref": "#/$defs/weld"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "add"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "entry"
+            ],
+            "not": {
+              "required": [
+                "key"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "replace"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key",
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remove"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key"
+            ],
+            "not": {
+              "required": [
+                "entry"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "assembly_step_edit": {
+      "description": "An edit of an assembly step; its key is the step's assembly step id",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "op"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "op": {
+          "$ref": "#/$defs/edit_op"
+        },
+        "key": {
+          "$ref": "common.schema.json#/$defs/assembly_operation_id"
+        },
+        "entry": {
+          "$ref": "#/$defs/assembly_step"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "add"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "entry"
+            ],
+            "not": {
+              "required": [
+                "key"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "replace"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key",
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "remove"
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          "then": {
+            "required": [
+              "key"
+            ],
+            "not": {
+              "required": [
+                "entry"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "group_kind": {
+      "description": "What a group gathers: a subassembly, a sourcing group (make, buy or existing), reference geometry or construction geometry",
+      "enum": [
+        "subassembly",
+        "sourcing",
+        "reference",
+        "construction"
+      ]
+    },
+    "group": {
+      "description": "A group of parts and occurrences. A sourcing group, and only one, states its sourcing. Validation checks that fasteners and purchased hardware are in the buy group, and reference and construction geometry in their own group",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "members"
+      ],
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "sourcing"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "sourcing"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "sourcing"
+          ]
+        }
+      },
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "kind": {
+          "$ref": "#/$defs/group_kind"
+        },
+        "sourcing": {
+          "$ref": "#/$defs/group_sourcing"
+        },
+        "members": {
+          "description": "The parts and occurrences in the group",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "assembly.schema.json#/$defs/part_ref"
+          }
+        }
+      }
+    },
+    "group_sourcing": {
+      "description": "A sourcing group's sourcing: record/part's make_buy and, for buy only, its purchased-part class. Both refer to record/part, which defines them",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "make_buy"
+      ],
+      "if": {
+        "required": [
+          "purchased_class"
+        ]
+      },
+      "then": {
+        "properties": {
+          "make_buy": {
+            "const": "buy"
+          }
+        }
+      },
+      "properties": {
+        "make_buy": {
+          "allOf": [
+            {
+              "$ref": "part.schema.json#/properties/make_buy"
+            }
+          ]
+        },
+        "purchased_class": {
+          "$ref": "part.schema.json#/$defs/purchased_class"
+        }
+      }
+    },
+    "callout_feature_kind": {
+      "description": "A feature a callout may target",
+      "enum": [
+        "hole",
+        "thread",
+        "slot",
+        "fit",
+        "sealing_face"
+      ]
+    },
+    "callout_target": {
+      "description": "What a callout points at: a part, or a feature of it of a kind a callout may target",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "PN"
+      ],
+      "properties": {
+        "PN": {
+          "$ref": "common.schema.json#/$defs/pn"
+        },
+        "feature": {
+          "$ref": "common.schema.json#/$defs/target"
+        },
+        "feature_kind": {
+          "$ref": "#/$defs/callout_feature_kind"
+        }
+      },
+      "dependentRequired": {
+        "feature": [
+          "feature_kind"
+        ],
+        "feature_kind": [
+          "feature"
+        ]
+      }
+    },
+    "callout_label": {
+      "description": "A callout's label: the part's number, name, material and finish",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "PN",
+        "name",
+        "material",
+        "finish"
+      ],
+      "properties": {
+        "PN": {
+          "$ref": "common.schema.json#/$defs/pn"
+        },
+        "name": {
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        },
+        "material": {
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        },
+        "finish": {
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        }
+      }
+    },
+    "callout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "label"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/callout_target"
+        },
+        "label": {
+          "$ref": "#/$defs/callout_label"
+        }
+      }
+    },
+    "material_body": {
+      "description": "A body: a part, or a component of it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "PN"
+      ],
+      "properties": {
+        "PN": {
+          "$ref": "common.schema.json#/$defs/pn"
+        },
+        "component": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        }
+      }
+    },
+    "material": {
+      "description": "A body's material, as the record states it. Validation checks that it is the record's material",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "body",
+        "material"
+      ],
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/material_body"
+        },
+        "material": {
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        }
+      }
+    },
+    "finish_target": {
+      "description": "What a finish applies to: a part, or a face of it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "PN"
+      ],
+      "properties": {
+        "PN": {
+          "$ref": "common.schema.json#/$defs/pn"
+        },
+        "feature": {
+          "$ref": "common.schema.json#/$defs/target"
+        }
+      }
+    },
+    "finish": {
+      "description": "A surface finish: a roughness, or a named process",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "roughness"
+          ],
+          "not": {
+            "required": [
+              "process"
+            ]
+          }
+        },
+        {
+          "required": [
+            "process"
+          ],
+          "not": {
+            "required": [
+              "roughness"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/finish_target"
+        },
+        "roughness": {
+          "description": "The surface roughness, a length",
+          "x-dimension": "length",
+          "$ref": "../common/quantity.schema.json#/$defs/quantity"
+        },
+        "process": {
+          "description": "The named finishing process",
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        }
+      }
+    },
+    "note_scope": {
+      "description": "Where a note applies: the whole set, or one group of it",
+      "anyOf": [
+        {
+          "const": "set"
+        },
+        {
+          "$ref": "#/$defs/note_group_scope"
+        }
+      ]
+    },
+    "note_group_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group"
+      ],
+      "properties": {
+        "group": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        }
+      }
+    },
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "text"
+      ],
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/note_scope"
+        },
+        "text": {
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        }
+      }
+    },
+    "weld_joint": {
+      "description": "A welded joint: an interface or an assembly joint",
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/interface_id"
+        },
+        {
+          "$ref": "assembly.schema.json#/$defs/joint_id"
+        }
+      ]
+    },
+    "weld": {
+      "description": "A weld callout on a welded joint",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "joint",
+        "callout"
+      ],
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/weld_joint"
+        },
+        "callout": {
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        }
+      }
+    },
+    "step_fastener": {
+      "description": "A fastener a step installs, with the torque its assembly step states. Validation checks that the torque is the step's",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "occurrence"
+      ],
+      "properties": {
+        "occurrence": {
+          "$ref": "assembly.schema.json#/$defs/part_ref"
+        },
+        "torque": {
+          "x-dimension": "torque",
+          "$ref": "../common/quantity.schema.json#/$defs/quantity"
+        }
+      }
+    },
+    "assembly_step": {
+      "description": "One numbered step of the assembly order. It refers to its assembly step, and names the parts it adds and the fasteners it installs",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "step",
+        "adds",
+        "fasteners"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/assembly_operation_id"
+        },
+        "adds": {
+          "type": "array",
+          "items": {
+            "$ref": "assembly.schema.json#/$defs/part_ref"
+          }
+        },
+        "fasteners": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step_fastener"
+          }
+        }
+      }
+    },
+    "entry_origin": {
+      "description": "Where an entry of the set comes from: derived from the record, or an edit of the user's",
+      "enum": [
+        "derived",
+        "edited"
+      ]
+    },
+    "AnnotationSet": {
+      "description": "The derived annotation set of one subject, which the tools build from the record and the subject's edits and hand to the drawing, render, viewer and .FCStd consumers. It is never stored in the record. Each entry is marked derived or edited, and an edited entry names its edit's id. A removed entry is left out",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "groups",
+        "callouts",
+        "materials",
+        "finishes",
+        "notes",
+        "welds",
+        "assembly_steps"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/annotation_subject"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/group_entry"
+          }
+        },
+        "callouts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/callout_entry"
+          }
+        },
+        "materials": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/material_entry"
+          }
+        },
+        "finishes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finish_entry"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note_entry"
+          }
+        },
+        "welds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/weld_entry"
+          }
+        },
+        "assembly_steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assembly_step_entry"
+          }
+        }
+      },
+      "examples": [
+        {
+          "subject": "arm_sub",
+          "groups": [
+            {
+              "origin": "derived",
+              "entry": {
+                "id": "make",
+                "kind": "sourcing",
+                "sourcing": {
+                  "make_buy": "make"
+                },
+                "members": [
+                  "LMP-0002",
+                  "LMP-0003"
+                ]
+              }
+            },
+            {
+              "origin": "edited",
+              "edit": "buy_pins",
+              "entry": {
+                "id": "buy",
+                "kind": "sourcing",
+                "sourcing": {
+                  "make_buy": "buy",
+                  "purchased_class": "bearings_and_shafts"
+                },
+                "members": [
+                  "LMP-0005",
+                  "LMP-0006"
+                ]
+              }
+            }
+          ],
+          "callouts": [],
+          "materials": [
+            {
+              "origin": "derived",
+              "entry": {
+                "body": {
+                  "PN": "LMP-0002"
+                },
+                "material": "Aluminum 6061-T6"
+              }
+            }
+          ],
+          "finishes": [
+            {
+              "origin": "derived",
+              "entry": {
+                "target": {
+                  "PN": "LMP-0005"
+                },
+                "process": "Passivated"
+              }
+            }
+          ],
+          "notes": [],
+          "welds": [],
+          "assembly_steps": [
+            {
+              "origin": "derived",
+              "entry": {
+                "number": 2,
+                "step": "ring_base",
+                "adds": [],
+                "fasteners": [
+                  {
+                    "occurrence": "@ring-base"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "group_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "entry"
+      ],
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/entry_origin"
+        },
+        "edit": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "entry": {
+          "$ref": "#/$defs/group"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "origin": {
+                "const": "edited"
+              }
+            },
+            "required": [
+              "origin"
+            ]
+          },
+          "then": {
+            "required": [
+              "edit"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "edit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "callout_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "entry"
+      ],
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/entry_origin"
+        },
+        "edit": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "entry": {
+          "$ref": "#/$defs/callout"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "origin": {
+                "const": "edited"
+              }
+            },
+            "required": [
+              "origin"
+            ]
+          },
+          "then": {
+            "required": [
+              "edit"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "edit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "material_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "entry"
+      ],
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/entry_origin"
+        },
+        "edit": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "entry": {
+          "$ref": "#/$defs/material"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "origin": {
+                "const": "edited"
+              }
+            },
+            "required": [
+              "origin"
+            ]
+          },
+          "then": {
+            "required": [
+              "edit"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "edit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "finish_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "entry"
+      ],
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/entry_origin"
+        },
+        "edit": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "entry": {
+          "$ref": "#/$defs/finish"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "origin": {
+                "const": "edited"
+              }
+            },
+            "required": [
+              "origin"
+            ]
+          },
+          "then": {
+            "required": [
+              "edit"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "edit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "note_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "entry"
+      ],
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/entry_origin"
+        },
+        "edit": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "entry": {
+          "$ref": "#/$defs/note"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "origin": {
+                "const": "edited"
+              }
+            },
+            "required": [
+              "origin"
+            ]
+          },
+          "then": {
+            "required": [
+              "edit"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "edit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "weld_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "entry"
+      ],
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/entry_origin"
+        },
+        "edit": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "entry": {
+          "$ref": "#/$defs/weld"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "origin": {
+                "const": "edited"
+              }
+            },
+            "required": [
+              "origin"
+            ]
+          },
+          "then": {
+            "required": [
+              "edit"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "edit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "assembly_step_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "entry"
+      ],
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/entry_origin"
+        },
+        "edit": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "entry": {
+          "$ref": "#/$defs/assembly_step"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "origin": {
+                "const": "edited"
+              }
+            },
+            "required": [
+              "origin"
+            ]
+          },
+          "then": {
+            "required": [
+              "edit"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "edit"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

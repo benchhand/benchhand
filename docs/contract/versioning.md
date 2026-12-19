@@ -598,6 +598,47 @@ It may also name a `decision`. The two sha256 values bind the revision and the s
 
 The schema only checks that `revision.id` is a well-formed revision. Trials are due before freeze as well as before issue. A trial due before issue must name the revision being issued, `flow.release_purpose.revision`, and the release step checks that (bead `bhn-9fbb`). No sealed manifest records a specimen id, so the specimen is bound by its bundle only. Validation also refuses a trial whose seals it can't read, a cited decision with no readable record, and a trial id that the file repeats. The schema sets no maximum. Validation refuses more than 1,000 trials, and a `conditions` or `observed` longer than 4,000 characters. Spec 009's limit registry will hold both limits (bead `bhn-ektj`). Until a seal reader serves those checks (bead `bhn-sqtk`), validation refuses every trial as unverified. The release step decides which trials count (bead `bhn-9fbb`). Spec 001 owns the contract. Migration note: none, because no file of this shape existed before.
 
+`record/annotations.schema.json` (version `0.1.0`) is provisional. Its root, `AnnotationEdits`, is `design/annotations.yaml`, the user's annotation edits (spec 005, FR-034 to FR-042 and FR-084; critique C7). The file is optional, and a record without it is valid (FR-042). The root requires `record_version` and `sets`, a map from a subject to that subject's edits. A subject is a part number or a subassembly id. An edit set holds at least one entry kind, and each kind is a list of edits:
+
+- `groups`
+- `callouts`
+- `materials`
+- `finishes`
+- `notes`
+- `welds`
+- `assembly_steps`
+
+Every edit requires `id`, a `record/common` `semantic_id`, and `op`:
+
+- `add` requires `entry` and refuses `key`.
+- `replace` requires `key` and `entry`.
+- `remove` requires `key` and refuses `entry`.
+
+Each kind has its own key:
+
+- a group's `id`
+- a callout's `target`
+- a material's `body`
+- a finish's `target`
+- a weld's `joint`
+- an assembly step's `step`
+
+A note takes `op` `add` only. The entries:
+
+- A `group` holds `id`, `kind`, and `members`, each a `record/assembly` `part_ref`. The kind is `subassembly`, `sourcing`, `reference` or `construction`.
+- A sourcing group requires `sourcing`, and any other group refuses it. `sourcing.make_buy` refers to `record/part`'s `make_buy`. `sourcing.purchased_class` refers to `record/part`'s `purchased_class`, and needs `make_buy` `buy`. The contract copies neither.
+- A `callout` holds `target` and `label`. The target is a `PN` with an optional `feature`, a `record/common` `target`. A feature comes with its `feature_kind`: `hole`, `thread`, `slot`, `fit` or `sealing_face`.
+- A callout's `label` requires `PN`, `name`, `material` and `finish`.
+- A `material` holds `body`, a `PN` with an optional `component`, and `material`.
+- A `finish` holds `target`, a `PN` with an optional `feature`. It holds either a `roughness` or a named `process`. The roughness is a `common/quantity` `quantity` with `x-dimension` `length`.
+- A `note` holds `scope`, `set` or one `group`, and `text`.
+- A `weld` holds `joint`, an interface id or a `record/assembly` joint id, and its `callout` text.
+- An `assembly_step` holds `number`, from 1, and `step`, a `record/common` `assembly_operation_id`. It also holds `adds` and `fasteners`. Each fastener is an occurrence with an optional `torque` with `x-dimension` `torque`.
+
+The `$defs` entry `AnnotationSet` is the derived set of one subject. Phase 4's tools build it, and the record never stores it (FR-041). It requires `subject` and all seven lists, which may be empty. Each entry requires `origin`, `derived` or `edited`, and its `entry`. An edited entry requires `edit`, the id of the edit that made it, and a derived entry refuses one. The set leaves out an entry that an edit removed.
+
+The schema can't state that an edit id appears once in its set. Validation refuses a repeat as `annotations.duplicate_id`. The reference, material and torque rules come with spec 005's annotation rules task. Spec 005 owns the contract. Migration note: none, because no file of this shape existed before.
+
 `record/selection-assessment.schema.json` (version `0.1.0`) is provisional. It is the payload of `selection.assess`, which the tool computes from the record and never stores (spec 013, FR-007, FR-008 and FR-050). It requires `input_sha256`, `report_sha256`, `recorded`, `use_case`, `decisions` and `findings`, and refuses any other key. The parts:
 
 - `recorded` is the recorded selection's status (`absent`, `not_assessed`, `assessed` or `confirmed`), its digest and decision when it has them, and `current`.
@@ -620,6 +661,8 @@ The tool sorts decisions by part, candidates by id and evaluations by subject id
 `since` names the sealed version that `flow.impact` compared against (FR-064). The in-process comparison of two records returns its own result without `since` and is never this payload.
 
 An unread input is a plain path string, not a `Common.project_path`, because it can name a `.benchhand/sealed` path. The list bound is the fixed constant `IMPACT_MAX_ENTRIES` in `benchhand_core.record.impact.limits`, and no setting holds it (FR-041, FR-061). Spec 013 owns it. Migration note: none, because no message of this shape existed before.
+
+`record/change-impact.schema.json` 0.2.0 adds the optional `service_class_downgrade` (spec 007, FR-048; bead bhn-2khm). It holds `before` and `after`, each a `record/common` `service_class`, and `waived_obligations`, the obligation ids that a ledger waiver covers now and that the earlier class would have refused. It is present only when the current product's service class is lower than the earlier side's. `truncated` may name `service_class_downgrade`, for a cut `waived_obligations`. The change is additive, because the field is optional, so a 0.1.0 payload stays valid. Migration note: none.
 
 `record/recheck-stamp.schema.json` (version `0.2.0`) is provisional. It is `.benchhand/recheck.json`, tool state outside the record (spec 013, FR-032, FR-045, FR-048 and FR-079). It requires `stage`, `gate`, `decision`, `version`, `manifest_sha256`, `manifest`, `expected_sha256` and `assessment_sha256` and `transition`, `{from, to}` as two stages. It refuses any other key, so it holds no date and no `record_sha256`. `manifest` maps each project-relative record path to `{blob, sha256}`. `blob` is the Git object id in the repository's own hash algorithm, 40 or 64 hex digits, and verify compares it alone. The entry count is bounded by the fixed constant `RECHECK_MAX_MANIFEST_ENTRIES` in `benchhand_core.recheck.limits`, and the schema carries no bound. `transition` copies the values of the gate decision's transition and doesn't refer to `record/decision`. Spec 013 owns it. Migration note: none, because no file of this shape existed before.
 
