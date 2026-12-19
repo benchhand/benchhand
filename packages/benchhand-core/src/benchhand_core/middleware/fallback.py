@@ -18,9 +18,11 @@ fit, in their order, each still ``after_cut``, and its ``chain.result.over_bound
 none is dropped unsaid.
 
 So that a large result can still say why it failed, the ``chain.result.over_bound`` finding also names the findings
-the fallback leaves out by code, in their order, each with its count and its first ``SUMMARY_PATHS`` paths
-(``left``). That summary is the first thing given up for the budget: it keeps one path per code, then none, and is
-left out when even that doesn't fit, so the fallback never grows past what it would be without it."""
+the fallback leaves out by code, in their order, each with its count and its first ``SUMMARY_PATHS`` paths: the
+saved findings (``left``), then the findings of ``later`` it doesn't show. The summary gives up its paths first:
+it keeps one path per code, then none. In that shortest form it outranks the last of ``later`` shown, which it
+then names too; it is left out when it doesn't fit even with none of ``later`` shown, so the fallback never grows
+past its budget."""
 
 from __future__ import annotations
 
@@ -161,16 +163,28 @@ def fallback(
     """The fallback for ``whole``, which ``bound()`` saved whole under ``truncated.handle``, within ``budget``
     bytes. ``later`` are findings the steps after the cut added, which the saved whole doesn't hold: the fallback
     shows the longest prefix of them that fits, and counts the rest. ``left`` are the saved whole's findings, which
-    the fallback leaves out: its ``chain.result.over_bound`` finding names them by code when that fits. Raises
+    the fallback leaves out: its ``chain.result.over_bound`` finding names them by code, then the findings of
+    ``later`` it doesn't show. To make room for that summary in its shortest form, the fallback shows fewer of
+    ``later``, the last first, each one it gives up named in the summary; when the summary doesn't fit even with
+    none of ``later`` shown, it is left out and the fallback shows the most of ``later`` that fit. Raises
     ``ValueError`` when even the fallback without a stamp and with none of ``later`` is over ``budget``; the caller
     then sends ``chain.result.cut_failed`` instead."""
-    return _summarised(_fitted(whole, truncated, budget, later), left, budget)
+    sent, kept = _fitted(whole, truncated, budget, later)
+    if not _by_code([*left, *later[kept:]]):
+        return sent
+    for shown in range(kept, -1, -1):  # the summary's shortest form outranks the last of ``later`` shown
+        fewer = sent if shown == kept else _built(whole, truncated, budget, later, shown)
+        summarised = None if fewer is None else _summarised(fewer, [*left, *later[shown:]], budget)
+        if summarised is not None and summarised is not fewer:
+            return summarised
+    return sent
 
 
 def _fitted(
     whole: Envelope, truncated: EnvelopeTruncation, budget: int, later: Sequence[GeneratedFinding]
-) -> Envelope:
-    """The fallback with the stamp and the most of ``later`` that fit, and no summary by code."""
+) -> tuple[Envelope, int]:
+    """The fallback with the stamp and the most of ``later`` that fit, and no summary by code, with how many of
+    ``later`` it shows."""
     base = _built(whole, truncated, budget, later, 0)
     if base is None:
         raise ValueError("the fallback doesn't fit the budget")
@@ -178,9 +192,9 @@ def _fitted(
     while kept > 0:  # sized from each finding's bytes, then measured whole
         sent = _built(whole, truncated, budget, later, kept)
         if sent is not None:
-            return sent
+            return sent, kept
         kept -= 1
-    return base
+    return base, 0
 
 
 def _by_code(left: Sequence[GeneratedFinding]) -> dict[str, tuple[int, list[str]]]:
