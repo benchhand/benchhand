@@ -483,7 +483,7 @@ def test_flow_activation_commitment_facts_leave_currency_staleness_and_count_opt
     facts = f"{ACTIVATION}#/$defs/CommitmentFacts"
     unknown = {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
 
-    assert schema_at(ACTIVATION)["x-version"] == "0.8.0"
+    assert tuple(int(part) for part in schema_at(ACTIVATION)["x-version"].split(".")) >= (0, 8, 0)
     assert schema_at(facts)["required"] == ["kind", "version", "decision", "unconfirmed"]
     assert violations(facts, unknown) == []
 

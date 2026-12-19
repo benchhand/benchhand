@@ -146,12 +146,28 @@ def _string_reads(node: Any, base: str, value: Any, path: str, depth: int = 0) -
     if node.get("type") == "string" and isinstance(value, str) and _PLAIN_TEXT.fullmatch(value):
         yield path, value
         return
+    if not isinstance(value, Mapping):
+        return
+    entries = node.get("additionalProperties")
+    if isinstance(entries, Mapping) and "properties" not in node:
+        yield from _entry_reads(entries, base, value, path, depth)
+        return
     properties = node.get("properties")
-    if not isinstance(properties, Mapping) or not isinstance(value, Mapping):
+    if not isinstance(properties, Mapping):
         return
     for name in node.get("required", []):
         if name in properties and name in value and _IDENTIFIER.fullmatch(name):
             yield from _string_reads(properties[name], base, value[name], f"{path}.{name}", depth + 1)
+
+
+def _entry_reads(
+    entries: Mapping[str, Any], base: str, value: Mapping[str, Any], path: str, depth: int
+) -> Iterator[tuple[str, str]]:
+    """The reads of a map (a TypeSpec Record): each entry the example holds, by its key, as CEL selects a map's
+    string key with the field syntax; only keys that are identifiers can be written that way."""
+    for name in sorted(value):
+        if _IDENTIFIER.fullmatch(name):
+            yield from _string_reads(entries, base, value[name], f"{path}.{name}", depth + 1)
 
 
 def known_reads(scope: Scope, activation: Mapping[str, Any]) -> list[tuple[str, str]]:

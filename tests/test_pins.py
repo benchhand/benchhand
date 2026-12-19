@@ -337,7 +337,7 @@ def test_ci_runs_pins_check_and_the_gate_needs_it() -> None:
     steps = " ".join(step.get("run", "") for step in workflow["jobs"]["lint"]["steps"])
     assert "just pins-check FETCH_HEAD" in steps
     assert "just pins-check\n" in steps
-    assert "lint" in workflow["jobs"]["check"]["needs"]
+    assert "lint" in workflow["jobs"]["ci-gate"]["needs"]
     recipes = (ROOT / "justfile").read_text(encoding="utf-8")
     assert "python -m pins check" in recipes
     assert "python -m pins refresh" in recipes

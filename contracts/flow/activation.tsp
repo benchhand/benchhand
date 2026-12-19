@@ -10,6 +10,7 @@ import "../record/policy.tsp";
 import "../record/product.tsp";
 import "../record/bundle-manifest.tsp";
 import "../record/manufacturing-findings.tsp";
+import "../record/part.tsp";
 
 using TypeSpec.JsonSchema;
 using Flow.Flow;
@@ -21,7 +22,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json")
-@extension("x-version", "0.8.0")
+@extension("x-version", "0.9.0")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -702,6 +703,37 @@ model RigorPolicy {
   rigor: Records.Policy.rigor;
 }
 
+/** What a rule across one part's design parameters sees (spec 002, FR-044): the part's parameters, in canonical units */
+model DesignParametersActivation {
+  part: DesignParameterFacts;
+}
+
+/** One part's design parameters by name, as its part.yaml states them (Records.Part.parameter_spec) but with each default, min and max converted to its dimension's canonical unit (spec 005, to_canonical), so that a rule never compares values in two units. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type) */
+model DesignParameterFacts {
+  parameters: Record<Records.Part.parameter_spec>;
+}
+
+const designParametersOfAKnob = #{
+  part: #{
+    parameters: #{
+      grip_diameter: #{
+        description: "Outside diameter of the knob's grip",
+        default: #{ value: 32, units: "mm" },
+        min: #{ value: 24, units: "mm" },
+        max: #{ value: 45, units: "mm" },
+        role: "editable",
+      },
+      rib_pitch_angle: #{
+        description: "Angle between two neighbouring ribs",
+        default: #{ value: 30, units: "deg" },
+        min: #{ value: 15, units: "deg" },
+        max: #{ value: 60, units: "deg" },
+        role: "derived",
+      },
+    },
+  },
+};
+
 const dispatchOfAnFdmOperation = #{
   obligation: #{
     id: "process.fdm.orientation@LMP-0002/print",
@@ -753,3 +785,5 @@ const fidelityAtParts = #{
 @@example(DispatchActivation, dispatchOfAnFdmOperation);
 @@example(DispatchActivation, dispatchOfNoOperation);
 @@example(FidelityActivation, fidelityAtParts);
+@@example(Activation, designParametersOfAKnob);
+@@example(DesignParametersActivation, designParametersOfAKnob);

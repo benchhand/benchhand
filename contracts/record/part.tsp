@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "../common/cel.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -13,7 +14,7 @@ namespace Records.Part;
 /** One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */
 @summary("benchhand part record (design/parts/<PN>/part.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/part.schema.json")
-@extension("x-version", "2.0.0")
+@extension("x-version", "2.1.0")
 @extension(
   "allOf",
   #[
@@ -179,6 +180,22 @@ model Part {
     #{ $ref: "common.schema.json#/$defs/semantic_id" }
   )
   parameters?: Record<parameter_spec>;
+
+  /** The rules across the part's design parameters, by name (spec 002, FR-044; lead decision 002-Q2), such as a hole that must stay clear of a boss. The flow's load checks each condition in spec 002's design_parameters scope and evaluates it: a false condition is an error finding with the rule's message, and the load goes on. Each name is a semantic_id */
+  @extension(
+    "propertyNames",
+    #{ $ref: "common.schema.json#/$defs/semantic_id" }
+  )
+  parameter_rules?: Record<parameter_rule>;
+}
+
+/** One rule across a part's design parameters: a condition that must hold, and the message a false condition reports. The condition sees the part's parameters with each default, min and max in its dimension's canonical unit, and may not compare, add or subtract two parameters of different dimensions (spec 002, FR-044). The message is design text: the host bounds it and escapes its control characters, and the finding names the parameters, never their values (FR-049) */
+model parameter_rule {
+  /** a bool expression over part.parameters, such as part.parameters.boss_diameter.default.value - part.parameters.hole_diameter.default.value >= 4.0 behind its has() guards */
+  condition: global.Common.Cel.CelExpression;
+
+  /** what a false condition reports */
+  message: Common.text;
 }
 
 /** One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065) */
@@ -1406,6 +1423,12 @@ model inspection {
         min: #{ value: 15, units: "deg" },
         max: #{ value: 60, units: "deg" },
         role: "derived",
+      },
+    },
+    parameter_rules: #{
+      ribs_fit_the_circle: #{
+        condition: "has(part.parameters.rib_pitch_angle.default.value) && has(part.parameters.grip_ribs.default.value) && part.parameters.rib_pitch_angle.default.value * part.parameters.grip_ribs.default.value <= 360.0",
+        message: "The ribs at their pitch go round the grip more than once: lower the rib count or the pitch",
       },
     },
   }

@@ -14,9 +14,7 @@ release-please reads only Conventional Commit subjects.
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
 import tomllib
 from pathlib import Path
 
@@ -110,56 +108,36 @@ def test_the_changelog_shows_code_changes_and_hides_the_rest() -> None:
 
 
 PR_TITLE = yaml.safe_load((ROOT / ".github" / "workflows" / "pr-title.yml").read_text(encoding="utf-8"))
-[TITLE_STEP] = PR_TITLE["jobs"]["conventional-commit"]["steps"]
+# The shared srobroek/ci-workflows pr-title.yml parses the title (its self-test covers the parser); this repository
+# owns the types and the scope pattern it passes.
+TITLE_CHECK = PR_TITLE["jobs"]["pr-title"]["with"]
 
 
-def check_title(title: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["bash", "-c", TITLE_STEP["run"]],
-        env={**os.environ, "TITLE": title},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def test_the_title_check_allows_the_conventional_types_and_the_spec_and_design_types() -> None:
+    assert TITLE_CHECK["types"].split() == [
+        "feat",
+        "fix",
+        "perf",
+        "refactor",
+        "docs",
+        "chore",
+        "test",
+        "ci",
+        "build",
+        "style",
+        "revert",
+        "spec",
+        "design",
+    ]
+    # edited: a retitled PR is checked again. synchronize: every new head gets a verdict of its own.
+    assert {"opened", "edited", "reopened", "synchronize"} <= set(PR_TITLE[True]["pull_request"]["types"])
 
 
-def test_the_title_reaches_the_check_through_env_only() -> None:
-    assert TITLE_STEP["env"] == {"TITLE": "${{ github.event.pull_request.title }}"}
-    assert "${{" not in TITLE_STEP["run"]
-    assert "edited" in PR_TITLE[True]["pull_request"]["types"]
+@pytest.mark.parametrize("scope", ["contracts", "011", "spec-017", "contracts_gen", "adr-0020,plan"])
+def test_a_scope_without_whitespace_or_parentheses_passes(scope: str) -> None:
+    assert re.fullmatch(TITLE_CHECK["scope-pattern"], scope)
 
 
-@pytest.mark.parametrize(
-    "title",
-    [
-        "feat(contracts): decision approval records a manifest version",
-        "fix: a crash on an empty record",
-        "refactor(storage)!: drop the folder fences",
-        "chore: release 0.3.0-rc.2",
-        "revert: feat(config): providers.select",
-        "spec(011): the provider CLI",
-        "design: the record layout",
-    ],
-)
-def test_a_conventional_commit_title_passes(title: str) -> None:
-    done = check_title(title)
-    assert done.returncode == 0, done.stdout
-
-
-@pytest.mark.parametrize(
-    "title",
-    [
-        "[hold: after #164] feat(contracts): decision approval records a manifest version",
-        "Feat: capitalised type",
-        "feature: an unknown type",
-        "feat:no space after the colon",
-        "feat(): an empty scope",
-        "feat(a b): a scope with a space",
-        "feat: ",
-        "a plain sentence",
-    ],
-)
-def test_any_other_title_fails_and_names_the_form(title: str) -> None:
-    done = check_title(title)
-    assert done.returncode == 1
-    assert "type(scope)!: subject" in done.stdout
+@pytest.mark.parametrize("scope", ["a b", "a(b)", "a\tb"])
+def test_a_scope_with_whitespace_or_parentheses_fails(scope: str) -> None:
+    assert not re.fullmatch(TITLE_CHECK["scope-pattern"], scope)

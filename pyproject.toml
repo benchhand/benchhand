@@ -235,5 +235,11 @@ omit = [
   "tools/equiv/*",
 ]
 
+# The CI shards run on hosted and on self-hosted runners, whose checkouts sit at different absolute paths; `coverage
+# combine` maps both onto this checkout, so `check` reports the shards together.
+[tool.coverage.paths]
+packages = ["packages/", "*/benchhand-next/benchhand-next/packages/"]
+tools = ["tools/", "*/benchhand-next/benchhand-next/tools/"]
+
 [tool.coverage.report]
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
