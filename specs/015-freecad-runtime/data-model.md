@@ -41,7 +41,7 @@ Rules beyond the schema, checked by `versions.py` at load:
 | `freecadcmd` | relative to the install folder, `/` separators, no drive and no `..` segment |
 | `installed_at` | spec 004's `Timestamp` |
 
-A folder without a valid record is not an install. A record whose executable resolves outside its install is not listed. Superseded by ADR-0026; see FR-012 (removed): the lookup checks no ownership, ancestry or install-relative path.
+A folder without a valid record is not an install. A record whose executable resolves outside its install is not listed: the lookup validates the record against its published schema and checks that the resolved executable stays inside the install folder. Superseded by ADR-0026; see FR-012 (removed): the lookup checks no ownership or ancestry of the install.
 
 ## Probe report (`contracts/env/freecad-probe.tsp`, new, 0.1.0)
 
