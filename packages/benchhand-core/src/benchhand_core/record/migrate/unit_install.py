@@ -22,55 +22,56 @@ makes the validator accept the step.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error
 
-PLACE_INTERFACE_END = "migrate.place_interface_end"
-SUB_BUILD_JOINT_END = "migrate.sub_build_joint_end"
-
 _ASSEMBLY = documents.legacy(documents.ASSEMBLY.path)
 
-# the validator's code -> (the migrate code, what is wrong, the hand edit)
-_REFUSALS = {
-    "assembly.place_interface_end": (
-        PLACE_INTERFACE_END,
-        "the interface that the place step {step} cites has neither end at the placed part; for a unit, the "
+
+def _place_interface_end(finding: Finding) -> Finding:
+    step = finding.subject or finding.pointer or "(unnamed)"
+    return error(
+        "migrate.place_interface_end",
+        _ASSEMBLY,
+        f"the interface that the place step {step} cites has neither end at the placed part; for a unit, the "
         "placed part is its base, the occurrence that the unit's bench step names",
-        "Cite the interface between the unit's base and the part it is placed on, or correct the ends of the "
-        "interface that the step cites in interfaces.yaml, or delete the step's interface key and cite the "
+        pointer=finding.pointer,
+        subject=finding.subject,
+        action="Cite the interface between the unit's base and the part it is placed on, or correct the ends of "
+        "the interface that the step cites in interfaces.yaml, or delete the step's interface key and cite the "
         "interface on the step of the unit that works at it. Then migrate again.",
-    ),
-    "assembly.sub_build_joint_end": (
-        SUB_BUILD_JOINT_END,
-        "the step {step} joins a unit, and its verify_joint names no joint of the record whose child is the "
+    )
+
+
+def _sub_build_joint_end(finding: Finding) -> Finding:
+    step = finding.subject or finding.pointer or "(unnamed)"
+    return error(
+        "migrate.sub_build_joint_end",
+        _ASSEMBLY,
+        f"the step {step} joins a unit, and its verify_joint names no joint of the record whose child is the "
         "unit's base, the occurrence that the unit's bench step names",
-        "Add a joint to the joints of assembly.yaml whose child is the unit's base, and whose parent, axis, "
+        pointer=finding.pointer,
+        subject=finding.subject,
+        action="Add a joint to the joints of assembly.yaml whose child is the unit's base, and whose parent, axis, "
         "origin and limits are the design's, then set this step's verify_joint to its id. If the record has such "
         "a joint already, set verify_joint to it. Then migrate again.",
-    ),
+    )
+
+
+# the validator's code -> the refusal made from its finding
+_REFUSALS: dict[str, Callable[[Finding], Finding]] = {
+    "assembly.place_interface_end": _place_interface_end,
+    "assembly.sub_build_joint_end": _sub_build_joint_end,
 }
 
 
 def unit_install_refusals(remaining: Iterable[Finding]) -> tuple[Finding, ...]:
     """One refusal per validation finding of the migrated copy's assembly document that is one of the two codes
     above, at that finding's pointer and subject, naming the hand edit."""
-    refusals: list[Finding] = []
-    for finding in remaining:
-        found = _REFUSALS.get(finding.code)
-        if found is None or finding.path != documents.ASSEMBLY.path:
-            continue
-        code, message, action = found
-        subject = finding.subject
-        refusals.append(
-            error(
-                code,
-                _ASSEMBLY,
-                message.format(step=subject or finding.pointer or "(unnamed)"),
-                pointer=finding.pointer,
-                subject=subject,
-                action=action,
-            )
-        )
-    return tuple(refusals)
+    return tuple(
+        _REFUSALS[finding.code](finding)
+        for finding in remaining
+        if finding.code in _REFUSALS and finding.path == documents.ASSEMBLY.path
+    )
