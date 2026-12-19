@@ -229,7 +229,7 @@ def test_each_slot_and_kind_has_its_activation_as_one_message(scopes: dict[str, 
     }
 
 
-def test_the_fixture_has_an_expression_of_every_slot_but_the_stage_check_reapproval_scope_and_parameters() -> None:
+def test_the_fixture_has_an_expression_of_every_slot_but_stage_check_reapproval_and_parameters() -> None:
     # The prototype has no stage checks, no reapproval_scope and no design-parameter rules. test_flow_contract.py
     # covers the stage checks' shape, the reapproval_scope tests below read the flow schema's example, and a
     # design-parameter rule lives in part.yaml (spec 002, FR-044; tests/cel/test_check.py).
