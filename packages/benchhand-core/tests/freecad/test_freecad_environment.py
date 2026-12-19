@@ -509,7 +509,7 @@ def test_a_failed_addon_gives_unknown_hooks_for_that_provider_while_another_stil
         roots=[],
         freecad=FoundFreeCAD(world.interpreter),
         builder=world.builder,
-        input_roots=InputRoots(project=project, user_config=user, package=tmp_path / "builtin"),
+        input_roots=InputRoots(project=project, user_config=user, package=(tmp_path / "builtin",)),
     )
 
     def resolve(request: BuildRequest) -> ResolvedBuild:
