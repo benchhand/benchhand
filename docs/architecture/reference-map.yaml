@@ -382,9 +382,17 @@ entries:
     status: planned
     basis: inferred
   - path: skills/cad-flow/scripts/flow_profile.py
-    home: packages/benchhand-core/src/benchhand_core/flow/profile.py
+    home:
+      - packages/benchhand-core/src/benchhand_core/record/profile/questions.py
+      - packages/benchhand-core/src/benchhand_core/record/profile/recorder.py
+      - packages/benchhand-core/src/benchhand_core/record/profile/check.py
     phase: 2
-    status: planned
+    status: partial
+    note: >-
+      Ported: the project-start questions, the recording of their answers and
+      the check (spec 005, research R1 and R12). Left out: the `questions`,
+      `record` and `check` commands, which become the project.* profile tools
+      of spec 005 B11 (Phase 3).
     basis: inferred
   - path: skills/cad-flow/scripts/preflight.py
     home: packages/benchhand/src/benchhand/cli/doctor.py
@@ -793,9 +801,18 @@ entries:
     status: planned
     basis: inferred
   - path: skills/cad-record/scripts/flow_profile_gate.py
-    home: packages/benchhand-core/src/benchhand_core/flow/profile.py
+    home:
+      - packages/benchhand-core/src/benchhand_core/record/profile/check.py
+      - packages/benchhand-core/src/benchhand_core/record/profile/conflicts.py
     phase: 2
-    status: planned
+    status: partial
+    note: >-
+      Ported: the profile findings and the conflicts with the record (spec 005,
+      research R1 and R12). Left out: the stage from which a finding blocks,
+      which spec 001's flow rules place (005-M10), and the FEA-off conflict
+      with an authored FEA case, which waits on an FEA case file in record
+      version 3 (Phase 4). The bare-word check (`unquoted`) is gone: the
+      record reader judges a value by its field's contract.
     basis: inferred
   - path: skills/cad-record/scripts/generated_docs.py
     home: packages/benchhand-core/src/benchhand_core/record/docs/
