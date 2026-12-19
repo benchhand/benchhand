@@ -130,6 +130,7 @@ _OWN: Mapping[str, str] = {
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
+    "freecad.extract_refused": "a FreeCAD download or an addon archive can't be extracted inside its staging folder within the fixed caps",
     "jobs.executable_not_approved": "a job kind's work runs an executable that its registration doesn't list",
     "jobs.journal_unavailable": "the job journal can't be used, so a start with an idempotency key is refused",
     "jobs.key_conflict": "an idempotency key already belongs to a job with other inputs",
@@ -250,6 +251,8 @@ _OWN: Mapping[str, str] = {
     "storage.setup_changed": "the plan of project setup changed before it was applied, so setup wrote nothing",
     "storage.write_failed": "a file of a seal couldn't be read or written, so the version wasn't published",
     "version.build_changed": "the outputs of a staged build differ from its build.json",
+    "version.carry_lost": "a check that an interrupted seal chose to carry changed or is gone, so it isn't assessed",
+    "version.check_conflict": "an interrupted seal's version or carried check doesn't match its intent, so nothing changed",
     "version.bytes_absent": "a binary of a version isn't in this clone, so it wasn't assessed",
     "version.file_changed": "a file of a sealed version doesn't match its manifest",
     "version.file_missing": "a file of a sealed version is missing",
@@ -265,7 +268,8 @@ _OWN: Mapping[str, str] = {
     "version.not_sealed": "a version isn't sealed in this project",
     "version.part_unknown": "a sealed version has no part of the name asked for",
     "version.record_changed": "the record changed since the inputs of a build were recorded",
-    "version.seal_incomplete": "a version is published and stands, but steps of its seal are left",
+    "version.recovered": "a seal completed the steps an interrupted seal left (info)",
+    "version.seal_incomplete": "a seal didn't finish: its version stands with steps left, or its staged build is gone",
     "version.symlink": "a bundle holds a link, which is never followed",
     # cache: the user cache folder of provider environments (spec 010, A-3)
     "cache.dir_not_absolute": "BENCHHAND_CACHE_DIR isn't an absolute path, so it names no cache folder",

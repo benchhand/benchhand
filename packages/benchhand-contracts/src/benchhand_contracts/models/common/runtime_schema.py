@@ -6,13 +6,37 @@ from __future__ import annotations
 from typing import Annotated, Any
 from pydantic import ConfigDict, Field, RootModel
 from benchhand_contracts.base import ContractModel
-from ..provider import manifest_schema
 
 
 class Runtime(RootModel[Any]):
     root: Annotated[Any, Field(examples=["freecad"], title="benchhand runtime shapes, provisional")]
     """
     Provisional: the runtime shapes every benchhand contract shares. tool/provenance's ProvenanceProvider.runtime refers to RuntimeReport, and spec 010's initialize result will too
+    """
+
+
+class RuntimeAddon(ContractModel):
+    """
+    A FreeCAD addon the runtime loaded, at one commit of its repository
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    url: Annotated[
+        str,
+        Field(
+            examples=["https://www.skf.com/group/products/productid-625-2Z?lang=en#dimensions"],
+            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$",
+        ),
+    ]
+    """
+    The addon's git repository
+    """
+    commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    The full commit id, never a branch, a tag or an abbreviated id
     """
 
 
@@ -33,7 +57,7 @@ class RuntimeReport(ContractModel):
     """
     The runtime's version, as the runtime reports it
     """
-    addons: list[manifest_schema.FreecadAddon]
+    addons: list[RuntimeAddon]
     """
     Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none
     """

@@ -4,13 +4,6 @@ direction: right
 "aggregate__provider_manifest": {
   class: aggregate
   label: "manifest"
-  "provider_manifest__FreecadAddon": {
-    class: owned
-    label: "FreecadAddon  «type»"
-    shape: sql_table
-    "url": "https_url" { constraint: "req" }
-    "commit": "GitCommitId" { constraint: "req" }
-  }
   "provider_manifest": {
     class: document
     label: "manifest  «document»"
@@ -74,6 +67,13 @@ direction: right
     "addons": "FreecadAddon[1..*]"
     "lock": "EnvironmentLock"
     "files": "PinnedFile[1..*]"
+  }
+  "provider_manifest__FreecadAddon": {
+    class: owned
+    label: "FreecadAddon  «type»"
+    shape: sql_table
+    "url": "https_url" { constraint: "req" }
+    "commit": "GitCommitId" { constraint: "req" }
   }
   "provider_manifest__environment__system": {
     class: owned

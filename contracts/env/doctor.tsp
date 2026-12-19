@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "../provider/warm-state.tsp";
 import "../tool/descriptor.tsp";
 
 using TypeSpec.JsonSchema;
@@ -30,7 +31,7 @@ const envDoctorTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of env.doctor, which benchhand doctor and the MCP tool share (spec 009, FR-019 to FR-031). The payload is DoctorReport, whose status covers the required checks only */
 @summary("benchhand doctor arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", envDoctorTool)
 @extension("x-tool-payload", DoctorReport)
@@ -65,7 +66,7 @@ union DoctorStatus {
   "unknown",
 }
 
-/** One check of one owner. A skip and an unknown say why in reason; a warn, a fail and an unknown carry the fix that resolves them, which never names mise (FR-010, FR-020, FR-021). The fields of environment checks don't yet hold the warm-up state: spec 010's state model hasn't merged, and a minor version adds warm as a reference to it (STUB(bhn-84ii)) */
+/** One check of one owner. A skip and an unknown say why in reason; a warn, a fail and an unknown carry the fix that resolves them, which never names mise (FR-010, FR-020, FR-021). An environment check (provider.environment.<name>) also holds the environment's warm-up state in warm (FR-024) */
 @extension(
   "allOf",
   #[
@@ -109,6 +110,9 @@ model DoctorCheck {
 
   /** What the check found, from the check's own list of named facts, such as the FreeCAD version, its location and the supported versions. A location under the home folder shows it as ~ (FR-028, FR-065) */
   facts?: DoctorFact[];
+
+  /** The environment's warm-up state, for an environment check (FR-024). It is spec 010's WarmState, which owns its shape */
+  warm?: Provider.Warm.WarmState;
 }
 
 /** A check's status. unknown never counts as a pass (FR-020) */

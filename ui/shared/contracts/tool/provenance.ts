@@ -104,12 +104,12 @@ export interface RuntimeReport {
   /**
    * Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none
    */
-  addons: FreecadAddon[];
+  addons: RuntimeAddon[];
 }
 /**
- * A FreeCAD addon pinned to one commit of its repository
+ * A FreeCAD addon the runtime loaded, at one commit of its repository
  */
-export interface FreecadAddon {
+export interface RuntimeAddon {
   /**
    * The addon's git repository
    */

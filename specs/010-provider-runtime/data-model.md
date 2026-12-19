@@ -17,6 +17,7 @@ Source: `contracts/provider/protocol.tsp`, namespace `Provider.Protocol`. It is 
 | Change | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `InitializeResult.provider.codeDigest` | the provider's code digest, computed once per process | optional; `Sha256` | FR-029 |
+| `InitializeResult.runtime` | the provider's runtime report (`common/runtime`'s `RuntimeReport`), such as FreeCAD's version and each addon's commit, sent once per process (spec 015, FR-033; ruling D2; bead bhn-mol-psm3.12). The protocol goes to `1.4.0` | optional; the host keeps it per process and doesn't verify it | FR-029 |
 | new scalar `CliCommandName` | a `cli` entry's name, which the manifest and `cli/run` share | `^[a-z][a-z0-9-]*$`, the manifest's pattern today | FR-051, FR-052 |
 | `CliRunParams` becomes a model | `projectRoot` and `outDir` as in `HookParamsBase`, and `input` with `command` and `args` | `input.command` is a `CliCommandName`; `input.args` is a list of strings, possibly empty | FR-052 |
 
@@ -109,13 +110,13 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `PendingCall` | one request in flight | `result()`, `cancel()` and a progress callback |
 | `HookOutcome` | the validated result, its coverage and its verified artifacts, or a `ProviderFailure` | never raised to the transport (FR-065) |
 | `ProviderFailure` | the diagnostic code, a message, the stderr tail (last 4 KiB), the schema path for a contract violation, and `data.fix` for `external-missing` | the calling tool turns it into a finding with a `provider.*` code (R5) |
-| `ProviderUse` | name and version from the registered manifest, code digest or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
+| `ProviderUse` | name and version from the registered manifest, code digest or none, runtime report or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
 | `ProviderFileRead` | a settings, manifest or lock file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated, or the lock's sha256 | the tool opens each through spec 011's step-interface opener, and the host uses that handle's bytes (FR-066); no second read compares the bytes (ADR-0026) |
 | `UnauthorizedLocation` | a manifest location that spec 009's loader did not authorize: the location as written, the file that named it, and the reason | read-only. The host reads no manifest there, and starts, builds and installs nothing for it. The inspection lists it with the fix of adding it to the user's `providers.manifests`, and `infra.provider.unauthorized` names it (FR-045, FR-074) |
 | selection | the provider names of `providers.select` that spec 009's loader hands discovery beside the locations, or no selection when no file sets the key | discovery applies it after precedence, by the registered manifest's name. An unselected provider is inert, and the inspection lists it with `provider.unselected`. A selection authorizes nothing (FR-043, FR-074; spec 009 FR-061) |
 | `ManifestIdentity` | Removed (ADR-0026) | `read_manifest_identity()` served `provider trust`, which is gone |
 | `TrustStale` | Removed (ADR-0026) | there are no pins to go stale |
-| `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the requests in flight and their ids | one provider process from `initialize` to `exit` |
+| `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the runtime report, the requests in flight and their ids | one provider process from `initialize` to `exit` |
 | `ProviderProcess` | the supervisor and its three pipes, and the stderr ring, `providers.stderr_ring_bytes` (64 KiB) | signals only its own supervisor (FR-025, R3) |
 | `Deadlines` | the timer values for one provider | from `ProviderSettings`, the manifest and protocol §8, in R6's order; the host timers are registry entries (R9) |
 | `EnvironmentKey` | the sha256 of the interpreter version, the platform tag, the resolved set with each distribution's name, version, wheel sha256 and source, and each pinned file's name and sha256 | R9; FR-030 |

@@ -27,3 +27,4 @@
 - [ADR-0026: Threat model: honest mistakes, crashes, bugs and ordinary concurrent edits](0026-threat-model.md), amended 2026-12-16 to re-hash sealed gate inputs at read time
 - [ADR-0027: release-please cuts the release candidates](0027-release-please.md)
 - [ADR-0029: benchhand draws part drawings with its own layer; TechDraw keeps sections, details and bind](0029-own-drawing-layer.md)
+- [ADR-0030: The concept overlay is a scene transform in core; render and viewer only show it](0030-concept-overlay.md), proposed

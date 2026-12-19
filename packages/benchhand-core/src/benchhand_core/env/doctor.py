@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import errno
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from benchhand_contracts import validation
@@ -24,11 +24,13 @@ from benchhand_contracts.models.env.doctor_schema import (
     DoctorReport,
     DoctorStatus,
 )
+from benchhand_contracts.models.provider.warm_state_schema import WarmState
 
 from .checks import DOCTOR_CHECK_SCHEMA_ID, CheckSource, ProviderNameError, provider_id_segments
 
 _FIX = "Run benchhand doctor again; if the check stays unknown, report its id."
 PROVIDER_NAMES_CHECK_ID = "provider.names"
+ENVIRONMENT_CHECK_PREFIX = "provider.environment."
 
 
 def fold_status(checks: Sequence[DoctorCheck]) -> DoctorStatus:
@@ -54,11 +56,13 @@ class DoctorService:
         *,
         benchhand_version: str,
         provider_names: Iterable[str] = (),
+        warm_states: Mapping[str, WarmState] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._sources = tuple(sources)
         self._version = benchhand_version
         self._provider_names = tuple(provider_names)
+        self._warm_states = dict(warm_states or {})
         self._clock = clock
         # Every source's identity is read once, here, and never again: ``run`` and a later read can't change it.
         self._identities = _snapshot_identities(self._sources)
@@ -67,12 +71,14 @@ class DoctorService:
             raise ValueError("two check sources have one id")
         if not benchhand_version:
             raise ValueError("benchhand_version is empty")
+        if any(not check_id.startswith(ENVIRONMENT_CHECK_PREFIX) for check_id in self._warm_states):
+            raise ValueError("a warm-up state is for an environment check only")
 
     def run(self, *, results_unknown: bool = False) -> DoctorReport:
         """Run every source, in order, and fold the report."""
         started = self._clock()
         collision = self._provider_name_check()
-        checks = [collision] if collision else self._collect()
+        checks = [collision] if collision else _with_warm(self._collect(), self._warm_states)
         elapsed_ms = max(0, round((self._clock() - started) * 1000))
         return DoctorReport(
             status=fold_status(checks),
@@ -132,6 +138,22 @@ def _snapshot_identities(sources: Sequence[CheckSource]) -> list[_Identity | Non
         else:
             identities.append(identity)
     return identities
+
+
+def _with_warm(checks: list[DoctorCheck], warm_states: Mapping[str, WarmState]) -> list[DoctorCheck]:
+    """Each environment check named in ``warm_states`` gets its ``warm`` (FR-024). A state that breaks the
+    contract (a progress line with a line feed, say) makes that check ``unknown``, never a check with a bad
+    state and never a pass."""
+    filled: list[DoctorCheck] = []
+    for check in checks:
+        state = warm_states.get(check.id)
+        if state is None:
+            filled.append(check)
+            continue
+        candidate = _checked(check.model_copy(update={"warm": state}))
+        identity = {"id": check.id, "title": check.title, "owner": check.owner, "required": check.required}
+        filled.append(candidate or _fallback(identity, "The warm-up state breaks the doctor contract."))
+    return filled
 
 
 def _refused(index: int, taken: set[str]) -> DoctorCheck:
