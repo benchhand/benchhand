@@ -432,18 +432,18 @@ The state of every commitment the record holds. A list wrapped in a message, bec
 
 In diagram 2.
 
-One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)
+One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069). A brief's or an approach's staleness is judged over every sealed version since the commitment, so an item changed on a later version and put back stays changed; a freeze's or an issue's over its sealed files. Where that history isn't read yet, current, stale and changed_count are absent rather than false or 0: a typed read of an absent field gives its zero, so a rule guards each with has() and fails closed
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `kind` | `commitment_kind = brief\|approach\|freeze\|issue` | yes |  |
 | `version` | `version` | yes |  |
 | `decision` | `decision` | yes |  |
-| `current` | `boolean` | yes | Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived |
-| `stale` | `boolean` | yes | A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived |
+| `current` | `boolean` | no | Every basis item is unchanged on every version since the commitment and now, and its decision is the owner's scoped decision. false when a change or an invalidation is known, or the commitment is unconfirmed. Absent when neither is known and the history its currency needs isn't read. Derived |
+| `stale` | `boolean` | no | A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Absent when no change is known and the history its staleness needs isn't read. Derived |
 | `unconfirmed` | `boolean` | yes | The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived |
-| `changed_count` | `integer` | yes | How many basis items changed since the commitment. Derived |
-| `changed` | `basis_item_name[]` | no | The basis items that changed since the commitment, each once. A producer supplies the complete list whenever changed_count is above 0. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived |
+| `changed_count` | `integer` | no | How many basis items changed since the commitment. Absent when the history its count needs isn't read, since items could have changed that no fact names yet. Derived |
+| `changed` | `basis_item_name[]` | no | The basis items that changed since the commitment, each once. When changed_count is present, a producer supplies the complete list whenever it is above 0. When changed_count is absent, the list holds the items known to have changed, such as those of an invalidation, which may not be all. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived |
 
 ### `VersionFacts`
 

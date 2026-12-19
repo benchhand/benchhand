@@ -19,7 +19,7 @@ Each scenario names the block that makes it pass, the command, and the outcome. 
 
 | # | Block | Command | Expected |
 | --- | --- | --- | --- |
-| 1 | B1 | `uv run pytest -q tests/test_call_path_imports.py` | Passes with the server modules in the walk; `build_chain` over `benchhand_core.tools.wiring.BODIES` is the only route to a body (it supersedes the plan's `bound_registry()`). |
+| 1 | B1 | `uv run pytest -q tests/test_call_path_imports.py` | Passes with the server modules in the walk; `build_chain` through spec 009's edge builder, over `benchhand_core.tools.wiring.BODIES`, is the only route to a body (FR-019; it supersedes the plan's `bound_registry()`). |
 | 2 | B1 | `uv run pytest -q packages/benchhand-core/tests/config/test_limits.py` | The five `server.*` entries are listed with the defaults, minima and ceilings of data-model.md. |
 | 3 | B2 | `uv run pytest -q packages/benchhand/tests/api/test_server_stdio.py` | A scripted client starts the server as a child, `initialize` returns spec 008's instructions byte for byte, `tools/list` equals the `mcp` view with the bundled schemas, and one call returns the envelope as structured content and as equal text. |
 | 4 | B2 | same file, `-k refused_start` | A fixture registry with a body lacking a descriptor: the process exits non-zero, stderr names the finding code, and no tool is listed. |
