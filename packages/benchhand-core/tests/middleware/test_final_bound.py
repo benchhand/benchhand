@@ -82,6 +82,7 @@ COMPILE_OUTPUT = json.loads(
 COMPILE_REGISTRY = Registry().with_resource(
     COMPILE_OUTPUT["$id"], DRAFT202012.create_resource(COMPILE_OUTPUT)
 )
+LATE_CODE = "policy.late_note"  # a later step's own code, unlike the saved findings' `check.interference`
 _UNSAVED = re.compile(r"The steps after the cut added (\d+) errors?, (\d+) warnings? and (\d+) information")
 
 
@@ -416,9 +417,13 @@ def test_later_warnings_past_the_reserve_under_a_lower_bound_are_each_shown_or_c
     tmp_path: Path,
 ) -> None:
     """Under the least bound, a step after the cut adds 100 warnings, more than the reserve holds. The final envelope
-    is measured against the run's bound, not the default, and the fallback shows or counts each warning."""
+    is measured against the run's bound, not the default, and the fallback shows or counts each warning. Its
+    over-bound finding names by code both the saved findings and the later ones it doesn't show (hbkqab r1)."""
     ctx, store = context(project=tmp_path), ResultStore()
-    added = [finding(n, Severity.warning, message=f"later warning {n}") for n in range(100)]
+    added = [
+        finding(n, Severity.warning, message=f"later warning {n}").model_copy(update={"code": LATE_CODE})
+        for n in range(100)
+    ]
     steps = real_steps()._replace(policy=Adds(outbound_adds=added))
     chain = Chain._with_steps(  # noqa: SLF001 (the chain's test-only constructor)
         {TOOL: BoundTool(tool_descriptor(TOOL), returning(failing_check()))},
@@ -436,3 +441,8 @@ def test_later_warnings_past_the_reserve_under_a_lower_bound_are_each_shown_or_c
     assert len(shown) + unsaved(sent)[1] == 100
     saved = saved_whole(store, ctx, sent_handle(sent))
     assert joined(sent, retrieved_parts(store, ctx, sent_handle(sent))) == [wire(i) for i in saved.findings]
+    [over] = [item for item in sent.findings if item.code == findings.RESULT_OVER_BOUND]
+    by_code = re.search(r" By code: (.*)\.$", over.message)
+    assert by_code is not None, over.message
+    counts = [part.split(" (")[0] for part in by_code[1].split("; ")]
+    assert counts == ["check.interference 307", f"{LATE_CODE} {unsaved(sent)[1]}"]  # 300 + 5 + 2 saved

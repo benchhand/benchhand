@@ -19869,8 +19869,8 @@
         "file": "specs/011-tool-contract-middleware/spec.md",
         "line": 817,
         "ref": "FR-063",
-        "text_sha256": "bd883e2f5175f70acd74848b53c2bdc9b2ac15214bd29bf31bc8cfae6c20ae5e",
-        "text": "**FR-063**: On the MCP surface, the chain MUST call spec 008's cut after the outbound provenance step, and before the outbound audit, policy and validation steps and the commit. The budget the chain passes MUST be spec 008's bound less a fixed reserve. The reserve holds the most the later steps can add: one finding from each of the outbound audit, policy and validation steps, and the commit's audit and cache warnings. The chain's finding messages are fixed strings, so the reserve is a constant. A cut result MUST validate, keep its status and the verdict of the whole result, and carry a retrieve handle whose outcomes FR-029 defines. On the command line, where nothing is cut, the chain MUST call spec 008's `refresh_guidance()` at the same point, after the outbound provenance step (spec 008 FR-036). When the parts spec 008 keeps whole don't fit the budget, or an `error` result's first finding doesn't fit beside them, the chain MUST send a fallback. It holds the status, the verdict, `warm` and `warm_reason`, `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound` finding that counts the left-out findings by severity. That finding is an error when a left-out finding is one. It carries `synthetic: true`, and its action names the retrieve call, so spec 008's join leaves it out (spec 008 FR-039). The fallback always carries the handle. When the save failed, the retrieve call answers as FR-029 says. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029). The fallback MUST also carry every field that the envelope contract requires for its status, so that it always validates: - `refused`: a reason and at least one next action. The retrieve action is the next action. The tool's reason is kept when it fits `FALLBACK_REASON_BYTES`. A longer one stays in the saved result, and the fallback carries a fixed reason that points to the retrieve action; - `pending`: the job handle, kept whole, and the job follow-up call (`jobs.status` or `jobs.result` with the job id, `needs_user` false) among the next actions (spec 008 FR-006). The largest job handle the job contract accepts MUST serialise to at most `JOB_HANDLE_MAX_BYTES` in RFC 8785 form, an estimate of 11 KiB. That holds only once the contract bounds every string and timestamp in the handle (plan, A8). Its timestamps must be UTC, with `Z` and at most three fractional digits, and each string needs a maximum length. Today a timestamp accepts any number of fractional digits, so no allowance holds, and the bounded pending fallback waits on that contract change; - `error`: at least one finding. The `chain.result.over_bound` finding is that finding, so an `error` result never shows zero findings. When the stamp keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback carries the warning `chain.provenance.stamp_saved` in its place (FR-048). The fallback generates that warning itself, so it carries `synthetic: true`, and spec 008's exact join leaves it out (spec 008 FR-039). Each part the fallback holds is then fixed or has a stated maximum: `warm_reason` is at most 200 characters (spec 008 FR-003), the retrieve action holds the 32-character handle of FR-058's input contract, and the job follow-up action holds the job id of at most 64 characters. The reserve counts those maxima, so the fallback always fits (research R17). The command line prints the whole result (spec 008, owner 008-Q3). (Source: spec 008, FR-003, FR-006 and FR-037 to FR-053; lead decision 008-Q2, analyze C4 and verify 2026-11-28; lead amendment for 008, after the approval packet.)",
+        "text_sha256": "cbdff23a6d6e50162f7473f9cdcb7338f0b0ae7c03f324dbf673b76fadda6564",
+        "text": "**FR-063**: On the MCP surface, the chain MUST call spec 008's cut after the outbound provenance step, and before the outbound audit, policy and validation steps and the commit. The budget the chain passes MUST be spec 008's bound less a fixed reserve. The reserve holds the most the later steps can add: one finding from each of the outbound audit, policy and validation steps, and the commit's audit and cache warnings. The chain's finding messages are fixed strings, so the reserve is a constant. A cut result MUST validate, keep its status and the verdict of the whole result, and carry a retrieve handle whose outcomes FR-029 defines. On the command line, where nothing is cut, the chain MUST call spec 008's `refresh_guidance()` at the same point, after the outbound provenance step (spec 008 FR-036). When the parts spec 008 keeps whole don't fit the budget, or an `error` result's first finding doesn't fit beside them, the chain MUST send a fallback. It holds the status, the verdict, `warm` and `warm_reason`, `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound` finding that counts the left-out findings by severity. As far as the budget allows, that finding's message also names the left-out findings by code, in their order, each with its count and its first three paths, then one path, then none, so a fail can still say why (bead bhn-s8kp4). The left-out findings are the saved result's, then the findings the steps after the cut added that the fallback doesn't show. The summary in its shortest form takes the place of the last such findings shown, which it then names; it is left out when it doesn't fit even with none of them shown. That finding is an error when a left-out finding is one. It carries `synthetic: true`, and its action names the retrieve call, so spec 008's join leaves it out (spec 008 FR-039). The fallback always carries the handle. When the save failed, the retrieve call answers as FR-029 says. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029). The fallback MUST also carry every field that the envelope contract requires for its status, so that it always validates: - `refused`: a reason and at least one next action. The retrieve action is the next action. The tool's reason is kept when it fits `FALLBACK_REASON_BYTES`. A longer one stays in the saved result, and the fallback carries a fixed reason that points to the retrieve action; - `pending`: the job handle, kept whole, and the job follow-up call (`jobs.status` or `jobs.result` with the job id, `needs_user` false) among the next actions (spec 008 FR-006). The largest job handle the job contract accepts MUST serialise to at most `JOB_HANDLE_MAX_BYTES` in RFC 8785 form, an estimate of 11 KiB. That holds only once the contract bounds every string and timestamp in the handle (plan, A8). Its timestamps must be UTC, with `Z` and at most three fractional digits, and each string needs a maximum length. Today a timestamp accepts any number of fractional digits, so no allowance holds, and the bounded pending fallback waits on that contract change; - `error`: at least one finding. The `chain.result.over_bound` finding is that finding, so an `error` result never shows zero findings. When the stamp keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback carries the warning `chain.provenance.stamp_saved` in its place (FR-048). The fallback generates that warning itself, so it carries `synthetic: true`, and spec 008's exact join leaves it out (spec 008 FR-039). Each part the fallback holds is then fixed or has a stated maximum: `warm_reason` is at most 200 characters (spec 008 FR-003), the retrieve action holds the 32-character handle of FR-058's input contract, and the job follow-up action holds the job id of at most 64 characters. The reserve counts those maxima, so the fallback always fits (research R17). The command line prints the whole result (spec 008, owner 008-Q3). (Source: spec 008, FR-003, FR-006 and FR-037 to FR-053; lead decision 008-Q2, analyze C4 and verify 2026-11-28; lead amendment for 008, after the approval packet.)",
         "spec": "011"
       },
       "report_only": false
@@ -19880,7 +19880,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 862,
+        "line": 868,
         "ref": "FR-064",
         "text_sha256": "dd13fd6eb295ac8b07aa2dbbed8c822284bcc8c5b9f94acc40da3e048df368f7",
         "text": "**FR-064**: Before validation, the chain MUST look up the tool for the call's surface and refuse what that surface may not dispatch. Surfaces `mcp` and `debug` leave out `admin` descriptors, and `cli` includes them (spec 009, FR-046). The chain MUST refuse: - an unknown tool name, with status `error` and `chain.dispatch.unknown_tool`; - an `admin` descriptor on surface `mcp` or `debug`, with status `error` and `chain.dispatch.admin_refused`, whose action names the command to run. A request that a provider forwards never has surface `cli`. The edge code sets the surface in the call context. A client never sets it. A process that runs as the user can still run the command line itself, so this guides the agent and proves no human presence (ADR-0003). (Source: constitution I; ADR-0003; analyze S1; ledger 009-M7.)",
@@ -19893,7 +19893,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 872,
+        "line": 878,
         "ref": "FR-065",
         "text_sha256": "2677528895d9f720d1a239ec180cfda9e3f527c5253790c64b1530247ee38157",
         "text": "**FR-065**: A file that a tool or a provider report names MUST resolve inside an allowed root and be a regular file. The allowed roots are the project folder for a call with a project, and the named roots `user-config`, `package` and `provider`, whose folders the edge sets in the call context. The chain: 1. resolves the path and checks that the result lies inside a root; 2. checks that the resolved path is a regular file, by `stat`, before it opens the file for reading. An open of a FIFO would block, so the check MUST NOT wait for the opened descriptor. A body MUST read a reported input only through the file handle that the step interface returns for it, and the stamp's digest MUST be of the bytes read through that handle. A file under a named root is stamped by that root's name and a path relative to it. A path outside every root, or a file that isn't regular, MUST give a finding `chain.provenance.input_outside_roots` that names the path as given. It MUST NOT produce a digest or an outside path. (Source: analyze S2, ledger 009-M2 and verify 2026-11-28; PR #9 review; ADR-0026.)",
@@ -19906,7 +19906,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 877,
+        "line": 883,
         "ref": "FR-066",
         "text_sha256": "624229779484865e3d2ece3b74ce0b79f8ef29fbc271ef52ec50a730c4a76eee",
         "text": "**FR-066**: Each output MUST take its fields from its own allowlist, and copy no other value: - the audit entry: the fields of FR-043, codes and digests only, and no free text; - the stamp: the fields of FR-049. A provider's name and version come from the manifest that spec 010's host registered, never from the provider's own reply, and its code digest must match the sha256 pattern. Each path is the contained relative path of FR-065. A value that fails its contract pattern or length is left out with the warning `chain.provenance.field_invalid`; - telemetry: the tool name, access, class, status, finding codes, duration and `cached`, and no paths or digests. An unknown tool name MUST be recorded as `unknown_tool: true`, with no name and no hash. Arguments MUST be digested, never copied. The arguments digest is a plain sha256, so that the audit, the stamp and spec 004's journal agree (ledger 004-Q5). No tool input contract MAY carry a credential: credentials reach providers from the environment. The chain scans, masks and replaces no value. (Source: constitution X; analyze S3; ADR-0026, cut 11.)",
@@ -19919,7 +19919,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 883,
+        "line": 889,
         "ref": "FR-067",
         "text_sha256": "5cb7d13218f7ddccbd2df839cb7815aa2751229a66b8016e257019ba0b22a893",
         "text": "**FR-067**: The chain MUST accept arguments only as a JSON object in the I-JSON domain (RFC 7493): no duplicate keys, no NaN or infinity, integers within ±2^53, and valid Unicode strings. The chain MUST provide the one strict parser, and every edge MUST use it to parse a request's arguments once. The parser returns plain JSON objects and arrays, the form the contract validator checks. The validated arguments are that value. The policy step gets that same object, and no step MAY change it after validation. Two serialisations come from it: - the body's typed model is built in strict JSON mode from the RFC 8785 bytes of the whole object, the idempotency key field included, so the model adds, drops and converts no value; - the digest is the sha256 of the RFC 8785 bytes of the object less the idempotency key field (FR-049). A call with an idempotency key MUST give the body that key. A value outside the domain MUST give `chain.validation.argument_not_json`, with the pointer of the value and the input contract's `$id` as its schema path. (Source: analyze S4; ledger 008-M7; RFC 8785.)",
@@ -19932,7 +19932,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 896,
+        "line": 902,
         "ref": "FR-068",
         "text_sha256": "9d1ac4fef8fb8ea90c4363b4ba3e412b0dee4adee7eb007bd63b30e35b627e64",
         "text": "**FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history. Each entry MUST be one line of JSON, one per call, written by the generated model, with control characters escaped. An append that fails or writes part of a line MUST add `chain.audit.not_written`. Two processes that append at once MUST each leave whole lines. Before each append, the step MUST check the file's last byte, from the file and not from its own memory. When the file doesn't end in a newline, a torn tail from any process or an earlier run, the append MUST start with one. The partial line then stays one unreadable line and never joins the next entry. The check and the append MUST happen under one exclusive lock on the file, held for that one write. The step MUST take that lock without waiting: when another process holds it, the step MUST write no entry and add `chain.audit.not_written`, so the best-effort audit never stalls the tool. There is no lock wait setting (`audit.lock_wait_ms` is retired, ADR-0026). (Source: owner, 2026-11-28, analyze S5; ADR-0003; ADR-0026.)",
@@ -19945,7 +19945,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 897,
+        "line": 903,
         "ref": "FR-069",
         "text_sha256": "f01e199c00e6e96a050d1a698e2521996b650de5e1d0db3722124f7450dce51b",
         "text": "**FR-069**: The chain MUST refuse arguments over its byte bound, default 1 MiB (registry entry `chain.max_arguments_bytes`; ceiling 16 MiB), or nested deeper than its depth bound, default 64 levels (registry entry `chain.max_arguments_depth`; ceiling 256), before validation, with `chain.validation.arguments_too_large`. Spec 24 MUST set the request and concurrency budgets, and spec 008 the saved-result budgets. The chain MUST pass `result.retrieve` the call's project and session from the call context, so that spec 008 can refuse a handle from another project or session. Spec 008 owns the handle's scope, its limits and the refusals. (Source: analyze S6; CWE-400; CWE-770.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. Every layer follows plain precedence within the ceiling (009 FR-071, FR-072, FR-074; ADR-0024, amendment). Research R21 lists the entries.",
@@ -19958,7 +19958,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 903,
+        "line": 909,
         "ref": "FR-070",
         "text_sha256": "cffd3ca31eb661579483f5bc9937a6a808d32f377ccbc3626127e76c290c33b8",
         "text": "**FR-070**: Loading the registry MUST refuse to start the chain when: - `registry.json` fails its contract; - a bundled schema is missing; - a bundled schema's `$id` or version differs from its registry entry; - a body is bound to no entry, or an entry has no body. A `contracts-check` test MUST prove that each bundled schema has no external `$ref`. A smoke test MUST install the built packages into a clean environment and load the registry there. (Source: analyze S7; ADR-0026.)",
@@ -19971,7 +19971,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 910,
+        "line": 916,
         "ref": "FR-071",
         "text_sha256": "2654759eb28570b90a1eb816e127b349777cac4cba2b49a7f73660380b33f7c4",
         "text": "**FR-071**: The audit MUST rotate by UTC day and at its size limit, default 8 MiB (registry entry `audit.rotate_bytes`; ceiling 128 MiB), whichever comes first. It MUST prune files older than the retention, default 30 days (registry entry `audit.retention_days`; ceiling 480), at chain start and at each rotation. A write or prune that fails MUST add `chain.audit.not_written`, and the tool's outcome MUST stay. There is no byte budget (ADR-0024, amendment). (Source: analyze S8; ADR-0026.) Research R21 lists the entries.",
@@ -19984,7 +19984,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 939,
+        "line": 945,
         "ref": "SC-001",
         "text_sha256": "9488361ee704fb0b790f783427421d46cd101519a15e7b09ae82c738522886c9",
         "text": "**SC-001**: Loading the registry with a body that lacks a descriptor is refused in 100% of Phase 2 test runs. In Phase 3, spec 24 shows the same for a server start.",
@@ -19997,7 +19997,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 941,
+        "line": 947,
         "ref": "SC-002",
         "text_sha256": "2435b04840cd09ecd730828e4d204c177ba499c869a583b3e042e15bd41e1e58",
         "text": "**SC-002**: Across the conformance run, one malformed call per registered tool, generated from its input contract's invalid variants, gives an envelope with status `error` and at least one named finding, with 0 crashes and 0 protocol errors.",
@@ -20010,7 +20010,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 944,
+        "line": 950,
         "ref": "SC-003",
         "text_sha256": "22f1fbd1e425d93413920910f821fe71bef244a43a32c410c92fb37feaa0c872",
         "text": "**SC-003**: The catalogue check reports 0 disagreements between built tools and their descriptors, and 0 writing tools without a stage-gate class.",
@@ -20023,7 +20023,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 946,
+        "line": 952,
         "ref": "SC-004",
         "text_sha256": "b5dbf45a2f398ab4a3b90857fb49f41d00693c7049cef2694dc6d86b73370e2e",
         "text": "**SC-004**: Across every stage of the shipped flow, 0 building or checking calls are refused for the stage, and 100% of out-of-stage seal, freeze and release calls are refused with a reason and a next action, whether called directly or started as a job.",
@@ -20036,7 +20036,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 949,
+        "line": 955,
         "ref": "SC-005",
         "text_sha256": "fc290692e3a28c2d00a200b53b758258433844c817d4475c14b9757b4efa4a60",
         "text": "**SC-005**: 100% of envelopes in the conformance run carry a provenance stamp. Every pair of identical calls on unchanged inputs carries equal stamps. A cache hit's stamp equals the miss's stamp except for `cached`, and the two envelopes differ only there and in the chain's warnings.",
@@ -20049,7 +20049,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 952,
+        "line": 958,
         "ref": "SC-006",
         "text_sha256": "f61ed452da8c77ea57504a80ba957d50979a21e51b93ab8b0f87dc0595e7f1a2",
         "text": "**SC-006**: With the audit deleted before a gate sequence, every gate, decision and seal of that sequence comes out the same as with the audit present.",
@@ -20062,7 +20062,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 954,
+        "line": 960,
         "ref": "SC-007",
         "text_sha256": "ebde0db3348af17367d8f63ff61205d81234f2ee8d70941c5899b7bf1347b2b7",
         "text": "**SC-007**: Each row of FR-061's table, made to fail on each kind of call in its \"Reached on\" column, gives the row's outcome in 100% of cases. Each failure but telemetry's is named in the envelope, and telemetry's is named in the chain log. An audit or provenance failure after a successful write keeps status `ok`.",
@@ -20075,7 +20075,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 958,
+        "line": 964,
         "ref": "SC-008",
         "text_sha256": "621a22eebbd37e04e6e98d3482916c850e0c9206bc978ef20f0319c7131734e4",
         "text": "**SC-008**: A tool author adds a new tool by declaring its descriptor and writing its body, with no line of validation, stage check, audit or provenance code of their own.",
@@ -20088,7 +20088,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 960,
+        "line": 966,
         "ref": "SC-009",
         "text_sha256": "ffa2988cfdaca4b758fba92e2cdca722fcd207d3866120fb2bc4fb953f9212e9",
         "text": "**SC-009**: Removed (ADR-0026).",
@@ -20101,7 +20101,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 961,
+        "line": 967,
         "ref": "SC-010",
         "text_sha256": "debe27d43fa7ce7129fd633db11f5236f14e71583b3ac493244204aebdc0e0fa",
         "text": "**SC-010**: Removed (ADR-0026).",
@@ -20114,7 +20114,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 962,
+        "line": 968,
         "ref": "SC-011",
         "text_sha256": "f61182139e5e41797c4ee0d3f80ecf6c11554f0cd3d71a1fa2159f5a0cca2068",
         "text": "**SC-011**: In a long-lived run, audit files older than the retention are pruned, and 100% of tool outcomes are unchanged.",
@@ -20127,7 +20127,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 963,
+        "line": 969,
         "ref": "SC-012",
         "text_sha256": "b59c37ee5cfbb9d43130a9f30443cd90367dd9dc478e99183719f65fdb558a6e",
         "text": "**SC-012**: In the cut-seam test, 100% of oversized results validate, fit under spec 008's bound after the chain's additions, keep the whole result's verdict and return the rest through `result.retrieve`. A handle whose save failed answers `envelope.handle_not_saved`, and one dropped at the session limits answers `envelope.handle_expired`.",

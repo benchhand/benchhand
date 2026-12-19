@@ -69,14 +69,34 @@ identity is POSIX only, as on `main` (spec 004, A-12).
 
 **Project Type**: a library subpackage of `benchhand-core`, with new and changed contracts.
 
-**Performance Goals**: all estimates, measured in the API test and reported in the phase doc:
+**Performance Goals**: all estimates, measured in the API test and reported in the phase doc. A seal and a
+verification grow with the record's files and bytes, so the estimates name both:
 
-- a seal of a lamp-arm-sized record with about 400 outputs in under 2 s, once its objects are stored;
-- verifying one version in under 1 s;
+- a seal in under 2 s, once its objects are stored, for a record of up to about 1,300 files and 100 MB, and about
+  6 s more for each further GB of record bytes on an SSD;
+- verifying one version in under 1 s for a record of up to about 1 GB;
 - opening the database with `quick_check` in under 20 ms;
 - taking the project lock in under 10 ms when it is free.
 
-Hashing is linear in the bytes sealed (research R3).
+Hashing is linear in the bytes sealed (research R3). The seal reads and hashes each record byte once, writes it
+once into the assembly, syncs it, and hashes the record once more after the assembly (step 7). The syncs
+dominate: the files are written and synced several at once, each synced on the descriptor that wrote it, then
+each folder once, before the manifest is written.
+
+Measured for bhn-ze7o9 on a Linux host (xfs on NVMe, shared with other jobs, warm file cache), with synthetic
+records shaped like the 1.1 GB test-project record of the Phase 2 gate. "Before" is a sync of each file and its
+folder in turn, and two more hash passes over the record, one to list it for the tracking check and one in step 4:
+
+| Record | Seal before | Seal after | Verify |
+|---|---|---|---|
+| 41 files, under 1 MB (lamp-arm-sized) | 0.23 s | 0.12 s | 0.01 s |
+| 1,202 files, 10 MB | 4.44 s | 1.06 s | 0.13 s |
+| 1,247 files, 0.58 GB | 7.38 s | 3.60 s | 0.51 s |
+| 1,292 files, 1.14 GB | 11.3 s | 7.2 s | 0.89 s |
+
+On the largest record the profile gives the syncs 3.7 s, the step 4 read and hash 1.4 s, the step 7 hash 1.0 s
+and the assembly's own hash of the bytes it writes 0.7 s. The Phase 2 gate measured the "before" seal of
+the real record at 17.4 s (31.5 s on a cold file cache); this host gives the synthetic one 11.3 s.
 
 **Constraints**:
 

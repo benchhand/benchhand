@@ -54,7 +54,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 )
 
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_new
+from benchhand_core.storage.atomic import create_synced_files, make_dirs, sync_file, sync_folder, write_new
 from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import ObjectStore
@@ -221,13 +221,22 @@ def _check_cancelled(cancelled: Callable[[], bool], path: str) -> None:
 def _write_files(
     folder: Path, files: Mapping[str, bytes], cancelled: Callable[[], bool], path: str
 ) -> dict[str, str]:
+    """Write and sync each file into the assembly `folder`, several at once, each on the descriptor that wrote it,
+    then sync each folder that holds one: nothing reads the assembly before its manifest, written after these
+    syncs. `cancelled` is asked before each file is started."""
     hashes: dict[str, str] = {}
-    for name, data in files.items():
-        _check_cancelled(cancelled, path)
-        member = _member(folder, name)
-        make_dirs(member.parent)
-        write_new(member, data)
-        hashes[name] = hashlib.sha256(data).hexdigest()
+
+    def planned() -> Iterator[tuple[Path, bytes]]:
+        for name, data in files.items():
+            _check_cancelled(cancelled, path)
+            member = _member(folder, name)
+            make_dirs(member.parent)
+            hashes[name] = hashlib.sha256(data).hexdigest()
+            yield member, data
+
+    create_synced_files(planned())
+    for parent in sorted({(folder / name).parent for name in files}):
+        sync_folder(parent)
     return hashes
 
 

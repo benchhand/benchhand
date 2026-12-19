@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.record.ignore import JUNK_PATTERNS
-from benchhand_core.storage.hashing import TreeRefusedError, snapshot, tree_sha256
+from benchhand_core.storage.hashing import TreeRefusedError, record_paths, snapshot, tree_sha256
 
 RECORD = {
     "product.yaml": b"record_version: 3\n",
@@ -94,7 +94,7 @@ def test_junk_of_every_pattern_enters_no_snapshot_and_changes_no_tree_hash(
 def test_a_link_in_the_record_tree_is_refused(project: Path, link: str, target: str, refused: str) -> None:
     (project / link).symlink_to(project / target)
 
-    for walk in (snapshot, tree_sha256):
+    for walk in (snapshot, tree_sha256, record_paths):
         with pytest.raises(TreeRefusedError) as caught:
             walk(project)
         assert (caught.value.finding.code, caught.value.finding.path) == ("storage.path_refused", refused)
@@ -132,3 +132,29 @@ def test_a_same_size_edit_with_the_old_mtime_and_inode_changes_the_hash(project:
         == "5774ad655c5ce23041e68879e3d9d6a65faa19aff12d94cb100a240e1044070a"
     )
     assert tree_sha256(project) != TREE_SHA256
+
+
+def test_the_record_paths_are_the_snapshot_s_keys_with_junk_skipped_and_no_file_read(project: Path) -> None:
+    """bhn-ze7o9: the seal lists the record without hashing it; the list is the snapshot's own."""
+    (project / "design/.DS_Store").write_bytes(b"junk")
+    (project / "design/product.yaml").chmod(0)  # unreadable: a listing that read it would raise
+
+    try:
+        assert record_paths(project) == (
+            "parts/TST-0001/model.py",
+            "parts/TST-0001/sources/vendor.step",
+            "product.yaml",
+        )
+    finally:
+        (project / "design/product.yaml").chmod(0o644)
+    assert record_paths(project) == tuple(snapshot(project))
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_the_record_paths_refuse_a_fifo_as_the_snapshot_does(project: Path) -> None:
+    os.mkfifo(project / "design/pipe")
+
+    with pytest.raises(TreeRefusedError) as caught:
+        record_paths(project)
+
+    assert (caught.value.finding.code, caught.value.finding.path) == ("storage.path_refused", "design/pipe")
