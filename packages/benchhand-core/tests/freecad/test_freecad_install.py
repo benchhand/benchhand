@@ -1732,6 +1732,30 @@ def test_the_suite_installs_the_download_its_own_entry_pins_when_two_releases_sh
     assert _names(host.managed_root) == [".1.2.0.lock", "1.2.0"]
 
 
+def test_the_suite_refuses_the_other_releases_bytes_against_the_pinned_sha256(tmp_path: Path) -> None:
+    """FR-015, FR-054: served the bytes of the 1.1.4 release that shares the platform, the suite's install of the
+    1.2.0 entry checks them against 1.2.0's own sha256 and refuses them, so the other release is never installed as
+    1.2.0."""
+    newer = IMAGE + b"# 1.2.0\n"
+    listed = _listing(
+        _entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(IMAGE))),
+        _entry("1.2.0", "candidate", (LINUX_X86, "appimage", _sha(newer))),
+    )
+    host = _host(tmp_path)
+    entry = listed.find("1.2.0")
+    assert entry is not None
+    served = _served(IMAGE)
+
+    result = install_pinned(host, entry, consent=True, transport=served)
+
+    refused = _failed(result, "freecad.download_digest_mismatch")
+    assert refused.finding.message == (
+        f"the download of FreeCAD 1.2.0 has sha256 {_sha(IMAGE)}, not the listed {_sha(newer)}; nothing was unpacked"
+    )
+    assert served.opened == ["https://example.com/1.2.0/linux-x86_64.appimage"]
+    assert _names(host.managed_root) == [".1.2.0.lock"]
+
+
 @pytest.mark.parametrize("case", ["dangling link", "pipe"])
 def test_a_version_lock_that_is_not_a_regular_file_is_refused_and_nothing_is_made_through_it(
     tmp_path: Path, case: str
@@ -1992,11 +2016,12 @@ def test_the_default_transport_ends_a_trickling_download_at_the_deadline(
     assert _names(host.managed_root) == [".1.1.4.lock"]
 
 
-def test_the_default_transport_never_reads_a_redirects_body(
+def test_the_default_transport_reads_zero_bytes_of_a_redirects_body(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, https: HttpsServer
 ) -> None:
-    """FR-017: a redirect that announces a megabyte, sends ten bytes and holds its connection open is followed at
-    once, its body unread, so it can neither pass the byte cap uncounted nor stall the step."""
+    """FR-017: a redirect is closed without draining it, which reads zero bytes of its body and so keeps within the
+    bound on the bytes a download reads. One that announces a megabyte, sends ten bytes and holds its connection
+    open is followed at once, so it can neither pass the byte cap uncounted nor stall the step."""
 
     def redirect(handler: BaseHTTPRequestHandler) -> None:
         handler.send_response(302)
@@ -2040,6 +2065,81 @@ def test_the_default_transport_refuses_a_redirect_that_isnt_https(tmp_path: Path
         "isn't https"
     )
     assert https.requests == ["/FreeCAD_1.1.4.AppImage"]
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://127.0.0.1:abc/FreeCAD.AppImage",
+        "https://127.0.0.1:99999/FreeCAD.AppImage",
+        "https://[::1/FreeCAD",
+    ],
+    ids=["port not a number", "port out of range", "host unclosed"],
+)
+def test_the_default_transport_refuses_a_malformed_redirect_with_a_message_free_of_its_url(
+    tmp_path: Path, https: HttpsServer, location: str
+) -> None:
+    """A redirect to an ``https`` URL whose port or host the parser refuses is ``freecad.download_failed``, not an
+    exception out of the step, and its message never quotes the URL."""
+
+    def redirect(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(302)
+        handler.send_header("Location", location)
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+
+    https.routes["/FreeCAD_1.1.4.AppImage"] = redirect
+    host = _host(tmp_path)
+
+    result = install_offered(
+        host, consent=True, versions=_listing_at(https.url("/FreeCAD_1.1.4.AppImage"), IMAGE)
+    )
+
+    refused = _failed(result, "freecad.download_failed")
+    assert refused.finding.message == (
+        "FreeCAD 1.1.4 wasn't installed: the download of FreeCAD_1.1.4.AppImage was redirected to a malformed URL"
+    )
+    assert https.requests == ["/FreeCAD_1.1.4.AppImage"]
+    assert _names(host.managed_root) == [".1.1.4.lock"]
+
+
+def test_a_deadline_that_passes_during_the_last_sync_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-017: the deadline is checked before each sync of the tree and again before the record is written and the
+    tree renamed, so a deadline that passes during the tree's last sync is ``freecad.download_limit``: nothing is
+    published, and the staging is removed."""
+    syncs: list[Path] = []
+    passed: list[bool] = [False]
+    last: list[int] = [0]
+
+    def spied(sync: Callable[[Path], None]) -> Callable[[Path], None]:
+        def spy(path: Path) -> None:
+            sync(path)
+            if ".staging-" in str(path):
+                syncs.append(Path(path))
+                passed[0] = passed[0] or len(syncs) == last[0]
+
+        return spy
+
+    monkeypatch.setattr(install, "sync_file", spied(install.sync_file))
+    monkeypatch.setattr(install, "sync_folder", spied(install.sync_folder))
+    counted = install_offered(
+        _host(tmp_path / "counted"), consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE)
+    )
+    assert isinstance(counted, Installed)
+    last[0], syncs[:] = len(syncs), []
+    clock = SimpleNamespace(
+        monotonic=lambda: time.monotonic() + (1e9 if passed[0] else 0.0), sleep=time.sleep
+    )
+    monkeypatch.setattr(install, "time", clock)
+    host = _host(tmp_path / "run")
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    _failed(result, "freecad.download_limit")
+    assert (len(syncs), passed[0]) == (last[0], True)
+    assert _names(host.managed_root) == [".1.1.4.lock"]
 
 
 def test_an_empty_folder_made_after_the_look_at_the_destination_is_never_replaced(
@@ -2102,6 +2202,53 @@ def test_an_abandoned_staging_folder_left_unreadable_is_removed_by_the_next_run(
     assert isinstance(result, Installed)
     assert result.notes == ()
     assert _names(host.managed_root) == [".1.1.4.lock", "1.1.4"]
+
+
+@ROOT_READS_ALL
+def test_a_staging_folder_swapped_for_a_link_while_it_is_repaired_is_left_and_the_links_target_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The repair of an abandoned staging folder opens each of its folders without following a link and changes a
+    mode through no link: a locked folder of it that is renamed aside and replaced by a link to a folder outside, just
+    before its mode is changed, leaves that folder's mode as it was. The staging folder is left, with a
+    ``freecad.staging_left`` note."""
+    host = _host(tmp_path)
+    abandoned = host.managed_root / f".staging-1.1.4-{'c' * 16}"
+    locked = abandoned / "install" / "locked"
+    (locked / "inner").mkdir(parents=True)
+    locked.chmod(0)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept").write_text("x")
+    outside.chmod(0o500)
+    chmod = os.chmod
+
+    def swap_then_chmod(path: Any, mode: int, *args: Any, **kwargs: Any) -> None:
+        if Path(path).name == "locked" and not locked.is_symlink():
+            locked.rename(
+                locked.with_name("aside")
+            )  # in its own folder: moving a locked folder elsewhere fails
+            locked.symlink_to(outside)
+        chmod(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "chmod", swap_then_chmod)
+
+    result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=_served(IMAGE))
+
+    monkeypatch.undo()
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o500
+    assert _names(outside) == ["kept"]
+    assert locked.is_symlink()
+    assert isinstance(result, Installed)
+    assert [(note.code, note.message) for note in result.notes] == [
+        (
+            "freecad.staging_left",
+            f"the staging folder {abandoned} was left: its folder locked turned into a link or a file while it was "
+            "repaired",
+        )
+    ]
+    for folder in (outside, locked.with_name("aside")):
+        folder.chmod(0o700)
 
 
 def test_staging_that_cannot_be_removed_is_reported_not_passed_over(

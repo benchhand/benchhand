@@ -29,20 +29,22 @@ A run, under one deadline of ``DOWNLOAD_TIMEOUT_S`` that the extraction shares (
    destination's filesystem: stream the download through sha256, held to ``DOWNLOAD_MAX_BYTES`` and the deadline as
    the bytes arrive, and refuse it unless it has the listed sha256, before anything is unpacked (FR-015); unpack the
    tree into ``install/`` by the archive's kind under the extraction caps (FR-016, FR-064); find ``freecadcmd`` in it,
-   a file the lookup can run (``lookup.runnable``); sync every file and folder of the tree; write ``install.json``
-   last, by the atomic write;
-4. rename ``install/`` to ``<root>/<version>`` once by the no-replace rename, which refuses anything there by then, an
-   empty folder included, and sync the root (FR-065). A sync that fails after the rename is ``Unconfirmed``: the
+   a file the lookup can run (``lookup.runnable``); sync every file and folder of the tree, with the deadline checked
+   before each sync; write ``install.json`` last, by the atomic write, once the deadline is checked again;
+4. check the deadline a last time, then rename ``install/`` to ``<root>/<version>`` once by the no-replace rename,
+   which refuses anything there by then, an empty folder included, and sync the root (FR-065). A sync that fails after the rename is ``Unconfirmed``: the
    install is in place, but it may not survive a system crash.
 
 A failure or an interrupt removes its staging and touches no install. A staging folder the extraction left unreadable
-is made the owner's again and removed; one that still can't be removed is reported in the outcome's ``notes`` as
-``freecad.staging_left``. The step never writes into a FreeCAD it didn't install and never removes an install
-(FR-018): a version already installed is never replaced.
+is made the owner's again and removed: each of its folders is opened from its parent's descriptor without following
+a link and repaired through its own descriptor, so the repair changes nothing outside the folder. One whose folder
+turns into a link while it is repaired, and one that still can't be removed, is left and reported in the outcome's
+``notes`` as ``freecad.staging_left``. The step never writes into a FreeCAD it didn't install and never removes an
+install (FR-018): a version already installed is never replaced.
 
 The default transport is spec 010's bounded HTTPS stream (``downloads.open_https``): each socket operation waits at
 most a second before the deadline is checked again, redirects are followed by hand, to ``https`` only, without reading
-their bodies, and ``https_proxy`` is followed. A test passes a local transport, a callable that opens a stream for a
+their bodies, a malformed one refused as ``freecad.download_failed``, and ``https_proxy`` is followed. A test passes a local transport, a callable that opens a stream for a
 url and a deadline.
 """
 
@@ -114,6 +116,9 @@ _LOCK_OPEN = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEX
 _NOT_A_FILE = frozenset({errno.ELOOP, errno.EMLINK, errno.EISDIR, errno.ENXIO})
 """What opening a lock gives for a link (``ELOOP``, ``EMLINK`` on some systems), a folder or a socket."""
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+_OWN_FOLDER = _FOLDER | os.O_NOFOLLOW
+_NOT_A_FOLDER = frozenset({errno.ELOOP, errno.ENOTDIR})
+"""What a no-follow open of a folder gives for a link (``ELOOP``, or ``ENOTDIR`` with ``O_DIRECTORY``) or a file."""
 
 
 class Readable(Protocol):
@@ -178,6 +183,10 @@ class _Stopped(Exception):
 
 class _NotALock(Exception):
     """A lock path that is a link or isn't a regular file."""
+
+
+class _RepairStopped(Exception):
+    """A folder of a staging folder under repair that turned into a link or a file: the repair stops there."""
 
 
 @dataclass(frozen=True)
@@ -316,7 +325,7 @@ def _run(plan: _Plan, deadline: float, notes: list[Finding]) -> InstallResult:
         staging.mkdir(mode=0o700)
         try:
             record = _stage(plan, staging, deadline)
-            return _publish(staging, record, plan)
+            return _publish(staging, record, plan, deadline)
         finally:
             _remove_owned(staging, notes)
 
@@ -427,6 +436,10 @@ def _remove_owned(folder: Path, notes: list[Finding]) -> None:
     try:
         _make_writable(folder)
         shutil.rmtree(folder)
+    except _RepairStopped as stopped:
+        notes.append(
+            _left(folder, f"its folder {stopped} turned into a link or a file while it was repaired")
+        )
     except OSError as failure:
         if os.path.lexists(folder):
             notes.append(_left(folder, f"it couldn't be removed ({_reason(failure)})"))
@@ -434,16 +447,62 @@ def _remove_owned(folder: Path, notes: list[Finding]) -> None:
 
 def _make_writable(top: Path) -> None:
     """Give the owner read, write and search permission on every folder under ``top``, from the top down, so the
-    folders below one that was locked can be listed. Links are never followed."""
-    pending = [top]
-    while pending:
-        folder = pending.pop()
-        mode = folder.lstat().st_mode
-        if not stat.S_ISDIR(mode):
-            continue
-        folder.chmod(stat.S_IMODE(mode) | stat.S_IRWXU)
-        with os.scandir(folder) as listing:
-            pending.extend(Path(item.path) for item in listing if item.is_dir(follow_symlinks=False))
+    folders below one that was locked can be listed. Every folder is reached from its parent's open descriptor and
+    opened without following a link, its mode changed through its own descriptor, so a folder swapped for a link
+    while the repair runs changes nothing outside: the repair stops there with ``_RepairStopped``."""
+    parent = os.open(top.parent, _FOLDER)
+    try:
+        first = _open_own(parent, top.name)
+    finally:
+        os.close(parent)
+    pending = [(first, _repair(first))]
+    try:
+        while pending:
+            descriptor, children = pending[-1]
+            name = next(children, None)
+            if name is None:
+                os.close(pending.pop()[0])
+                continue
+            child = _open_own(descriptor, name)
+            try:
+                pending.append((child, _repair(child)))
+            except BaseException:
+                os.close(child)
+                raise
+    finally:
+        for descriptor, _children in pending:
+            os.close(descriptor)
+
+
+def _open_own(parent: int, name: str) -> int:
+    """The folder ``name`` of the open folder ``parent``, opened without following a link. One its owner can't
+    read is first made readable by a mode change that doesn't follow a link either. A link or a file there raises
+    ``_RepairStopped``, and so does a system that can't change a mode without following a link."""
+    try:
+        return _open_folder(parent, name)
+    except PermissionError:
+        pass
+    try:
+        os.chmod(name, stat.S_IRWXU, dir_fd=parent, follow_symlinks=False)
+    except (NotImplementedError, ValueError):  # a link there, or no mode change that doesn't follow one
+        raise _RepairStopped(name) from None
+    return _open_folder(parent, name)
+
+
+def _open_folder(parent: int, name: str) -> int:
+    try:
+        return os.open(name, _OWN_FOLDER, dir_fd=parent)
+    except OSError as failure:
+        if failure.errno in _NOT_A_FOLDER:
+            raise _RepairStopped(name) from None
+        raise
+
+
+def _repair(descriptor: int) -> Iterator[str]:
+    """Make the open folder its owner's to read, write and enter, and give the names of the folders in it."""
+    os.fchmod(descriptor, stat.S_IMODE(os.fstat(descriptor).st_mode) | stat.S_IRWXU)
+    with os.scandir(descriptor) as listing:
+        return iter([item.name for item in listing if item.is_dir(follow_symlinks=False)])
 
 
 def _left(folder: Path, why: str) -> Finding:
@@ -486,10 +545,11 @@ def _existing(plan: _Plan) -> FreecadInstall | None:
     return record
 
 
-def _publish(staging: Path, record: FreecadInstall, plan: _Plan) -> Installed | Unconfirmed:
+def _publish(staging: Path, record: FreecadInstall, plan: _Plan, deadline: float) -> Installed | Unconfirmed:
     """The one no-replace rename of the finished tree to ``<root>/<version>``, then a sync of the root. Whatever is
     there by then, an empty folder or a link made during the transfer included, refuses the publication and stays.
     A sync that fails after the rename gives ``Unconfirmed``: the install is in place, its durability is not."""
+    _check(plan, deadline)
     try:
         _rename_new(staging, TREE_FOLDER, plan.root, plan.version)
     except FileExistsError:
@@ -536,6 +596,7 @@ def _stage(plan: _Plan, staging: Path, deadline: float) -> FreecadInstall:
     _unpack(plan.download, archive, tree, deadline)
     record = _record(plan, _freecadcmd(tree))
     _sync_tree(plan, tree, deadline)
+    _check(plan, deadline)
     write_atomic(
         tree / INSTALL_RECORD, (json.dumps(record.model_dump(mode="json"), indent=2) + "\n").encode()
     )
@@ -624,15 +685,20 @@ def _bin_commands(tree: Path) -> list[Path]:
 def _sync_tree(plan: _Plan, tree: Path, deadline: float) -> None:
     """Flush every file and folder of the unpacked ``tree`` to disk before its record is written, so that after a
     system crash a record never outlives the files it describes. A link is a name in its folder, which the folder's
-    sync covers. A folder that can't be listed fails the step."""
+    sync covers. A folder that can't be listed fails the step, and so does the deadline, checked before each sync."""
     for folder, _folders, names in os.walk(tree, onerror=_raise):
-        if time.monotonic() >= deadline:
-            raise _Stopped(_deadline_passed(plan))
         for name in names:
             path = Path(folder, name)
             if not path.is_symlink():
+                _check(plan, deadline)
                 sync_file(path)
+        _check(plan, deadline)
         sync_folder(Path(folder))
+
+
+def _check(plan: _Plan, deadline: float) -> None:
+    if time.monotonic() >= deadline:
+        raise _Stopped(_deadline_passed(plan))
 
 
 def _raise(failure: OSError) -> None:
@@ -666,7 +732,10 @@ def fetch_https(url: str, deadline: float) -> Iterator[Readable]:
     a server that stalls or trickles ends at ``deadline``, redirects followed to https only without reading their
     bodies, and ``https_proxy`` followed. A url that isn't https is refused before any connection. Every failure is
     an ``OSError``, a ``TimeoutError`` once the deadline passes; the messages name the file, never its url."""
-    name = PurePosixPath(urlsplit(url).path).name or "the FreeCAD download"
+    try:
+        name = PurePosixPath(urlsplit(url).path).name or "the FreeCAD download"
+    except ValueError:  # a malformed url, which ``open_https`` refuses
+        name = "the FreeCAD download"
     try:
         with open_https(url, name=name, due=deadline) as response:
             yield response
