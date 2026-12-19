@@ -194,7 +194,29 @@ def test_an_assemble_tree_past_the_node_bound_is_refused_over_the_protocol(tmp_p
         reply = kit.checked_call(session, "kernel/build", kit.hook_params(session, "kernel/build", "outside"))
     error = reply.message["error"]
     assert error["data"]["code"] == "invalid-params"
-    assert error["data"]["detail"]["pointer"] == "/input/trees/0/scene"
+    assert error["data"]["detail"] == {
+        "pointer": "/input/trees/0/scene",
+        "schemaPath": "#/$defs/ExportTreeNode",
+    }
+
+
+@pytest.mark.usefixtures("cadquery")
+def test_an_export_call_with_an_assemble_stage_and_trees_past_the_node_bound_drops_both_and_answers_unknown(
+    tmp_path: Path,
+) -> None:
+    call = load_inputs(INPUTS)["kernel/export"]["call"]
+    call["stage"] = "assemble"
+    call["trees"] = [{"product": _wide(150, 150), "scene": _wide(150, 150)}]
+    kit = _kit(tmp_path, "kernel-cadquery", {"kernel/export": {"call": call}})
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(session, "kernel/export", kit.hook_params(session, "kernel/export", "call"))
+    assert reply.message["result"] == {
+        "coverage": {
+            "status": "unknown",
+            "reason": "kernel-cadquery (cadquery 2.8.0) doesn't serve kernel/export yet",
+        },
+        "artifacts": [],
+    }
 
 
 def test_an_assemble_tree_at_the_node_bound_passes_the_preflight() -> None:
