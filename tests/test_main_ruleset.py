@@ -25,21 +25,22 @@ def test_the_ruleset_targets_only_main_and_is_enforced() -> None:
 
     assert ruleset["target"] == "branch"
     assert ruleset["enforcement"] == "active"
-    assert ruleset["conditions"]["ref_name"] == {"include": ["refs/heads/main"], "exclude": []}
+    assert ruleset["conditions"]["ref_name"] == {"include": ["~DEFAULT_BRANCH"], "exclude": []}
     assert ruleset["bypass_actors"] == []
 
 
-def test_the_merge_queue_squashes_and_builds_three_at_a_time() -> None:
+def test_the_merge_queue_squashes_and_builds_four_at_a_time() -> None:
     queue = rule("merge_queue")
 
     assert queue["merge_method"] == "SQUASH"
-    assert queue["max_entries_to_build"] == 3
+    assert queue["max_entries_to_build"] == 4
+    assert queue["max_entries_to_merge"] == 5
 
 
-def test_the_only_required_check_is_the_ci_gate() -> None:
+def test_the_required_checks_are_the_ci_gate_and_the_cla() -> None:
     checks = rule("required_status_checks")["required_status_checks"]
 
-    assert checks == [{"context": "check"}]
+    assert checks == [{"context": "check", "integration_id": 15368}, {"context": "license/cla"}]
 
 
 def test_ci_runs_on_a_merge_queue_entry() -> None:
