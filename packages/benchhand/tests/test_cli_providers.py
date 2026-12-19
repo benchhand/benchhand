@@ -132,6 +132,49 @@ def test_doctor_shows_the_refusal_in_the_providers_manifest_check(
     assert checks["provider.manifest.probe_prov"]["status"] == "pass"
 
 
+@pytest.mark.parametrize(
+    ("folder", "shown"),
+    [
+        ("home", "providers.manifests ~/bh/pinned/doctor/benchhand-provider.toml"),
+        ("project", "providers.manifests pinned/doctor/benchhand-provider.toml"),
+        ("elsewhere", "providers.manifests benchhand-provider.toml"),
+    ],
+)
+def test_doctor_shows_an_absolute_pinned_manifest_by_a_safe_location(  # noqa: PLR0913 - the fixtures and the case
+    tmp_path: Path,
+    private_user_state: Path,
+    at: Any,
+    capsys: pytest.CaptureFixture[str],
+    folder: str,
+    shown: str,
+) -> None:
+    """FR-065: a legacy pinned entry may name its manifest by an absolute path; ``doctor --json`` shows that
+    location project-relative under the project, ``~/…`` under the home folder and by the file's name elsewhere,
+    and no absolute home or test path appears anywhere in it."""
+    (private_user_state / "bh" / "user").mkdir(parents=True)
+    where = world(private_user_state / "bh", {})
+    base = {"home": private_user_state / "bh", "project": where.project, "elsewhere": tmp_path}[folder]
+    manifest = base / "pinned" / "doctor" / "benchhand-provider.toml"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(manifest_text("doctor"))
+    pin = json.dumps(str(manifest))
+    (where.user / "benchhand.toml").write_text(
+        f'[providers]\nmanifests = [{{ path = {pin}, sha256 = "{"0" * 64}" }}]\n'
+    )
+    at(where)
+
+    try:
+        main(["doctor", "--json"])
+    except SystemExit:
+        pass
+    out = capsys.readouterr().out
+    checks = {check["id"]: check for check in json.loads(out)["payload"]["checks"]}
+    facts = checks["provider.manifest.doctor"]["facts"]
+    assert [fact["value"] for fact in facts if fact["name"] == "location"] == [shown]
+    assert str(private_user_state) not in out
+    assert str(tmp_path) not in out
+
+
 def test_other_providers_still_mounted(tmp_path: Path, edge_of: Any) -> None:
     where = world(
         tmp_path,

@@ -30,13 +30,16 @@ the change, the plan is refused, and a step neither starts a warm-up nor reports
   there, ``needs_freecad`` for a ``freecad`` provider's (FR-035), and runs the host's warm-up for it.
 
 A reason, a fact and a fix hold fixed text, finding codes and manifest names: never a host path, and never the
-text a failed build or a provider gave."""
+text a failed build or a provider gave. A manifest's location, which a settings file may give as an absolute path,
+is shown as a safe label (``Places``): project-relative under the project, ``~/…`` under the home folder, else the
+file's name alone (FR-065)."""
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -60,6 +63,7 @@ __all__ = [
     "ENVIRONMENT_STEP_PREFIX",
     "MANIFESTS_CHECK_ID",
     "NAME_RESERVED",
+    "Places",
     "ProviderView",
     "WarmOf",
     "ProviderEnvironmentCheck",
@@ -121,6 +125,34 @@ _RESTART_FIX = (
 )
 _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
 _FINISHED = ("ready", "prebuilt")
+_SETTINGS_LABEL = "providers.manifests "
+"""How discovery labels a manifest a settings file lists: this, then the location as the file gives it."""
+
+
+@dataclass(frozen=True)
+class Places:
+    """The folders a manifest's location is shown under (FR-065): the project and the home folder, both resolved,
+    or None when the run has none."""
+
+    project: Path | None = None
+    home: Path | None = None
+
+    def label(self, value: str) -> str:
+        """``value``, a discovery label or a location as a settings file gives it, with an absolute location made
+        safe: project-relative under the project, ``~/…`` under the home folder, else the file's name alone. A
+        relative location, and a label of another source, is kept as it is."""
+        prefix = _SETTINGS_LABEL if value.startswith(_SETTINGS_LABEL) else ""
+        return prefix + self._path(value[len(prefix) :])
+
+    def _path(self, location: str) -> str:
+        if not os.path.isabs(location):
+            return location
+        path = Path(os.path.normpath(location))
+        if self.project is not None and path.is_relative_to(self.project):
+            return path.relative_to(self.project).as_posix()
+        if self.home is not None and path.is_relative_to(self.home):
+            return "~/" + path.relative_to(self.home).as_posix()
+        return path.name
 
 
 def provider_names(inspection: Inspection) -> tuple[str, ...]:
@@ -128,19 +160,22 @@ def provider_names(inspection: Inspection) -> tuple[str, ...]:
     return tuple(dict.fromkeys(each.name for each in inspection.providers))
 
 
-def provider_checks(host: ProviderView, reserved: Collection[str]) -> tuple[CheckSource, ...]:
+def provider_checks(
+    host: ProviderView, reserved: Collection[str], places: Places | None = None
+) -> tuple[CheckSource, ...]:
     """The provider sources for the providers ``host`` reports now: the locations check, then each name's
     manifest check, then each name's environment check. ``reserved`` are the names of the CLI's core commands, which
-    no provider is mounted under (FR-053). Names that break the check id rule give none: the doctor
-    service reports them on its own (``provider.names``)."""
+    no provider is mounted under (FR-053), and ``places`` the folders a location is shown under (FR-065). Names that
+    break the check id rule give none: the doctor service reports them on its own (``provider.names``)."""
+    places = places or Places()
     names = provider_names(host.inspect())
     try:
         segments = provider_id_segments(names)
     except ValueError:
         return ()
     return (
-        ProviderLocationsCheck(host),
-        *(ProviderManifestCheck(name, segments[name], host, reserved) for name in names),
+        ProviderLocationsCheck(host, places),
+        *(ProviderManifestCheck(name, segments[name], host, reserved, places) for name in names),
         *(ProviderEnvironmentCheck(name, segments[name], host) for name in names),
     )
 
@@ -162,16 +197,18 @@ def _code_facts(findings: Sequence[Finding]) -> list[DoctorFact]:
     return [DoctorFact(name="code", value=finding.code) for finding in findings]
 
 
-def _manifest_facts(findings: Sequence[Finding], label: str) -> list[DoctorFact]:
+def _manifest_facts(findings: Sequence[Finding], label: str, places: Places) -> list[DoctorFact]:
     """The facts of each finding of a manifest, in the findings' order: its ``code``, its ``message`` (the
-    explanation), the manifest's safe ``location`` (its label, never a host path, FR-065) and its ``action``. The
-    check's one ``fix`` is the most severe finding's action, so a less severe finding's action stays here."""
+    explanation), the manifest's safe ``location`` (its label made safe by ``places``, never a host path, FR-065)
+    and its ``action``. A message that quotes the label quotes the safe one. The check's one ``fix`` is the most
+    severe finding's action, so a less severe finding's action stays here."""
+    safe = places.label(label)
     facts: list[DoctorFact] = []
     for finding in findings:
         facts += [
             DoctorFact(name="code", value=finding.code),
-            DoctorFact(name="message", value=finding.message),
-            DoctorFact(name="location", value=label),
+            DoctorFact(name="message", value=finding.message.replace(label, safe)),
+            DoctorFact(name="location", value=safe),
         ]
         if finding.action:
             facts.append(DoctorFact(name="action", value=finding.action))
@@ -215,9 +252,17 @@ class _Provider:
 class ProviderManifestCheck(_Provider):
     """``provider.manifest.<name>``: the manifest of one provider, validated by discovery, never started."""
 
-    def __init__(self, name: str, segment: str, host: ProviderView, reserved: Collection[str]) -> None:
+    def __init__(  # noqa: PLR0913 - the provider, its host, and what its facts are judged and shown by
+        self,
+        name: str,
+        segment: str,
+        host: ProviderView,
+        reserved: Collection[str],
+        places: Places | None = None,
+    ) -> None:
         super().__init__(name, segment, host)
         self._reserved = frozenset(reserved)
+        self._places = places or Places()
         self.id = f"provider.manifest.{segment}"
         self.title = f"{name} manifest"
 
@@ -244,7 +289,7 @@ class ProviderManifestCheck(_Provider):
             DoctorFact(name="version", value=entry.version),
             DoctorFact(name="source", value=entry.source.value),
             DoctorFact(name="kinds", value=", ".join(entry.kinds)),
-            *_manifest_facts(findings, entry.label),
+            *_manifest_facts(findings, entry.label, self._places),
         ]
         if not findings:
             return self._check(CheckStatus.pass_, facts=facts)
@@ -280,8 +325,9 @@ class ProviderLocationsCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, host: ProviderView) -> None:
+    def __init__(self, host: ProviderView, places: Places | None = None) -> None:
         self._host = host
+        self._places = places or Places()
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
@@ -293,11 +339,14 @@ class ProviderLocationsCheck:
             ]
         inspection = self._host.inspect()
         findings = _by_severity([each for each in inspection.findings if each.code in _LOCATION_CODES])
-        facts = [fact for finding in findings for fact in _finding_facts(finding)]
+        facts = [fact for finding in findings for fact in _finding_facts(finding, self._places)]
         facts += [
             DoctorFact(name=name, value=value)
             for item in inspection.unauthorized
-            for name, value in (("location", item.location.location), ("reason", item.location.reason.value))
+            for name, value in (
+                ("location", self._places.label(item.location.location)),
+                ("reason", item.location.reason.value),
+            )
         ]
         if not findings and not inspection.unauthorized:
             return [DoctorCheck(**identity, status=CheckStatus.pass_)]
@@ -327,10 +376,10 @@ def _reserved_finding(name: str) -> Finding:
     )
 
 
-def _finding_facts(finding: Finding) -> list[DoctorFact]:
+def _finding_facts(finding: Finding, places: Places) -> list[DoctorFact]:
     facts = [DoctorFact(name="code", value=finding.code)]
     if finding.subject:
-        facts.append(DoctorFact(name="subject", value=finding.subject))
+        facts.append(DoctorFact(name="subject", value=places.label(finding.subject)))
     return facts
 
 
