@@ -619,3 +619,68 @@ def test_each_joint_is_projected_once_per_view_and_the_joints_indexed_once(
     fp.item_subject_fingerprints(current, placed, built_version.current_geometry, shared)
     assert sorted(formed) == [f"joint:J-{n:03d}" for n in range(1, 13)]
     assert len(indexed) == 1
+
+
+# bhn-fmpgk (#693 final round): two inputs of the checkers the rows hashed through a different reading.
+
+# arm_sub's unit, benched on the ring occurrence and fastened into LMP-0001; `verify_joint` J-010 has that ring as its child.
+BENCH_RING = {"id": "bench_ring", "kind": "bench", "part": "@ring-base", "sub_build": "arm_sub"}
+FASTEN_RING = {**FASTEN_ARM, "id": "fasten_ring"}
+
+
+def _ring_unit(*, joint: bool) -> Any:
+    def change(data: Any) -> None:
+        fasten = dict(FASTEN_RING) if joint else {k: v for k, v in FASTEN_RING.items() if k != "verify_joint"}
+        if joint:
+            fasten["verify_joint"] = "J-010"
+        data["operations"].extend([BENCH_RING, fasten])
+
+    return change
+
+
+def _bare_ring(data: Any) -> None:
+    _step(data, "bench_ring")["part"] = "ring-base"
+
+
+@pytest.mark.parametrize("joint", [False, True], ids=["unit install", "unit install verifying a joint"])
+def test_a_bench_part_that_stops_resolving_stales_the_access_evidence_of_the_unit_install(
+    built: tuple[Path, str], joint: bool
+) -> None:
+    """`@ring-base` to the bare `ring-base` leaves the bench step's part and the build's base as they were, but the
+    access check no longer resolves the unit's base (`unresolved_part`)."""
+    root, sha = built
+    edit(root, "assembly.yaml", _ring_unit(joint=joint))
+    _entries(root, sha, (ACCESS, "op:fasten_ring"))
+    ident = f"{ACCESS}@op:fasten_ring"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 geometrically_manufacturable pass"])
+    edit(root, "assembly.yaml", _bare_ring)
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on geometry that changed"])
+
+
+# GPT delta review of #693: the contract allows a repeated interface id, and the order rule reads the first one.
+
+# seat_washer places LMP-0007; IF-003 joins upper_link and head, words that name no occurrence, so the interface
+# may join it. A repeated IF-003 inserted before it joins two other parts, and the rule then refuses the step.
+
+
+def _cite_interface(data: Any) -> None:
+    _add_steps(data)
+    _step(data, "seat_washer")["interface"] = "IF-003"
+
+
+def _repeat_interface_first(data: Any) -> None:
+    interfaces = data["interfaces"]
+    first = next(item for item in interfaces if item["id"] == "IF-003")
+    interfaces.insert(0, {**first, "from": "LMP-0001", "to": "LMP-0002"})
+
+
+def test_a_repeated_interface_id_inserted_before_the_cited_one_stales_the_places_order_evidence(
+    built: tuple[Path, str],
+) -> None:
+    root, sha = built
+    edit(root, "assembly.yaml", _cite_interface)
+    _entries(root, sha, (ORDER, PLACE))
+    ident = f"{ORDER}@{PLACE}"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 process_planned pass"])
+    edit(root, "interfaces.yaml", _repeat_interface_first)
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on interface that changed"])

@@ -2115,7 +2115,7 @@ def _interface_end(step: StepState, context: _Context) -> Literal["absent", "unk
     if facts is None or facts.interface_ends is None:
         return "unread"
     ends = facts.interface_ends.get(op.interface)
-    placed = _unit_base(context.state, step.part) if op.names_unit else step.part
+    placed = unit_base(context.state, step.part) if op.names_unit else step.part
     if ends is None or placed is None or placed in ends.occurrences:
         return None
     return "absent" if ends.resolved else "unknown"
@@ -2599,7 +2599,7 @@ class DeclaredInterference:
     into: str
 
 
-def _unit_base(state: AssemblyState, unit: str) -> str | None:
+def unit_base(state: AssemblyState, unit: str) -> str | None:
     """The base occurrence of the sub-build `unit`, as the build state resolves it (FR-021), else None. A base its
     bench step names comes only from a resolved occurrence reference: a bench part that is a bare id such as `mag-a`
     is never resolved, so it gives no base, even when an occurrence has that id."""
@@ -2616,7 +2616,7 @@ def _interference_pair(
     op = step.operation
     if op.kind != "heat_set" or step.into is None or op.id in state.unresolved:
         return None
-    part = _unit_base(state, step.part) if op.names_unit else step.part
+    part = unit_base(state, step.part) if op.names_unit else step.part
     if part is None or part not in inventory.occurrences or step.into not in inventory.occurrences:
         return None
     if op.names_unit and part not in state.builds[step.part].moved:
@@ -2682,7 +2682,7 @@ def _placement(step: StepState, context: _Context, state: AssemblyState) -> Plac
         for ident in ids
         if (retainer := context.steps_by_id.get(ident)) is not None and _retains(step, retainer, context)
     )
-    held = _unit_base(state, step.part) if op.names_unit else step.part
+    held = unit_base(state, step.part) if op.names_unit else step.part
     facts = context.facts
     role = None if facts is None or op.names_unit else facts.roles.get(step.part)
     return Placement(op.retained_by, accepted, held, role)
@@ -2717,7 +2717,7 @@ def _holds_something(step: StepState, state: AssemblyState, inventory: Inventory
     op = step.operation
     if op.id in state.unresolved:
         return False
-    return not op.names_unit or _unit_base(state, step.part) in inventory.occurrences
+    return not op.names_unit or unit_base(state, step.part) in inventory.occurrences
 
 
 # --------------------------------------------------------------------------- tool envelopes (FR-053, FR-054)
@@ -2786,7 +2786,7 @@ def _operated(op: AssemblyOperation, state: AssemblyState, inventory: Inventory)
     if op.installs_unit:
         if op.part not in state.builds:
             return "unknown_unit"
-        base_id = _unit_base(state, op.part)
+        base_id = unit_base(state, op.part)
         base = None if base_id is None else inventory.occurrences.get(base_id)
         return "unresolved_part" if base is None else base
     found = inventory.resolve(op.part)

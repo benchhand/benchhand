@@ -1005,9 +1005,17 @@ class _Values:
         members = build.members | build.installed | build.moved
         return {
             "unit": step.part,
-            "base": build.base,
+            "base": self._resolved_base(step.part),
             "members": {ref: self._occurrence(ref) for ref in sorted(members)},
         }
+
+    def _resolved_base(self, unit: str) -> Any:
+        """The base of sub-build `unit` as the access check resolves it (`assembly_steps.unit_base`), with the
+        occurrence it names: a bench part that is a bare id gives no base, whatever `Build.base` holds, and a base
+        that names no occurrence is unresolved."""
+        state = self._state
+        base = None if state is None else assembly_steps.unit_base(state, unit)
+        return "unresolved" if base is None else {"id": base, "occurrence": self._occurrence(base)}
 
     def _access_inputs(self, ident: str) -> Any:
         """What the access check of step `ident` reads of the build (`assembly_steps.access_plan`): the operated
@@ -1090,15 +1098,14 @@ class _Values:
         """The joint `verify_joint` names on step `ident`, as the access check reads it (FR-028: a fasten's direction
         against the joint axis): its record with its driver chain (`_joint_inputs`), the occurrence its child resolves
         to and, for a step whose part is a unit, that unit's base. What can't be resolved is named as unresolved."""
-        facts, state = self._facts, self._state
+        facts = self._facts
         found: dict[str, Any] = {
             **self._joint_of(f"{JOINT}{named}"),
             "child": "unresolved" if facts is None else facts.joint_children.get(named),
         }
         step = self._steps.get(ident)
         if step is None or step.operation.names_unit:
-            build = None if state is None or step is None else state.builds.get(step.part)
-            found["base"] = "unresolved" if build is None else build.base
+            found["base"] = "unresolved" if step is None else self._resolved_base(step.part)
         return found
 
     @cached_property
@@ -1113,15 +1120,16 @@ class _Values:
         """Every step entry in record order, which holds each step's id, kind, position, part, receiver, `closes`,
         `retained_by`, `predecessors` and sub-build; what the rule resolves references and builds from
         (`_order_inventory`); every joint a step verifies, with its driver chain (FR-024); and every interface a place
-        step cites (FR-016)."""
+        step cites (FR-016), as the rule reads it: the first entry of a repeated id (`record.first_interfaces`)."""
         joints = sorted({n for op in self.operations if isinstance(n := op.get("verify_joint"), str)})
-        cited = {op.get("interface") for op in self.operations if op.get("kind") == "place"}
-        interfaces = self.record.interfaces
+        places = (op.get("interface") for op in self.operations if op.get("kind") == "place")
+        cited = sorted({i for i in places if isinstance(i, str)})
+        first = self.record.first_interfaces
         return {
             "operations": self.assembly.get("operations"),
             "inventory": self._order_inventory(),
             "joints": {name: self._joint_of(f"{JOINT}{name}") for name in joints},
-            "interfaces": {i: interfaces.get(i) for i in sorted(c for c in cited if isinstance(c, str))},
+            "interfaces": {i: first.get(i) for i in cited},
         }
 
     def _order_inventory(self) -> Any:
