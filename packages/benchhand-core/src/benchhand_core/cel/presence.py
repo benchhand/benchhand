@@ -89,8 +89,9 @@ class UnreadableExpression(ValueError):
 
 
 @cache
-def _checked_expr_class() -> Any:
-    """The ``CheckedExpr`` message class, from ``cel-expr.binpb`` in the installed ``benchhand-contracts``."""
+def expr_class(name: str) -> Any:
+    """The message class `name` of the vendored CEL protos, such as ``cel.expr.CheckedExpr``, from ``cel-expr.binpb``
+    in the installed ``benchhand-contracts``."""
     try:
         data = files("benchhand_contracts").joinpath(*_EXPR_DESCRIPTOR).read_bytes()
         pool = descriptor_pool.DescriptorPool()
@@ -101,9 +102,14 @@ def _checked_expr_class() -> Any:
             pool.AddSerializedFile(_RUNTIME_FILES[dependency].serialized_pb)
         for proto in files_of_set:
             pool.AddSerializedFile(proto.SerializeToString())
-        return message_factory.GetMessageClass(pool.FindMessageTypeByName(_CHECKED_EXPR_NAME))
+        return message_factory.GetMessageClass(pool.FindMessageTypeByName(name))
     except (OSError, DecodeError, KeyError, TypeError, ValueError):
         raise UnreadableExpression from None
+
+
+def _checked_expr_class() -> Any:
+    """The ``CheckedExpr`` message class."""
+    return expr_class(_CHECKED_EXPR_NAME)
 
 
 @dataclass(frozen=True)

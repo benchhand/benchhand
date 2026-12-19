@@ -9,8 +9,10 @@ record, through the write boundary and the flow writer, and reads the project ba
 
 from __future__ import annotations
 
+import errno
 import inspect
 import json
+import os
 import re
 import shutil
 from collections.abc import Callable
@@ -86,7 +88,7 @@ from benchhand_core.record.finding import warning
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.selection.refresh import RefreshKind, RefreshPlan, SelectionRefresh
-from benchhand_core.record.store import decision_from_text, render_new_decision
+from benchhand_core.record.store import PROFILE_PART_FILES, decision_from_text, render_new_decision
 from pydantic import ValidationError
 from record.evidence.conftest import build, host_seal, seal_check
 from record.selection.test_confirm import confirm, publish
@@ -961,6 +963,166 @@ def test_a_profile_warning_is_no_open_finding(lamp_arm: Path) -> None:
         ("profile.storage_superseded", "warning")
     ]
     assert open_profile_findings(lamp_arm) == ()
+
+
+SPECIFY_REFUSED = "the guard of the edge specify to concept doesn't hold"
+
+
+def _at_specify(ready: Path, flow: LoadedFlow) -> TransitionState:
+    """The lamp-arm record with a confirmed selection and no open profile finding, walked by the shipped flow from
+    ground to specify, with the user's approval at the intent gate: the state of its next call, the edge to concept,
+    which every step but the profile check allows."""
+    assert publish(ready, confirm(ready)).decision_id == "DR-011"
+    (ready / POLICY_FILE).write_text(yaml.safe_dump({"policy_version": 1}), encoding="utf-8")
+    _answer_storage(ready)
+    _walk_to(ready, "ground")
+    build(ready)
+    state = replace(_state(ready, flow), facts=_Synthetic())
+    assert transition(state).stage is Stage.intent
+    assert _approve(state, version="v1", request=_approval_request()).stage is Stage.specify
+    return state
+
+
+def _fail_parts_listing(monkeypatch: pytest.MonkeyPatch, root: Path, *, profile_check_only: bool) -> None:
+    """From now on the system refuses to list `root`'s design/parts (EACCES): on every read, or only on the profile
+    check's."""
+    parts = (root / "design" / "parts").resolve()
+    listing = os.scandir
+    failing = [not profile_check_only]
+
+    def scandir(path: Any = ".") -> Any:
+        if failing[0] and isinstance(path, (str, os.PathLike)) and Path(path) == parts:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return listing(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    if profile_check_only:
+        checked = activation.check_profile
+
+        def check(project: Path) -> Any:
+            failing[0] = True
+            try:
+                return checked(project)
+            finally:
+                failing[0] = False
+
+        monkeypatch.setattr(activation, "check_profile", check)
+
+
+@pytest.mark.parametrize("profile_check_only", [False, True], ids=["every-read", "profile-check"])
+def test_an_unreadable_parts_folder_gives_no_credit_out_of_specify(
+    ready: Path, shipped_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, profile_check_only: bool
+) -> None:
+    """A parts folder the system won't list is `record.unreadable` at design/parts, never an empty folder, which
+    would judge no part. Unreadable on every read, the call can't judge the record; unreadable only when the
+    profile check reads it, the open finding refuses the edge. Either way nothing is written."""
+    state = _at_specify(ready, shipped_flow)
+    _fail_parts_listing(monkeypatch, ready, profile_check_only=profile_check_only)
+    before = _project(ready)
+
+    result = transition(state)
+
+    if profile_check_only:
+        _refused_with(result, stage="specify")
+        assert result.reason == SPECIFY_REFUSED
+    else:
+        assert (result.status, result.decision_id) == (EnvelopeStatus.error, None)
+    assert [(f.code, f.path) for f in result.findings] == [("record.unreadable", "design/parts")]
+    assert _project(ready) == before
+    assert _stage_of(ready) == "specify"
+
+
+def _parts_up_to(root: Path, count: int) -> None:
+    """Add copies of LMP-0001 under new numbers until design/parts holds `count` part files."""
+    parts = root / "design" / "parts"
+    source = yaml.safe_load((parts / "LMP-0001" / "part.yaml").read_text(encoding="utf-8"))
+    held = len(list(parts.glob("*/part.yaml")))
+    for number in range(9999, 9999 - (count - held), -1):
+        folder = parts / f"LMP-{number:04d}"
+        folder.mkdir()
+        (folder / "part.yaml").write_text(
+            yaml.safe_dump({**source, "PN": folder.name}, sort_keys=False), encoding="utf-8"
+        )
+    assert len(list(parts.glob("*/part.yaml"))) == count
+
+
+@pytest.mark.parametrize("count", [PROFILE_PART_FILES.value, PROFILE_PART_FILES.value + 1])
+def test_the_part_file_bound_refuses_the_edge_out_of_specify(
+    ready: Path, shipped_flow: LoadedFlow, count: int
+) -> None:
+    """Past spec 005's part-file bound the profile check judges no part and gives one `record.work_limit`, which
+    refuses the edge to concept and writes nothing (FR-083); at the bound it reads every part, and the edge isn't
+    refused for it."""
+    state = _at_specify(ready, shipped_flow)
+    _parts_up_to(ready, count)
+    before = _project(ready)
+
+    result = transition(state)
+
+    if count > PROFILE_PART_FILES.value:
+        _refused_with(result, stage="specify")
+        assert result.reason == SPECIFY_REFUSED
+        assert [(f.code, f.path, f.subject) for f in result.findings] == [
+            ("record.work_limit", "design/parts", "record.max_profile_part_files")
+        ]
+        assert _project(ready) == before
+    else:
+        assert (result.status, result.stage, result.findings) == (EnvelopeStatus.ok, Stage.concept, ())
+
+
+def test_a_refused_guard_names_the_profile_findings_whatever_its_spacing(ready: Path) -> None:
+    """The edge's guard reads the findings as `record .profile .findings`: the refusal names them as it does for
+    the shipped spelling, since it matches the guard's member selections, not its text."""
+    source = (files("benchhand_core.flow") / "data" / "flow.yaml").read_text(encoding="utf-8")
+    shipped = "      && record.profile.findings.size() == 0\n"
+    assert source.count(shipped) == 1
+    spaced = source.replace(shipped, "      && record .profile .findings.size() == 0\n")
+    load = load_flow(spaced.encode(), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    assert load.flow is not None, load.issues
+    state = _at_specify(ready, load.flow)
+    _at_storage_unasked(ready)
+
+    result = transition(state)
+
+    _refused_with(result, stage="specify")
+    assert [(f.code, f.path, f.pointer) for f in result.findings] == [NOT_ASKED]
+
+
+def _at_storage_unasked(root: Path) -> None:
+    """Take back the storage question's `asked` entry, so the profile check's one open finding is `NOT_ASKED`."""
+    data = yaml.safe_load((root / PRODUCT).read_text(encoding="utf-8"))
+    del data["flow"]["profile"]["asked"]["storage/sealed_binaries"]
+    (root / PRODUCT).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_a_refusal_whose_next_action_is_vetted_runs_the_profile_check_once(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A human gate with no approval: the refusal's next action, the approval call, is judged by the preflight,
+    which reuses the open profile findings the call read rather than running the check again."""
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+    calls = _count_profile_checks(monkeypatch)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
+
+    _refused_with(result, stage="intent")
+    assert [(f.code, f.pointer) for f in result.findings] == [("decision.approval_missing", "/approval")]
+    assert [a.tool for a in result.next_actions] == ["flow.transition"]
+    assert len(calls) == 1
+
+
+def _count_profile_checks(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Each project the profile check runs on, from now on, once per run."""
+    calls: list[Path] = []
+    checked = activation.check_profile
+
+    def counted(project: Path) -> Any:
+        calls.append(project)
+        return checked(project)
+
+    monkeypatch.setattr(activation, "check_profile", counted)
+    return calls
 
 
 def test_a_sweep_not_assessed_refuses_the_human_step(lamp_arm: Path, shipped_flow: LoadedFlow) -> None:
