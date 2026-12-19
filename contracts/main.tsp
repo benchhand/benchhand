@@ -75,6 +75,7 @@ import "./provider/settings.tsp";
 import "./provider/warm-state.tsp";
 import "./recheck/stamp.tsp";
 import "./recheck/verify.tsp";
+import "./record/annotations.tsp";
 import "./record/assembly.tsp";
 import "./record/bom-row.tsp";
 import "./record/bundle-manifest.tsp";

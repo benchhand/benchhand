@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "summary": {
-    "total": 2566,
+    "total": 2567,
     "by_kind": {
       "acceptance-scenario": 512,
       "design-plan": 32,
       "edge-case": 259,
-      "fr": 1091,
+      "fr": 1092,
       "register": 247,
       "sc": 185,
       "skill": 116,
@@ -59,7 +59,7 @@
         "stories": 8,
         "scenarios": 24,
         "edge_cases": 14,
-        "frs": 47,
+        "frs": 48,
         "scs": 9
       },
       "008": {
@@ -12622,11 +12622,24 @@
       "report_only": false
     },
     {
+      "id": "S007-FR-048",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 368,
+        "ref": "FR-048",
+        "text_sha256": "fcc32d5d6d7bd21b9de2fb8f935cb7cb12653185d2d6e29f9ee5bd7edd04e55d",
+        "text": "**FR-048**: Changing the product's service class MUST stay an ordinary record edit that needs no new approval, and no approval binds the class (owner ruling, option C, 2026-12-13, bead `bhn-2khm`). A downgrade from the class of a baseline is surfaced instead, because the safety_critical waiver bans (FR-031, `record/evidence/waivers.py`) read the recorded class and a lower class lifts them. The baseline is the sealed version the freeze names, or the sealed version `flow.impact` is given as `since_version` (spec 003 `resolve_baseline`). The classes order as the contract's `service_class` does, ascending, with `unknown` lowest: a current record with no known class counts as lower than a known one. Nothing is reported when there is no baseline, when the class is the same or higher, or when the baseline's class isn't known. - Validate MUST give one `record.service_class_downgrade` finding, a warning, that names both classes. It uses the frozen version as the baseline. A frozen version that doesn't read is no baseline, so validate stays silent and the anchor check (FR-046) and `version.verify` report why (FR-026). - The change-impact payload MUST carry `service_class_downgrade`, with `before`, `after` and `waived_obligations`: each obligation that a ledger waiver covers now and that the baseline's class would have refused. A downgrade counts as an impact. A waiver that a finding's disposition holds is not listed. Expiry isn't judged, so a listed waiver may have expired. Source: owner ruling 2026-12-13; `bhn-vmhn` final delta review (reviewer 8bd61755); FR-031, FR-033, spec 013 FR-019 to FR-025.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
       "id": "S007-SC-001",
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 384,
+        "line": 393,
         "ref": "SC-001",
         "text_sha256": "6d0026e71177054376fe46421f58c351ae3217c615dc6bfa9de2154acadb0a56",
         "text": "**SC-001**: Each of the seven register entries this spec closes (IR-049, IR-055, IR-056, IR-063, IR-094, IR-218, IR-226) has its named test, and that test passes.",
@@ -12639,7 +12652,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 385,
+        "line": 394,
         "ref": "SC-002",
         "text_sha256": "22e01903403208a74096044ace12c0faabbf7f8f4d236694b76dd5442bc22474",
         "text": "**SC-002**: All of the oracle cases listed for FR-019 to FR-023 are ported: 11 retention and torque cases (`:87-125` and `:127-202`), 3 clearance-margin cases, 2 visibility cases, and the two default cases at `:362` and `:369`. Each passes against a synthetic record.",
@@ -12652,7 +12665,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 386,
+        "line": 395,
         "ref": "SC-003",
         "text_sha256": "1aa0b0a3fd34d7a1c742cbdb0454f0d581c8f922de1224cffe9dc41c205c157e",
         "text": "**SC-003**: Both migrate reference records migrate and validate with zero findings after each rule lands (the migrate reference test, two parameters, passes).",
@@ -12665,7 +12678,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 387,
+        "line": 396,
         "ref": "SC-004",
         "text_sha256": "ab7c4d9228d3853bffdd03252a40ea3ae8e3df36bbc03dba8f210299b9a83a84",
         "text": "**SC-004**: For every new rule, feeding a malformed input produces a named finding and zero exceptions.",
@@ -12678,7 +12691,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 388,
+        "line": 397,
         "ref": "SC-005",
         "text_sha256": "9c8ce93a6de03cff088d456627bcb5e682fce847446b44c887ef7a7261fa3d4a",
         "text": "**SC-005**: `just contracts-check` records one major bump, `record/verification-row` to 2.0.0 (the `not_applicable` result, the `reason` and `decision` columns and the `waived` requirement), one minor bump of `record/assembly`, and one new contract for the service-class table. A migration note covers the `waived` change.",
@@ -12691,7 +12704,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 389,
+        "line": 398,
         "ref": "SC-006",
         "text_sha256": "e6bc252ec514e9f3256664d476beeca9f404300acd20bfb7f8eb95fa11506095",
         "text": "**SC-006**: A record with a part folder that no occurrence uses, or a placed part with no BOM row, gives the same verdict from validate as from the shared completeness rule. The build's side is tested under `model-build`.",
@@ -12704,7 +12717,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 390,
+        "line": 399,
         "ref": "SC-007",
         "text_sha256": "c0b58dd6ff1e4f91aa1beb65133d1c3c065bd5db677054dfa1ef7d707a47301f",
         "text": "**SC-007**: No new finding appears on the public lamp-arm record at any stage.",
@@ -12717,7 +12730,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 391,
+        "line": 400,
         "ref": "SC-008",
         "text_sha256": "cf584f0954fbd728cc96fa357d364509a43dd25e7baf21dec833ca0c8cf0050d",
         "text": "**SC-008**: `just check` passes, with the ruff complexity limits unchanged.",
@@ -12730,7 +12743,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/007-record-validation-evidence/spec.md",
-        "line": 392,
+        "line": 401,
         "ref": "SC-009",
         "text_sha256": "db51dabc5d4748fe4cb46bf20cea0b6e8d686d40987e4fb6e63bb4ff71d66222",
         "text": "**SC-009**: A scope test over every obligation family, evidence level and service class gives the prototype's answer for each. A second test shows that each consumer in this spec takes its class list from the one table. Together they are IR-049's acceptance.",

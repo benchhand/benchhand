@@ -265,7 +265,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "flow.impact.input.schema.json",
       "output_schema": "flow.impact.output.schema.json"
