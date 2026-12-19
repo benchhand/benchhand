@@ -24,6 +24,7 @@ operations:
     kind: retaining_ring
     part: "@ring-base"
     into: LMP-0005
+    interface: IF-001
     direction: [0, 0, 1]
     acceptance: {kind: engaged, features: [ring_groove]}
     instructions: ["Seat the ring in its groove."]

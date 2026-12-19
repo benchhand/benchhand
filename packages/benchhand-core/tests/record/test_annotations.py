@@ -18,15 +18,26 @@ import pytest
 import yaml
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import AnnotationEdits, AnnotationSet
-from benchhand_core.record.rules.annotations import check_set
+from benchhand_core.record.rules.annotations import Reference, check_set, identities
+from benchhand_core.record.rules.assembly import inventory
+from benchhand_core.record.rules.roles import resolve_occurrences
 from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
+from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
+
+from record.annotation_support import MOUNT, sourced
 
 FIXTURE = Path(__file__).parent / "annotation_fixtures" / "annotations.yaml"
 ANNOTATIONS = "design/annotations.yaml"
 DANGLING = "annotations.dangling_reference"
 
 Document = dict[str, Any]
+
+
+@pytest.fixture
+def lamp_arm(lamp_arm: Path) -> Path:
+    """The lamp arm with spec 006's sourcing the fixture names: purchased-part classes and existing equipment."""
+    return sourced(lamp_arm)
 
 
 def _fixture() -> Document:
@@ -197,6 +208,73 @@ def test_reference_geometry_in_a_sourcing_group_gives_one_located_finding(lamp_a
     ]
 
 
+def _member_of(subject: str, group: int, member: str) -> Callable[[Document], None]:
+    def change(document: Document) -> None:
+        document["sets"][subject]["groups"][group]["entry"]["members"].append(member)
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("change", "member", "location", "reason"),
+    [
+        pytest.param(
+            _member_of("arm_sub", 0, MOUNT),
+            MOUNT,
+            "/sets/arm_sub/groups/0/entry/members/3",
+            "its part is existing, so it belongs in the existing group, not the buy group",
+            id="existing-part-in-buy",
+        ),
+        pytest.param(
+            _member_of("base_sub", 0, "LMP-0005"),
+            "LMP-0005",
+            "/sets/base_sub/groups/0/entry/members/1",
+            "its part is buy, so it belongs in the buy group, not the existing group",
+            id="bought-part-in-existing",
+        ),
+        pytest.param(
+            _member_of("arm_sub", 0, "@ring-base"),
+            "@ring-base",
+            "/sets/arm_sub/groups/0/entry/members/3",
+            "its part is a bought part of class retaining, so it belongs in a group of that class, "
+            "not in one of class bearings_and_shafts",
+            id="occurrence-of-another-class",
+        ),
+        pytest.param(
+            _member_of("arm_sub", 1, "LMP-0008"),
+            "LMP-0008",
+            "/sets/arm_sub/groups/1/entry/members/2",
+            "its part is a bought part of class other, so it belongs in a group of that class, "
+            "not in one of class retaining",
+            id="no-class-reads-as-other",
+        ),
+    ],
+)
+def test_a_sourcing_group_holds_parts_of_its_make_buy_and_purchased_class_as_spec_006_resolves_them(
+    lamp_arm: Path, change: Callable[[Document], None], member: str, location: str, reason: str
+) -> None:
+    document = _fixture()
+    change(document)
+    _write(lamp_arm, document)
+    findings = validate(lamp_arm)
+    assert _at_annotations(findings) == [("annotations.group_member", "error", member, location)]
+    [message] = _messages(findings)
+    assert message.endswith(reason)
+
+
+def test_a_buy_group_without_a_class_holds_bought_parts_of_every_class(lamp_arm: Path) -> None:
+    document = _fixture()
+    bought = {
+        "id": "bought",
+        "kind": "sourcing",
+        "sourcing": {"make_buy": "buy"},
+        "members": ["LMP-0005", "@ring-base", "LMP-0008"],
+    }
+    document["sets"]["arm_sub"]["groups"].append({"id": "all_bought", "op": "add", "entry": bought})
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == []
+
+
 def test_a_callout_on_a_feature_of_another_kind_gives_one_located_finding(lamp_arm: Path) -> None:
     # elbow_bore is the hole of IF-002's fits, not a thread
     document = _fixture()
@@ -342,6 +420,7 @@ def test_deleting_assembly_yaml_before_layout_leaves_every_assembly_id_dangling(
     assert not [f for f in findings if f.path == "design/assembly.yaml" and f.severity.value == "error"]
     assert _at_annotations(findings) == [
         (DANGLING, "error", "arm_sub", "/sets/arm_sub"),
+        (DANGLING, "error", "base_sub", "/sets/base_sub"),
         (DANGLING, "error", "@ring-elbow", "/sets/arm_sub/groups/1/entry/members/0"),
         (DANGLING, "error", "@ring-head", "/sets/arm_sub/groups/1/entry/members/1"),
         (DANGLING, "error", "press_base_pin", "/sets/arm_sub/assembly_steps/0/key"),
@@ -623,3 +702,120 @@ def test_check_set_counts_an_edited_entry_as_no_derived_one() -> None:
     assert [(f.code, f.pointer) for f in findings] == [
         ("annotations.orphan_edit", "/sets/arm_sub/groups/1/key")
     ]
+
+
+def _inspect_arm(document: Document) -> None:
+    document["operations"].append(
+        {
+            "id": "inspect_arm",
+            "kind": "inspect",
+            "part": "LMP-0002",
+            "acceptance": {"kind": "inspected", "features": ["elbow_bore"]},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("assembly", "expected"),
+    [
+        pytest.param(_inspect_arm, [], id="inspect-step"),
+        pytest.param(
+            None,
+            [
+                (DANGLING, "error", "inspect_arm", "/sets/arm_sub/assembly_steps/3/key"),
+            ],
+            id="no-such-step",
+        ),
+    ],
+)
+def test_an_assembly_step_resolves_by_spec_006s_step_id_of_any_kind(
+    lamp_arm: Path, assembly: Callable[[Document], None] | None, expected: list[Any]
+) -> None:
+    if assembly is not None:
+        _edit_yaml(lamp_arm / "design" / "assembly.yaml", assembly)
+    document = _fixture()
+    step = {"number": 3, "step": "inspect_arm", "adds": [], "fasteners": []}
+    document["sets"]["arm_sub"]["assembly_steps"].append(
+        {"id": "inspect_arm_step", "op": "replace", "key": "inspect_arm", "entry": step}
+    )
+    _write(lamp_arm, document)
+    assert read_record(lamp_arm).assembly is not None
+    assert _at_annotations(validate(lamp_arm)) == expected
+
+
+PART, OCCURRENCE = "part", "occurrence"
+IDENTITIES = {
+    Reference(PART, "LMP-0005"): "LMP-0005",
+    Reference(PART, "LMP-0006"): "LMP-0006",
+    Reference(PART, "LMP-0007"): "LMP-0007",
+    Reference(OCCURRENCE, "@ring-elbow"): "LMP-0011@ring-elbow",
+    Reference(OCCURRENCE, "@ring-head"): "LMP-0011@ring-head",
+    Reference(PART, "LMP-0002"): "LMP-0002",
+    Reference(PART, "LMP-0003"): "LMP-0003",
+    Reference(OCCURRENCE, "LMP-0005"): "LMP-0005",  # press_base_pin_step adds the pin's implicit occurrence
+    Reference(OCCURRENCE, "@ring-base"): "LMP-0011@ring-base",
+    Reference(PART, "LMP-0001"): "LMP-0001",
+    Reference(PART, MOUNT): MOUNT,
+}
+
+
+def _identities(root: Path) -> dict[Reference, str]:
+    read = read_record(root)
+    assert read.annotations is not None
+    return identities(read.annotations, read)
+
+
+def _resolver_identities(root: Path) -> dict[str, str]:
+    """Each occurrence's identity, by its id, as spec 006's resolver gives it."""
+    read = read_record(root)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    return {
+        ident: found.identity
+        for ident, found in resolve_occurrences(read.assembly, read.parts, placed).items()
+    }
+
+
+def test_every_annotated_occurrence_has_the_identity_spec_006s_resolver_gives_it(lamp_arm: Path) -> None:
+    shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
+    found = _identities(lamp_arm)
+    assert found == IDENTITIES
+    resolver = _resolver_identities(lamp_arm)
+    occurrences = {key.ref: identity for key, identity in found.items() if key.what == OCCURRENCE}
+    assert occurrences == {ref: resolver[ref.removeprefix("@")] for ref in occurrences}
+    assert occurrences == {
+        "LMP-0005": "LMP-0005",
+        **{ref: f"LMP-0011{ref}" for ref in ("@ring-elbow", "@ring-head", "@ring-base")},
+    }
+
+
+def _place_base_pin_explicitly(document: Document) -> None:
+    """The base pin, LMP-0005, as the arm's sole explicit placement `@pin-base`, not an implicit one."""
+    arm = next(sub for sub in document["subassemblies"] if sub["id"] == "arm_sub")
+    arm["parts"].remove("LMP-0005")
+    arm["occurrences"].append("@pin-base")
+    document["occurrences"].append({"id": "pin-base", "PN": "LMP-0005"})
+
+
+def test_a_bare_pn_of_one_explicit_placement_has_its_occurrences_identity_and_its_parts(
+    lamp_arm: Path,
+) -> None:
+    # The fixture's press_base_pin_step adds LMP-0005 by its bare PN, which now names the explicit @pin-base; the
+    # buy group and the callout name the part.
+    _edit_yaml(lamp_arm / "design" / "assembly.yaml", _place_base_pin_explicitly)
+    shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
+    assert _at_annotations(validate(lamp_arm)) == []
+    found = _identities(lamp_arm)
+    assert found[Reference(OCCURRENCE, "LMP-0005")] == "LMP-0005@pin-base"
+    assert found[Reference(PART, "LMP-0005")] == "LMP-0005"
+    assert _resolver_identities(lamp_arm)["pin-base"] == "LMP-0005@pin-base"
+
+
+def test_the_same_record_gives_the_same_identities_on_two_runs(lamp_arm: Path, tmp_path: Path) -> None:
+    shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
+    first = _identities(lamp_arm)
+    copy = tmp_path / "copy"
+    shutil.copytree(lamp_arm, copy)
+    assert _identities(lamp_arm) == first
+    assert _identities(copy) == first
+    assert first == IDENTITIES
