@@ -291,7 +291,8 @@
             "ignored",
             "lfs",
             "git"
-          ]
+          ],
+          "default": "ignored"
         },
         "main_line": {
           "description": "The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused. The pattern follows `git check-ref-format --branch`: slash-separated parts, none empty or starting with a dot; no space, control character, `..`, `@{`, backslash or any of `~^:?*[`; no part ending in `.lock`; not starting with `-`, not ending with a dot and not exactly `HEAD`. The generated models need a pattern without look-ahead, so it branches on the first character that differs from `lock` or `HEAD`. A separate `not` refuses any control character, because Python's `re.search` lets `$` match before a final newline",

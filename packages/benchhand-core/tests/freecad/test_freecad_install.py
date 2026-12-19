@@ -750,14 +750,24 @@ def test_an_appimage_file_hard_linked_out_of_its_tree_is_refused(tmp_path: Path,
 
 @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads a folder of mode 000")
 def test_an_appimage_tree_the_monitor_cannot_read_is_refused(tmp_path: Path, staging: Path) -> None:
-    """A folder the scan can't open fails the extraction closed; it isn't skipped."""
-    image = _appimage(tmp_path, "mkdir squashfs-root/locked\nchmod 000 squashfs-root/locked")
+    """A folder the scan can't open fails the extraction closed, and the monitor kills the writer, which is still
+    running and still writing, with the child it started."""
+    image = _appimage(
+        tmp_path,
+        # An entry exists before the folder is locked, so the tree the monitor can't read always has one in it.
+        ": > squashfs-root/e0\nmkdir squashfs-root/locked\nchmod 000 squashfs-root/locked\n" + WRITES_ENTRIES,
+    )
     try:
         message = str(_refused(extract_appimage, image, staging))
+        written = len(list((staging / "squashfs-root").glob("e*")))
+        time.sleep(0.5)
+        assert len(list((staging / "squashfs-root").glob("e*"))) == written
     finally:
         (staging / "squashfs-root" / "locked").chmod(0o755)
 
     assert message.startswith("the extracted tree can't be measured:")
+    assert written > 0, "the writer was running when the monitor refused"
+    assert _group_gone(staging)
 
 
 class _Unreaped(subprocess.Popen[bytes]):

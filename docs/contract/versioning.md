@@ -245,6 +245,8 @@ With no release tag reachable the check skips, so the widening is argued here an
 
 A subassembly's `id` and `parent` refer to the new scalar `subassembly_id`, which holds the pattern `id` had inline. The alias rule reads the `id` change as unchanged. The breaking-change check against `main` reports nothing, because every new property is optional. Validate refuses an unknown parent, a cycle, a second final assembly and a context group on an occurrence that isn't `context`. Those rules need the whole record, so they aren't schema rules. The change is additive, so it raises the minor version. Spec 007's change to `record/assembly` and spec 006's step kinds each take the next minor when they land. Migration note: none.
 
+Spec 006's contract changes are minor bumps, and none is major (FR-033, SC-007). A patch bump for a change that accepts the same instances meets that rule too, so B4's `flow/flow` 0.2.1, which makes `NonblankText` a bare `$ref` to `record/common`'s `nonblank_text`, is in spec 006's scope (lead ruling on the verify of `bhn-mol-lrc`).
+
 `provider/manifest.schema.json` 1.2.0 makes these changes for spec 010 (FR-051, FR-053, FR-062 and FR-071; lead decision 010-Q2):
 
 - The new scalar `ProviderName` holds the pattern that `name` had inline, `^[a-z][a-z0-9-]{1,63}$`.
@@ -451,6 +453,28 @@ The same version adds the optional `identity` group (spec 005, FR-023 to FR-026)
 `record/manufacturing-selection.schema.json` 1.1.0 declares `x-dimension` on its three quantity properties (spec 005, FR-053; lead decision 005-Q3). A candidate's `quantity` is a `count` and its `lead_time` a `time`. An evaluation's `value` takes `any`, because the requirement it evaluates names the dimension. This is the one exception of FR-060 to FR-046: the Python validator gives `record.unit_dimension_mismatch` for a listed unit of the wrong dimension, and the generated TypeScript validators accept it (FR-086). The validator keyword lands with bead `bhn-gi0j`. Migration note: none, apart from a quantity whose unit has the wrong dimension for its field.
 
 `record/part.schema.json` 1.6.0 adds the optional `setup.stock.coating`, a `text_fact`: the stock's coating or film, `none` for uncoated stock. `record/manufacturing-selection.schema.json` 1.2.0 adds the optional `stock` to a route step, with at least one of `thickness` (a `length`) and `coating` (a `text_fact`). Both follow the prototype's PR #346 (spec 013, IR-065, bead bhn-h0b4.speckit.implement.2). Selection reads a cutting approval against the stock's coating, and an absent coating stays unknown. Both changes are additive, so a minor bump each. Migration note: none.
+
+`record/product.schema.json` 1.4.0, still unreleased, also gives `storage.sealed_binaries` the annotation `default: ignored`, the value an absent choice already meant (spec 003, FR-028). The project-start storage question reads its default from it, never from a copy (spec 005, FR-001 and FR-087; research R12). No instance is accepted or refused that wasn't before, so the version is edited in place. The generated model's field defaults to `ignored` instead of `None`; every reader already took an absent choice as `ignored`. Migration note: none.
+
+`record/part.schema.json` 2.0.0 adds the optional `parameters`, the design parameters of the part's script (spec 005, FR-062, FR-063 and FR-066; decision bead `bhn-hdy4`; lead decision 005-Q4). It maps a parameter's name, a `semantic_id` that `propertyNames` holds, to a `parameter_spec`: a `description`, a `default`, `min` and `max`, an `integer` flag whose default is `false`, and a `role`, `editable` or `derived`. The three values are quantities that declare `x-dimension: any`, because the parameter names their dimension. Each refuses the interval form with a `not`, so it holds a single value; the generated models leave the `not` out and keep the one quantity shape. The record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065). A part without `parameters` validates as before.
+
+The same version adds an FDM operation's print settings, the cosmetic critical-surface role and the support trade-offs (spec 005, FR-069 to FR-072, FR-074 and FR-075; beads `bhn-mntz.1` and `bhn-mntz.2`). The changes are:
+
+- `operation.print_settings`, optional. It holds these fields:
+  - `infill`: a `pattern` from `gyroid`, `cubic`, `grid`, `honeycomb`, `lines`, `triangles` and `concentric`, and a single-value `percentage` that declares `x-dimension: ratio`.
+  - `walls` (at least 1), and `top_layers` and `bottom_layers` (at least 0).
+  - `ironing`, optional: `enabled`, and `targets` when enabled.
+  - `basis`: `recommended` or `override`, and `override` needs a `reason`.
+  - `rationale`: at least one requirement or load id, and `text`.
+  - `modifiers`, optional: each has an `id`, a `target`, a `reason` and at least one overriding setting.
+
+  A new conditional of the operation's `allOf` refuses `print_settings` on an operation whose `kind` isn't `fdm`, a purchase among them.
+- `critical_surface.role` gains `cosmetic`, and a cosmetic surface states `marked_by`, `user` or `derived`, in a new conditional.
+- `supports.tradeoffs`, optional: each names a cosmetic `surface` by its id, the contact `region` it accepts, a `reason` and an optional `decision`.
+
+The schema can't refuse two modifiers with one `id`, or two trade-offs with one `surface` and one `region`: JSON Schema compares whole items only. The record service refuses both (`record/rules/print_settings.py`). A part with none of the new fields validates as before.
+
+Every change only widens what 1.6.0 accepted: 1.6.0 objects are closed, so no 1.6.0 part holds `parameters`, `print_settings`, `marked_by` or `tradeoffs`, and none has a `cosmetic` role, so no new conditional matches it. It is a minor change in fact, and the major version announces a false positive. Spec 005 FR-044 lists `record/part` as the third major-bump exception beside `record/decision` and `record/manufacturing-capabilities`, and FR-066 and FR-076 point at it: a minor bump would need a checker allowance, which is out of scope. The breaking-change check against `main` reports `/$defs/operation/allOf/0` as `schema-constrained`, because it can't prove that a new conditional widens the schema, and `/$defs/critical_surface` and `/$defs/supports` as `unproven-change`, because a `oneOf` with an open fact references both. As for `record/decision` 2.0.0 and `record/manufacturing-capabilities` 2.0.0, the major announces the reports instead of a checker allowance. Migration note: none. Validation reads the one bundled schema and compares no major version.
 
 `record/requirements.schema.json` 1.2.0 declares `x-dimension` on its one quantity property, an assumption's `bounds`, which takes `any`: the assumption is free text (spec 005, FR-053; lead decision 005-Q3). This is the one exception of FR-060 to FR-046: the Python validator gives `record.unit_dimension_mismatch` for a listed unit of the wrong dimension, and the generated TypeScript validators accept it (FR-086). The validator keyword lands with bead `bhn-gi0j`. Migration note: none, apart from a quantity whose unit has the wrong dimension for its field.
 
