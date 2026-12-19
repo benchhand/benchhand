@@ -52,6 +52,9 @@ PART_RECORD = "part.yaml"
 """The part's record file: the request carries every field of it that a build reads, so its bytes aren't keyed."""
 LEFT_OUT_REQUEST_FIELDS = frozenset({"model", "outputs"})
 """The request's paths: where the model is and where the files go. Every other field is keyed, a later one too."""
+MANDATORY_OUTPUT_SUFFIXES = (".step", ".glb")
+"""The outputs every part build gives, by the suffix of its path: its STEP and its GLB, both of which assembly
+reads (FR-058). A stored record that lists no output of one of them never stands in for a build."""
 
 
 @dataclass(frozen=True)
@@ -218,13 +221,21 @@ def _holds(root: Path, relative: str, sha256: str) -> bool:
         return False
 
 
+def _lists_mandatory_outputs(stored: PartBuildRecord) -> bool:
+    return all(
+        any(output.path.endswith(suffix) for output in stored.outputs) for suffix in MANDATORY_OUTPUT_SUFFIXES
+    )
+
+
 def stands_in(stored: PartBuildRecord | None, key: str | None, outputs_root: Path) -> bool:
     """Whether a stored part build stands in for building the part again: its key matches, it read back valid with
-    the solids its record declared, and every output it names is present under ``outputs_root`` and still hashes
-    to its recorded sha256 (FR-020)."""
+    the solids its record declared, it lists a STEP and a GLB output (FR-058), and every output it names is present
+    under ``outputs_root`` and still hashes to its recorded sha256 (FR-020)."""
     if stored is None or not matches(stored.part_key, key):
         return False
     if not (stored.readback.valid and stored.readback.solids_match):
+        return False
+    if not _lists_mandatory_outputs(stored):
         return False
     return all(_holds(outputs_root, output.path, output.sha256) for output in stored.outputs)
 

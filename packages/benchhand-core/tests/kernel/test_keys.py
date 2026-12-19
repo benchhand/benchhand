@@ -224,11 +224,22 @@ def test_a_record_stands_in_only_for_a_successful_build_with_the_files_it_needs(
         {"path": "parts/LMP-0003.manufacture.step", "sha256": "8" * 64, "step_data_sha256": "9" * 64},
     ]
     assert not stands_in(_record(key, missing), key, tmp_path)
-    outside = [{"path": "../escaped.glb", "sha256": outputs[1]["sha256"]}]
+    outside = [outputs[0], {"path": "../escaped.glb", "sha256": outputs[1]["sha256"]}]
     (tmp_path.parent / "escaped.glb").write_bytes(b"glTF")
     assert not stands_in(_record(key, outside), key, tmp_path)
     (tmp_path / "parts" / "LMP-0003.glb").write_bytes(b"glTF edited")
     assert not stands_in(_record(key, outputs), key, tmp_path)
+
+
+def test_a_record_that_lists_no_glb_or_no_step_never_stands_in(tmp_path: Path) -> None:
+    key = part_key(_request(), FILES, _covered())
+    step, glb = _stored_outputs(tmp_path)
+    assert stands_in(_record(key, [step, glb]), key, tmp_path)
+
+    assert not stands_in(_record(key, [step]), key, tmp_path)
+    assert not stands_in(_record(key, [glb]), key, tmp_path)
+    (tmp_path / "parts" / "LMP-0003.glb").unlink()
+    assert not stands_in(_record(key, [step, glb]), key, tmp_path)
 
 
 # ---- the reuse rule (FR-059; research R4), against a fake of spec 010's accessor ------------------------------
