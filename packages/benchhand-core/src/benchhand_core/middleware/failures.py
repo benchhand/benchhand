@@ -92,6 +92,20 @@ def tool_failed(call: CallState, error: Exception) -> Envelope:
     )
 
 
+def arguments_changed(step: str) -> Envelope:
+    """The error envelope of a call whose inbound step ``step`` changed the validated arguments or input in place,
+    which FR-067 forbids: the body doesn't run, so no result is credited to arguments it never got (bhn-gs4g4)."""
+    message = f"The {step} step changed the validated arguments; the tool did not run."
+    finding = codes.chain_finding(codes.ARGUMENTS_CHANGED, Severity.error, f"chain.{step}", message)
+    return Envelope(
+        status=EnvelopeStatus.error,
+        warm=True,
+        warm_reason=NO_PROVIDER_RAN,
+        findings=[finding],
+        next_actions=[],
+    )
+
+
 def _stopped(failure: StepFailure) -> Envelope:
     message = f"The {failure.step} step failed unexpectedly ({_type_name(failure)}); the tool did not run."
     if failure.step == "validation":
