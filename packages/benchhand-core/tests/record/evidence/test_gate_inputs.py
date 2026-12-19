@@ -12,6 +12,7 @@ producer records for its family, and assesses the built version against the reco
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -412,3 +413,55 @@ def test_an_edit_to_a_joint_no_step_verifies_leaves_the_order_and_access_evidenc
     assert found[RING_ORDER] == ("pass", ["EV-001 process_planned pass"])
     assert found[f"{ORDER}@{TIGHTEN_CAP}"] == ("pass", ["EV-002 process_planned pass"])
     assert found[f"{ACCESS}@{TIGHTEN_CAP}"] == ("pass", ["EV-003 geometrically_manufacturable pass"])
+
+
+# GPT delta review of #686 (bhn-8emsn): a product export writes only product and kit occurrences (FR-035), so the STEP
+# of a bought part that is only tooling is no input of it.
+
+JIG = "LMP-0088"
+
+
+def _with_jig(root: Path) -> None:
+    """JIG, a bought drill jig (a copy of the heat-set insert's part record), placed once in base_sub as tooling."""
+    shutil.copytree(root / "design/parts/LMP-0010", root / f"design/parts/{JIG}")
+    edit(root, f"parts/{JIG}/part.yaml", lambda part: part.update(PN=JIG, title="Drill jig"))
+
+    def place(data: Any) -> None:
+        data["occurrences"].append({"id": "jig", "PN": JIG, "role": "tooling"})
+        _subassembly(data, "base_sub").setdefault("occurrences", []).append("@jig")
+
+    edit(root, "assembly.yaml", place)
+
+
+def test_a_tooling_only_parts_step_bytes_leave_the_product_exports_fresh(built: tuple[Path, str]) -> None:
+    root, sha = built
+    _with_jig(root)
+    _step_file(root, JIG, b"ISO-10303-21; A\n")
+    write_ledger(root, _export_entry(root, sha))
+    ident = f"{EXPORTS}@product"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 cad_valid pass"])
+    _rewrite_step(root, JIG, b"ISO-10303-21; B\n")
+    assert _assessed(root)[ident] == ("pass", ["EV-001 cad_valid pass"])
+
+
+def _export_geometry(root: Path, placed: bool) -> str:
+    """The product's export geometry fingerprint, with the record's inventory or, when `placed` is False, none."""
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    current = fp.with_cited_files(view(record), built.files)
+    found = inventory(record.assembly, record.parts)[0] if placed else None
+    return fp.fingerprints(current, found, {"product": True}, built.current_geometry, EXPORTS)["geometry"]
+
+
+def test_a_tooling_only_parts_step_stays_in_the_product_exports_when_occurrences_dont_resolve(
+    built: tuple[Path, str],
+) -> None:
+    """With no inventory no occurrence's role resolves, so every part's STEP is an input (fail closed)."""
+    root, _ = built
+    _with_jig(root)
+    _step_file(root, JIG, b"ISO-10303-21; A\n")
+    before = {placed: _export_geometry(root, placed) for placed in (True, False)}
+    _rewrite_step(root, JIG, b"ISO-10303-21; B\n")
+    after = {placed: _export_geometry(root, placed) for placed in (True, False)}
+    assert after[True] == before[True]
+    assert after[False] != before[False]

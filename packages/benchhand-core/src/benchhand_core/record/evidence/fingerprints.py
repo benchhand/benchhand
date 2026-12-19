@@ -831,15 +831,29 @@ class _Values:
 
     def projection(self, key: str) -> dict[str, Any]:
         """The family projection of subject `key`: a step's access projection, or the product's export projection,
-        where each part's geometry holds its bought STEP as read (`_envelope_geometry`), since an export writes a
+        where each shipped part's geometry holds its bought STEP as read (`_export_geometry`), since an export writes a
         bought part as its STEP, and the occurrences add what the export groups, labels and places each shipped
         occurrence by (`_export_inputs`)."""
         if key != PRODUCT:
             return self.values(key, access=True)
         combined = self.values(key)
-        combined["geometry"] = {pn: self._envelope_geometry(pn) for pn in sorted(self.record.parts)}
+        combined["geometry"] = self._export_geometry()
         combined["occurrences"] = {**combined["occurrences"], "export": self._export_inputs()}
         return combined
+
+    def _export_geometry(self) -> dict[str, Any]:
+        """Each part's geometry domain, with its bought STEP beside it (`_envelope_geometry`) when a product or kit
+        occurrence of it resolves (`SHIPPED`): only those parts are in a product file (FR-035), so a STEP of a part
+        that is only context or tooling is no input of the export. A record whose occurrences don't resolve gives
+        every part's STEP (fail closed)."""
+        resolved = self._resolved
+        shipped = None if resolved is None else {f.pn for f in resolved.values() if f.role in SHIPPED}
+        return {
+            pn: self._envelope_geometry(pn)
+            if shipped is None or pn in shipped
+            else self.part_values(pn).get("geometry")
+            for pn in sorted(self.record.parts)
+        }
 
     def _export_inputs(self) -> Any:
         """What a product export reads of each occurrence it ships (a product or kit one, `SHIPPED`) besides its
