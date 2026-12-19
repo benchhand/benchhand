@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Annotated, NoReturn
 import typer
 
 from benchhand.cli.config import config
+from benchhand.cli.debug import debug
+from benchhand.cli.doctor import doctor
 from benchhand.cli.edge import Edge, LimitOption
 from benchhand.flags import FLAGS_FILE, RECORD_MIGRATION
 
@@ -20,6 +22,7 @@ app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical
 record = typer.Typer(no_args_is_help=True, help="Work on a project's design/ record.")
 app.add_typer(record, name="record")
 app.add_typer(config, name="config")
+app.add_typer(debug, name="debug")
 
 CORE_COMMANDS = frozenset(
     {
@@ -63,6 +66,9 @@ def version(limit: LimitOption = None) -> None:
     from importlib.metadata import version as v
 
     typer.echo(v("benchhand"))
+
+
+app.command("doctor")(doctor)
 
 
 @record.callback()
