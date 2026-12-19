@@ -291,6 +291,14 @@ def _recorded(value: Any) -> bool:
     return value is not None and not (is_fact(value) and value.get("status") != "known")
 
 
+def _standing(predecessor: int | None, step: int) -> str:
+    """Where a predecessor at position `predecessor` (None when no step has its id) stands against the step at
+    `step`, as the order rule judges it (`assembly_steps._predecessor_problems`)."""
+    if predecessor is None:
+        return "missing"
+    return "not_before" if predecessor >= step else "before"
+
+
 def without_instructions(operations: Any) -> Any:
     """`operations` with the `instructions` field removed from each operation entry only. Instructions are
     display text for the build guide and the assembly sheets; no check reads them, so no fingerprint may cover
@@ -900,17 +908,24 @@ class _Values:
         return assembly_steps.build_facts(typed[0], typed[1], placed)
 
     @cached_property
+    def _normalized(self) -> assembly_steps.Operations | None:
+        """The steps as the order and access rules read them (`assembly_steps.normalize`), or None when they don't
+        normalize."""
+        try:
+            return assembly_steps.normalize(self.record.assembly)
+        except assembly_steps.OperationsError:
+            return None
+
+    @cached_property
     def _state(self) -> assembly_steps.AssemblyState | None:
         """The build state the order and access rules read, with the existing occurrences validate gives them
         (`_facts`), or None when it can't be formed: no inventory, a refused one, records that don't validate, or
         steps that don't normalize."""
-        placed, facts = self.inventory, self._facts
-        if placed is None or facts is None:
+        placed, facts, operations = self.inventory, self._facts, self._normalized
+        if placed is None or facts is None or operations is None:
             return None
         try:
-            return assembly_steps.sequence(
-                assembly_steps.normalize(self.record.assembly), placed, facts.existing
-            )
+            return assembly_steps.sequence(operations, placed, facts.existing)
         except assembly_steps.OperationsError:
             return None
 
@@ -980,7 +995,7 @@ class _Values:
     def _access_inputs(self, ident: str) -> Any:
         """What the access check of step `ident` reads of the build (`assembly_steps.access_plan`): the operated
         occurrence (a unit's members), the receiving one and every other occurrence present once the step is done,
-        the obstacles, each through `_occurrence`. A step the build state doesn't hold gives the whole assembly
+        the obstacles, each through `_occurrence`, and the joint the step verifies (`_access_joint`). A step the build state doesn't hold gives the whole assembly
         without its steps, and every part's frame and geometry, so any change to them stales the step's access
         evidence (fail closed)."""
         step = self._steps.get(ident)
@@ -998,7 +1013,14 @@ class _Values:
             # the obstacles: every occurrence present but the operated one
             "present": self._present(step.present),
             "operated_present": step.part in step.present,
+            **self._access_joint(step),
         }
+
+    def _access_joint(self, step: assembly_steps.StepState) -> dict[str, Any]:
+        """The joint the step verifies, as the access check reads it (FR-028: a fasten's direction against the joint
+        axis), for every step that names one; nothing for one that doesn't, so its digests don't move."""
+        named = step.operation.verify_joint
+        return {} if named is None else {"verified_joint": self._verified_joint(step.operation.id, named)}
 
     def _present(self, present: assembly_steps.Present) -> str:
         """The digest of the occurrences in `present`, each through `_occurrence`, formed once per snapshot: steps
@@ -1031,6 +1053,68 @@ class _Values:
             return {"accepted": list(found.retainers)}
         return {"record_order": [op.get("id") for op in self.operations]}
 
+    @cached_property
+    def _positions(self) -> tuple[dict[str, int], dict[str, assembly_steps.AssemblyOperation]] | None:
+        """Each step id -> its position, the last of a repeated id as the order rule reads it (`_context`), and each
+        id -> its first normalized step; None when the steps don't normalize."""
+        operations = self._normalized
+        if operations is None:
+            return None
+        firsts: dict[str, assembly_steps.AssemblyOperation] = {}
+        for op in operations.items:
+            firsts.setdefault(op.id, op)
+        return {op.id: op.index for op in operations.items}, firsts
+
+    def _predecessor_inputs(self, ident: str) -> Any:
+        """FR-014 on step `ident`: where each predecessor it names stands against it, as the order rule reads it
+        (`assembly_steps._predecessor_problems`): `before`, `not_before` or `missing`. Only the relation, so a step
+        added or moved elsewhere leaves it as it was. Steps that don't normalize give every step id in record order,
+        so any move stales it (fail closed)."""
+        positions = self._positions
+        mine = self._normalized_step(ident)
+        if positions is None or mine is None:
+            return {"record_order": [op.get("id") for op in self.operations]}
+        position = positions[0]
+        return {name: _standing(position.get(name), mine.index) for name in mine.predecessors}
+
+    def _normalized_step(self, ident: str) -> assembly_steps.AssemblyOperation | None:
+        positions = self._positions
+        return None if positions is None else positions[1].get(ident)
+
+    def _verified_joint(self, ident: str, named: str) -> dict[str, Any]:
+        """The joint `verify_joint` names on step `ident`, as the order rule (FR-024) and the access check (FR-028:
+        a fasten's direction against the joint axis) read it: its record with its driver chain (`_joint_inputs`),
+        the occurrence its child resolves to and, for a step whose part is a unit, that unit's base. What can't be
+        resolved is named as unresolved."""
+        facts, state = self._facts, self._state
+        found: dict[str, Any] = {
+            **self._joint_inputs(f"{JOINT}{named}"),
+            "child": "unresolved" if facts is None else facts.joint_children.get(named),
+        }
+        step = self._steps.get(ident)
+        if step is None or step.operation.names_unit:
+            build = None if state is None or step is None else state.builds.get(step.part)
+            found["base"] = "unresolved" if build is None else build.base
+        return found
+
+    def _order_reads_joint(self, ident: str) -> bool:
+        """Whether the order rule reads the joint step `ident` verifies: a joining step that installs a unit
+        (`assembly_steps._unit_joint_end`, FR-024). A step that doesn't normalize may be one (fail closed)."""
+        op = self._normalized_step(ident)
+        return op is None or (op.kind in assembly_steps.JOINING and op.installs_unit)
+
+    def _order_view(self, ident: str, operation: JsonMap) -> JsonMap:
+        """Step `ident`'s entry with what the order rule resolves from the rest of the record: the standing of each
+        predecessor it names (FR-014, `_predecessor_inputs`) and the joint a unit install verifies (FR-024,
+        `_verified_joint`). Any other step is as it was, so its digests don't move."""
+        found = dict(operation)
+        if operation.get("predecessors"):
+            found["predecessor_order"] = self._predecessor_inputs(ident)
+        named = operation.get("verify_joint")
+        if isinstance(named, str) and self._order_reads_joint(ident):
+            found["verified_joint"] = self._verified_joint(ident, named)
+        return found
+
     def _subject_view(self, key: str, combined: Mapping[str, Any]) -> dict[str, Any]:
         policy = _get(self.use_case, "evidence_policy")
         requirements = self.record.requirements
@@ -1054,6 +1138,8 @@ class _Values:
         if key.startswith("op:"):
             operation = self._step_named(key[3:])
             retaining = self._retaining(operation) if operation is not None else []
+            if operation is not None:
+                operation = self._order_view(key[3:], operation)
             if operation is not None and retaining:
                 operation = {
                     **operation,

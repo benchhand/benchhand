@@ -297,3 +297,118 @@ def test_an_explicit_default_model_frame_leaves_a_made_parts_occurrences_fingerp
     assert _occurrences_of(root, "LMP-0004") == before
     edit(root, "parts/LMP-0004/part.yaml", _frame("part_local"))
     assert _occurrences_of(root, "LMP-0004") != before
+
+
+# r6p review of spec 006 at 4be6c85a (bhn-mol-592.13): the order rule reads where each predecessor stands (FR-014) and
+# the joint a unit install verifies (FR-024); the access check reads the joint a fasten verifies, its axis (FR-028).
+
+RING_ORDER = f"{ORDER}@{RING_BASE}"
+
+
+def _after_socket_insert(data: Any) -> None:
+    """ring_base names heat_set_socket_insert, a step on LMP-0010 and LMP-0004 that no part of ring_base names, as
+    its predecessor."""
+    _step(data, "ring_base")["predecessors"] = ["heat_set_socket_insert"]
+
+
+def _move_after(moved: str, anchor: str) -> Any:
+    def change(data: Any) -> None:
+        steps = data["operations"]
+        step = steps.pop(steps.index(_step(data, moved)))
+        steps.insert(steps.index(_step(data, anchor)) + 1, step)
+
+    return change
+
+
+def test_an_unrelated_predecessor_moved_past_the_step_stales_its_order_evidence(
+    built: tuple[Path, str],
+) -> None:
+    """Only heat_set_socket_insert moves: ring_base's own entry and its parts' are as they were, but its predecessor
+    now comes after it, so the order rule fails it."""
+    root, sha = built
+    edit(root, "assembly.yaml", _after_socket_insert)
+    _entries(root, sha, (ORDER, RING_BASE))
+    assert _assessed(root)[RING_ORDER] == ("pass", ["EV-001 process_planned pass"])
+    edit(root, "assembly.yaml", _move_after("heat_set_socket_insert", "ring_base"))
+    assert _assessed(root)[RING_ORDER] == ("stale", ["EV-001 relied on interface that changed"])
+
+
+def test_a_predecessor_moved_but_still_before_the_step_leaves_its_order_evidence_fresh(
+    built: tuple[Path, str],
+) -> None:
+    root, sha = built
+    edit(root, "assembly.yaml", _after_socket_insert)
+    _entries(root, sha, (ORDER, RING_BASE))
+    edit(root, "assembly.yaml", _move_after("heat_set_socket_insert", "press_base_pin"))
+    assert _assessed(root)[RING_ORDER] == ("pass", ["EV-001 process_planned pass"])
+
+
+def _joint(data: Any, ident: str) -> dict[str, Any]:
+    return next(joint for joint in data["joints"] if joint["id"] == ident)
+
+
+def _joint_field(ident: str, **values: Any) -> Any:
+    return lambda data: _joint(data, ident).update(values)
+
+
+# arm_sub's unit, benched on LMP-0002, fastened into LMP-0001 through J-001, whose child LMP-0002 is the unit's base.
+FASTEN_ARM = {
+    "id": "fasten_arm",
+    "kind": "fasten",
+    "part": "arm_sub",
+    "into": "LMP-0001",
+    "direction": [0, 0, -1],
+    "acceptance": {"kind": "seated", "features": ["boss_face", "link_face"]},
+    "verify_joint": "J-001",
+}
+
+
+def test_an_edit_to_the_joint_a_unit_install_verifies_stales_its_order_evidence(
+    built: tuple[Path, str],
+) -> None:
+    """FR-024: the order rule checks that the joint's child is the unit's base. Only the joint record changes."""
+    root, sha = built
+    edit(root, "assembly.yaml", lambda data: data["operations"].extend([BENCH_ARM, FASTEN_ARM]))
+    _entries(root, sha, (ORDER, "op:fasten_arm"))
+    ident = f"{ORDER}@op:fasten_arm"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 process_planned pass"])
+    edit(root, "assembly.yaml", _joint_field("J-001", child="LMP-0003"))
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on interface that changed"])
+
+
+# tighten_cap fastens LMP-0006 into LMP-0002 and verifies J-005 (parent LMP-0002, child LMP-0006).
+TIGHTEN_CAP = "op:tighten_cap"
+
+
+def _verified_fasten(data: Any) -> None:
+    _add_steps(data)
+    _step(data, "tighten_cap")["verify_joint"] = "J-005"
+
+
+def test_an_axis_only_edit_to_the_joint_a_fasten_verifies_stales_its_access_evidence(
+    built: tuple[Path, str],
+) -> None:
+    """FR-028: the access check tests the fasten's direction against the joint axis."""
+    root, sha = built
+    edit(root, "assembly.yaml", _verified_fasten)
+    _entries(root, sha, (ACCESS, TIGHTEN_CAP))
+    ident = f"{ACCESS}@{TIGHTEN_CAP}"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 geometrically_manufacturable pass"])
+    edit(root, "assembly.yaml", _joint_field("J-005", axis=[1, 0, 0]))
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on geometry that changed"])
+
+
+def test_an_edit_to_a_joint_no_step_verifies_leaves_the_order_and_access_evidence_fresh(
+    built: tuple[Path, str],
+) -> None:
+    """J-007 holds the base bushing: neither ring_base, with its predecessor, nor tighten_cap, with its joint,
+    reads it."""
+    root, sha = built
+    edit(root, "assembly.yaml", _after_socket_insert)
+    edit(root, "assembly.yaml", _verified_fasten)
+    _entries(root, sha, (ORDER, RING_BASE), (ORDER, TIGHTEN_CAP), (ACCESS, TIGHTEN_CAP))
+    edit(root, "assembly.yaml", _joint_field("J-007", axis=[1, 0, 0], origin=[0, 0, 41]))
+    found = _assessed(root)
+    assert found[RING_ORDER] == ("pass", ["EV-001 process_planned pass"])
+    assert found[f"{ORDER}@{TIGHTEN_CAP}"] == ("pass", ["EV-002 process_planned pass"])
+    assert found[f"{ACCESS}@{TIGHTEN_CAP}"] == ("pass", ["EV-003 geometrically_manufacturable pass"])
