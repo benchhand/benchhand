@@ -11,6 +11,12 @@
 # impact.py marks. Check arguments, such as drawing with jobs above 1 at L3,
 # are not expressible and are left out. The activation names are those of this kind's
 # rule_list scope (contracts/flow/activation.tsp).
+#
+# Every choice has an explanation, which reports the reason for each step the
+# choice leaves out because it doesn't apply: the prototype's fail-fast plan
+# skips the smoke sweep, the full sweep and the motion render of a version with
+# no independent movable joint (evidence.py _not_applicable, fail_fast.plan
+# not_applicable). The outputs are the fixture's tables, unchanged.
 name: prototype.checks_by_iteration
 rule:
   match:
@@ -30,6 +36,7 @@ rule:
         + (record.requirements.exists(r, r.binds_visibility)
         ? ["render.visibility"] : [])
         + (unit.role == "cad-analyst" ? ["fea.smoke_coarse"] : [])
+      explanation: '"the inner loop runs the scratch checks of the unit"'
     # "Commit (batch vN)", in the fail-fast order: build and validate, the
     # form check, static --changed-only, the smoke sweep, the renders; then
     # the record checks, and the stamp at a git commit of hw/.
@@ -49,6 +56,10 @@ rule:
         + (stale.items.exists(s, s.family == "sourcing")
         ? ["sourcing.selection"] : [])
         + (version.git_commit ? ["recheck.stamp"] : [])
+      explanation: >-
+        version.has_independent_joint
+        ? "sweep.smoke_changed and motion.default_render run: the version has an independent movable joint"
+        : "sweep.smoke_changed and motion.default_render are skipped: no independent movable joint"
     # "Provisional gate": it reads the commit results and runs no static or
     # sweep check again. It checks the evidence for the gate's stage, and
     # again after the decision advances flow.stage, because product.yaml is
@@ -62,6 +73,10 @@ rule:
         "static.result"]
         + (version.has_independent_joint ? ["sweep.smoke_result"] : [])
         + ["evidence.check_stage", "evidence.check_stage_after_advance"]
+      explanation: >-
+        version.has_independent_joint
+        ? "motion.default_render_result and sweep.smoke_result are read: the version has an independent movable joint"
+        : "motion.default_render_result and sweep.smoke_result are skipped: no independent movable joint"
     # "Full gate (approval)": fail-fast step 5 on the same vN. The full sweep
     # runs at L1 to L4: a skip at L2 or L3 needs a hash-proven carry-forward,
     # and no tool proves one yet. The motion render and the full sweep run
@@ -80,6 +95,14 @@ rule:
         + (stage == "reconcile" ? ["fea.stale_cases"] : [])
         + (stage in ["intent", "parts"] ? ["sourcing.selection"] : [])
         + ["evidence.check", "recheck.stamp"]
+      explanation: >-
+        stage in ["layout", "parts", "detail", "analysis"]
+        ? (version.has_independent_joint
+        ? "motion.default_render and sweep.full run: the version has an independent movable joint"
+        : "motion.default_render and sweep.full are skipped: no independent movable joint")
+        : (version.has_independent_joint
+        ? "motion.default_render runs; sweep.full is not scheduled at stage " + stage
+        : "motion.default_render is skipped: no independent movable joint")
     # "Design freeze". build_guide.py may preview; it is not a check.
     - condition: iteration == "design_freeze"
       output: >-
@@ -89,10 +112,21 @@ rule:
         && stale.items.exists(s, s.family == "sweep") ? ["sweep.full"] : [])
         + (stale.items.exists(s, s.family == "drawing") ? ["drawings.all"] : [])
         + (stale.items.exists(s, s.family == "fea") ? ["fea.stale_cases"] : [])
+      explanation: >-
+        !stale.items.exists(s, s.family == "sweep")
+        ? "sweep.full is not scheduled: no sweep evidence is stale"
+        : version.has_independent_joint
+        ? "sweep.full runs for the stale sweep evidence: the version has an independent movable joint"
+        : "sweep.full is skipped: no independent movable joint"
     # "Release": the guide and the seal run only after the user approved the
     # RELEASE gate ("After approval, seal"), so before it nothing runs;
     # release.py runs the evidence check itself and refuses a release
     # decision that isn't accepted.
     - condition: iteration == "release" && gates.entries.release.approved
       output: '["validate", "bom.reconcile", "build_guide", "release.seal"]'
+      explanation: '"the RELEASE gate is approved, so the build guide and the seal run"'
     - output: "[]"
+      explanation: >-
+        iteration == "release"
+        ? "nothing runs before the RELEASE gate is approved"
+        : "no check runs at iteration " + iteration

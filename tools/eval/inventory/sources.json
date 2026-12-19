@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "summary": {
-    "total": 2538,
+    "total": 2566,
     "by_kind": {
       "acceptance-scenario": 512,
       "design-plan": 32,
       "edge-case": 259,
-      "fr": 1063,
+      "fr": 1091,
       "register": 247,
       "sc": 185,
       "skill": 116,
@@ -108,14 +108,14 @@
         "stories": 7,
         "scenarios": 23,
         "edge_cases": 15,
-        "frs": 53,
+        "frs": 64,
         "scs": 10
       },
       "015": {
         "stories": 6,
         "scenarios": 21,
         "edge_cases": 8,
-        "frs": 53,
+        "frs": 70,
         "scs": 7
       },
       "016": {
@@ -17620,8 +17620,8 @@
         "file": "specs/010-provider-runtime/spec.md",
         "line": 293,
         "ref": "FR-029",
-        "text_sha256": "069fc6dd39c0cfb13c4e555a544f585e46bddda6906ab930a4db0f53a3d78228",
-        "text": "**FR-029**: The runtime MUST compute a provider's code digest once per provider process and report it in the `initialize` reply. The host MUST keep it for that process and give it to its consumers: the provenance stamp of spec 011 and the fact cache. The contract gains the field as a minor change (IR-206, bead bhn-4d2, edit-loop note gain 1, protocol §9, spec 011 FR-049). The digest is provenance that the provider reports, and nobody attests it: the host doesn't verify it, and adds no launch-time hash check (FR-046). A consumer MUST NOT treat an absent digest as a match, and a tool that seals, freezes or releases hashes the bytes it uses (spec 011 FR-051; security review S7). Each consumer owns that rule's acceptance in Phase 4. Spec 011's provenance step stamps an absent digest as absent. The fact cache treats an absent or differing digest as no cached fact. The host's side is that a provider that reports no digest gets none in `ProviderUse`, with no stand-in value.",
+        "text_sha256": "b6c6c37557ef2fc1aa55cabca07f753feef2b2f96f33624318df5c143dfb1a03",
+        "text": "**FR-029**: The runtime MUST compute a provider's code digest once per provider process and report it in the `initialize` reply. The host MUST keep it for that process and give it to its consumers: the provenance stamp of spec 011 and the fact cache. The contract gains the field as a minor change (IR-206, bead bhn-4d2, edit-loop note gain 1, protocol §9, spec 011 FR-049). The digest is provenance that the provider reports, and nobody attests it: the host doesn't verify it, and adds no launch-time hash check (FR-046). A consumer MUST NOT treat an absent digest as a match, and a tool that seals, freezes or releases hashes the bytes it uses (spec 011 FR-051; security review S7). Each consumer owns that rule's acceptance in Phase 4. Spec 011's provenance step stamps an absent digest as absent. The fact cache treats an absent or differing digest as no cached fact. The host's side is that a provider that reports no digest gets none in `ProviderUse`, with no stand-in value. The same holds for the runtime report of spec 015 (FR-033): the provider MAY send it in the `initialize` reply as `runtime`, the host keeps it for that process on `ProviderUse` without verifying it, and a provider that sends none gets none, with no stand-in value.",
         "spec": "010"
       },
       "report_only": false
@@ -24185,8 +24185,8 @@
         "file": "specs/014-mcp-server/spec.md",
         "line": 204,
         "ref": "FR-003",
-        "text_sha256": "3a51080c6fbcf7b7ed5d477331493114affe1ace5586bce65d3dce15e7b3215e",
-        "text": "**FR-003**: The server MUST answer `initialize` before provider warm-up finishes. Warm-up MUST NOT delay any call that needs no provider. (Source: design plan §8, first start.)",
+        "text_sha256": "c55fcd7eb8e693ec6830c307d79d16bc5edffe4e75b8eb651eb1634794ded096",
+        "text": "**FR-003**: The server MUST answer `initialize` before provider warm-up finishes. Warm-up MUST NOT delay any call that needs no provider. Warm-up is spec 010's background warmer (010 FR-036), started for the runnable provider selection of the bound configuration once a project binds (FR-054). With no bound project, or no runnable provider selected, nothing warms. The server adds no scheduler of its own. (Source: design plan §8, first start; critique C8.)",
         "spec": "014"
       },
       "report_only": false
@@ -24224,8 +24224,8 @@
         "file": "specs/014-mcp-server/spec.md",
         "line": 207,
         "ref": "FR-006",
-        "text_sha256": "131dc4ed9cbe497cbadcac0b4923fbde999dc9997aaa655b25ff1f2df60ecdf5",
-        "text": "**FR-006**: On end of input, SIGTERM, SIGINT or SIGHUP, the server MUST: 1. stop taking calls; 2. let calls in flight finish within the shutdown grace, and wait no longer for a call that is still running; 3. end every job through spec 004 and every provider through spec 010, also when a call is still running at the end of the grace; 4. exit, with status 0 on end of input and on a signal it handled. The grace is a registered limit, `server.shutdown_grace_s`, default 10 s. Shutdown MUST NOT depend on a client's cancel, and a client's cancel MUST NOT start shutdown (FR-020). At the first end signal the server MUST fix one exit deadline: the grace plus spec 004's stop allowance, the longest one job stop takes. It MUST start no queued job operation after that signal, MUST remove the `--http` token file, and MUST exit by that deadline even when a call, a job operation or a cleanup step is still running. A call still running when the server exits gets no audit entry, and the Phase 3 checklist MUST name that gap. (Source: ADR-0004; 004 FR-001, FR-031; design plan §8, container termination, inside the container; plan review rounds 1 and 2.)",
+        "text_sha256": "103a99b687b80b0c462ee6cfd5619783db332da50ce2366cd2730f60e85a05b4",
+        "text": "**FR-006**: On end of input, SIGTERM, SIGINT or SIGHUP, the server MUST: 1. stop taking calls; 2. let calls in flight finish within the shutdown grace, and wait no longer for a call that is still running; 3. end every job through spec 004 and every provider through spec 010, also when a call is still running at the end of the grace; 4. exit, with status 0 on end of input and on a signal it handled. The grace is a registered limit, `server.shutdown_grace_s`, default 10 s. Shutdown MUST NOT depend on a client's cancel, and a client's cancel MUST NOT start shutdown (FR-020). At the first end signal the server MUST fix one exit deadline: the grace plus spec 004's stop allowance, the longest one job stop takes. At that signal it MUST stop HTTP intake, remove the `--http` token file and start no queued job operation. It MUST exit by that deadline even when a call, a job operation or a cleanup step is still running, and no log flush MAY hold the exit. A second end signal MUST move the exit deadline to now. The acceptance MUST test each of two guarantees with its own deadline: - **Normal stop**: when cleanup finishes before the exit deadline, no process of the session remains when the server exits. - **Forced stop**: when the server exits at the deadline, or on a second signal, with a child still running, spec 004's job supervisor and spec 010's provider supervisor end each remaining process group within their own TERM-to-KILL grace after the exit (004 FR-031; 010 FR-024). The server adds no supervisor of its own. A call still running when the server exits gets no audit entry, and the Phase 3 checklist MUST name that gap. (Source: ADR-0004, 004 FR-001 and FR-031, 010 FR-024, design plan §8 (container termination, inside the container), plan review rounds 1 and 2, security review S6.)",
         "spec": "014"
       },
       "report_only": false
@@ -24235,10 +24235,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 217,
+        "line": 221,
         "ref": "FR-007",
-        "text_sha256": "400241f1a61b0daa5cc62c1edd4e247bcd3ba426503356f3770f8ca134a3d648",
-        "text": "**FR-007**: The server MUST be built on the MCP Python SDK v2. It MUST negotiate each protocol revision that SDK supports: 2026-07-28, and the earlier ones that the hosts tested at release use (2025-06-18 and 2025-11-25 in run 1). (Source: design plan §11; `docs/client-support.md` run 1.)",
+        "text_sha256": "d757e87cd03272dea98eb6466b053cdfecb9175ff6b060d7088f234d73c43565",
+        "text": "**FR-007**: The server MUST be built on the MCP Python SDK v2. It MUST negotiate each protocol revision that SDK supports: 2026-07-28, and the earlier ones that the hosts tested at release use (2025-06-18 and 2025-11-25 in run 1). A client that asks for a revision the server doesn't support MUST get the latest revision the server supports in its `initialize` result, as the MCP lifecycle defines. Whether to go on is then the client's choice. (Source: design plan §11; `docs/client-support.md` run 1; checklist transport CHK011.)",
         "spec": "014"
       },
       "report_only": false
@@ -24248,10 +24248,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 218,
+        "line": 222,
         "ref": "FR-008",
-        "text_sha256": "3f706f4729117cbc5b6d46e3bdda028c5c83a10e6a6fce5e1cca3e7e1aadb2d1",
-        "text": "**FR-008**: The server MUST read the client's capabilities and identity on 2026-07-28 from each request's own metadata, for that request only. On an earlier revision it MUST record them from `initialize` for that logical MCP session: the stdio connection, or one MCP session id over HTTP, never a network connection. It MUST make them available to the interaction layer (list item 26), and MUST hold the overrides for clients known to advertise wrongly in one place. (Source: design plan §11; ADR-0008; plan review round 1, Q8.)",
+        "text_sha256": "c34b20178eae53ff8ff5f2ebbcedf1a48e3b6b1c7d2f9b6998a7598137591959",
+        "text": "**FR-008**: The server MUST read the client's capabilities and identity on 2026-07-28 from each request's own metadata, for that request only. On an earlier revision it MUST record them from `initialize` for that logical MCP session: the stdio connection, or one MCP session id over HTTP, never a network connection. It MUST make them available to the interaction layer (list item 26), and MUST hold the overrides for clients known to advertise wrongly in one place. A legacy profile MUST be removed when the SDK ends or expires its logical MCP session, never on a TCP disconnect. No client's profile MAY reach another client's calls. (Source: design plan §11; ADR-0008; plan review round 1, Q8; security review S7.)",
         "spec": "014"
       },
       "report_only": false
@@ -24261,10 +24261,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 219,
+        "line": 223,
         "ref": "FR-009",
-        "text_sha256": "9fa3a235bff481ca0b4e8bd2c9a9358c3e2d2569ee9225f34da1593cb8d84518",
-        "text": "**FR-009**: The server MUST NOT send form or URL elicitation, sampling requests, or a request in the middle of a call. It advertises tools, resources and prompts. (Source: ADR-0018; `docs/client-support.md`, `NoBackChannelError` on 2026-07-28.)",
+        "text_sha256": "76e99cc50af2837ad756786c67d73486e45b54aad091bdd94ce5e0dad346e610",
+        "text": "**FR-009**: The server MUST NOT send form or URL elicitation, sampling requests, or a request in the middle of a call. It advertises tools, resources and prompts, and not `logging`, so spec 010's host keeps every provider `$/log` in its own log (010 FR-012). (Source: ADR-0018; `docs/client-support.md`, `NoBackChannelError` on 2026-07-28; ledger 010-M7.)",
         "spec": "014"
       },
       "report_only": false
@@ -24274,7 +24274,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 220,
+        "line": 224,
         "ref": "FR-010",
         "text_sha256": "84bb007b1c26a6e86ed503e5453eea2b347e0fc285f2fcd75c82e5d5183a3675",
         "text": "**FR-010**: The server MUST deliver spec 008's server instructions text, byte for byte, as the `instructions` of its `initialize` result. (Source: ADR-0011; 008 FR-029, SC-008.)",
@@ -24287,10 +24287,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 224,
+        "line": 228,
         "ref": "FR-011",
-        "text_sha256": "c48e65c8b780d20a4791e4bf1617b8d1ea9286b2c89619f4b6febb648eecb7e6",
-        "text": "**FR-011**: The listed tools MUST be exactly `ToolRegistry.view(mcp)` of the flag-on registry: every descriptor whose access isn't `admin`. Each listing MUST take its name, title and description from the descriptor, and its input and output schemas from the bundled schemas of its registry entry, unchanged. (Source: ADR-0017; 011 FR-064; epic `bhn-3ca0` note, PR #16 review.)",
+        "text_sha256": "05a0dd5e1b6f53e543e332294afe7270ae14ed286a1de6bcc318825e90094891",
+        "text": "**FR-011**: The listed tools MUST be exactly `ToolRegistry.view(mcp)` of the flag-on registry: every descriptor whose access isn't `admin`. Each listing MUST take its name, title and description from the descriptor, and its input and output schemas from the bundled schemas of its registry entry, structurally equal to the parsed bundled schema. FR-062 says which tools the view may hold. (Source: ADR-0017; 011 FR-064; epic `bhn-3ca0` note, PR #16 review; critique C3, C7.)",
         "spec": "014"
       },
       "report_only": false
@@ -24300,7 +24300,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 225,
+        "line": 229,
         "ref": "FR-012",
         "text_sha256": "4d896f7ea744117f1d6c270edb8302eafa5fa002fda07210650edba0215e211f",
         "text": "**FR-012**: Each listed tool's annotations MUST come from its descriptor's annotations: read-only, destructive, idempotent and open world. (Source: 011, descriptor annotations; constitution II.)",
@@ -24313,7 +24313,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 226,
+        "line": 230,
         "ref": "FR-013",
         "text_sha256": "011326f618a84267aac5fd9e70ae30f092f1e310572b40a8938fe843e5bc3efa",
         "text": "**FR-013**: The server MUST build the chain once at start over `ToolRegistry.tools()`, the whole flag-on registry, so that dispatch, not the listing, refuses an `admin` tool. (Source: epic `bhn-3ca0` note, PR #16 review; 011 FR-064.)",
@@ -24326,7 +24326,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 227,
+        "line": 231,
         "ref": "FR-014",
         "text_sha256": "4f0ff024057e174ff0a4d8e4c9d4a3e717003df65ef715eda514ec08de4c7106",
         "text": "**FR-014**: No server module MAY import a tool body. The server reaches a body only through the registry and the chain. (Source: 011 FR-022, FR-060, bead `bhn-aeb9`.)",
@@ -24339,7 +24339,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 231,
+        "line": 235,
         "ref": "FR-015",
         "text_sha256": "e126bdf3dc05e34fbdb164d9e941c2b6981a49fda13f1e339d38d19d977d685e",
         "text": "**FR-015**: For a tool call, the edge MUST pass the chain the tool name as sent, the original bytes of the request's `arguments` member where the transport keeps them, and a call context with surface `mcp`. The original bytes MUST be the member's bytes as the client sent them, never a re-serialised form, so the chain's argument bound counts what was sent. An `arguments` member that isn't an object MUST still reach the chain, which gives its audited refusal: the SDK's own params check MUST NOT answer it. A missing `arguments` member MUST be passed as the bytes of an empty object. (Source: 011 FR-036, FR-064, FR-067, FR-069; epic `bhn-3ca0` note; plan review rounds 1 and 2.)",
@@ -24352,7 +24352,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 232,
+        "line": 236,
         "ref": "FR-016",
         "text_sha256": "97bf74307644d3410e5d567992993119e190edb2aa62a280cfb90fbeb0b5d09d",
         "text": "**FR-016**: Where the transport keeps no original bytes, the edge MUST pass the RFC 8785 bytes of the parsed value. The phase doc MUST name the gap: a duplicate key in such a request can't be detected at that edge. (Source: epic `bhn-3ca0` note, 011 PR #16 supervisor ruling.)",
@@ -24365,7 +24365,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 233,
+        "line": 237,
         "ref": "FR-017",
         "text_sha256": "d609654a7533b847a7ef0aa7cb5bb05b7037e73b3af4f8a0a97d368af1b94154",
         "text": "**FR-017**: An unknown or `admin` tool name MUST go to the chain like any other name, so the answer is the chain's envelope with its audit entry. The server MUST NOT answer such a call with a protocol error. (Source: 011 FR-064.)",
@@ -24378,7 +24378,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 234,
+        "line": 238,
         "ref": "FR-018",
         "text_sha256": "3162169ebfae801c40e062cd7cd530066355c46a2b68d9f11a9f81aa6ddbccda",
         "text": "**FR-018**: The call context MUST hold these fields: - the session's project root, or none; - the session id and a fresh call id; - the benchhand version and surface `mcp`; - the folders of the named roots `user-config`, `package` and `provider`. No client value MAY set the surface or a root. (Source: 011 FR-064, FR-065.)",
@@ -24391,10 +24391,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 241,
+        "line": 245,
         "ref": "FR-019",
-        "text_sha256": "83753d62840e5319297a7101c4f302f665faec880545e92a469ee4424e36ae94",
-        "text": "**FR-019**: The server MUST offer one in-process call entry over the same chain, with surface `debug`, for spec 009's `debug call`. It MUST need no MCP client. (Source: ADR-0001; 009 FR-046; 011 FR-060.)",
+        "text_sha256": "d2459ddd755dd39b92c07cf736bcd92a29e189333662f2e08f0c5f5ad00ce49e",
+        "text": "**FR-019**: The server and spec 009's `debug call` MUST build their registry and chain through the one existing seam: `build_chain` with its `RunInputs`, called by spec 009's edge builder. Spec 009 owns the in-process `debug` entry (009 FR-046), which needs no MCP client, and its parity test compares that entry with this server's `mcp` entry (bead `bhn-ne1a`). This spec adds no second debug entry. No server module MAY import a body factory, or hold a second configuration or error-mapping path. (Source: ADR-0001; 009 FR-046; 011 FR-060; critique C1.)",
         "spec": "014"
       },
       "report_only": false
@@ -24404,7 +24404,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 242,
+        "line": 246,
         "ref": "FR-020",
         "text_sha256": "8021ce1ecdf5d6893e0f21aabb7bf861a925d8f486a61ef6098921a98d4f3f18",
         "text": "**FR-020**: A client's cancel of a synchronous call MUST NOT interrupt its body. The call MUST complete with its audit entry and stamp, and the server MAY drop the response. A job is cancelled only by `jobs.cancel`. (Source: 011 FR-043, audit of every call; 004 FR-047.)",
@@ -24417,7 +24417,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 246,
+        "line": 250,
         "ref": "FR-021",
         "text_sha256": "0ea2a5045b6a0c14e1ff1f224ea371a23a256c02791706ab0ab4edeb46e95199",
         "text": "**FR-021**: Every tool result MUST carry the chain's envelope as its structured content, valid against the tool's output schema. (Source: design plan §6a; ADR-0017.)",
@@ -24430,7 +24430,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 247,
+        "line": 251,
         "ref": "FR-022",
         "text_sha256": "7d0f503f107d20d84468be9c06b72aeae6eb1c77817140b1466ff7d9a1630fd9",
         "text": "**FR-022**: A result MUST be marked as a tool error exactly when the envelope's status is `error`. `refused`, `pending` and `ok` are not tool errors. (Source: 008, envelope statuses; constitution V.)",
@@ -24443,10 +24443,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 248,
+        "line": 252,
         "ref": "FR-023",
-        "text_sha256": "4a691935c6b95b0f5cc9c332fae250d3eb5794dc1940d1f853013e5d5985312a",
-        "text": "**FR-023**: Every tool result MUST also carry one text block that holds the same envelope as compact JSON, because the baseline host has plain tool calls and text results only. Spec 008's result bound applies to the envelope, so the message on the wire is at most about twice that bound. (Source: owner, 2026-12-03, clarify Q4; 008 FR-033, FR-037; ADR-0018; `docs/client-support.md`.)",
+        "text_sha256": "729e7b819d06f3baa89dc39445d6c0290e995f8cb71d2e2a6b39a2b60736e547",
+        "text": "**FR-023**: Every tool result MUST also carry one text block that holds the same envelope as compact JSON, because the baseline host has plain tool calls and text results only. Spec 008's result bound applies to the envelope value. It isn't a bound on the message on the wire: the structured copy, the text copy with its JSON string escaping and the protocol framing come on top of it. (Source: owner, 2026-12-03, clarify Q4; 008 FR-033, FR-037, ADR-0018, `docs/client-support.md`, critique C7.)",
         "spec": "014"
       },
       "report_only": false
@@ -24456,10 +24456,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 249,
+        "line": 253,
         "ref": "FR-024",
-        "text_sha256": "cae6ed4c2dff6e3925c9243c675d2dd22b1b2127b6a5c4dcf6d23a25a5db70eb",
-        "text": "**FR-024**: The server MUST NOT change, cut or re-serialise the envelope's content. Spec 008's cut and spec 011's fallback decide its size. (Source: 008 FR-037; 011 FR-063.)",
+        "text_sha256": "30de3aa1bc3c8f424921b046e9ed9a4a7ef511b7e15ab89046c40d458b1923f7",
+        "text": "**FR-024**: The server MUST NOT change or cut the envelope value the chain returns. It serialises that one value twice, as structured content and as the text block, and changes nothing in it. Spec 008's cut and spec 011's fallback decide its size. (Source: 008 FR-037; 011 FR-063; critique C7.)",
         "spec": "014"
       },
       "report_only": false
@@ -24469,7 +24469,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 253,
+        "line": 257,
         "ref": "FR-025",
         "text_sha256": "764807705b421cb1827ac7ee45e7477b0e2dffa99746a518490fbe741f3a4394",
         "text": "**FR-025**: Each server process MUST have one session, with a random id made at start, holding no path, time or count. The session ends when the process ends. Jobs and retrieve handles live as long as it. (Source: 004 FR-001; 008 FR-040; 011 FR-069.)",
@@ -24482,10 +24482,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 254,
+        "line": 258,
         "ref": "FR-026",
-        "text_sha256": "ed0169e89fefb71be949638be94f7ba7d856e37da36d3ea0aaa43091a0994b90",
-        "text": "**FR-026**: The server MUST resolve the session's project from these sources in order, taking the first that holds a record as spec 003 defines it: 1. `--project`; 2. the one client root that holds a record, or, when several do, the root equal to the working directory; 3. the working directory. A `--project` folder that holds no record MUST be a start error. The working directory MUST NOT bind until the client's roots are known or shown to be unavailable, and it MUST wait no later than one discovery deadline fixed when the client initialises, set by the registered limit `server.roots_discovery_timeout_s`, default 2 s. The server MUST ask for the roots outside any tool call, so a client on an earlier revision that sends them only on request is still heard. (Source: design plan §8, steps 1 and host notes; capability `project-session`; plan review rounds 1 and 2.)",
+        "text_sha256": "44b4565e404a2c21e31fe1ad36410dfc01233425ed876da9931fb431981f93f1",
+        "text": "**FR-026**: The server MUST resolve the session's project from these sources in order, taking the first that holds a record as spec 003 defines it: 1. `--project`; 2. the one client root that holds a record, or, when several do, the root equal to the working directory; 3. the working directory. A `--project` folder that holds no record MUST be a start error. The working directory MUST NOT bind until the client's roots are known or shown to be unavailable, and it MUST wait no later than one discovery deadline, set by the registered limit `server.roots_discovery_timeout_s`, default 2 s. The deadline starts at the client's `initialized` notification on a revision before 2026-07-28, and at the first request on 2026-07-28, whose requests carry their roots in their own metadata. The server MUST ask for the roots outside any tool call, so a client on an earlier revision that sends them only on request is still heard. The first binding MUST be one atomic step: when two sources or two clients race, one binding wins and stays for the session (FR-028). Each candidate MUST pass the containment check of FR-055. (Source: design plan §8, steps 1 and host notes; capability `project-session`; plan review rounds 1 and 2; security review S2, S7.)",
         "spec": "014"
       },
       "report_only": false
@@ -24495,10 +24495,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 260,
+        "line": 264,
         "ref": "FR-027",
-        "text_sha256": "a0f65d7b27723ad49c1829fcce878ed5478f0420427360fd5e07245905f4d7bd",
-        "text": "**FR-027**: `project.open` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. With no argument it MUST report the bound project; with an absolute folder it MUST bind the session to that folder when none is bound and the folder holds a record. Its payload MUST name the project root, the source that set it, and whether the project is read-only. Its input and payload contracts MUST have one TypeSpec source. (Source: catalogue `project.open`; capability `project-session`; ADR-0017; 011 FR-057.)",
+        "text_sha256": "0077e8bab10eaa9c7e067e84677c8231c5432904be4b9e32996c7d01f532c16e",
+        "text": "**FR-027**: `project.open` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. With no argument it MUST report the bound project; with an absolute folder it MUST bind the session to that folder when none is bound and the folder holds a record. A call that names the folder already bound MUST return `ok` with the bound project's payload, its `source` unchanged. Its payload MUST name the project root, the source that set it, and whether the project is read-only. Its input and payload contracts MUST have one TypeSpec source. (Source: catalogue `project.open`; capability `project-session`; ADR-0017; 011 FR-057.)",
         "spec": "014"
       },
       "report_only": false
@@ -24508,10 +24508,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 261,
+        "line": 265,
         "ref": "FR-028",
-        "text_sha256": "118da6bc623e655febfab47e43fd9801464b6c66e70a15633f070bf99a0ea8cd",
-        "text": "**FR-028**: `project.open` MUST be refused with a reason and a next action, never a raised error, in two cases: - the folder holds no record. The next action MUST be the GROUND spec's create tool once it is in the `mcp` view, and `flow.guide` until then; - a project is bound and the folder is a different one. The session keeps its project, and the reason says to start the server in the other project. (Source: owner, 2026-12-03, clarify Q1 and Q2; 011 FR-064 refusal form; 008 next actions.)",
+        "text_sha256": "657b862538267466b6a7052b36335828d323142494ee28b34af77eaffbfcf9fd",
+        "text": "**FR-028**: `project.open` MUST be refused with a reason and a next action, never a raised error, in two cases: - the folder holds no record. The next action MUST be `flow.guide`. The GROUND spec's change that registers its create tool names that tool here as the next action (FR-053); - a project is bound and the folder is a different one. The session keeps its project, and the reason says to start the server in the other project. (Source: owner, 2026-12-03, clarify Q1 and Q2; 011 FR-064 refusal form; 008 next actions.)",
         "spec": "014"
       },
       "report_only": false
@@ -24521,10 +24521,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 266,
+        "line": 270,
         "ref": "FR-029",
-        "text_sha256": "c0424d7561289c218edd22ed2a2d9bcddb3f698da4905a10d8a49d3bad7c34da",
-        "text": "**FR-029**: The server MUST read Codex's `codex/sandbox-state` capability when present, and report a read-only project in `project.open`. It MUST NOT refuse a write tool for it, because gates and steering aren't security controls. (Source: design plan §8; design plan D3; ADR-0003.)",
+        "text_sha256": "1d7675e283b0daca18d5e1c790ac0a86fda6e804b65a5a07cebc999020c4a293",
+        "text": "**FR-029**: The server MUST read Codex's `codex/sandbox-state` capability when present, and report a read-only project in `project.open` from the profile of the client that made the call (FR-008). One client's sandbox state MUST NOT be reported to another. The server MUST NOT refuse a write tool for it, because gates and steering aren't security controls. (Source: design plan §8; design plan D3; ADR-0003; security review S7.)",
         "spec": "014"
       },
       "report_only": false
@@ -24534,7 +24534,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 270,
+        "line": 274,
         "ref": "FR-030",
         "text_sha256": "8b91a9236859356ffcc0b6fc6c726762ebe2018d959f9883f8ca7cae46c787bb",
         "text": "**FR-030**: Each resource and prompt MUST be an enhancement over a baseline tool that returns the same content. The server MUST list a resource or prompt only when its baseline tool is in the `mcp` view. (Source: ADR-0018; catalogue \"MCP resources, prompts and Apps\".)",
@@ -24547,7 +24547,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 271,
+        "line": 275,
         "ref": "FR-031",
         "text_sha256": "f7ae940a5e05a0519ae3990da4e648be5bf6ef5f959d0794fbf2178435706e49",
         "text": "**FR-031**: A resource read or a prompt get MUST run as a call of its baseline tool through the chain, with surface `mcp`, so it gets the same validation, audit and provenance. (Source: 011 FR-022; constitution I.)",
@@ -24560,10 +24560,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 272,
+        "line": 276,
         "ref": "FR-032",
-        "text_sha256": "062c01ceefee3c19da03c60e23582c8a3dd3161c369df3fe3c1210ba47579ff9",
-        "text": "**FR-032**: Phase 3 MUST serve `guide://stage/<stage>` resources and a `stage` prompt, shown as `/benchhand:stage`, over `flow.guide`, publishing spec 008's one guide source. A read of `guide://stage/<stage>` MUST call `flow.guide` with that stage as its optional `stage` argument, which spec 008 adds to its guide request. Until that argument exists, only the project's current stage MAY be served. (Source: design plan §9; 008 FR-028; catalogue `guide-service`; lead ruling D1, 2026-12-03.)",
+        "text_sha256": "1d8bb028da33f88a91d8dce3a297df3fb345d2d5ad282caddeb63ae71683b16c",
+        "text": "**FR-032**: Phase 3 MUST serve `guide://stage/<stage>` resources and a `stage` prompt, shown as `/benchhand:stage`, over `flow.guide`, publishing spec 008's one guide source. A read of `guide://stage/<stage>` MUST call `flow.guide` with that stage as its optional `stage` argument, which spec 008 adds to its guide request. Until that argument exists, only the project's current stage MAY be served, and with no bound project no guide resource is listed. Once it exists, the server lists one `guide://stage/<stage>` for each stage of the shipped flow. For a stage other than the current one, spec 008 defines the answer as reference guidance, marked as not the current stage, with no live gate or transition advice for that stage. The server passes that answer on unchanged and holds no guide logic. The server MUST send the resource list-changed notification after a project binds. (Source: design plan §9, 008 FR-028, catalogue `guide-service`, lead ruling D1 of 2026-12-03, critique C5.)",
         "spec": "014"
       },
       "report_only": false
@@ -24573,7 +24573,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 273,
+        "line": 277,
         "ref": "FR-033",
         "text_sha256": "41fe854b5a7bad58efa143e339424e300b86f1744aed2c59c8795ddd45ba811b",
         "text": "**FR-033**: The server MUST serve the record as resources once `record.read` is in the `mcp` view. The typed record operations spec (epic `bhn-32ac`) owns `record.read`, and until it lands no record resource is listed. (Source: owner, 2026-12-03, clarify Q5; design plan Phase 3; catalogue `record-store`, `record-ops`.)",
@@ -24586,7 +24586,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 274,
+        "line": 278,
         "ref": "FR-034",
         "text_sha256": "622179f6fb81d089d0eacb2d0e47e70913b0617cd536dd6157217a48f2e32e76",
         "text": "**FR-034**: No guidance or workflow step MAY depend on a resource or prompt reaching the model. (Source: 008 FR-033; ADR-0018.)",
@@ -24599,7 +24599,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 278,
+        "line": 282,
         "ref": "FR-035",
         "text_sha256": "7ac9ce68e42a720c3e67de9b5e2fd9820a29a66c4128c7614a5496c66587a99c",
         "text": "**FR-035**: The server MUST bind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` from their registry entries to spec 004's operations, and turn each typed outcome into an envelope with spec 008's builder. The replay outcomes MUST follow User Story 4, scenario 2. `jobs.start` MUST sit behind the feature flag `jobs-start` on its spec 004 descriptor. That flag is off by default until Phase 4. With the flag off, `jobs.start` MUST NOT be listed or callable. This spec MUST NOT bind a `jobs.start` body, and no shipped registry MAY hold `jobs.start`'s entry, until its descriptor carries that flag. `jobs.status`, `jobs.result` and `jobs.cancel` MUST NOT wait on `jobs.start`. (Source: bead `bhn-3ca0.1`, 004 FR-021, FR-046, FR-047 and LD2; 011 FR-013; lead ruling D2, 2026-12-03.)",
@@ -24612,7 +24612,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 279,
+        "line": 283,
         "ref": "FR-036",
         "text_sha256": "cfd3b0288cc4d30a28a095bcc045eed1135b78ee41af64712c214e601be39d3c",
         "text": "**FR-036**: A job MUST keep running when its starting call drops or its client disconnects, and a later connection MUST fetch its status and result by id. (Source: 004 FR-029, FR-030.)",
@@ -24625,7 +24625,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 280,
+        "line": 284,
         "ref": "FR-037",
         "text_sha256": "fd577faf2fa9479dc10354ecda6bc5c5925aeee8c8ec83f7eb696d868859ea00",
         "text": "**FR-037**: The `jobs.result` call MUST get its own audit entry and stamp, and the kept result inside it MUST keep the RFC 8785 sha256 its finaliser wrote. (Source: 004 FR-049; 011 A4; bead `bhn-3ca0.1`.)",
@@ -24638,10 +24638,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 284,
+        "line": 288,
         "ref": "FR-038",
-        "text_sha256": "6f15ee37684dcaf4d8e66ffc29cd03c1da7c9e5ebbbfb83514110c99f18025f1",
-        "text": "**FR-038**: The server MUST refuse a request message over its request bound before parsing it whole, without reaching the chain, and keep serving. The bound is the registered limit `server.max_request_bytes`, default 2 MiB, ceiling 32 MiB. It MUST be at least the argument bound the chain enforces plus 64 KiB, so that arguments between the two get the chain's audited `chain.validation.arguments_too_large` refusal. A lower value MUST be refused at start with `settings.limit_out_of_range`. The bound in force MUST be the only request bound on each transport: no library default MAY refuse a smaller request first. (Source: 011 FR-069; epic `bhn-3ca0` note; ADR-0024; CWE-400.)",
+        "text_sha256": "dc300457080774422efc48082bf1f3ae9b1a60512a72244b82f58deb81333711",
+        "text": "**FR-038**: The server MUST refuse a request message over its request bound before parsing it whole, without reaching the chain, and keep serving. The bound is the registered limit `server.max_request_bytes`, default 2 MiB, ceiling 32 MiB. It MUST be at least the argument bound the chain enforces plus 64 KiB, so that arguments between the two get the chain's audited `chain.validation.arguments_too_large` refusal. A lower value MUST be refused at start with `settings.limit_out_of_range`. A refused request MUST get the JSON-RPC error `-32600` with `data.code` `server.request_too_large` when its `id` is readable in its first 64 KiB. Over HTTP the response has status 413 and the same body. The bound in force MUST be the only request bound on each transport: no library default MAY refuse a smaller request first. (Source: 011 FR-069; epic `bhn-3ca0` note; ADR-0024; CWE-400.)",
         "spec": "014"
       },
       "report_only": false
@@ -24651,10 +24651,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 285,
+        "line": 289,
         "ref": "FR-039",
-        "text_sha256": "15657b7c7d4097db8f4f10d64aa1332971f619e9f2d454d42ff889ade1fc754d",
-        "text": "**FR-039**: The server MUST run at most `server.max_in_flight_calls` calls at once, default 8, ceiling 64. Further calls MUST wait in arrival order, at most `server.max_waiting_calls`, default 64, ceiling 1024. A call beyond that MUST get a protocol error with the code `server.busy`, logged on stderr. This edge refusal is the one call outcome without an audit entry, and the phase doc MUST name it. (Source: 011 FR-069; ADR-0024; CWE-770.)",
+        "text_sha256": "233e5f7bbd09cc0832f44b21d2f281674af8accba52ec78ce3dc983eaa719ce9",
+        "text": "**FR-039**: The server MUST run at most `server.max_in_flight_calls` calls at once, default 8, ceiling 64. Further calls MUST wait in arrival order, at most `server.max_waiting_calls`, default 64, ceiling 1024. A call beyond that MUST get the JSON-RPC error `-32000` with the message and `data.code` `server.busy`, logged on stderr, over HTTP in the response body. Resource reads and prompt gets are calls of their baseline tools and count against both budgets (FR-031). Four call outcomes get no audit entry, and the phase doc MUST name each: the `server.busy` refusal, a request over the request bound (FR-038), a waiting call that its client cancels before it is admitted, and a call still running when the server exits (FR-006). (Source: 011 FR-069; ADR-0024; CWE-770; checklist transport CHK007 to CHK009.)",
         "spec": "014"
       },
       "report_only": false
@@ -24664,10 +24664,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 286,
+        "line": 290,
         "ref": "FR-040",
-        "text_sha256": "9e090c069391812d332468537b13420979091c0ceb33b85f81fa9120bd0b7998",
-        "text": "**FR-040**: Every `server.*` limit MUST be registered in spec 009's limit registry. Every layer follows plain precedence within the entry's ceiling (spec 009 FR-074). The project's values MUST apply whenever its project binds, at start or later through a root, the working directory or `project.open`. They MUST be cross-checked like the start values (FR-038) and applied with the binding in one step. A project value that fails a check MUST be ignored for that limit with `settings.limit_out_of_range`. (Source: ADR-0024, decisions 2 and 3, and its amendment; ADR-0026; plan review rounds 1 and 2.)",
+        "text_sha256": "9822481e7912019b29a2a8d9c93d06770985471e2d14bb5b566b878083be204e",
+        "text": "**FR-040**: Every `server.*` limit MUST be registered in spec 009's limit registry. Every layer follows spec 009's plain precedence within the entry's ceiling, with `--limit` above the project's file for the life of the process (009 FR-072, FR-074). A project's values MUST apply whenever its project binds, at start or later through a root, the working directory or `project.open`, as part of the binding snapshot of FR-056. Two limits never rise above their startup values, because the HTTP body cap and the worker pool are fixed at start: `server.max_request_bytes` and `server.max_in_flight_calls`. The FR-038 cross-check MUST compare the request bound with the argument bound of the chain that the binding installs. A project value that fails that cross-check MUST be ignored for that limit only, with `settings.limit_out_of_range`, and the binding goes ahead. A project file that fails spec 009's loader check (009 FR-073) is a different case: the binding is refused with the loader's findings, and the session stays unbound. (Source: ADR-0024 decisions 2 and 3 and its amendment, ADR-0026, plan review rounds 1 and 2, critique C2, task review T4.)",
         "spec": "014"
       },
       "report_only": false
@@ -24677,7 +24677,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 290,
+        "line": 294,
         "ref": "FR-041",
         "text_sha256": "1f26a92991b8bf08ff4d5c87dbd2de5e1c6624a18d0ba6fb16f39536f6ec9b97",
         "text": "**FR-041**: With `--http`, the server MUST serve MCP's streamable HTTP transport on a loopback address only, never on another interface. Phase 3 MUST offer no option that sets the listen address. (Source: owner, 2026-12-03, clarify Q3; ADR-0010; design plan §3.)",
@@ -24690,10 +24690,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 291,
+        "line": 295,
         "ref": "FR-042",
-        "text_sha256": "7860d2a1edf24934519f6e5b7a76b4de81183195a9c3b9edc4c093e1eae6936d",
-        "text": "**FR-042**: With `--http`, every request MUST carry a bearer token, made at start from a secure random source. The server MUST refuse these requests before any MCP handling: - a request without the token, or with a wrong one; - a request whose `Host` isn't the loopback address and port; - a request whose `Origin` isn't loopback. The token MUST be written only to a file private to the user, mode 0600. It MUST NOT appear on stdout, on stderr or in the audit. (Sources: ADR-0010 consequences, design plan §3, MCP transport security, constitution X, CWE-346 and CWE-352.)",
+        "text_sha256": "a584f147dd56012cfc3c12d0c6db1c571aaa149dc1af3a3a0e4b0c3917e96040",
+        "text": "**FR-042**: With `--http`, every request MUST carry a bearer token, made at start from a secure random source. The server MUST refuse these requests before any MCP handling: - a request without the token, or with a wrong one; - a request whose `Host` isn't `127.0.0.1:<port>` or `localhost:<port>`; - a request with an `Origin` header other than `http://127.0.0.1:<port>` or `http://localhost:<port>`. A request with no `Origin` header, as native clients send, passes this check. The token MUST be written only to a file private to the user, mode 0600, and never put in a URL. FR-063 keeps it out of every other sink. (Sources: ADR-0010 consequences, design plan §3, MCP transport security, constitution X, CWE-346 and CWE-352; security review S5.)",
         "spec": "014"
       },
       "report_only": false
@@ -24703,10 +24703,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 300,
+        "line": 304,
         "ref": "FR-043",
-        "text_sha256": "d34d5dfcc66b04dd63eb715b6e23ef34c845bffcccbcba6d8d49e35da8ac0e65",
-        "text": "**FR-043**: The server MUST define the boundary of spec 011's telemetry slot: it carries only the fields of 011 FR-066's allowlist. Nothing MAY leave the machine unless the user's own file enables an exporter; a project's file MUST NOT enable one. Until then, the slot passes every call through. (Source: 011 FR-054, FR-066; ADR-0024, decision 5; constitution X.)",
+        "text_sha256": "7e995eecf4e9bc7df07dfb9efe89de588f741709cf4ba24e37b20b5f98e5b70b",
+        "text": "**FR-043**: The server MUST define the boundary of spec 011's telemetry slot: it carries only the fields of 011 FR-066's allowlist. Nothing MAY leave the machine unless the user's own file enables an exporter; a project's file MUST NOT enable one. Phase 3 ships no exporter, so the slot passes every call through unchanged. (Source: 011 FR-054, FR-066; ADR-0024, decision 5; constitution X.)",
         "spec": "014"
       },
       "report_only": false
@@ -24716,10 +24716,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 304,
+        "line": 308,
         "ref": "FR-044",
-        "text_sha256": "356b04c47990332d5db597b325ef1f5e62489cb83af30f3d968cb6f0b1eee709",
-        "text": "**FR-044**: The server's acceptance MUST call every tool of the `mcp` view through a scripted stdio client: once with valid arguments, and once with an invalid variant generated from its input contract. For each call it MUST find an envelope that validates, its audit entry and its stamp. (Source: 011 FR-056, FR-060, SC-002.)",
+        "text_sha256": "d67e0ca7714770baf8650755756a0a33d519674cb0f341f8942be0661e3e1691",
+        "text": "**FR-044**: The server's acceptance MUST call every tool of the `mcp` view through a scripted stdio client. It MUST first check that view against the expected Phase 3 tool inventory, which the phase doc lists: a missing tool and an unexpected one each fail the run. Each tool gets: - one valid call from a named fixture state, with its expected status and payload, never `tool.not_built`. A call that changes the record runs on its own fresh fixture copy; - one invalid variant generated from its input contract, which MUST give the chain's validation finding and leave no effect of the body. In these healthy fixtures each call MUST have an envelope that validates, its audit entry and its stamp. The named failure outcomes are tested apart: a provenance warning in place of a stamp (008 FR-045) and an audit append that fails (011 FR-068). (Source: 011 FR-056, FR-060, SC-002; critique C9; task review T3.)",
         "spec": "014"
       },
       "report_only": false
@@ -24729,7 +24729,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 305,
+        "line": 313,
         "ref": "FR-045",
         "text_sha256": "361e784983ca423460c4c59b7b1ac9895a60d0268eff3a4b10ea874b86e9b5cb",
         "text": "**FR-045**: The acceptance MUST show that a server start with a body lacking a descriptor is refused. (Source: 011 FR-056, SC-001.)",
@@ -24742,7 +24742,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 306,
+        "line": 314,
         "ref": "FR-046",
         "text_sha256": "4a5646214b23c8327825462679d123da70088c2070ad37a36bb1820fd8ae0af7",
         "text": "**FR-046**: The acceptance MUST run once per supported protocol revision of FR-007, and MUST use mock client profiles for the capability cases. (Source: ADR-0008, consequences; ADR-0009.)",
@@ -24755,7 +24755,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 307,
+        "line": 315,
         "ref": "FR-047",
         "text_sha256": "5e3cddc7295a63e2f4a401dc20d7ca498e3214acf701739945a04d9d3712022b",
         "text": "**FR-047**: Removed (ADR-0026).",
@@ -24768,7 +24768,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 311,
+        "line": 319,
         "ref": "FR-048",
         "text_sha256": "63442456df808be44fc9a165677ce6d6a8d0433db1baba8cfe95e25ba49c0421",
         "text": "**FR-048**: `contracts.describe` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. Given a published schema's `$id`, it MUST return that schema. Given an enumerated field of a published schema, it MUST return the field's accepted values. It MUST read only the schemas bundled with the installed package, and MUST refuse an `$id` or field that isn't published, with a reason and a next action. Its input and payload contracts MUST have one TypeSpec source. (Source: owner, 2026-12-03, clarify Q5; ADR-0017; ADR-0018; 011 FR-057.)",
@@ -24781,7 +24781,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 312,
+        "line": 320,
         "ref": "FR-049",
         "text_sha256": "4346dae6357266805300e0925157996fc5cf1586785da031d4ddcd130d792eb4",
         "text": "**FR-049**: The server MUST serve the published schemas and the accepted values as resources over `contracts.describe`, by FR-030 and FR-031. (Source: owner, 2026-12-03, clarify Q5; design plan Phase 3; catalogue `record-ops`.)",
@@ -24794,7 +24794,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 313,
+        "line": 321,
         "ref": "FR-050",
         "text_sha256": "f9edbfea564c71942043cb6a1734239cdff581b2ffd84dfaddeb5905b71ac4d6",
         "text": "**FR-050**: With `--http`, every client of one server process MUST share its one session: its project, its jobs and its retrieve handles. A job started by one client MUST answer `jobs.status`, `jobs.result` and `jobs.cancel` from another. (Source: owner, 2026-12-03, clarify Q3; ADR-0004; 004 FR-030, FR-031; bead `bhn-3ca0.1`.)",
@@ -24807,7 +24807,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 314,
+        "line": 322,
         "ref": "FR-051",
         "text_sha256": "8fb63212c3147371ab7320c5e74f9f3b0f3a2474b86bdba1c68a4606e17fa2fe",
         "text": "**FR-051**: The acceptance MUST include the second-connection cases of User Story 7 over `--http`. In Phase 3 the job MUST be started through spec 004's job service of the same session, because `jobs.start` is off. Starting it through MCP, and the `jobs.start` replay cases, belong to Phase 4. (Source: bead `bhn-3ca0.1`; 004 FR-030; lead ruling D2; plan review round 1.)",
@@ -24820,7 +24820,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 315,
+        "line": 323,
         "ref": "FR-052",
         "text_sha256": "9a361806796e504be1937f4f1cdafc9ac2198bd49b42c3b1b19d89061faa8cf5",
         "text": "**FR-052**: The server MUST NOT read a project's record files itself to serve a resource. Every record resource MUST go through `record.read` (FR-031). (Source: owner, 2026-12-03, clarify Q5; 011 FR-022.)",
@@ -24833,10 +24833,153 @@
       "source": {
         "kind": "fr",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 316,
+        "line": 324,
         "ref": "FR-053",
         "text_sha256": "2e7ba0c399e8afe06d857b82741255ae81ba83e5b68644b24dc7472348393f3f",
         "text": "**FR-053**: This spec MUST NOT declare a tool that creates a project's record. (Source: owner, 2026-12-03, clarify Q1.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-054",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 328,
+        "ref": "FR-054",
+        "text_sha256": "dfbae702dd034569611fcae415058fc36e9ecbc1dfc6bc2929c57340bb4059c5",
+        "text": "**FR-054**: The provider host the server uses MUST come from the binding snapshot (FR-056), built by spec 009's loader and spec 010's host. Provider authority comes only from installed plugins and the user's `providers.manifests`, and the project narrows it with `providers.select` (010 FR-074; ADR-0026, decision 6.1). Only that runnable selection warms (FR-003). A provider that only a project's manifest names, or one that isn't selected, MUST cause no install, build, warm-up or spawn. The server adds no provider trust store, hash pin or sandbox. (Source: security review S1; critique C8.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-055",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 329,
+        "ref": "FR-055",
+        "text_sha256": "2377b16277a100a370146d4f977a166f9cd48b5ef5764b83557deb1a53e29a2e",
+        "text": "**FR-055**: `--project`, a `file:` client root and `project.open` MUST only select a canonical folder. None of them sets a named root: only the edge or the provider host supplies those (FR-018). A candidate holds a record only when spec 003's product file, with its links resolved, is a regular file inside the resolved folder. A candidate that is malformed, or whose product file is a special file or resolves outside the folder, MUST be refused without reading that file. `contracts.describe` and its resources MUST look a schema up by its exact `$id` or URI in the packaged schema inventory: no `$id` is fetched, and no pointer becomes a file path. (Source: security review S2.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-056",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 330,
+        "ref": "FR-056",
+        "text_sha256": "d234d8e44eaf3696ca138de8ed3a280ffd116cb182fb9f7099e7c5094ffabe5b",
+        "text": "**FR-056**: A binding, at start or later, MUST publish one snapshot through spec 009's edge builder: the loaded configuration, the resolved limits with the process's `--limit` values on top, the registry and chain that `build_chain` binds to that project (FR-019), the provider host of FR-054, and the request budget. The snapshot and the binding MUST be swapped in one step. A call MUST read the snapshot once, when it is admitted, and keep it to the end, so no call mixes two configurations. (Source: critique C2; task review T4; 009 FR-072 to FR-074.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-057",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 331,
+        "ref": "FR-057",
+        "text_sha256": "887cc259119108051e56113f98bedeedf83ba69f3aaddb869e6d6a11114235fc",
+        "text": "**FR-057**: The original argument bytes of a call MUST travel with the request they came from, owned by the server, and be freed when that request ends: answered, refused, cancelled or disconnected. A table keyed by request id, if one is used, MUST refuse with a protocol error a second request whose `id` is still in flight in the same logical session. The reader MUST hand the SDK the placeholder before the SDK parses or validates the arguments, and MUST NOT parse the arguments a second time. A line that isn't JSON gets the JSON-RPC error `-32700`, and a `tools/call` whose `name` isn't a string gets `-32602`. Every `arguments` value that the outer scan can delimit reaches the chain's parser (011 FR-036, FR-067). (Source: security review S4.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-058",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 332,
+        "ref": "FR-058",
+        "text_sha256": "eb263e9483833ecff4ef9411d195e74237da6abb751f42ef1df4bc371fd4fccc",
+        "text": "**FR-058**: The request memory the server holds MUST be bounded. It holds at most `server.max_in_flight_calls` plus `server.max_waiting_calls` requests, each within the request bound. An HTTP body being read counts as a waiting call, so a body beyond the waiting budget gets `server.busy` before it is read. An over-bound stdio line MUST be discarded without being kept, and reading resumes at its next newline. End of input during the discard starts shutdown as usual. (Source: security review S3; ADR-0026.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-059",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 333,
+        "ref": "FR-059",
+        "text_sha256": "53f5add6e9abf6ea0133027a957dd6a7e7bbf64bdf331ad5d4a4f7e2f4b35441",
+        "text": "**FR-059**: The chain the server builds MUST carry spec 001's stage check in its policy slot, through spec 011's swap (bead `bhn-ibwg`). Until that swap lands, the default refusal of `seal`, `freeze` and `release` calls stays, and the server adds no stage rule. The acceptance MUST show over MCP that `version.seal` is refused out of stage without running its body, and reaches its operation at a permitted stage. (Source: critique C4; 011 FR-040.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-060",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 334,
+        "ref": "FR-060",
+        "text_sha256": "1f43a0f60907b9f7fd843f5960529760e74a08c17a69de65174fa7156f5c1c17",
+        "text": "**FR-060**: A resource read or a prompt get MUST return its baseline call's envelope as one JSON text content, in the compact form of the tool result's text block, whatever its status, so a refusal keeps its reason and next action. An unlisted resource URI MUST get the JSON-RPC error `-32002`, and an unlisted prompt name `-32602`, with no chain call. Parity with the baseline tool (SC-009) compares the two envelopes with their call-specific fields left out: `provenance`, and the retrieve handle in `truncated`. (Source: critique C6; task review T10.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-061",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 335,
+        "ref": "FR-061",
+        "text_sha256": "1235e54080bd347717eeac6ce333139565acc4d2880294676a924700eb9adc44",
+        "text": "**FR-061**: The acceptance MUST include the chat-only slice of SC-010. A scripted client on a mock chat-only profile (FR-046) goes from `flow.guide` through one `record.write_decision` to one `flow.transition` with `channel: chat`, through MCP tools only. Spec 012 owns the `channel` argument. (Source: design plan Phase 3; checklist api CHK021.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-062",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 336,
+        "ref": "FR-062",
+        "text_sha256": "6e1177c3eefebf42c27f579ad417c532fd29fe4a3bafcc252e982aba428d55e3",
+        "text": "**FR-062**: At the Phase 3 gate, the `mcp` view MUST hold no tool of a later phase and no tool whose body isn't built. A body not yet built MUST be bound as the registry's hidden placeholder (`PlaceholderBody`), never as a listed body that answers `tool.not_built`. Each tool's owning spec does that for its own tools, and this spec adds no second allowlist. (Source: critique C3; task review T8.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-063",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 337,
+        "ref": "FR-063",
+        "text_sha256": "9d950acab95bccacd80865cc99db85a3063ee36de7876f9c1707a31031e6cc30",
+        "text": "**FR-063**: The `--http` bearer token MUST stay in the transport. It MUST NOT reach a call context, an envelope, a finding, a provider's environment, the audit, telemetry or a log. Transport refusals MUST use fixed codes and server-owned fields, never a request header or body. The HTTP server's access log MUST be off. A test MUST check that the generated token is absent from each of those sinks after a successful call, a refused request and a handler fault. (Source: security review S5; constitution X.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-064",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 338,
+        "ref": "FR-064",
+        "text_sha256": "7167615e9707cc0850a97b5fd04395cafa318c3ea9726748bed4fe7d2decaf87",
+        "text": "**FR-064**: Before the Phase 3 review, the dev probe MUST show that a dotted tool name reaches the model in each host tested at release, and the phase doc MUST link that result. (Source: Assumptions; ADR-0016; task review T9.)",
         "spec": "014"
       },
       "report_only": false
@@ -24846,10 +24989,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 332,
+        "line": 354,
         "ref": "SC-001",
-        "text_sha256": "56f2d1a61dcb6f4e9ff584fb6a125fd8eead4f9de4aaf9f500bc33fd2fe8b3dc",
-        "text": "**SC-001**: In the conformance run, 100% of the calls to the tools of the `mcp` view return an envelope that validates against the tool's output schema, with an audit entry and a stamp. 0 calls give a protocol error.",
+        "text_sha256": "56de95af3141bf5195c210929f5556677604e6854eb3f13c8a99d47f992c275f",
+        "text": "**SC-001**: In the conformance run, the `mcp` view equals the expected Phase 3 inventory, and 100% of the calls to its tools give their expected outcome of FR-044, with an envelope that validates against the tool's output schema, an audit entry and a stamp. 0 calls give a protocol error or `tool.not_built`.",
         "spec": "014"
       },
       "report_only": false
@@ -24859,10 +25002,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 333,
+        "line": 355,
         "ref": "SC-002",
-        "text_sha256": "cdad96daaf06ce25e9e855162a57e463397bf63dff9b0fb9eb2cfe45e2c572b8",
-        "text": "**SC-002**: The tool list equals the registry's `mcp` view in 100% of runs: 0 `admin` tools listed, 0 tools missing, and every listed schema byte-equal to its bundled schema.",
+        "text_sha256": "268d70db1bd5e79f6842fb68b1e62997bc7478fdadfb77a4754d54b299d9ef70",
+        "text": "**SC-002**: The tool list equals the registry's `mcp` view in 100% of runs: 0 `admin` tools listed, 0 tools missing, and every listed schema structurally equal to its parsed bundled schema.",
         "spec": "014"
       },
       "report_only": false
@@ -24872,7 +25015,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 334,
+        "line": 356,
         "ref": "SC-003",
         "text_sha256": "48d1c14d9ca314fba59f8b6bb6f85b25aa98e81e64f3b70e646cb1ec5730087d",
         "text": "**SC-003**: 100% of server starts with a body lacking a descriptor exit non-zero and list no tool.",
@@ -24885,10 +25028,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 335,
+        "line": 357,
         "ref": "SC-004",
-        "text_sha256": "513393d57900cbb533323c644b04bb7d897552ad9fa1ce837647776f478e4ae3",
-        "text": "**SC-004**: With warm caches on the CI runner, the server answers `initialize` within 3 s of process start in 95% of 20 runs (estimate, to be measured), and always before warm-up finishes.",
+        "text_sha256": "1e812b1fc50750f193ada01df314d88ed807aa7c342057cdebfb6997cd49cb98",
+        "text": "**SC-004**: With warm caches on the CI runner, the server answers `initialize` within 3 s of process start in 95% of 20 runs (estimate, to be measured). With a synthetic warm-up held open, `initialize` and a call that needs no provider both finish before it is released.",
         "spec": "014"
       },
       "report_only": false
@@ -24898,10 +25041,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 336,
+        "line": 358,
         "ref": "SC-005",
-        "text_sha256": "e99b0fb9061f56ea83d17ebbb995b2bfe32ffea7889f76c44f0939e11c92bafc",
-        "text": "**SC-005**: After end of input, SIGTERM or SIGINT with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, across 20 runs of each. With a blocked call or job operation, none remains after the configured exit deadline of FR-006.",
+        "text_sha256": "08d31e4e899b8c68703b94f5e1f621174e8e54b9c2574e5f9995f9eb61e57582",
+        "text": "**SC-005**: After end of input, SIGTERM, SIGINT or SIGHUP with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, across 20 runs of each. With a blocked call or job operation, the server exits by the exit deadline of FR-006, and no process of the session remains once the supervisors' TERM-to-KILL grace after that exit has passed.",
         "spec": "014"
       },
       "report_only": false
@@ -24911,7 +25054,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 337,
+        "line": 359,
         "ref": "SC-006",
         "text_sha256": "a492350a9970648530810d9c7207591cbce462477db71082a9f80ca3f3f49f8f",
         "text": "**SC-006**: Over the conformance run, stdout holds 0 bytes that aren't protocol messages.",
@@ -24924,7 +25067,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 338,
+        "line": 360,
         "ref": "SC-007",
         "text_sha256": "3bdbf125c9b8fc340c904b9caa352c741a2953bddbb8351e88e42fd99014700b",
         "text": "**SC-007**: Removed (ADR-0026).",
@@ -24937,7 +25080,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 339,
+        "line": 361,
         "ref": "SC-008",
         "text_sha256": "cd23bc8eaad4a0db86bdc6e7eb04ef8eb0404bd7eac83e9ebba3753fcf9ae8a1",
         "text": "**SC-008**: The jobs scenarios of User Story 4 pass: a dropped call and a reconnect fetch status and result by id, and a cancel from a second connection ends the job. In Phase 3 the job is started through spec 004's job service; the `jobs.start` replay scenario passes in Phase 4.",
@@ -24950,10 +25093,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 340,
+        "line": 362,
         "ref": "SC-009",
-        "text_sha256": "4707c4e9ef4cad3f62e06d3128b79ea519010238a5bef03dd7961c1098226a60",
-        "text": "**SC-009**: Each resource and prompt's content equals its baseline tool's result for the same project in 100% of the cases tested.",
+        "text_sha256": "a92e40b76495b0a0b20e773158924369b45dff5c992b1cc54efff8cf1c31c777",
+        "text": "**SC-009**: Each resource and prompt's content equals its baseline tool's result for the same project under the comparison of FR-060 in 100% of the cases tested, a success, a refusal and a cut result among them, and each read has its own audit entry and stamp.",
         "spec": "014"
       },
       "report_only": false
@@ -24963,10 +25106,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 341,
+        "line": 363,
         "ref": "SC-010",
-        "text_sha256": "5d435753120d2e3fb2be7377538ffaa0a707f6bc3067a4c9d335b6d0d2471d23",
-        "text": "**SC-010**: A scripted client on the chat-only profile goes from `flow.guide` through one record write to one `flow.transition` with `channel: chat`, through MCP tools only.",
+        "text_sha256": "7180302f83db256314580564eac995750837142574b534a70fec4a4432f899d3",
+        "text": "**SC-010**: A scripted client on the chat-only profile goes from `flow.guide` through one record write to one `flow.transition` with `channel: chat`, through MCP tools only (FR-061).",
         "spec": "014"
       },
       "report_only": false
@@ -24976,7 +25119,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 55,
+        "line": 62,
         "ref": "US1",
         "text_sha256": "8ffa5044df976d0d6a89c814867172d44a880c98851eea9ad5666120a33d29e4",
         "text": "User Story 1 - benchhand finds a supported FreeCAD, and refuses any other with a fix (Priority: P1)",
@@ -24989,7 +25132,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 73,
+        "line": 80,
         "ref": "US1 scenario 1",
         "text_sha256": "0c9c7d5a88571ef29342dd6b97aee7dc53b8a8afe892dcdc0b143e6cf40fbe91",
         "text": "**Given** no FreeCAD in any searched place, **When** the lookup runs, **Then** it returns no interpreter and a reason whose fix names `benchhand setup`, and it starts no provider and uses no network.",
@@ -25002,7 +25145,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 74,
+        "line": 81,
         "ref": "US1 scenario 2",
         "text_sha256": "bf0dff3c91a4898e9e79f3f19bf63b13f675ab45baf6ba9b3283c87b0499a979",
         "text": "**Given** a supported FreeCAD, **When** the lookup runs, **Then** it returns that executable, where it was found and its version.",
@@ -25015,7 +25158,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 75,
+        "line": 82,
         "ref": "US1 scenario 3",
         "text_sha256": "6e485a606e819bdc2d35170eb99890d07bf744742c5bffa5776b8e143cc238ae",
         "text": "**Given** a removed or unlisted version and no `--allow-unsupported`, **When** the lookup runs, **Then** it refuses the version with a fix that names the supported versions and the managed download.",
@@ -25028,7 +25171,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 76,
+        "line": 83,
         "ref": "US1 scenario 4",
         "text_sha256": "9b533f41fe4943dc2dce1892fda1c45d34083cd006532e10662a183141423007",
         "text": "**Given** an unlisted version with `--allow-unsupported`, **When** a FreeCAD hook runs, **Then** its coverage is UNKNOWN, never PASS.",
@@ -25041,7 +25184,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 77,
+        "line": 84,
         "ref": "US1 scenario 5",
         "text_sha256": "7c8ae785ef22d10960b6868e5c4112e2d61cc14d6589baeaed487f6e8397a645",
         "text": "**Given** `FREECADCMD` names a file that is missing or can't run, **When** the lookup runs, **Then** it refuses that setting by name and doesn't fall back to another place.",
@@ -25054,7 +25197,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 81,
+        "line": 88,
         "ref": "US2",
         "text_sha256": "3cc05a9d956636ef38504225763631a51368bb910f9537b2f850ccfb03adc3d7",
         "text": "User Story 2 - A FreeCAD job runs headless, ends cleanly and gives a result for this run only (Priority: P1)",
@@ -25067,7 +25210,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 97,
+        "line": 104,
         "ref": "US2 scenario 1",
         "text_sha256": "fa653e602164fc8cbae2556588db6093f0bb89e38782157bbc15f43eca411a1e",
         "text": "**Given** a job that writes a valid result and then lingers, **When** it runs, **Then** the runtime returns that result and ends the job's whole process group.",
@@ -25080,7 +25223,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 98,
+        "line": 105,
         "ref": "US2 scenario 2",
         "text_sha256": "a6574c8add8862a75ba639e5309aff6801217985dfdc745489d637a9fbaaa7af",
         "text": "**Given** a job that leaves a partial or a stale result, **When** it ends, **Then** the result is refused, and the hook fails with a finding instead of a pass.",
@@ -25093,7 +25236,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 99,
+        "line": 106,
         "ref": "US2 scenario 3",
         "text_sha256": "7cc8a28a3d5f9d0f1eaa52d59d6f6786b3bdd160f18c608b4cf5d929db6c3e3a",
         "text": "**Given** a job that passes its deadline, **When** the deadline comes, **Then** the job and its children are stopped, and the hook reports a timeout finding.",
@@ -25106,7 +25249,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 100,
+        "line": 107,
         "ref": "US2 scenario 4",
         "text_sha256": "4cd064bcbc9e9f11ba1c860b246b6480278daf61028f204c4127bd6fde62fc62",
         "text": "**Given** a job interrupted while it writes its result, **When** the runtime looks, **Then** no partial file exists at the result path.",
@@ -25119,7 +25262,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 104,
+        "line": 111,
         "ref": "US3",
         "text_sha256": "63190c971675227363a866d7365b1084c0ddee71f35d25ef1b3bda58f0793890",
         "text": "User Story 3 - setup installs a supported FreeCAD, with consent, safely (Priority: P2)",
@@ -25132,7 +25275,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 119,
+        "line": 126,
         "ref": "US3 scenario 1",
         "text_sha256": "997e352050427720d34c4179d157f367545ca5a5798ea4516528127e93022641",
         "text": "**Given** consent and a good archive, **When** the step runs, **Then** the version is installed into its own folder and the lookup then finds it as `managed`.",
@@ -25145,7 +25288,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 120,
+        "line": 127,
         "ref": "US3 scenario 2",
         "text_sha256": "81ff1ecd588075ed97da6ba3908444f6ad3cda04ce6b807a701d1936aaeb1805",
         "text": "**Given** a sha256 mismatch, **When** the step runs, **Then** nothing is unpacked and no usable FreeCAD comes from that download.",
@@ -25158,7 +25301,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 121,
+        "line": 128,
         "ref": "US3 scenario 3",
         "text_sha256": "4d69a0f773b6a97319822b153b79eb34be491a6ceea341b81a1e27d57eedfe3c",
         "text": "**Given** an archive with an escaping member, or an expansion past the cap, **When** the step runs, **Then** it refuses and writes nothing outside the managed folder.",
@@ -25171,7 +25314,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 122,
+        "line": 129,
         "ref": "US3 scenario 4",
         "text_sha256": "4cea53248dbf5652da5812692a3edc9376311b2ef92f925fd308313566eb0119",
         "text": "**Given** an interrupted publication, **When** the lookup runs afterwards, **Then** the earlier working install is found unchanged.",
@@ -25184,7 +25327,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 126,
+        "line": 133,
         "ref": "US4",
         "text_sha256": "052e1fd8d777dd44561feb9cb97e3a79ae944ca4d724d34f882746a4684f65c5",
         "text": "User Story 4 - A FreeCAD provider runs with its addons and their Python dependencies pinned (Priority: P2)",
@@ -25197,7 +25340,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 136,
+        "line": 143,
         "ref": "US4 scenario 1",
         "text_sha256": "adb018120d1a507eaead4c5f19eae5a75b2314e5c30df1c3e3a0a811b47244d0",
         "text": "**Given** addons at their pinned commits and a matching lock, **When** the environment is built, **Then** the provider's FreeCAD imports the addons and the locked packages.",
@@ -25210,7 +25353,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 137,
+        "line": 144,
         "ref": "US4 scenario 2",
         "text_sha256": "62be8f691d01b680feb9a5e173403c89bb50d4fea66be06a88618d8b6f4ecc05",
         "text": "**Given** an addon archive whose SHA-256 differs from the lock's, **When** the environment is built, **Then** it fails with `provider-environment-failed`, and the provider's hooks report UNKNOWN.",
@@ -25223,7 +25366,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 138,
+        "line": 145,
         "ref": "US4 scenario 3",
         "text_sha256": "0469805652b82ef2e36f9130deaf4eccd98b8ae88e6269cfd9d37778f5dbd523",
         "text": "**Given** any build, **When** it ends, **Then** neither the FreeCAD install nor the user's own FreeCAD settings and addon folder has changed.",
@@ -25236,7 +25379,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 142,
+        "line": 149,
         "ref": "US5",
         "text_sha256": "d5cdd7a9e3d6f201ad790d7798281157bf04d162138f2382eef7f924f9896d94",
         "text": "User Story 5 - A user probes FreeCAD from the CLI (Priority: P3)",
@@ -25249,7 +25392,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 152,
+        "line": 159,
         "ref": "US5 scenario 1",
         "text_sha256": "55e26115c4994ed5c88539a71d5d351dde04ec00b59f468e63798e15f6beaabc",
         "text": "**Given** a supported FreeCAD whose modules import, **When** the probe runs, **Then** its verdict is `supported` and it exits 0.",
@@ -25262,7 +25405,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 153,
+        "line": 160,
         "ref": "US5 scenario 2",
         "text_sha256": "57c561152094d82aeefe4808409d41caaf95cdb4da9a337343279c413b3d1d8e",
         "text": "**Given** a module that fails to import, **When** the probe runs, **Then** its verdict is `unsupported`, naming the module, and it exits non-zero.",
@@ -25275,7 +25418,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 154,
+        "line": 161,
         "ref": "US5 scenario 3",
         "text_sha256": "a6eb668a06886d5b2fb9c4af69d870676b2ca52baec4c390f69e0f7e5affceee",
         "text": "**Given** any probe run, **When** it ends, **Then** the design record, sealed output, releases and flow state are byte for byte unchanged.",
@@ -25288,7 +25431,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 158,
+        "line": 165,
         "ref": "US6",
         "text_sha256": "c581a264651a04d3c3a1db149cd1c57156a9199b860f6a0613fa1afeff7d084a",
         "text": "User Story 6 - A maintainer qualifies a new FreeCAD release in CI (Priority: P3)",
@@ -25301,7 +25444,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 168,
+        "line": 175,
         "ref": "US6 scenario 1",
         "text_sha256": "382672003c56a903bc57aae4746413f8617c0da5dab7ba69d1833f6861dee91f",
         "text": "**Given** the shipped list, **When** CI runs, **Then** every `supported` entry has passed the suite on each platform it lists.",
@@ -25314,7 +25457,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 169,
+        "line": 176,
         "ref": "US6 scenario 2",
         "text_sha256": "2c2df1150b44b4fc50f9ec419d26ec157f1119f6f47d8dac16c629489b790df4",
         "text": "**Given** a candidate that fails a suite case, **When** CI runs, **Then** the entry can't be marked `supported`.",
@@ -25327,7 +25470,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 175,
+        "line": 182,
         "ref": "edge case 1",
         "text_sha256": "ba4b65004be3246c7d7b83a0bc7f85a23d07f20c88cf1c25818a1c1a6301aa74",
         "text": "Two FreeCADs are installed, an unsupported one on PATH and a supported managed one. The managed one is selected (FR-005).",
@@ -25340,7 +25483,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 176,
+        "line": 183,
         "ref": "edge case 2",
         "text_sha256": "abfd7b0263676824da8d1c7373ae32cbd6c3389f0e096ea5faf04ce4cab372dc",
         "text": "A FreeCAD runs but prints no version, or a version that isn't three numbers. It is treated as unlisted.",
@@ -25353,7 +25496,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 177,
+        "line": 184,
         "ref": "edge case 3",
         "text_sha256": "0f545bd10a5e9e335903c0690fab14f9ff61d93d9bb7bcdd6cc10c78c315336b",
         "text": "Reading a version hangs. The read is stopped at its deadline, and that candidate counts as unreadable.",
@@ -25366,7 +25509,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 178,
+        "line": 185,
         "ref": "edge case 4",
         "text_sha256": "317be3137694458328eb59144e2e9687dac42923da549fefd6b00650c4287b9e",
         "text": "An AppImage's mount point is gone once the process ends. Paths a job reports inside the mount are read during the run, not afterwards (prototype `test_preflight.py:592`).",
@@ -25379,7 +25522,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 179,
+        "line": 186,
         "ref": "edge case 5",
         "text_sha256": "1e924a7cc5dc96e78d2c7852ac354e950a49b57d6f041379c2fc5a9b82ddb8fd",
         "text": "The managed folder holds a version that the list has since marked `removed`. The lookup refuses it as it refuses any removed version.",
@@ -25392,7 +25535,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 180,
+        "line": 187,
         "ref": "edge case 6",
         "text_sha256": "0fabd6abc774b6cece853463f7f3f793d549b42e79bfd80aede93360dccb052f",
         "text": "The platform has no download in the list, such as an architecture with no FreeCAD build. The download step isn't offered, and the doctor fix names a manual install of a supported version.",
@@ -25405,7 +25548,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 181,
+        "line": 188,
         "ref": "edge case 7",
         "text_sha256": "3512a0b84c0b338b4896680ef8e22e0149e2cea2c5478784fe737c8b6bf85a54",
         "text": "An addon's archive endpoint is unreachable when the environment is built. The build fails for that provider only, and other providers keep working.",
@@ -25414,14 +25557,14 @@
       "report_only": false
     },
     {
-      "id": "S015-EDGE-8-fe533b",
+      "id": "S015-EDGE-8-ed13d1",
       "source": {
         "kind": "edge-case",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 182,
+        "line": 189,
         "ref": "edge case 8",
-        "text_sha256": "fe533b2729ebf3a43c2e4ed5b97ef2623a6d856022cbfcd6462b0bfa241257f1",
-        "text": "A FreeCAD job writes outside its output folder. Spec 010's host refuses the unlisted file (010 FR-014).",
+        "text_sha256": "ed13d196dda7ac2c360e0ba3e7015cb53a4f97d916f4de8c7b3498cba9406825",
+        "text": "A FreeCAD job writes a file inside its output folder that its result doesn't list. Spec 010's host refuses the unlisted file (010 FR-014). A write elsewhere isn't detected: the runtime checks only the paths it reads (FR-068).",
         "spec": "015"
       },
       "report_only": false
@@ -25431,10 +25574,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 190,
+        "line": 197,
         "ref": "FR-001",
-        "text_sha256": "cb6cf856dd4482fac79d63d3d13b4061d8910b567909f06260810930b73f61db",
-        "text": "**FR-001**: benchhand MUST ship `freecad-versions.toml` with each release, validated against a contract under `contracts/env/`. Each entry MUST hold the three-part version, the status `supported`, `deprecated` or `removed`, the release page, and for each platform the archive kind, the url and the sha256 of the archive. A platform MUST appear at most once in an entry. (Source: ADR-0005; design plan D5; ADR-0017.)",
+        "text_sha256": "8728736a28c24e4c88aeb473cd92399daa63f9621639322cfe33143723033802",
+        "text": "**FR-001**: benchhand MUST ship `freecad-versions.toml` with each release, validated against a contract under `contracts/env/`. Each entry MUST hold the three-part version, the status `supported`, `deprecated` or `removed`, the release page, and for each platform the archive kind, the url and the sha256 of the archive. A platform MUST appear at most once in an entry. (Source: ADR-0005; design plan D5; ADR-0017.) Amended at analyze: the status set gains `candidate` (FR-054), and each entry records its checksum source (FR-063).",
         "spec": "015"
       },
       "report_only": false
@@ -25444,10 +25587,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 191,
+        "line": 198,
         "ref": "FR-002",
-        "text_sha256": "c28ebe283ff3658042a7846522910254b9b839f92759c3726484914ada896f3d",
-        "text": "**FR-002**: The list MUST start with FreeCAD 1.1.4 only, as `supported`. (Source: design plan §8, \"The list starts with 1.1.4 only\".)",
+        "text_sha256": "4501ee3a7ce302318155b5d20fd072ac1a6dc00af6941a4b72447367a431ce2a",
+        "text": "**FR-002**: The list MUST start with FreeCAD 1.1.4 only, as `supported`. (Source: design plan §8, \"The list starts with 1.1.4 only\".) Amended at analyze by FR-054: 1.1.4 ships first as `candidate`, and a change of its own promotes it to `supported` once it has qualified.",
         "spec": "015"
       },
       "report_only": false
@@ -25457,10 +25600,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 192,
+        "line": 199,
         "ref": "FR-003",
-        "text_sha256": "806ce69b34dcccf6ff7d37de756b077a52b85f4b12f9cd505b32e905ceb793d8",
-        "text": "**FR-003**: Status MUST govern use: `supported` is offered for the managed download and accepted on the host; `deprecated` is accepted with a warning and not offered; `removed` stays listed so it can be named, and is refused. (Source: ADR-0005; design plan §8; spec 009 FR-028.)",
+        "text_sha256": "68f02ad69d80e77019031577707b09c9a42731e4bff991e4bd43e27da2eaf718",
+        "text": "**FR-003**: Status MUST govern use: `supported` is offered for the managed download and accepted on the host; `deprecated` is accepted with a warning and not offered; `removed` stays listed so it can be named, and is refused. (Source: ADR-0005; design plan §8; spec 009 FR-028.) Amended at analyze by FR-054, for `candidate`.",
         "spec": "015"
       },
       "report_only": false
@@ -25470,7 +25613,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 193,
+        "line": 200,
         "ref": "FR-004",
         "text_sha256": "51247bbd110d625b31eb68928f5e0558574d08508cec6a1dc189f0af53dd666c",
         "text": "**FR-004**: The list MUST cover exactly three platforms: `macos-arm64`, `linux-x86_64` and `linux-aarch64`. An Intel Mac gets no managed download and no CI run. Windows is out of scope (see Out of scope). (Source: owner, Inbox `msg_01M8XRGYKAXW7Y7SAYNHHVGH3R`, 2026-12-03; spec 010 A-2.)",
@@ -25483,7 +25626,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 197,
+        "line": 204,
         "ref": "FR-005",
         "text_sha256": "0950e88cfad6073a2fa906473e190733adebec3ad863819025b6ba0fe388a179",
         "text": "**FR-005**: Unless `FREECADCMD` is set (FR-006), the lookup MUST search, in this order: the managed folder, PATH (`freecadcmd`, `FreeCADCmd`), the macOS app bundle, and a user AppImage location. It MUST select the first candidate whose version is supported or deprecated. It MUST report which place found the selected FreeCAD. (Source: design plan §8; catalogue `freecad-runtime`; prototype `test_preflight.py:449`; owner, clarify 2026-12-03, Q2.)",
@@ -25496,7 +25639,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 198,
+        "line": 205,
         "ref": "FR-006",
         "text_sha256": "99621dc395530bb33c0c0363992e395e9be506f17f66bf68738fe0732b014de7",
         "text": "**FR-006**: A set `FREECADCMD` MUST take precedence over every other place. When it names a missing or non-executable file, or an unsupported FreeCAD, the lookup MUST refuse it by name and MUST NOT fall back to another place. (Source: prototype `test_preflight.py:508`; owner, clarify 2026-12-03, Q2.)",
@@ -25509,7 +25652,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 199,
+        "line": 206,
         "ref": "FR-007",
         "text_sha256": "c15587b02d3a8fb771116f1eda996d0cf6c0828a7538754a519c3abdd1d43618",
         "text": "**FR-007**: The lookup MUST read each candidate's version by running it headless with a version argument, under a deadline (FR-040). It MUST NOT start a provider or use the network. (Source: spec 009 FR-028, ledger 009-M11, bead `bhn-mfw8`.)",
@@ -25522,7 +25665,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 200,
+        "line": 207,
         "ref": "FR-008",
         "text_sha256": "c279036a3549879aeec203be2d27e93eaf7bffeaacdd6a45d6ad84df07eddc40",
         "text": "**FR-008**: The lookup MUST return one of these outcomes: - a supported or deprecated FreeCAD, with its executable, place, version and status; - a refused FreeCAD, with its version and status, and a fix naming the supported versions and the managed download; - no FreeCAD, with a fix naming `benchhand setup`. A FreeCAD that is present but unsupported MUST NOT be reported as absent. (Source: ADR-0005; spec 009 FR-028 cases 2 and 3.)",
@@ -25535,7 +25678,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 206,
+        "line": 213,
         "ref": "FR-009",
         "text_sha256": "08a73411fee1b74ba0cc8d32eb1a6175d9f534972e7a93e59a3945c6c41fd9c9",
         "text": "**FR-009**: With `--allow-unsupported`, an unlisted or unreadable version MUST be usable, and every hook result and probe verdict it gives MUST be UNKNOWN, never PASS. `--allow-unsupported` MUST NOT make a `removed` version usable. (Source: ADR-0005; design plan D5; spec 009 FR-029; Constitution V.)",
@@ -25548,7 +25691,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 207,
+        "line": 214,
         "ref": "FR-010",
         "text_sha256": "cf9f15eb5ebbf15bf76efb06ff88a6d48ed4ebdd685b68750183787cbc4bbed5",
         "text": "**FR-010**: The lookup MUST implement spec 010's `FreeCADPython` locator seam. Spec 010's host then runs a `freecad` provider only under the executable the lookup returns. When the lookup returns none, the host gives the lookup's reason and fix. (Source: spec 010 FR-032; beads `bhn-1jr5`, `bhn-k9ib`.)",
@@ -25561,7 +25704,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 208,
+        "line": 215,
         "ref": "FR-011",
         "text_sha256": "b47f142670f1ecd919c3af5bdfff82c0681a98757a7cd8254fa065a8ed024e6a",
         "text": "**FR-011**: The lookup MUST be the single source for spec 009's FreeCAD doctor check: the version, the place shown with `~` for the home folder, and the supported versions. (Source: spec 009 FR-028; bead `bhn-mfw8`.)",
@@ -25574,7 +25717,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 209,
+        "line": 216,
         "ref": "FR-012",
         "text_sha256": "a8571145a8827b160ebcb015a951192296b9865fbef78a54f008776027d252c8",
         "text": "**FR-012**: Removed (ADR-0026).",
@@ -25587,7 +25730,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 213,
+        "line": 220,
         "ref": "FR-013",
         "text_sha256": "145812ac5a223f3c6f4d84d586b5b5e293bd977fb1d9c210bb1b2c71632d8fac",
         "text": "**FR-013**: This spec MUST provide the download step that spec 009's `setup` plans and runs. The step MUST take consent as an argument and MUST fetch nothing without it. (Source: spec 009 FR-033; ledger 009-M11; bead `bhn-unr7`.)",
@@ -25600,7 +25743,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 214,
+        "line": 221,
         "ref": "FR-014",
         "text_sha256": "3282161cb29e956141badd7093c59f96b91c2c0ae4501387408023ca1cf9138b",
         "text": "**FR-014**: The step MUST offer only the `supported` versions that have a download for this platform, and MUST install each version into its own folder, `freecad/<version>`, under the managed root. The managed root MUST be the platform's user data folder for benchhand: `~/.local/share/benchhand` on Linux, or `$XDG_DATA_HOME/benchhand` when that is set, and the Application Support folder on macOS (FR-044). (Source: ADR-0005; design plan D5; spec 009 FR-034; owner, clarify 2026-12-03, Q5.)",
@@ -25613,7 +25756,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 215,
+        "line": 222,
         "ref": "FR-015",
         "text_sha256": "7921d3c67ed6209e9a36f8ffd223e172ed7402573cd2c306c5ee4e31a260dfcd",
         "text": "**FR-015**: The step MUST check the archive's sha256 against the list before anything is unpacked. A mismatch MUST leave no usable FreeCAD from that download. (Source: ADR-0005; spec 009 FR-034.)",
@@ -25626,10 +25769,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 216,
+        "line": 223,
         "ref": "FR-016",
-        "text_sha256": "b4c209aa150fb9937a926bb6458725a24ab91e3a167ca25f69e18108d3d43fdc",
-        "text": "**FR-016**: The step MUST check the download's sha256 and extract inside its staging folder, as spec 009 FR-068 says: a tar with the stdlib `data` filter, a zip refusing an escaping member name, and extraction stopping at the fixed expanded-bytes and entry caps. It MUST publish the result with one atomic rename. A failed or interrupted step MUST clean up its staging and leave an existing working install as it was. (Source: spec 009 FR-068; ADR-0026.)",
+        "text_sha256": "888cd12dadd7689094b1997a64a5777655edb1a628354284ffaad0ea4c47ebc0",
+        "text": "**FR-016**: The step MUST check the download's sha256 and extract inside its staging folder, as spec 009 FR-068 says: a tar with the stdlib `data` filter, a zip refusing an escaping member name, and extraction stopping at the fixed expanded-bytes and entry caps. It MUST publish the result with one atomic rename. A failed or interrupted step MUST clean up its staging and leave an existing working install as it was. (Source: spec 009 FR-068; ADR-0026.) Amended at analyze: FR-064 sets the extraction rules for each managed format, `dmg` and `appimage`, and FR-065 sets staging, publication, a same-version retry and two installers of one version.",
         "spec": "015"
       },
       "report_only": false
@@ -25639,7 +25782,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 217,
+        "line": 224,
         "ref": "FR-017",
         "text_sha256": "9688cafbb6a7da9fc30fae25b841521edfeecf0784e089c6a403aba09e0afd46",
         "text": "**FR-017**: The step MUST hold spec 009's fixed download bounds of 30 minutes and 2 GiB (`DOWNLOAD_TIMEOUT_S` and `DOWNLOAD_MAX_BYTES` in `benchhand_core.env.limits`) and the fixed extraction caps of 8 GiB expanded and 200,000 entries (spec 009 FR-068). The keys `setup.download_timeout_s`, `setup.download_max_bytes`, `setup.extract_max_bytes` and `setup.extract_max_entries` are retired (security cut S24); earlier text read the two download bounds from the limit registry. Passing a bound MUST fail only this step, with a finding, and clean up. (Source: spec 009 FR-068; ADR-0024, amendment; CWE-400.)",
@@ -25652,7 +25795,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 218,
+        "line": 225,
         "ref": "FR-018",
         "text_sha256": "06ef6d71c75373b8a2602b545c740cf590e4f8efbf64c3480522d7cdf7271d82",
         "text": "**FR-018**: The step MUST NOT write into any FreeCAD that it didn't install, and MUST NOT remove a managed version that the user still has. (Source: prior branch `docs/freecad-install.md`, \"a system FreeCAD stays as it is\".)",
@@ -25665,7 +25808,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 219,
+        "line": 226,
         "ref": "FR-019",
         "text_sha256": "c562f2117b8a9a6172b0680a0b2c4a99c099df12e5c9f8440e6cb78d566ca542",
         "text": "**FR-019**: No MCP tool MAY run the download. Only spec 009's `setup` runs it. (Source: spec 009 FR-031.)",
@@ -25678,7 +25821,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 223,
+        "line": 230,
         "ref": "FR-020",
         "text_sha256": "6a4aeb8529d57aa63d892ef2c57af6e353c06e878b969344e4646317ae50720f",
         "text": "**FR-020**: For a `freecad` provider whose manifest lists addons, this spec's part of the `freecad` environment build MUST fetch each addon as the HTTPS archive of its pinned commit. The archive comes from the host's archive endpoint, such as GitHub's codeload tarball for the commit id. Before extracting anything, the build MUST check the archive's SHA-256 against the one the provider's lock records for that url and commit. A mismatch or a missing entry MUST refuse the environment. (Source: spec 005 FR-031 and its M19 handoff, security review S4; CAD-libraries D-45, D-8; owner, clarify 2026-12-03, Q1; lead ruling, 2026-12-03.)",
@@ -25691,10 +25834,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 224,
+        "line": 231,
         "ref": "FR-021",
-        "text_sha256": "41890907eb3483e94763dfe06b7cf571282a609baa474d836472de0278dc9073",
-        "text": "**FR-021**: The addon fetch MUST use no git. It MUST extract the archive with the standard library, inside its staging folder, as spec 009 FR-068 says. It MUST be bounded in time and bytes (FR-040). An addon whose host has no archive endpoint for a commit can't be pinned, and is a stated limit. (Source: CWE-22, CWE-400; lead ruling, 2026-12-03; ADR-0026.)",
+        "text_sha256": "7cf12f330e7749331dcf2706f355fe7f56d10c10a267e292d7747ee1bf59c11b",
+        "text": "**FR-021**: The addon fetch MUST use no git. It MUST extract the archive with the standard library, inside its staging folder, as spec 009 FR-068 says. It MUST be bounded in time and bytes (FR-040). An addon whose host has no archive endpoint for a commit can't be pinned, and is a stated limit. (Source: CWE-22, CWE-400; lead ruling, 2026-12-03; ADR-0026.) Amended at analyze by FR-070: the byte bound is a fixed constant, and each fetch also ends at the build's deadline or cancel.",
         "spec": "015"
       },
       "report_only": false
@@ -25704,7 +25847,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 225,
+        "line": 232,
         "ref": "FR-022",
         "text_sha256": "5ee8d213ddfaa218d06153fb15e114d461b46098c082fdabd8c5e322b20bb9f2",
         "text": "**FR-022**: This spec's part of the `freecad` environment build MUST install the packages in a provider's `lock`. It MUST install them only when the lock's bytes match its sha256, and only as hash-pinned packages, under spec 010's builder policy. (Source: spec 005 FR-032 and its Phase 4 note; spec 010 FR-076; owner, clarify 2026-12-03, Q1.)",
@@ -25717,10 +25860,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 226,
+        "line": 233,
         "ref": "FR-023",
-        "text_sha256": "a36497b863966307c31b06d52df0e6d9bcbc46846896f27347576e1176adebcf",
-        "text": "**FR-023**: The addons and the locked packages MUST be visible only to the FreeCAD process of the provider that declared them. They MUST be installed into a disposable folder for the environment key (FR-024), outside every FreeCAD install, and outside the user's own FreeCAD settings and addon folder. (Source: ADR-0013, \"each provider runs in its own environment\"; FR-018; spec 010 FR-034; owner, clarify 2026-12-03, Q1.)",
+        "text_sha256": "40d7aede1480da76f3b9ad1d2ac5601e0ff0f452ece970ae903ceb374324ca17",
+        "text": "**FR-023**: The addons and the locked packages MUST be visible only to the FreeCAD process of the provider that declared them. They MUST be installed into a disposable folder for the environment key (FR-024), outside every FreeCAD install, and outside the user's own FreeCAD settings and addon folder. (Source: ADR-0013, \"each provider runs in its own environment\"; FR-018; spec 010 FR-034; owner, clarify 2026-12-03, Q1.) Amended at analyze by FR-069: the writable FreeCAD folders belong to each job, not to the shared environment.",
         "spec": "015"
       },
       "report_only": false
@@ -25730,10 +25873,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 227,
+        "line": 234,
         "ref": "FR-024",
-        "text_sha256": "c4e7baf575401a36a7fdd2268d5eb85edd909908f9e47f1e4fd8ee891e8d0c73",
-        "text": "**FR-024**: The environment key of a `freecad` provider MUST cover the FreeCAD version and platform, each addon's url and commit, the lock's sha256 and each pinned file's sha256. Providers with equal keys MAY share an environment. A changed key MUST rebuild. (Source: spec 010 FR-030, FR-039; owner, clarify 2026-12-03, Q1.)",
+        "text_sha256": "dcbca226e59526895f705bed3b944e9f9fbc88f19df1ea7eb2f702232661d557",
+        "text": "**FR-024**: The environment key of a `freecad` provider MUST cover the FreeCAD version and platform, each addon's url and commit, the lock's sha256 and each pinned file's sha256. Providers with equal keys MAY share an environment. A changed key MUST rebuild. (Source: spec 010 FR-030, FR-039; owner, clarify 2026-12-03, Q1.) Amended at analyze by FR-059: the key is spec 010's canonical key with these inputs added, so it covers each pinned file's name as well as its sha256.",
         "spec": "015"
       },
       "report_only": false
@@ -25743,7 +25886,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 228,
+        "line": 235,
         "ref": "FR-025",
         "text_sha256": "321cc2b404a14c28fd784de31a8429b56a384fc2c8abe373c9864625c5ebaab9",
         "text": "**FR-025**: A failed addon or lock install MUST give `provider-environment-failed` for that provider, its hooks MUST report UNKNOWN, and the other providers MUST keep working. (Source: spec 010 FR-035; RULE-05 as spec 010 cites it.)",
@@ -25756,10 +25899,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 232,
+        "line": 239,
         "ref": "FR-026",
-        "text_sha256": "cbacc0d73b187b3ba3788a45ac1e876bf255012b84c1322a7e29e304c6458853",
-        "text": "**FR-026**: benchhand MUST ship a built-in `cad-app` provider whose environment kind is `freecad`. It runs under the FreeCAD Python that the lookup returns and speaks spec 010's provider protocol. (Source: design plan §6, §8; ADR-0006; ADR-0013.)",
+        "text_sha256": "d7777cc32b27347a0e822077fed27dd1e3417da710aff4f9dae39e216aa9f16c",
+        "text": "**FR-026**: benchhand MUST ship a built-in `cad-app` provider whose environment kind is `freecad`. It runs under the FreeCAD Python that the lookup returns and speaks spec 010's provider protocol. (Source: design plan §6, §8; ADR-0006; ADR-0013.) Amended at analyze by FR-056: until the first `cad-app` hook body lands, the shipped provider declares only the kind `cli` and its `probe` entry. FR-060 sets how it is packaged.",
         "spec": "015"
       },
       "report_only": false
@@ -25769,10 +25912,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 233,
+        "line": 240,
         "ref": "FR-027",
-        "text_sha256": "fa9dc65ce7084e4db85f86ed397d49d9ed8fcee0422109df3537cc4f588a98b6",
-        "text": "**FR-027**: The provider MUST offer a job runner to its hooks. Each hook call MUST run its FreeCAD work as its own headless FreeCAD job: a fresh child process of the provider, in a process group of its own (FR-047), with a job spec and a result path, under the hook's deadline. (Source: design plan §8, \"the freecadcmd job runner, redesigned from freecad_runtime.py\"; owner, clarify 2026-12-03, Q3.)",
+        "text_sha256": "a6e0f1f117e57f75c69a237440dba61137cfd4b3daffdbb185898f80cd646e4b",
+        "text": "**FR-027**: The provider MUST offer a job runner to its hooks. Each hook call MUST run its FreeCAD work as its own headless FreeCAD job: a fresh child process of the provider, in a process group of its own (FR-047), with a job spec and a result path, under the hook's deadline. (Source: design plan §8, \"the freecadcmd job runner, redesigned from freecad_runtime.py\"; owner, clarify 2026-12-03, Q3.) Amended at analyze: the hook's deadline is the host's (FR-062), and the job's files live outside `outDir` (FR-068).",
         "spec": "015"
       },
       "report_only": false
@@ -25782,7 +25925,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 234,
+        "line": 241,
         "ref": "FR-028",
         "text_sha256": "7e96fd9ebe03462366ab6cd1f04aa0d97f2410bc831a7043b87dee5bee1be9d2",
         "text": "**FR-028**: A job MUST write its result atomically, so that no partial file ever appears at the result path. (Source: prototype `test_freecad_assembly.py:108`.)",
@@ -25795,7 +25938,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 235,
+        "line": 242,
         "ref": "FR-029",
         "text_sha256": "e26f22b588182c6a5a12abb65c8c42de18b6327928a85cd900d755402f779231",
         "text": "**FR-029**: The runner MUST accept only a complete result that carries this run's id, and MUST read the result again after the job exits, so that a job ending between two reads isn't lost. A stale, partial or invalid result MUST fail the hook with a finding. (Source: prototype `test_freecad_assembly.py:31`, `:99`, `:103`.)",
@@ -25808,7 +25951,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 236,
+        "line": 243,
         "ref": "FR-030",
         "text_sha256": "5b4495d4037f56002ee2378f7f59d438fca15451be972bc6e29f0e58b2501bf2",
         "text": "**FR-030**: The runner MUST return as soon as a valid result exists, and MUST end the job's own process group, including a child that lingers. It MUST NOT signal the provider's process group, so the provider and its other calls keep running. (Source: prototype `test_freecad_assembly.py:44`; spec 010 FR-024; review round 1, P1.)",
@@ -25821,10 +25964,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 237,
+        "line": 244,
         "ref": "FR-031",
-        "text_sha256": "e14291d93f89e219e0af74f4b20d89ffc4be8aaa311340eecb363da17baee10e",
-        "text": "**FR-031**: A job past its deadline, or cancelled, MUST be stopped with its process group, and the hook MUST answer with spec 010's timeout or cancel outcome. (Source: spec 010 FR-018 to FR-022; Constitution V.)",
+        "text_sha256": "e708872800ce533e42a063b652fe87798b03afd52ee0587f4ac7008d66ef9810",
+        "text": "**FR-031**: A job past its deadline, or cancelled, MUST be stopped with its process group, and the hook MUST answer with spec 010's timeout or cancel outcome. (Source: spec 010 FR-018 to FR-022; Constitution V.) Amended at analyze by FR-062: the provider stops the job on `$/cancelRequest`, and the host decides the outcome.",
         "spec": "015"
       },
       "report_only": false
@@ -25834,7 +25977,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 238,
+        "line": 245,
         "ref": "FR-032",
         "text_sha256": "545c85700eb9b40902b778aabd43a3ea7a6fae23608084ceb3a8ff29f4c1b255",
         "text": "**FR-032**: The hook bodies of `cad-app` (`drawing`, `assembly`, `fem`, `unfold`) and their params and results MUST NOT be defined here. This spec gives them the runner and the environment. (Source: spec 010 FR-063; capability `sheet-metal-unfold`; design plan §6.)",
@@ -25847,10 +25990,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 239,
+        "line": 246,
         "ref": "FR-033",
-        "text_sha256": "2a62f2afc901ce67b7ad611f88e752632de312d8f1f002868801070319564de6",
-        "text": "**FR-033**: The provider MUST report FreeCAD's version and each addon's url and commit once per process, as the runtime report of its `initialize` result. The host keeps it per process, as it keeps the code digest, so spec 011's provenance stamp carries it. (Source: spec 011 FR-049 as spec 010 FR-029 cites it; CAD-libraries D-20; lead ruling D2, 2026-12-03.)",
+        "text_sha256": "17415c4c0b707df83a4da8b881c520cee5b40f91f4dad86ad9d0c293880ff6e9",
+        "text": "**FR-033**: The provider MUST report FreeCAD's version and each addon's url and commit once per process, as the runtime report of its `initialize` result. The host keeps it per process, as it keeps the code digest, so spec 011's provenance stamp carries it. (Source: spec 011 FR-049 as spec 010 FR-029 cites it; CAD-libraries D-20; lead ruling D2, 2026-12-03.) Amended at analyze by FR-058: the report stays in the provider's process until the protocol field exists.",
         "spec": "015"
       },
       "report_only": false
@@ -25860,7 +26003,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 240,
+        "line": 247,
         "ref": "FR-034",
         "text_sha256": "bed2e81c3c043689b19fcdf80d9333c9d2a178edcfb8ca20b7aa2a894606fe15",
         "text": "**FR-034**: The host and the core MUST NOT import FreeCAD or the provider's code. Only the provider process imports FreeCAD. (Source: Constitution III; spec 010 FR-040.)",
@@ -25873,10 +26016,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 241,
+        "line": 248,
         "ref": "FR-035",
-        "text_sha256": "598f80b2d14a60964203cdd896fb2b085ada21ba91619bd5e8b6cb92b9efb1cb",
-        "text": "**FR-035**: Text from FreeCAD, its jobs and the addon fetch MUST reach a sink only through spec 010's disclosure filter. (Source: spec 010 FR-073; Constitution X.)",
+        "text_sha256": "2bf17efda78b45b2cba04da9f6b2c6d76f7b1ddb3b3a9f0bf5551459df74a8c2",
+        "text": "**FR-035**: Superseded by FR-067 (bead bhn-ynwu.speckit.analyze). Text from FreeCAD, its jobs and the addon fetch is capped at each sink's limit as spec 010 FR-073 says, and shown as written.",
         "spec": "015"
       },
       "report_only": false
@@ -25886,7 +26029,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 245,
+        "line": 252,
         "ref": "FR-036",
         "text_sha256": "fcc9988373470fc7993ed9693e81cc646fd72fdd3f6578b9d27dd3d77b36e0be",
         "text": "**FR-036**: The FreeCAD provider's manifest MUST declare the `probe` subcommand with access `read`, mounted by spec 010 as `benchhand freecad probe`. It is described by spec 011 descriptors through spec 010's mount. (Source: design plan §7; spec 010 FR-051 to FR-054, A-13, A-15; spec 011.)",
@@ -25899,10 +26042,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 246,
+        "line": 253,
         "ref": "FR-037",
-        "text_sha256": "02b986f1fe8ccdf27d52d96ded78641eb27d689dda109a75c7efe9e8ba9c10d2",
-        "text": "**FR-037**: When the FreeCAD provider starts, the probe MUST report these facts: - a verdict: `supported`, `deprecated`, `unsupported` or `unknown`; - the executable, the place, the version and its listed status; - whether each needed module imported. `supported` and `deprecated` MUST need a clean exit and every needed module imported, not only a listed version. `unsupported` there means a module failed to import or FreeCAD exited non-zero. Its report MUST have one source in `contracts/`. (Source: ADR-0005, ADR-0017, Constitution V and the prior branch's `env/freecad-probe`.) A missing or refused FreeCAD gets no probe report, because spec 010's host starts the provider only under a FreeCAD the lookup selects. The probe's answer MUST then be the lookup's refusal. The mount prints it as its `infra.provider.*` finding with the fix. (Source: spec 010 FR-032; lead ruling D3, 2026-12-03.)",
+        "text_sha256": "fbd9250cea6e85e690d8a0ed35c3d7fa895db4cc9edfd906f9e2e8b4ba18436f",
+        "text": "**FR-037**: When the FreeCAD provider starts, the probe MUST report these facts: - a verdict: `supported`, `deprecated`, `unsupported` or `unknown`; - the executable, the place, the version and its listed status; - whether each needed module imported. `supported` and `deprecated` MUST need a clean exit and every needed module imported, not only a listed version. `unsupported` there means a module failed to import or FreeCAD exited non-zero. Its report MUST have one source in `contracts/`. (Source: ADR-0005, ADR-0017, Constitution V and the prior branch's `env/freecad-probe`.) A missing or refused FreeCAD gets no probe report, because spec 010's host starts the provider only under a FreeCAD the lookup selects. The probe's answer MUST then be the lookup's refusal. The mount prints it as its `infra.provider.*` finding with the fix. (Source: spec 010 FR-032; lead ruling D3, 2026-12-03.) Amended at analyze by FR-057: the facts come from the host's selection, and the exit status is set for each outcome.",
         "spec": "015"
       },
       "report_only": false
@@ -25912,7 +26055,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 254,
+        "line": 261,
         "ref": "FR-038",
         "text_sha256": "1bc8bbf64e663a68287098561e6ef201d3ccec4814b4c2b99bec3b7767ac0c9d",
         "text": "**FR-038**: The probe MUST leave the design record, sealed output, releases and flow state byte for byte unchanged. (Source: spec 010 FR-051 to FR-054, SC-013.)",
@@ -25925,7 +26068,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 258,
+        "line": 265,
         "ref": "FR-039",
         "text_sha256": "0ec47a84a7ff4686ba997528639b2726b4913e84602d2504d8e40dec2bdc4e79",
         "text": "**FR-039**: CI MUST run a compatibility suite against each `supported` entry on each platform it lists. This spec owns the suite's harness and its base cases: - a headless start and the version read; - the imports Part, TechDraw and Assembly; - the TechDraw templates. The suite holds no FEM case (FR-045). A version that fails MUST NOT be marked `supported`. A CI check MUST refuse a `supported` entry that hasn't passed, with the evidence rule of FR-049. (Source: ADR-0005; design plan §8; Constitution IX; owner, clarify 2026-12-03, Q4.)",
@@ -25938,10 +26081,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 268,
+        "line": 275,
         "ref": "FR-040",
-        "text_sha256": "55a2f8919ea09675774a3a131e8e76e0cde2a5750d2505f2ba9a80caf71561d6",
-        "text": "**FR-040**: This spec's bounds MUST be entries in spec 009's limit registry, within plain precedence (ADR-0024, amendment). The defaults are estimates, to be measured when the runtime lands: | Entry | Default | Ceiling | |---|---|---| | `freecad.version_read_timeout_s` | 15 s | 240 s | | `freecad.probe_timeout_s` | 120 s | 1,920 s | | `freecad.addon_fetch_timeout_s` | 600 s | 9,600 s | | `freecad.addon_fetch_max_bytes` | 512 MiB | 8 GiB | The `freecad` table joins the config contract as a minor version (spec 009 FR-062). Hook deadlines stay spec 010's. (Source: ADR-0024 decisions 2 and 7; ADR-0026.)",
+        "text_sha256": "eb2a7d43710fd6015167694bd88dc9f822b1dd9b8eca96fdcad45154a8d99be4",
+        "text": "**FR-040**: This spec's bounds MUST be entries in spec 009's limit registry, within plain precedence (ADR-0024, amendment). The defaults are estimates, to be measured when the runtime lands: | Entry | Default | Ceiling | |---|---|---| | `freecad.version_read_timeout_s` | 15 s | 240 s | | `freecad.probe_timeout_s` | 120 s | 1,920 s | | `freecad.addon_fetch_timeout_s` | 600 s | 9,600 s | | `freecad.addon_fetch_max_bytes` | 512 MiB | 8 GiB | The `freecad` table joins the config contract as a minor version (spec 009 FR-062). Hook deadlines stay spec 010's. (Source: ADR-0024 decisions 2 and 7; ADR-0026.) Amended at analyze by FR-070: `freecad.addon_fetch_max_bytes` leaves the table and becomes the fixed constant `ADDON_FETCH_MAX_BYTES`, so the table holds three waits.",
         "spec": "015"
       },
       "report_only": false
@@ -25951,7 +26094,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 281,
+        "line": 288,
         "ref": "FR-041",
         "text_sha256": "bed1639c90f301a8eec5a3a8c41a331e450b85edfe2fbbadc0cd56d0be445f29",
         "text": "**FR-041**: Installing a FreeCAD provider's addons and locked packages MUST be part of that provider's `freecad` environment build, run when the environment is warmed or first needed, as spec 010 builds any environment. It MUST NOT be a step of spec 009's `setup` plan, and it needs no consent of its own. A failure follows FR-025. (Source: owner, clarify 2026-12-03, Q1; spec 010 FR-036, FR-071.)",
@@ -25964,7 +26107,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 282,
+        "line": 289,
         "ref": "FR-042",
         "text_sha256": "716ab95cf8b14ec9c09ae77f8c15db4a8674433cd0e1d9c33cef740a9fda05d8",
         "text": "**FR-042**: When no candidate is supported or deprecated, the lookup MUST report the first candidate it found, in the FR-005 order, with its version and status, so that the doctor fix names that version. (Source: owner, clarify 2026-12-03, Q2; spec 009 FR-028 case 3.)",
@@ -25977,7 +26120,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 283,
+        "line": 290,
         "ref": "FR-043",
         "text_sha256": "10198177e3ba8c6ca6857de7e786d52a775be0bf898fbd4af4fdd4eb7a65a217",
         "text": "**FR-043**: The FreeCAD provider MUST NOT be declared resident. A crash of one hook's FreeCAD job MUST fail only that hook, and MUST NOT count as a crash of the provider process under spec 010's restart rule. (Source: owner, clarify 2026-12-03, Q3; spec 010 FR-026 to FR-028, A-6.)",
@@ -25990,7 +26133,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 284,
+        "line": 291,
         "ref": "FR-044",
         "text_sha256": "5c3d2ba65ed2b55d7cca0daa539127ecbf855976af47e3514406d58d8e463ea4",
         "text": "**FR-044**: One environment variable MUST be able to replace the managed root, for a shared or read-only home. (Source: owner, clarify 2026-12-03, Q5; prior branch `docs/freecad-install.md`.)",
@@ -26003,10 +26146,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 285,
+        "line": 292,
         "ref": "FR-045",
-        "text_sha256": "e5cd617cf9b5f560d78b8501fc51d2e6831af6ccfa46c8f0bb52b7dc2790d88c",
-        "text": "**FR-045**: The spec of each hook that runs in FreeCAD MUST add its golden case to the compatibility suite when that hook lands: drawings, assembly solve and motion, and sheet-metal unfold. After that, FR-039's refusal MUST cover a failed golden case as well. The FreeCAD suite holds no FEM case, because FEA runs in `solver-calculix`. (Source: owner, clarify 2026-12-03, Q4; CAD-libraries D-18.)",
+        "text_sha256": "fa7b60d9fca4c43036874c394f2bcdeec6c7155f41567898f8aab0f56edad8e5",
+        "text": "**FR-045**: The spec of each hook that runs in FreeCAD MUST add its golden case to the compatibility suite when that hook lands: drawings, and assembly solve and motion. After that, FR-039's refusal MUST cover a failed golden case as well. The FreeCAD suite holds no FEM case, because FEA runs in `solver-calculix`. It holds no unfold case either, because sheet-metal unfold runs flatmat outside FreeCAD (CAD-libraries D-44, amended 2026-12-16). (Source: owner, clarify 2026-12-03, Q4; CAD-libraries D-18, D-44.) Amended at analyze: sheet-metal unfold left the list.",
         "spec": "015"
       },
       "report_only": false
@@ -26016,10 +26159,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 286,
+        "line": 293,
         "ref": "FR-046",
-        "text_sha256": "fdfcc24d44c562345cd48f539712712a48d1a2700a86d5561289a410f79eb4dc",
-        "text": "**FR-046**: The lock of a built-in FreeCAD provider MUST hold the addons' packages and the provider's own, each pinned by hash. Its wheels MUST match the Python ABI of the FreeCAD it runs under: `cp311` for FreeCAD 1.1.4. When FreeCAD's bundled Python has another ABI, the environment build MUST refuse with one finding that names both ABIs. (Source: spec 005 FR-032; lead ruling D1, 2026-12-03.)",
+        "text_sha256": "36dbc8a0df5daa34b3ad2e0ec918db98150480c30d306750f2242dab503a45d9",
+        "text": "**FR-046**: The lock of a built-in FreeCAD provider MUST hold the addons' packages and the provider's own, each pinned by hash. Its wheels MUST match the Python ABI of the FreeCAD it runs under: `cp311` for FreeCAD 1.1.4. When FreeCAD's bundled Python has another ABI, the environment build MUST refuse with one finding that names both ABIs. (Source: spec 005 FR-032; lead ruling D1, 2026-12-03.) Amended at analyze by FR-061: the installer picks compatible wheels by tag, and the finding names FreeCAD's tag and the distribution that has none.",
         "spec": "015"
       },
       "report_only": false
@@ -26029,10 +26172,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 290,
+        "line": 297,
         "ref": "FR-047",
-        "text_sha256": "e002f4881239a623f65be957a530fbfb15e16d309c79c99ff8214cb7d2223bb9",
-        "text": "**FR-047**: Each FreeCAD job MUST start in a process group of its own, so that the runner can end one job without touching the provider or a sibling call. The job MUST end its own group when the provider goes away. It watches a pipe from the provider, and the pipe's end-of-file means the provider is gone. On shutdown the provider MUST end every running job's group before it exits. Spec 010 FR-024 MUST still hold for these descendants, and this spec depends on spec 010 for that (A-12). (Source: review round 1, P1; spec 010 FR-024; owner, clarify 2026-12-03, Q3.)",
+        "text_sha256": "6eb9162bf1d535ae9cb858dd6f144f1dfca4e41dd131388b45b858adf9ded716",
+        "text": "**FR-047**: Each FreeCAD job MUST start in a process group of its own, so that the runner can end one job without touching the provider or a sibling call. The job MUST end its own group when the provider goes away. It watches a pipe from the provider, and the pipe's end-of-file means the provider is gone. On shutdown the provider MUST end every running job's group before it exits. Spec 010 FR-024 MUST still hold for these descendants, and this spec depends on spec 010 for that (A-12). (Source: review round 1, P1; spec 010 FR-024; owner, clarify 2026-12-03, Q3.) Amended at analyze by FR-066, the pipe's ownership and the watchdog's lifecycle.",
         "spec": "015"
       },
       "report_only": false
@@ -26042,7 +26185,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 291,
+        "line": 298,
         "ref": "FR-048",
         "text_sha256": "e09e63c050b78c68f1be998da0146ed8e6007fc4619a7abaf91516673b8ed47a",
         "text": "**FR-048**: The job spec and the job result that pass between the runner and the FreeCAD job MUST be published contracts under `contracts/`, with generated bindings (ADR-0017). Each carries the hook's params or result as the owning hook spec's contract, by reference. (Source: ADR-0017; review round 1, P2.)",
@@ -26055,10 +26198,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 292,
+        "line": 299,
         "ref": "FR-049",
-        "text_sha256": "c94cb5f6b10cd90925fd49f1f47befc381586389db84d7d160a01971c8b51952",
-        "text": "**FR-049**: A qualification run MUST record its evidence per platform, keyed by the FreeCAD archive's SHA-256, the host runtime's code digest, the provider's lock SHA-256 and the suite revision. The CI check of FR-039 MUST require evidence for the candidate's key on every listed platform, so a pass for an older runtime, lock or suite doesn't count. A change to any of the four inputs MUST trigger qualification. (Source: review round 1, P1; ADR-0005.)",
+        "text_sha256": "c59e188b80b24e6bd92cb77ab8e8a04beef7e2cd72cbe76aa40819a1d9a345bd",
+        "text": "**FR-049**: A qualification run MUST record its evidence per platform, keyed by the FreeCAD archive's SHA-256, the host runtime's code digest, the provider's lock SHA-256 and the suite revision. The CI check of FR-039 MUST require evidence for the candidate's key on every listed platform, so a pass for an older runtime, lock or suite doesn't count. A change to any of the four inputs MUST trigger qualification. (Source: review round 1, P1; ADR-0005.) Amended at analyze by FR-055: the triggers, the required check and the host runtime's digest.",
         "spec": "015"
       },
       "report_only": false
@@ -26068,7 +26211,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 293,
+        "line": 300,
         "ref": "FR-050",
         "text_sha256": "67a6f1167e0a9eea4709795f1b48683a9601b1ca1402ecafc575608f25bff467",
         "text": "**FR-050**: Spec 011's provenance stamp MUST carry the runtime report of FR-033 for each provider that sent one: the runtime's name and version, and each addon's url and commit. This needs a minor change to spec 011's `tool/provenance` contract, and this spec depends on spec 011 for it (A-12). (Source: CAD-libraries D-20; lead ruling D2; review round 1, P1.)",
@@ -26081,7 +26224,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 297,
+        "line": 304,
         "ref": "FR-051",
         "text_sha256": "1c81d84fe471f4b548c3dd2d5a8497f6956caaddd4d95173d8fdff13331480fe",
         "text": "**FR-051**: The runner MUST start each job through a watchdog outside FreeCAD: a small program in `providers/freecad` that imports nothing from FreeCAD. The watchdog leads the job's process group and session, holds the read end of the provider's pipe from before FreeCAD starts, and then starts `freecadcmd` in its own group. At the pipe's end-of-file it MUST end the whole group, whether FreeCAD has reached `job_main.py` or not. (Source: review round 2, P1; FR-047.)",
@@ -26094,7 +26237,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 298,
+        "line": 305,
         "ref": "FR-052",
         "text_sha256": "00c11e343cd896fb948f707c381ed8d0ee643c11a41ca6aad2e0cf84d748ca33",
         "text": "**FR-052**: `FreeCADPython.find()` MUST return the selection's status with the executable: `supported`, `deprecated` or `unlisted`. The status MUST reach every public path of that FreeCAD, which are the hook results and the probe. Under `unlisted`, each hook result and probe verdict MUST be UNKNOWN, even when the job succeeds. Spec 010's host MUST apply this downgrade, and the provider only reports. The host MUST fail closed: a missing or unknown status counts as `unlisted`. This is spec 010's task `bhn-dfpt` (A-12). (Source: FR-009; review round 2, P1; lead ruling, 2026-12-03.)",
@@ -26107,10 +26250,231 @@
       "source": {
         "kind": "fr",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 299,
+        "line": 306,
         "ref": "FR-053",
         "text_sha256": "b2202183a40c8977a59534772debd8a2f5dada16300702f92cc9aee6f443ac57",
         "text": "**FR-053**: The determinism rule of spec 011's stamps MUST cover the runtime report: two calls with the same arguments, input bytes and provider code, and the same runtime report, give equal stamps, and a different FreeCAD version or addon commit gives a different stamp. This is part of spec 011's request `bhn-jo67` (A-12). (Source: spec 011 FR-050; review round 2, P2.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-054",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 310,
+        "ref": "FR-054",
+        "text_sha256": "93c134b99d8e1115dbe758eab5caf5e94ea456db47e425daf7f4fdd8ee0cc45d",
+        "text": "**FR-054**: The list MUST have a fourth status, `candidate`, for an entry under qualification. Setup's download step MUST NOT offer a `candidate`, and the lookup MUST treat one as unlisted: usable only with `--allow-unsupported`, and then UNKNOWN (FR-009). The compatibility suite MUST be able to install a `candidate`'s pinned archive through the download step's install path, with consent and without the setup offer. No CLI command or MCP tool reaches that path. An entry becomes `supported` only in a change whose own qualification run passes on every platform it lists (FR-049, FR-055). FreeCAD 1.1.4 ships first as `candidate`, and a change of its own promotes it under the same gate. (Source: critique C2; ADR-0005.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-055",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 311,
+        "ref": "FR-055",
+        "text_sha256": "65e6f8201bc1d3f5114566dd64a8a63adbdb18b8e61566f88b4a5151973c158c",
+        "text": "**FR-055**: The qualification workflow MUST run on `merge_group` and report its gate there as a required check. On the merge-queue tree it qualifies when the change touches a path that `inputs.toml` lists, and it may pass with a skip only when the change touches none. `release-candidate.yml` MUST call it (`workflow_call`) for each candidate tag, and it then runs the whole FR-049 matrix on the candidate's commit with no skip. A missing or failed platform leg fails the candidate. The host runtime's digest in the FR-049 key MUST be this spec's CI digest. It is the SHA-256 of the sorted list of each file's repository-relative path and the SHA-256 of its bytes, over every file under the paths in `inputs.toml`. It isn't spec 010's provider `codeDigest`, which hashes a provider's code roots and an environment-key trailer (010 research R14). The owner sets the gate as a required check in the repository settings, and the phase review gate records that setting. (Source: critique C3; `.github/workflows/ci.yml`.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-056",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 312,
+        "ref": "FR-056",
+        "text_sha256": "e821319b87fec05bb9488dff15820ff1f5d32d5b81508225bbfeccb04c799e9a",
+        "text": "**FR-056**: The FreeCAD provider's shipped manifest and its `initialize` reply MUST declare only the hooks it implements, so that spec 010's negotiation accepts it (protocol §3; `providers/negotiation.py`). Until a hook spec adds the first `cad-app` hook body, the shipped provider declares only the kind `cli` and its `probe` entry. The change that adds the first `cad-app` hook adds that kind. The runner's tests MUST run through spec 010's host with a test-only `cad-app` hook, declared in a test manifest under the provider's tests and never in the shipped one. A test MUST negotiate the shipped manifest through spec 010's host from installed wheels. (Source: critique C1; task review T1.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-057",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 313,
+        "ref": "FR-057",
+        "text_sha256": "76ab9b01d1be9a54d1119bdbe504c3496b1767508beb39b4d07444aaf164bc2a",
+        "text": "**FR-057**: `FreeCADPython.find()` MUST return the selection's place and version as well as its status (FR-052). Spec 010's host MUST hand all three to the FreeCAD provider process with the executable, so that the probe reports them without a second lookup. The provider only reports them, and the host keeps its own copy of the status for the downgrade. `benchhand freecad probe` MUST accept `--allow-unsupported` as a launch option that the mount hands to the host's locator, never to the provider as an argument. A test MUST run the mounted command for a supported, a deprecated, an unlisted, a refused and an absent selection, and check the envelope and the exit status of each. A clean `supported` or `deprecated` probe exits 0 and a failed assessment exits 1. A refused or absent FreeCAD, or an infrastructure failure, exits 2 with its `infra.` finding (lead decisions 009-Q1 and 009-Q2). An `unlisted` or missing status gives the verdict `unknown`, never a pass. (Source: critique C4; task review T7.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-058",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 314,
+        "ref": "FR-058",
+        "text_sha256": "9bf164edb020576cb5560c67bd39b798d7f0531bf6f32c3c775ee6aac657d118",
+        "text": "**FR-058**: The provider MUST keep the runtime report in its own process, and send no extra field, until spec 010's `provider/protocol` has the `runtime` field of `initialize`. The stock provider validates its reply, and spec 010 FR-009 drops unknown fields, so an extra field carries nothing. The route is that protocol field, the host's per-process copy on the record of the provider a call used, and spec 011's existing provenance step, which copies it into `ProvenanceProvider.runtime`. No second stamp builder is added. The producer is bead `bhn-mol-psm3.12`. A test MUST hold the arguments, the input bytes and the provider code fixed, then change only one addon commit, then only the FreeCAD version. Each change gives a different stamp, and equal reports give equal stamps. (Source: critique C5; task review T3.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-059",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 315,
+        "ref": "FR-059",
+        "text_sha256": "e435c3a752104a86890b318cc680548d053b315ba25c217424fc86fd3766e6eb",
+        "text": "**FR-059**: This spec's part of the `freecad` environment build MUST run as FreeCAD steps inside spec 010's environment builder. Spec 010 owns the verified lock bytes, the build deadline and its cancel signal, the key's lifecycle, staging, publication and the ready marker (`providers/environments/builder.py`). This spec supplies the ABI read, the package install into `site/`, the addon fetch and extraction, and the user-folder template. The addon fetch MUST use spec 010's pinned HTTPS streaming fetch (`downloads.py`). The environment key MUST be spec 010's canonical key (`key.py`) with this spec's inputs added, so it covers each pinned file's name as well as its SHA-256. A test MUST show that renaming a pinned file with equal bytes gives a new key. (Source: critique C6; task review T2.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-060",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 316,
+        "ref": "FR-060",
+        "text_sha256": "a35d79eb92ce67f4bcbaaf15e4d2f29c30088594ffe95f74c5945006fbb0f298",
+        "text": "**FR-060**: The FreeCAD provider MUST follow spec 016's packaging rule D1. Its manifest has one source, `packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml`, which spec 010's built-in discovery reads as package data without starting anything. Its code is the distribution `benchhand-freecad` at `providers/freecad`. The root workspace lists that folder by name, not by a `providers/*` glob, so `providers/sheet-flatmat` stays its own project. The manifest's lock pins `benchhand-freecad` at benchhand's exact version. In development and CI, the build replaces that entry with a wheel built from the workspace member and its hash, through the same builder path. A test MUST discover and launch the provider from installed wheels, not from the checkout. A test MUST fail when the pinned version and the workspace member's version differ. (Source: critique C7; task T012's needs-analyze note.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-061",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 317,
+        "ref": "FR-061",
+        "text_sha256": "ab7996e6fa70d6ddd6ed99938e47b34129a2789bb3ee5edd57d4ce292c94515d",
+        "text": "**FR-061**: The environment build MUST read the selected FreeCAD's Python tags by running its interpreter: the implementation, version, ABI and platform. The hash-checking installer then picks, for each pinned distribution in the lock, a wheel whose tags FreeCAD accepts. That is an exact `cp311` wheel, a stable-ABI `abi3` wheel for an earlier minor version, or a universal `py3-none-any` wheel. The lock records each distribution with the hashes of its wheels. When a pinned distribution has no compatible wheel, the build MUST refuse with one `freecad.lock_abi_mismatch` finding that names FreeCAD's tag and the distribution. Tests: a mixed lock with a universal wheel builds; a lock with only `cp312` compiled wheels is refused; a lock with wheels for two platforms installs the host platform's. (Source: critique C8.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-062",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 318,
+        "ref": "FR-062",
+        "text_sha256": "7e8c6cd4e0e85826c858907fea5102a5016a88a0af52c1321aec22f6e40d4a5b",
+        "text": "**FR-062**: The provider MUST NOT start a deadline of its own for a job. Spec 010's host owns the hook's deadline, which starts before admission (010 FR-019). The host sends `$/cancelRequest` when the deadline passes or the client cancels (010 FR-020). On `$/cancelRequest` the runner MUST end the job's group and reap it, and only then answer `request-cancelled` (010 FR-021). The host decides whether the call ends as `provider-timeout` or as cancelled. `JobSpec` carries no deadline. Tests: a request that waited for admission is cancelled at the host's deadline, with no fresh full timeout after it; a request cancelled while a sibling runs leaves the sibling's job running. (Source: critique C9.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-063",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 319,
+        "ref": "FR-063",
+        "text_sha256": "0d07709b453229291c1a2db8024a3cc25e1735f4bb36db5c669f7e7c38cd183b",
+        "text": "**FR-063**: Each version entry MUST record the URL of the release's published checksum asset, `checksums_url`. A change to an entry's url or sha256 MUST be checked against that published checksum. The compatibility workflow runs that check nightly and on every change to the list. `just pins-check` stays a drift check. At run time, setup and the lookup use only the shipped package data, and setup never fetches a replacement checksum. (Source: security review S1.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-064",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 320,
+        "ref": "FR-064",
+        "text_sha256": "95e7c097a73b77bd396c5bb646ec2699265f3c83b2a4b44fb2007cb42003e7ca",
+        "text": "**FR-064**: Each managed format MUST hold the extraction caps of FR-017 while it writes, inside staging and under the download step's deadline: - `dmg`: mounted read-only (`hdiutil attach -readonly -nobrowse`) at a mount point inside staging, and copied out by benchhand's own walk. The walk counts bytes and entries as it copies, stops at a cap, and refuses a link whose target resolves outside the copied app bundle. Detach MUST run on every path under its own bounded timeout, followed by a forced detach when it times out; - `appimage`: `--appimage-extract` runs as an argument list in a process group of its own, with its working folder in staging. A monitor sums the staged tree's bytes and entries at a fixed short interval, and ends the group when a cap or the deadline passes. After extraction, a link whose target resolves outside the tree is refused. The tar `data` filter and the zip member check stay for addon archives (FR-021), and their tests aren't evidence for either managed format. (Source: security review S2; task review T6.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-065",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 326,
+        "ref": "FR-065",
+        "text_sha256": "0832e0a7669c99ea6e04d3c636e60ca61315fd2fa6088d40c17c21e9a19c8fe4",
+        "text": "**FR-065**: The download step MUST stage inside the managed root, on the destination's filesystem. It MUST complete the tree and its `install.json` before publication, writing the record by ADR-0026's atomic write: a temp file, fsync, rename, then a folder fsync. Publication is one rename of the staging folder to `freecad/<version>`, then a folder fsync. An install of a version that already has a valid `install.json` with the same sha256 MUST succeed without changing anything. A `freecad/<version>` folder without a valid record MUST be refused with `freecad.install_conflict`, which names it, and MUST NOT be deleted. An installer MUST take an exclusive lock on `freecad/.<version>.lock`, with a bounded wait, so that a second installer of one version finds the first one's install and changes nothing. Each run MUST remove abandoned staging folders whose version lock no other installer holds, and touch no install. Tests: two installers of one version; a kill before publication and a kill after it, each followed by a lookup and a rerun. (Source: security review S3; task review T6.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-066",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 327,
+        "ref": "FR-066",
+        "text_sha256": "75f2107f7ed1287a2f1e8912524182f0cf366d5d633ba3cd179915e627ae3abc",
+        "text": "**FR-066**: The provider MUST be the only holder of the job pipe's write end. It opens the pipe non-inheritable and passes only the read end to the watchdog, and the watchdog closes that end when it starts FreeCAD, so that no FreeCAD process or helper holds either end. The watchdog starts FreeCAD in its own group. When the pipe reaches end-of-file, when the provider asks it to stop, or when FreeCAD exits, it stops that group with TERM, a fixed grace and then KILL, and reaps it. If FreeCAD fails to start, the watchdog exits non-zero with the reason on its stderr. The provider reaps the watchdog. A normal shutdown never waits for end-of-file (ADR-0026, process-death proofs). Spec 010's host stays responsible for the provider's own group only (010 FR-024). Tests: the provider killed before `job_main.py` runs, with a helper that keeps ordinary child pipes open, leaves no process of the job's group 5 s later; stopping one job leaves a sibling running. (Source: security review S4.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-067",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 328,
+        "ref": "FR-067",
+        "text_sha256": "191ce14056c9ec3ca19748ff97a49ff248198f8a3b487c30c2fe6b1fe3e62bdf",
+        "text": "**FR-067**: Each child process that this spec starts MUST run as an argument list, with stdin from `/dev/null` and a working folder this spec names. Its environment is spec 010's allowlisted provider environment (010 A-4), with every `PYTHON*` variable and every FreeCAD path variable of the server removed, and then this spec's own values for each kind of child: - the version read and the ABI read: nothing more; - the watchdog and the FreeCAD job: `PYTHONPATH` set to the environment's `site/`, the job's own user, data and temp folders (FR-069), the job spec's path, and FreeCAD's headless settings; - the installers (`uv`, `hdiutil` and an AppImage's extraction): spec 010's builder environment. FreeCAD's stdout and stderr MUST go to pipes of their own, read under spec 010's sink caps (010 FR-073), and never to the provider's protocol stdout. The probe's marker line is read from that pipe. A fetch failure gives a typed finding with its kind and the addon's url and commit. No text is scanned or masked (ADR-0026, cut 9). Tests: a fixture `PYTHONPATH` or `FREECAD_USER_HOME` in the server's environment doesn't reach the job; a job that prints to stdout leaves the protocol stream valid, on success, on timeout and on cancel. (Source: security review S5; task review T7.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-068",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 335,
+        "ref": "FR-068",
+        "text_sha256": "e221ef0cfadc949c7bafae610eabe00ff991c7ad3e6ebe7fc9ab243775832fb0",
+        "text": "**FR-068**: A job's spec, its result and its temporary files MUST live in a scratch folder private to the call, which the runner creates in the provider process's temp folder, outside the request's `outDir`. The runner MUST remove that folder before it answers, so that `outDir` holds only the artifacts the result lists (010 FR-014). The runner MUST read the result only as a regular file at a resolved path inside the scratch folder, up to a fixed cap, on every read, the one after exit included. A FIFO, a link out of the folder or an oversized result fails the hook with `freecad.job_result_invalid`. The runtime checks the paths it reads; it doesn't detect writes FreeCAD makes elsewhere. Tests: a successful result with a listed artifact passes spec 010's host verification; a FIFO result and an oversized one are each refused without hanging. (Source: security review S6.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-069",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 336,
+        "ref": "FR-069",
+        "text_sha256": "22577a8374dff20f26125a45b40c762315d41a0d16b431056c9f301fb1dfa3d0",
+        "text": "**FR-069**: Equal keys MAY share the built environment's `site/` and `Mod/`, and nothing writes to them after the build. Each job MUST get its own FreeCAD user, data and temp folders, made in its scratch folder (FR-068) with `Mod` linked to the environment's `Mod/`, and removed with it. They lie outside the published environment and the user's own FreeCAD folders. Test: two concurrent jobs with one key leave the ready tree and the user's FreeCAD folders byte for byte unchanged. (Source: security review S7.)",
+        "spec": "015"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S015-FR-070",
+      "source": {
+        "kind": "fr",
+        "file": "specs/015-freecad-runtime/spec.md",
+        "line": 337,
+        "ref": "FR-070",
+        "text_sha256": "4e65b898c9c2a8d0b1be091ce26c91919b2f1777b6c214c1bb548e675f715fef",
+        "text": "**FR-070**: The addon transfer's byte bound MUST be a fixed constant, `ADDON_FETCH_MAX_BYTES`, at 512 MiB, and not a registry entry (ADR-0026 decisions 3 and 6). `freecad.addon_fetch_timeout_s` stays a registry entry, because it is a wait. Each fetch MUST end at the earlier of its own deadline and spec 010's build deadline, and on the build's cancel signal. A passed bound MUST leave no ready marker. The key `freecad.addon_fetch_max_bytes` never shipped, so nothing is retired. Tests: a stalled transfer, an oversized one and a cancelled build each leave no marker. (Source: security review S8.)",
         "spec": "015"
       },
       "report_only": false
@@ -26120,7 +26484,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 316,
+        "line": 354,
         "ref": "SC-001",
         "text_sha256": "f71fa9dda5284f1e534d659040d3d3362226fb1bb88d7dc54133a893d376a373",
         "text": "**SC-001**: Across the lookup fixtures of User Story 1, the lookup gives the expected outcome in 100% of cases. No present-but-unsupported FreeCAD is reported absent, and an unlisted version never yields PASS.",
@@ -26133,7 +26497,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 317,
+        "line": 355,
         "ref": "SC-002",
         "text_sha256": "2560430cc3d049d3b9612c6ae560b98349b9152946e93b9b9b1001f450210a22",
         "text": "**SC-002**: On a machine without FreeCAD, the lookup answers within 2 s, starts zero provider processes and opens zero network connections.",
@@ -26146,7 +26510,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 318,
+        "line": 356,
         "ref": "SC-003",
         "text_sha256": "09d239b63d9e216a74af36b94b48113d3955ca6a2ce628b112789b781eea49d8",
         "text": "**SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 20 runs. After each reaped job, the provider answers its next request.",
@@ -26159,7 +26523,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 319,
+        "line": 357,
         "ref": "SC-004",
         "text_sha256": "7acd8eda393657191caaefeb3a882b0195b7357dd61377349b7d378d8806377c",
         "text": "**SC-004**: A digest mismatch, an escaping member, an oversize transfer or an expansion past the cap each leave no usable FreeCAD from that download. An interrupted publication leaves the earlier install usable in 100% of runs.",
@@ -26172,7 +26536,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 320,
+        "line": 358,
         "ref": "SC-005",
         "text_sha256": "15c107554af53ec6c6441d7bd528d77518d4a4925c4c66ae9e03558408489716",
         "text": "**SC-005**: An addon archive whose bytes differ from the lock's SHA-256 is refused in 100% of builds. After every build, the FreeCAD install and the user's FreeCAD folders are byte for byte unchanged.",
@@ -26185,7 +26549,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 321,
+        "line": 359,
         "ref": "SC-006",
         "text_sha256": "99dc0dd603b6889014e7f3016a0ec97c345b4070cf48f3a275b812ade9f29372",
         "text": "**SC-006**: Spec 009's swap beads `bhn-mfw8` and `bhn-unr7` and spec 010's `bhn-k9ib` pass against this spec's real lookup and download step.",
@@ -26198,10 +26562,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/015-freecad-runtime/spec.md",
-        "line": 322,
+        "line": 360,
         "ref": "SC-007",
-        "text_sha256": "72350d86edeb1948c88753f38fbfbee75b1b0fedfee50332dd72ce60ccb43004",
-        "text": "**SC-007**: Every `supported` entry in a release has, on each listed platform, a passing compatibility-suite run for the release's host runtime, the provider's lock and the suite revision (FR-049).",
+        "text_sha256": "ce9aa917bf8cdc6e0b0bcefc08d0ce50a98c10213d4ceb8b0155a1de1f8a3892",
+        "text": "**SC-007**: Every `supported` entry in a release has, on each listed platform, a passing compatibility-suite run for the release's host runtime, the provider's lock and the suite revision (FR-049), run on the candidate's own commit (FR-055).",
         "spec": "015"
       },
       "report_only": false

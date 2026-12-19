@@ -6,7 +6,7 @@ Provisional: the runtime shapes every benchhand contract shares. tool/provenance
 
 ## Diagrams
 
-1 types in 1 diagrams.
+2 types in 1 diagrams.
 
 ### 1. `RuntimeReport`
 
@@ -16,11 +16,18 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| RuntimeReport | association via `addons` | FreecadAddon (provider/manifest) | 0..* |
-
-Types of other contracts, drawn as stubs: [`provider/manifest`](../provider/manifest.md).
+| RuntimeReport | composition via `addons` | RuntimeAddon | 0..* |
 
 ## Types
+
+### `RuntimeAddon`
+
+A FreeCAD addon the runtime loaded, at one commit of its repository
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `url` | `https_url` | yes | The addon's git repository |
+| `commit` | `AddonCommit` | yes | The full commit id, never a branch, a tag or an abbreviated id |
 
 ### `RuntimeReport`
 
@@ -30,4 +37,4 @@ What a provider's runtime reports once per process, such as FreeCAD's version an
 |---|---|---|---|
 | `name` | `string` | yes | The runtime's name, such as freecad |
 | `version` | `string` | yes | The runtime's version, as the runtime reports it |
-| `addons` | `FreecadAddon[]` | yes | Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none |
+| `addons` | `RuntimeAddon[]` | yes | Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none |

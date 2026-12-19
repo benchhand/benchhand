@@ -19,7 +19,8 @@ provider, makes its calls through it and releases it. The provider process start
   the next lease starts a replacement. A lease waits meanwhile, and while another lease starts the process.
 - `close()` cancels a start that is under way: `begin_close()` sends SIGKILL to its supervisor through the handle,
   from the moment the supervisor runs, which ends its handshake, and the start closes what it started; a handle
-  already reaped sends nothing. `close()` then reaps that supervisor, waits for the start and for every stop, and
+  already reaped sends nothing. A start that is still preparing, before its spawn, is cancelled through the
+  `closing` event the starter watches, and spawns nothing. `close()` then reaps that supervisor, waits for the start and for every stop, and
   closes the host's deadline scheduler, which the provider's connections share. One deadline, set by the first
   close, bounds the whole close, the reap and the scheduler's close included. When it returns no provider process
   that it started is left, and no timer thread of its, unless a stop outlived the deadline. There is one close: a
@@ -55,12 +56,13 @@ from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, Protocol
 
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, send_hook
 from benchhand_core.providers.connection import CRASHED, Connection, HookRequest, ProgressCallback
-from benchhand_core.providers.deadlines import Deadlines
+from benchhand_core.providers.deadlines import DeadlinePolicy, Deadlines
 from benchhand_core.providers.delivery import inside_callback
 from benchhand_core.providers.diagnostics import (
     PROVIDER_EXITED,
@@ -91,12 +93,14 @@ class Starter(Protocol):
 @dataclass(frozen=True)
 class ProviderUse:
     """A provider that a call used (FR-066). `name` and `version` are the registered manifest's; `code_digest` is the
-    provider's own report, or None; `started` is whether the provider process started for this call."""
+    provider's own report, or None; `runtime` is the runtime report the provider's process sent in `initialize`, or
+    None (spec 015, FR-033); `started` is whether the provider process started for this call."""
 
     name: str
     version: str
     code_digest: str | None
     started: bool
+    runtime: RuntimeReport | None = None
 
 
 class LeasedCall(PendingCall):
@@ -146,12 +150,23 @@ class ProviderLease:
         return self._failure
 
     def call(
-        self, method: str, params: dict[str, Any], *, progress: ProgressCallback | None = None
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        progress: ProgressCallback | None = None,
+        reply_headroom: float | None = None,
+        budget_cap: float | None = None,
     ) -> LeasedCall:
         """Send the hook `method` (`<kind>/<id>`) with `params`. The call is complete already, UNKNOWN with its
         failure, when the lease was released or holds none, the hook isn't declared or the request is refused
         before it is sent; its `cancel()` also stops a request the provider has, and kills the group when it
-        doesn't stop."""
+        doesn't stop.
+
+        `reply_headroom` is the dispatch seam (FR-019; `Connection.call`): as the request's first byte goes out, the
+        host writes the seconds left on its deadline, which started at this call, so a slot wait has taken its
+        share, less the headroom and at most `budget_cap`, into it as `input.budget_s`. A request with no more than
+        the headroom left isn't sent: the call ends UNKNOWN with `provider-timeout` and its slot goes on."""
         kind, _, hook_id = method.partition("/")
         request = HookRequest(kind, hook_id, params)
         with self._lock:
@@ -162,7 +177,14 @@ class ProviderLease:
             assert owner is not None and process is not None
             started, self._started = self._started, False
             owner.request_begins(process)  # under the lease's lock: a release after this sees the request
-        return self._send(owner, process, request, progress, started=started)
+        return self._send(
+            owner,
+            process,
+            lambda connection: send_hook(
+                connection, request, progress, reply_headroom=reply_headroom, budget_cap=budget_cap
+            ),
+            started=started,
+        )
 
     def _refusal(self, kind: str, hook_id: str) -> LeasedCall | None:
         """The finished call of a request that isn't sent, or None when it may be. The caller holds the lock."""
@@ -181,16 +203,16 @@ class ProviderLease:
     def _send(
         owner: ManagedProvider,
         process: _Process,
-        request: HookRequest,
-        progress: ProgressCallback | None,
+        send: Callable[[Connection], Future[HookOutcome]],
         *,
         started: bool,
     ) -> LeasedCall:
-        """Send a request whose in-flight slot is reserved; the slot is given back once the call is over."""
+        """Send a request whose in-flight slot is reserved, with `send` on the process's connection; the slot is
+        given back once the call is over."""
         connection = process.connection
         use = owner.use_of(connection, started=started)
         try:
-            future = send_hook(connection, request, progress)
+            future = send(connection)
         except ProviderFailure as failure:
             owner.request_ends(process)
             return LeasedCall((use,), outcome=failed(failure))
@@ -219,15 +241,24 @@ class ManagedProvider:
     """One registered provider in one session: its process, its leases, its crashes and its deadline scheduler.
 
     `deadlines` is the scheduler the provider's connections share, passed to the starter. Without one the host makes
-    its own, and `close()` closes it once the connections are closed."""
+    its own, from `policy`, and `close()` closes it once the connections are closed. `closing` is the event the
+    starter watches while it prepares a start, such as a download of the environment's files: `begin_close()` sets
+    it, so that preparation ends and the start spawns nothing."""
 
     def __init__(
-        self, manifest: ProviderManifest, start: Starter, *, deadlines: Deadlines | None = None
+        self,
+        manifest: ProviderManifest,
+        start: Starter,
+        *,
+        deadlines: Deadlines | None = None,
+        closing: threading.Event | None = None,
+        policy: DeadlinePolicy | None = None,
     ) -> None:
         self._manifest = manifest
         self._start = start
+        self._closing = closing or threading.Event()
         self._owns_deadlines = deadlines is None
-        self._deadlines = deadlines or Deadlines()
+        self._deadlines = deadlines or Deadlines(policy)
         self._lock = threading.Lock()
         self._changed = threading.Condition(self._lock)  # a start or a stop ended
         self._process: _Process | None = None
@@ -376,6 +407,7 @@ class ManagedProvider:
             str(self._manifest.version),
             connection.negotiated.code_digest,
             started,
+            connection.negotiated.runtime,
         )
 
     def request_begins(self, process: _Process) -> None:
@@ -422,13 +454,15 @@ class ManagedProvider:
 
     def begin_close(self) -> bool:
         """Mark the provider closing, the first step of the close: later leases are refused, the supervisor of a
-        start under way is sent SIGKILL through its handle, which does nothing once it is reaped, and the process
+        start under way is sent SIGKILL through its handle, which does nothing once it is reaped, a start still preparing
+        is cancelled through `closing`, and the process
         that is up is stopped on a thread of its own. Joins nothing. Idempotent: the first call sets the close's
         deadline, and says so."""
         with self._lock:
             if self._closed:
                 return False
             self._closed = True
+            self._closing.set()  # a start still preparing ends and spawns nothing
             self._close_due = time.monotonic() + CLOSE_JOIN_SECONDS
             if self._spawned is not None:
                 self._spawned.signal_kill()

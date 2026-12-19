@@ -162,8 +162,6 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
         ("evidence.assess", "bhn-f9nh"),
         ("evidence.digest", "bhn-f9nh"),
         ("flow.impact", "bhn-wn9bm"),
-        ("provider.cli", "bhn-mol-psm3.3"),
-        ("provider.cli_admin", "bhn-mol-psm3.3"),
         ("record.validate", "bhn-f9nh"),
         ("selection.assess", "bhn-299p8"),
     ],
@@ -188,8 +186,6 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
 
 STUB_ARGUMENTS = {
     "flow.impact": {"since_version": "v2"},
-    "provider.cli": {"provider": "solver-calculix", "command": "probe"},
-    "provider.cli_admin": {"provider": "solver-calculix", "command": "rebuild"},
 }
 """The arguments a tool needs beyond an empty object, to pass its input schema."""
 
@@ -244,6 +240,37 @@ def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_un
     result = chain.call(
         "version.seal", b'{"idempotency_key": "seal:2026-03-02:01"}', _context(tmp_path, surface)
     )
+    assert result.status == EnvelopeStatus.error
+    assert result.payload is None
+    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert "tool.not_built" not in [finding.code for finding in result.findings]
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+def test_provider_cli_and_cli_admin_are_hidden_placeholders_listed_on_no_surface(surface: Surface) -> None:
+    """Spec 014, FR-062: the Phase 3 tool list holds no unbuilt tool (bhn-st9hf)."""
+    for tool in ("provider.cli", "provider.cli_admin"):
+        assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    listed = registry.view(surface)
+    assert "provider.cli" not in listed
+    assert "provider.cli_admin" not in listed
+    assert listed  # the view isn't empty: only the placeholders are left out
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("provider.cli", b'{"provider": "solver-calculix", "command": "probe"}'),
+        ("provider.cli_admin", b'{"provider": "solver-calculix", "command": "rebuild"}'),
+    ],
+)
+def test_a_call_to_provider_cli_or_cli_admin_is_refused_as_an_unknown_tool(
+    surface: Surface, tool: str, arguments: bytes, tmp_path: Path
+) -> None:
+    _registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    result = chain.call(tool, arguments, _context(tmp_path, surface))
     assert result.status == EnvelopeStatus.error
     assert result.payload is None
     assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL

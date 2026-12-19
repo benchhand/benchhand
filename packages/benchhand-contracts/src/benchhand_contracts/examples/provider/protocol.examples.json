@@ -530,6 +530,44 @@
             "chromium": false,
             "network": false
           }
+        },
+        {
+          "protocolVersion": 1,
+          "provider": {
+            "name": "benchhand-freecad",
+            "version": "0.1.0",
+            "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+          },
+          "hooks": [
+            {
+              "kind": "cad-app",
+              "id": "freecad"
+            }
+          ],
+          "features": {
+            "required": [],
+            "optional": [
+              "progress"
+            ]
+          },
+          "limits": {
+            "maxInFlight": 4
+          },
+          "needs": {
+            "freecad": true,
+            "chromium": false,
+            "network": false
+          },
+          "runtime": {
+            "name": "freecad",
+            "version": "1.0.2",
+            "addons": [
+              {
+                "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+              }
+            ]
+          }
         }
       ],
       "invalid": [
@@ -725,6 +763,135 @@
               "freecad": false,
               "chromium": false,
               "network": false
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/protocolVersion",
+          "instance": {
+            "provider": {
+              "name": "benchhand-freecad",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "freecad"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "runtime": {
+              "name": "freecad",
+              "version": "1.0.2",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "protocolVersion": 1,
+            "provider": {
+              "name": "benchhand-freecad",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "freecad"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "runtime": {
+              "name": "freecad",
+              "version": "1.0.2",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/protocolVersion",
+          "instance": {
+            "protocolVersion": "not-a-number",
+            "provider": {
+              "name": "benchhand-freecad",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "freecad"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "runtime": {
+              "name": "freecad",
+              "version": "1.0.2",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ]
             }
           }
         }

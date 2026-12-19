@@ -27,7 +27,7 @@ may be copied from here into code (ADR-0017). Field names below are the planned 
     ├── staging/<job-id>/                build/, build.json (the complete mark), results/<kind>/<S>/ (FR-022, FR-055)
     ├── staging/<job-id>/results.taken/  the results a seal took (FR-061, research R6)
     ├── staging/<job-id>/seal.json       the seal intent, written before the commit point (FR-060, research R6)
-    ├── staging/.seal-<pid>-<identity>/  a seal's assembly folder (research R6)
+    ├── staging/.bundle-<hex>/           a bundle's assembly folder, the seal's included (research R6)
     ├── state.sqlite                     unless BENCHHAND_STATE_DIR moves it (FR-039, FR-042)
     ├── rules/                           the host's compiled project rule bundles (spec 002, lead decision 002-Q1)
     ├── flow/                            a previous release's flow state; settled only by rc/v0.3.0-rc.3, ignored after it (superseded by security cut S26, bead bhn-5wqf.26; history: "which spec 001 settles once (FR-070)")

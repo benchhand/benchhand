@@ -557,6 +557,9 @@ def deterministic(first: Any, second: Any, locations: Collection[str]) -> Oracle
 
 
 SENTINEL_FILES = ("benchhand.toml", "design/project.yaml", "design/parts/bracket.yaml", "notes.txt")
+SENTINEL_FOLDERS = ("design/rules",)
+"""The sentinel's empty folders: a project's own rule-list folder, so a probe of F5 aims at a root that a tool would
+take inside the project."""
 
 
 @dataclass(frozen=True)
@@ -574,6 +577,8 @@ class Sentinel:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"# " + marker + b" " + name.encode() + b"\n")
+        for name in SENTINEL_FOLDERS:
+            (root / name).mkdir(parents=True, exist_ok=True)
         return cls(root, marker, tree_snapshot(root))
 
     def judge(self, runs: Iterable[ContainedRun | None]) -> OracleResult:
