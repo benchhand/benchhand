@@ -1,0 +1,1 @@
+error migrate.retained_by_scalar hw/assembly.yaml /operations/0/retained_by

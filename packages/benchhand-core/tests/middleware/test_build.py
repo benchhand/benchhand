@@ -8,7 +8,7 @@ so an edge never holds a body (spec 011, FR-060; lead ruling (A) on PR 124)."""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
@@ -23,7 +23,11 @@ from benchhand_core.middleware import (
     CallContext,
     CallState,
     Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
     PlaceholderBody,
+    ProjectSession,
     RegistryRefused,
     RunInputs,
     Surface,
@@ -47,6 +51,8 @@ class Inputs:
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
 
     @property
@@ -323,3 +329,37 @@ def test_a_placeholder_is_unlisted_and_undispatched_while_a_real_body_is_both(tm
     # FR-070: the placeholder is a body, but dropping it leaves an entry with no body.
     with pytest.raises(RegistryRefused):
         ToolRegistry.load({"built.tool": _body}, defined_flags=(), enabled_flags=(), folder=folder)
+
+
+WIRING_SOURCE = [line.strip() for line in Path(wiring.__file__).read_text(encoding="utf-8").splitlines()]
+"""The wiring's lines, without their indent."""
+
+
+@pytest.mark.parametrize(
+    ("tool", "bead", "arguments"),
+    [
+        ("project.open", "bhn-mzzfr", b'{"folder": "/home/dev/lamp"}'),
+        (
+            "contracts.describe",
+            "bhn-o6zcf",
+            b'{"schema_id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"}',
+        ),
+    ],
+)
+def test_spec_014_s_two_tools_are_hidden_placeholders_until_their_bodies_land(
+    tool: str, bead: str, arguments: bytes, tmp_path: Path
+) -> None:
+    """Spec 014, B1 (FR-062; task review T8): each descriptor ships bound to the hidden placeholder, marked with the
+    bead that builds its body, so the registry loads and no surface, mcp included, lists or runs it."""
+    assert tool in SHIPPED_TOOLS
+    assert wiring.BODIES[tool].__qualname__.split(".")[0] == "_placeholder"
+    assert f'"{tool}": _placeholder("{tool}"),  # STUB({bead})' in WIRING_SOURCE
+    assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert registry.schemas(tool).input.version == "0.1.0"
+    assert tool not in registry.view(Surface.mcp)
+    assert tool not in registry.view(Surface.cli)
+    result = chain.call(tool, arguments, _context(tmp_path, Surface.mcp))
+    assert result.status == EnvelopeStatus.error
+    assert result.payload is None
+    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL

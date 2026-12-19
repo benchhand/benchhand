@@ -7,6 +7,9 @@ steps that log every act on a call, and a log of the cut."""
 
 from __future__ import annotations
 
+import os
+import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -31,6 +34,8 @@ from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from middleware.conftest import write_registry
 from middleware.recording import Log, spy_on_cut
+
+from .wheel_support import FIXTURES, FakeUv, make_wheel
 
 READ, WRITE, JOB = "synthetic.read", "synthetic.write", "synthetic.job"
 TOOLS = (READ, WRITE, JOB)
@@ -100,3 +105,39 @@ def registry(tmp_path: Path, log: Log) -> ToolRegistry:
 def recording_chain(registry: ToolRegistry, steps: ChainSteps) -> Chain:
     """The real chain and dispatch over the registry's tools, with recording steps in the six places."""
     return Chain._with_steps(registry._tools_for_chain(), steps)  # noqa: SLF001 (the chain's test-only constructor)
+
+
+@pytest.fixture
+def wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder with the wheel of `synthpkg` 1.0, which is `uv`'s only source: offline, no index, no config."""
+    folder = tmp_path / "wheels"
+    folder.mkdir()
+    make_wheel(folder, "synthpkg", "1.0")
+    for name in [name for name in os.environ if name.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_FIND_LINKS", str(folder))
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+    return folder
+
+
+@pytest.fixture
+def fake_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheels: Path) -> FakeUv:
+    real = shutil.which("uv")
+    assert real is not None, "the build tests need uv"
+    script = tmp_path / "fake-uv"
+    script.write_text(f"#!{sys.executable}\n" + (FIXTURES / "fake_uv.py").read_text())
+    script.chmod(0o755)
+    log, pids = tmp_path / "uv-commands.log", tmp_path / "uv-pids.log"
+    monkeypatch.setenv("FAKE_UV_REAL", real)
+    monkeypatch.setenv("FAKE_UV_LOG", str(log))
+    monkeypatch.setenv("FAKE_UV_PIDS", str(pids))
+    monkeypatch.setenv("FAKE_UV_ARGV", str(argv := tmp_path / "uv-arguments.log"))
+
+    def setter(**variables: str) -> None:
+        for name, value in variables.items():
+            monkeypatch.setenv(name, value)
+
+    return FakeUv(script, log, pids, setter, argv)

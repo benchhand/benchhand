@@ -24,7 +24,7 @@ namespace Flow.Guide;
 const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
   name: "flow.guide",
   title: "Guide for the current stage",
-  description: "Returns the current stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, and the next action. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project, returns the steps to open or start one.",
+  description: "Returns the guidance of a stage, which is the project's current one unless a stage is asked for. For the current stage it gives the stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, and the next action. For another stage, or with no project open, it gives reference guidance, marked reference: the stage's goal, the steps for a role and the tools its guide lists, with no open gates and no next action. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project and with no stage, returns the steps to open or start one.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -40,7 +40,7 @@ const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source */
 @summary("benchhand guide request, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 @extension("x-tool", flowGuideTool)
 @extension("x-tool-payload", GuidePayload)
@@ -49,12 +49,15 @@ model GuideRequest {
   @minLength(1)
   role?: string;
 
-  /** One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold */
+  /** One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold, and echoes the unit it validated. For reference guidance the unit narrows nothing: the steps and tools depend only on the stage and the role */
   @minLength(1)
   unit?: string;
+
+  /** A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions */
+  stage?: Records.Common.stage;
 }
 
-/** A tool relevant now, with its note */
+/** A tool of the guide, with its note */
 model GuideTool {
   tool: Tool.Descriptor.ToolName;
 
@@ -72,7 +75,7 @@ union GuidePayload {
 
 /** The guide with a project open: where the project is, the steps for a role, the tools relevant now and the open gates. The object is closed */
 model GuideProjectPayload {
-  /** The current stage */
+  /** The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true */
   stage: Records.Common.stage;
 
   /** The stage's goal: the first paragraph of the lead fragment */
@@ -86,7 +89,10 @@ model GuideProjectPayload {
   /** The fragment rendered, which shows when the lead's fragment stood in */
   fragment: global.Flow.Flow.FlowGuideFragment;
 
-  /** The unit asked for */
+  /** True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage */
+  reference?: true;
+
+  /** The unit asked for, validated against the record and echoed. For reference guidance it narrows nothing: the steps and tools depend only on the stage and the role */
   @minLength(1)
   unit?: string;
 
@@ -94,7 +100,7 @@ model GuideProjectPayload {
   @minLength(1)
   steps: string;
 
-  /** The tools relevant now, each with its note */
+  /** The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance */
   tools: GuideTool[];
 
   /** The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061) */
@@ -124,6 +130,7 @@ model GuideNoProjectPayload {
 
 @@example(GuideRequest, #{});
 @@example(GuideRequest, #{ role: "cad-part-designer", unit: "PN-0001" });
+@@example(GuideRequest, #{ stage: Records.Common.stage.layout });
 @@example(
   GuideTool,
   #{
