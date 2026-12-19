@@ -5060,7 +5060,7 @@ cli:
     capability: env-doctor
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/doctor.py:29
+      - packages/benchhand/src/benchhand/cli/doctor.py:28
     phase: 3
     mcp:
       - env.doctor
@@ -5068,7 +5068,7 @@ cli:
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/doctor.py:29
+      ref: packages/benchhand/src/benchhand/cli/doctor.py:28
   - name: doctor --clean
     capability: distribution
     status: planned

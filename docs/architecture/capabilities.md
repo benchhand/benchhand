@@ -656,7 +656,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand serve` | [preview-host](#preview-host) | planned | P5 | – | read | launcher | plan: `docs/design-plan.md:247` |
 | `benchhand install` | [harness-install](#harness-install) | planned | P6 | – | write | admin | plan: `docs/design-plan.md:248` |
 | `benchhand install --container` | [distribution](#distribution) | planned | P6 | – | write | admin | plan: `docs/design-plan.md:602` |
-| `benchhand doctor` | [env-doctor](#env-doctor) | built | P3 | `env.doctor` | read | admin | code: `packages/benchhand/src/benchhand/cli/doctor.py:29` |
+| `benchhand doctor` | [env-doctor](#env-doctor) | built | P3 | `env.doctor` | read | admin | code: `packages/benchhand/src/benchhand/cli/doctor.py:28` |
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
 | `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:452` |
 | `benchhand setup` | [setup](#setup) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:249` |

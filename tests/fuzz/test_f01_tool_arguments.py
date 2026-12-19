@@ -117,7 +117,7 @@ FR-062, bhn-st9hf): the chain refuses them as ``chain.dispatch.unknown_tool`` on
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
 BUILT_SEED_RESULTS = {
-    "env.doctor": ("ok", []),
+    "env.doctor": ("ok", []),  # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.read": ("ok", []),
@@ -128,6 +128,14 @@ BUILT_SEED_RESULTS = {
 """The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,
 no staged decision, no saved result and no sealed version. The built tool ``flow.migrate`` is behind the release flag
 ``flow-migration``."""
+ENVIRONMENT_FINDINGS = {"env.doctor": "doctor."}
+"""The tools whose seed also gets findings from the environment it runs in, with the code prefix they have. The
+doctor reports each check that isn't ``pass`` or ``skip`` as a finding (spec 009 FR-009), so the sandbox, which has
+no FreeCAD, Chromium or viewer cache, gives it ``doctor.freecad.unknown``, ``doctor.chromium.unknown`` and
+``doctor.viewer.threejs.unknown``, and ``doctor.uv.fail`` (an error) where its PATH holds no ``uv``. Which ones
+depend on the machine, so the seed reaches its intended result when its status is the one in ``BUILT_SEED_RESULTS``
+and every finding but the intended ones has the prefix, whatever its severity: the tool's status is ``ok`` for a
+failed check too (FR-006 maps it to the exit code, not the status)."""
 SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
 SURFACES = ("debug", "stdio") if SPEC_014 else ("debug",)
 
@@ -216,7 +224,17 @@ def test_each_tool_s_valid_seed_reaches_its_intended_result(
             pytest.fail(f"{tool} answered {NOT_BUILT}, but it isn't on the stub list")
         pytest.skip(f"{tool}'s body is a stub until {STUB_BEADS[tool]}")
     assert tool in BUILT_SEED_RESULTS, f"{tool} is built but has no intended seed result"
-    assert (envelope["status"], finding_codes(envelope)) == BUILT_SEED_RESULTS[tool]
+    status, expected = BUILT_SEED_RESULTS[tool]
+    if prefix := ENVIRONMENT_FINDINGS.get(tool):
+        assert envelope["status"] == status
+        others = [
+            finding["code"]
+            for finding in envelope.get("findings", [])
+            if not finding["code"].startswith(prefix)
+        ]
+        assert others == expected
+        return
+    assert (envelope["status"], finding_codes(envelope)) == (status, expected)
 
 
 @pytest.mark.parametrize("tool", TOOLS)
