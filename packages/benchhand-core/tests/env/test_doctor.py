@@ -1727,7 +1727,7 @@ def test_freecad_check_stamp(tmp_path: Path) -> None:
         call_id="call-1",
         benchhand_version="1",
         surface=Surface.cli,
-        package_root=package,
+        package_roots=(package,),
     )
     call = CallState(descriptor=None, context=context)
     only(FreeCADCheck(fixture_host(machine(tmp_path)), report=call.report))
