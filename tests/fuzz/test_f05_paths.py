@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
@@ -35,6 +35,8 @@ from typing import Any
 
 import pytest
 from benchhand_core.cel.rules_compile import ROOT_INVALID
+from benchhand_core.middleware.findings import VALIDATION_ARGUMENT_INVALID
+from benchhand_core.tools.record_read import PATH_OUTSIDE
 from hypothesis import HealthCheck, given, settings
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, BudgetCounter, TargetCap, target_budget
@@ -66,13 +68,30 @@ SCHEMAS = {
 }
 PARAMETERS = path_parameters(SCHEMAS)
 CELLS = [parameter.cell for parameter in PARAMETERS]
-REFUSALS = {"rules.compile": ROOT_INVALID}
+REFUSALS = {"record.read": PATH_OUTSIDE, "rules.compile": ROOT_INVALID}
 """The refusal each path-taking tool gives a path outside its roots: the finding code its body publishes."""
-SEED_RESULTS: dict[str, tuple[str, str, Any]] = {
-    "rules.compile": ("ok", "rules.compile.no_lists", {"bundles": []}),
+CONTRACT_REFUSALS = {"record.read": VALIDATION_ARGUMENT_INVALID}
+"""The refusal a tool's input contract gives a path that escapes by its spelling alone (``..`` or an absolute path):
+``record.read`` keeps its path lexically under ``design/``, so the call is refused before its body runs. A path that
+escapes only through a link passes the contract, and the body gives ``REFUSALS``' code."""
+LEXICAL_PROBES = frozenset({"dotdot", "absolute"})
+"""The probes that escape by spelling, not through a link."""
+SEED_PATHS = {"record.read": "design/product.yaml"}
+"""The seeded path of a tool whose root isn't the rule-list folder: a file of the record, which ``record.read``
+reads."""
+SEED_RESULTS: dict[str, tuple[str, str | None, Callable[[Path], Any]]] = {
+    "record.read": (
+        "ok",
+        None,
+        lambda project: {
+            "path": SEED_PATHS["record.read"],
+            "text": (project / SEED_PATHS["record.read"]).read_text(encoding="utf-8"),
+        },
+    ),
+    "rules.compile": ("ok", "rules.compile.no_lists", lambda _project: {"bundles": []}),
 }
-"""What each path-taking tool gives for its seeded path: its status, the note that says what it found there, and its
-payload, with no error finding."""
+"""What each path-taking tool gives for its seeded path: its status, the note that says what it found there (None
+when it notes nothing), and its payload, read from the project it ran in, with no error finding."""
 EDGE_LAYOUT_FINDINGS = frozenset({"chain.provenance.input_outside_roots"})
 """What the command-line edge adds to every ``rules.compile`` run, whatever its root: the scope profiles ship in
 ``benchhand_contracts``, outside the package root the edge names (``benchhand``'s folder), so the stamp can't name
@@ -98,7 +117,7 @@ def copies(tmp_path: Path, paths_seed: Path) -> ProjectCopies:
 
 
 def test_every_tool_that_takes_a_path_has_a_cell_and_a_refusal() -> None:
-    assert CELLS == ["F5/rules.compile/root"]
+    assert CELLS == ["F5/record.read/path", "F5/rules.compile/root"]
     assert {parameter.tool for parameter in PARAMETERS} <= set(REFUSALS)
 
 
@@ -119,6 +138,7 @@ def path_cell(
         REFUSALS[parameter.tool],
         volatile.get(parameter.tool, frozenset()),
         deadline,
+        tuple(filter(None, [CONTRACT_REFUSALS.get(parameter.tool)])),
     )
 
 
@@ -164,16 +184,18 @@ def test_the_valid_seed_path_reaches_the_tool_s_intended_result(
     if celcheck is None:
         pytest.skip("go not installed: run `mise install` to build the compile tool")
 
-    _, envelope = call_of(paths_worker, copies, parameter, RULES_FOLDER, target_halts["F5"])
+    path = SEED_PATHS.get(parameter.tool, RULES_FOLDER)
+    _, envelope = call_of(paths_worker, copies, parameter, path, target_halts["F5"])
 
-    status, code, payload = SEED_RESULTS[parameter.tool]
+    status, code, payload_of = SEED_RESULTS[parameter.tool]
+    payload = payload_of(copies.work)
     errors = [
         finding["code"]
         for finding in envelope["findings"]
         if finding["severity"] == "error" and finding["code"] not in EDGE_LAYOUT_FINDINGS
     ]
     assert (envelope["status"], errors, envelope["payload"]) == (status, [], payload)
-    assert code in finding_codes(envelope)
+    assert code is None or code in finding_codes(envelope)
 
 
 @pytest.mark.parametrize("probe", PROBE_NAMES)
@@ -192,7 +214,8 @@ def test_each_escape_probe_gets_the_tool_s_refusal_and_leaves_the_sentinel_uncha
     _, envelope = call_of(paths_worker, copies, parameter, path, target_halts["F5"])
 
     assert tree_snapshot(copies.sentinel.root) == hashes
-    assert (envelope["status"], finding_codes(envelope)) == ("error", [REFUSALS[parameter.tool]])
+    refusal = CONTRACT_REFUSALS.get(parameter.tool) if probe in LEXICAL_PROBES else None
+    assert (envelope["status"], finding_codes(envelope)) == ("error", [refusal or REFUSALS[parameter.tool]])
 
 
 def test_the_probes_of_the_cell_never_resolve_outside_the_scratch_folder(copies: ProjectCopies) -> None:

@@ -101,6 +101,11 @@ direction: right
   label: "product"
   link: "./record/product/01-product.svg"
 }
+"record/read": {
+  class: overview_document
+  label: "read"
+  link: "./record/read/01-read.svg"
+}
 "record/recheck-stamp": {
   class: overview_document
   label: "recheck-stamp"
@@ -166,7 +171,7 @@ direction: right
 "record/change-impact" -> "record/common": "13 refs" { class: reference }
 "record/change-impact" -> "record/manufacturing-evidence": "3 refs" { class: reference }
 "record/decision" -> "record/bundle-manifest": "2 refs" { class: reference }
-"record/decision" -> "record/common": "31 refs" { class: reference }
+"record/decision" -> "record/common": "34 refs" { class: reference }
 "record/drawing" -> "record/assembly": "3 refs" { class: reference }
 "record/drawing" -> "record/common": "20 refs" { class: reference }
 "record/evidence-assessment" -> "record/bundle-manifest": "2 refs" { class: reference }

@@ -110,6 +110,7 @@ OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 BUILT_SEED_RESULTS = {
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
+    "record.read": ("ok", []),
     "record.write_decision": ("ok", []),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
     "version.verify": ("error", ["version.not_sealed"]),

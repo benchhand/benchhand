@@ -11,6 +11,7 @@ gives the variables the CEL program reads. Nothing is cached: each call reads it
 
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -73,7 +74,8 @@ from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
 from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
 from benchhand_core.flow.version_findings import version_findings
-from benchhand_core.record.evidence.built import FULL_CHECK_BUNDLE, BundleKind, Packet
+from benchhand_core.record.evidence.assess import replacement_evidence
+from benchhand_core.record.evidence.built import FULL_CHECK_BUNDLE, BuiltVersion, BundleKind, Packet
 from benchhand_core.record.evidence.reader import (
     BuiltVersionChangedError,
     BuiltVersionError,
@@ -82,7 +84,8 @@ from benchhand_core.record.evidence.reader import (
     label_of,
     read_built_version,
 )
-from benchhand_core.record.model import Record
+from benchhand_core.record.model import Record, cites_approval
+from benchhand_core.record.rules.assembly import AssemblyTooLargeError
 
 __all__ = [
     "FULL_CHECK_BUNDLE",
@@ -138,9 +141,18 @@ def answer_facts(request: TransitionRequest, provisional: ProvisionalFacts | Non
 
 
 def _selection_decided(record: Record) -> bool:
+    """Whether the selection's assessment cites an approving decision (`cites_approval`): an id that names no
+    decision, or one that approves nothing such as a recheck record, gives the gate no credit (spec 013, FR-043)."""
     selection = record.manufacturing.get("selection")
     assessment = getattr(selection, "assessment", None)
-    return assessment is not None and assessment.decision is not None
+    return assessment is not None and cites_approval(assessment.decision, record.decisions)
+
+
+def _frozen(record: Record) -> bool:
+    """Whether the record holds a freeze whose decision approves (`cites_approval`), the same check record
+    validation reports a non-approving freeze citation by (spec 013, FR-043)."""
+    frozen = record.product.flow.frozen
+    return frozen is not None and cites_approval(frozen.decision, record.decisions)
 
 
 def record_facts(record: Record, facts: FactReader) -> RecordFacts:
@@ -168,7 +180,7 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
             MadePartFacts(pn=pn, manufacturing_outputs=ManufacturingOutputsFacts(complete=False))
             for pn in made
         ],
-        frozen=Presence(present=record.product.flow.frozen is not None),
+        frozen=Presence(present=_frozen(record)),
         # STUB(bhn-bdbzh): the approved profile's settings.
         flow=RecordFlowFacts(profile=[]),
         profile=ProfileFacts(findings=[_PROFILE_UNAVAILABLE]),
@@ -183,7 +195,9 @@ class SealedVersion:
     never reads as absent: a stale full check forms or keeps a pending VOID, any stale bundle voids an approval on
     the version and keeps a provisional gate from `full_passed` there (ADR-0026, amendment of 2026-12-16).
     `evidence` is the fast checks' result files and `full_evidence` the full check's packet, which a staged gate's
-    human step cites (FR-032). `packets` are the version's check packets, whose findings `routed_versions` routes."""
+    human step cites (FR-032). `packets` are the version's check packets, whose findings `routed_versions` routes.
+    `replacements` are the ledger entry ids the evidence assessor takes as replacement evidence on the version
+    (`assess.replacement_evidence`); none for a version not read from its folder, so no resolution rests on them."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
@@ -191,6 +205,7 @@ class SealedVersion:
     evidence: tuple[str, ...] = ()
     full_evidence: tuple[str, ...] = ()
     packets: tuple[Packet, ...] = ()
+    replacements: frozenset[str] = frozenset()
 
     @property
     def checks(self) -> VersionChecks:
@@ -308,7 +323,18 @@ def read_sealed_version(
     except BuiltVersionError as refused:
         return refused_sealed_version(label_of(label), refused)
     stale = frozenset(bundle.kind for bundle in built.stale_bundles)
-    return sealed_version(built.label, built.manifest_sha256, built.packets, stale)
+    found = sealed_version(built.label, built.manifest_sha256, built.packets, stale)
+    return replace(found, replacements=_replacements(record, built))
+
+
+def _replacements(record: Record, built: BuiltVersion) -> frozenset[str]:
+    """The ledger entry ids the evidence assessor takes as replacement evidence on `built`; none for a record past
+    the size budget, which the assessor refuses. Today's date only judges a ledger waiver's validity, and a waived
+    entry never stands as replacement evidence, so no pass turns on it."""
+    try:
+        return replacement_evidence(record, built, datetime.date.today())
+    except AssemblyTooLargeError:
+        return frozenset()
 
 
 def _decision_facts(record: Record) -> DecisionRecords:
@@ -444,7 +470,8 @@ def routed_versions(inputs: GateInputs, sealed: Mapping[str, SealedVersion]) -> 
     """`sealed` with the routed findings of each version whose check bundles all read (FR-070). A version with a stale
     bundle keeps `findings` absent."""
     readable = {label: version.packets for label, version in sealed.items() if not version.stale}
-    routed = version_findings(inputs.flow.flow, inputs.record, readable)
+    replacements = {label: version.replacements for label, version in sealed.items()}
+    routed = version_findings(inputs.flow.flow, inputs.record, readable, replacements)
     return {
         label: replace(version, version=version.version.model_copy(update={"findings": routed[label]}))
         if label in routed

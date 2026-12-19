@@ -63,9 +63,11 @@ _OWN: Mapping[str, str] = {
     "decision.intervals_version": "a decision accepts intervals of a decision on another version",
     "decision.key_gate_auto": "a gate that needs a person, design freeze or release, is recorded through channel auto",
     "decision.migrated_gate": "a save adds, changes or removes a migrated_gate trace, which only the migration writes",
-    "decision.not_approving": "a decision cites a decision that doesn't approve",
+    "decision.not_approving": "a decision, an anchor, a selection or a verification row cites a decision that doesn't approve",
     "decision.policy_scope": "a change of design/policy.yaml has no decision that names it",
     "decision.reference": "a decision reference names no decision, itself, or a value that isn't a decision id",
+    "decision.recheck_not_lower": "a recheck decision doesn't lower recheck_from, the only change it records",
+    "decision.recheck_exclusive": "a recheck decision carries accepts, confirms or migrated_gate, and it is audit only",
     "decision.request_blank": "a decision request leaves a required field blank",
     "decision.request_channel": "a decision request names a channel that can't record a person's approval",
     "decision.target_ambiguous": "a transition request matches more than one edge, so it names no one target",
@@ -116,6 +118,9 @@ _OWN: Mapping[str, str] = {
     "record.evidence_anchor_unassessed": "a record's evidence anchor has no assessment to compare with",
     "record.missing": "a required record file is missing",
     "record.no_parts": "the record has no part where its stage needs one",
+    "record.path_outside": (
+        "a record path leads out of the design/ folder through a link, or design/ is itself a link, so it isn't read"
+    ),
     "record.path_refused": "a record file can't be written where it is: it is a link, or another file has its name",
     "record.read_inconsistent": "the record changed while it was read, so the read is not consistent",
     "record.recovery_conflict": "an interrupted update can't be completed, because a file changed since",
