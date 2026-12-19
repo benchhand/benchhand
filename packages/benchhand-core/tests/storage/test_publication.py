@@ -35,7 +35,12 @@ import yaml
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
 from benchhand_contracts.models.version.seal_schema import RecoveredSeal, RecoveryStep
 from benchhand_core.record.evidence.paths import SEALED_ROOT
-from benchhand_core.record.evidence.reader import BuiltVersionError, collect_packets, sealed_folder
+from benchhand_core.record.evidence.reader import (
+    BuiltVersionError,
+    carried_checks,
+    collect_packets,
+    sealed_folder,
+)
 from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.storage import atomic, bundles, carry, cleanup, recovery, seal
 from benchhand_core.storage.hashing import snapshot
@@ -206,9 +211,16 @@ def _bound_checks(layout: ProjectLayout, label: str) -> list[str] | None:
         folder = sealed_folder(tree, label)
     except BuiltVersionError:
         return None
-    _, findings, bound, _ = collect_packets(tree, SEALED_ROOT, label, folder.manifest.sha256)
-    assert findings == ()
-    return sorted(bundle.rsplit("/", 1)[1] for bundle in bound)
+    carried = carried_checks(SEALED_ROOT, folder.manifest.data)
+    _, findings, bound, _ = collect_packets(tree, SEALED_ROOT, label, folder.manifest.sha256, carried)
+    bound_subjects = sorted(bundle.rsplit("/", 1)[1] for bundle in bound)
+    # A subject the manifest lists as carried whose bundle hasn't landed is stale (audit G2, bhn-nshgn): the one
+    # finding each, and nothing else.
+    gone = sorted(carried - set(bound_subjects))
+    assert sorted((finding.code, finding.path) for finding in findings) == [
+        ("packet.invalid", f"{SEALED_ROOT}/checks/{label}/{subject}/result.json") for subject in gone
+    ]
+    return bound_subjects
 
 
 @dataclass(frozen=True)

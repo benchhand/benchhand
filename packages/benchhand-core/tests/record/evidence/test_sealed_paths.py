@@ -48,11 +48,11 @@ def assessed(root: Path) -> dict[str, Any]:
 
 
 def test_a_check_bundle_sealed_under_benchhand_sealed_is_verified_and_credited(
-    built: tuple[Path, str],
+    lamp_arm: Path,
 ) -> None:
     """FR-012, US4 scenario 1: a ledger entry citing .benchhand/sealed/checks/v1/<S>/ is credited through the
     manifest bytes the reader read, with no legacy flag, and the acceptance inventory names its manifest."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     citation = carried_check(root, version_sha, {READBACK: "pass"})
     write_ledger(root, carried_entry(root, version_sha, citation))
     result = assessed(root)
@@ -65,10 +65,31 @@ def test_a_check_bundle_sealed_under_benchhand_sealed_is_verified_and_credited(
     )
 
 
-def test_the_acceptance_digest_keys_are_project_relative_paths(built: tuple[Path, str]) -> None:
+def test_a_check_bundle_sealed_under_benchhand_sealed_that_its_version_does_not_carry_earns_no_credit(
+    lamp_arm: Path,
+) -> None:
+    """Audit G2 (bhn-nshgn): the bundle is sealed and bound to v1 by its writer, but v1's manifest lists no carried
+    check, so no seal carried it: its packet is refused, the row citing it credits nothing and no acceptance
+    digest forms."""
+    version_sha = build(lamp_arm, carried=())
+    citation = carried_check(lamp_arm, version_sha, {READBACK: "pass"})
+    write_ledger(lamp_arm, carried_entry(lamp_arm, version_sha, citation))
+
+    result = assessed(lamp_arm)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [refused] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert (refused["path"], refused["message"]) == (
+        ".benchhand/sealed/checks/v1/route/result.json",
+        ".benchhand/sealed/checks/v1/route: the version's manifest doesn't list it as carried, so no seal carried it",
+    )
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_the_acceptance_digest_keys_are_project_relative_paths(lamp_arm: Path) -> None:
     """FR-013: a new digest names each cited file by its project path: authored files below design/, sealed
     ones below .benchhand/sealed/, and none below hw/."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha, {READBACK: "pass"})))
     inventory = assessed(root)["acceptance"]["inventory"]
     assert sorted(inventory) == [
@@ -156,12 +177,12 @@ SCRATCH_ALIASES = {
 
 @pytest.mark.parametrize("spelling", sorted(SCRATCH_ALIASES))
 def test_a_scratch_spelling_linked_to_the_rows_sealed_check_is_scratch_and_earns_no_credit(
-    built: tuple[Path, str], spelling: str
+    lamp_arm: Path, spelling: str
 ) -> None:
     """A note of an otherwise credited check-backed row cites a path below .benchhand/logs/ that a link resolves to
     the row's own sealed check: the written path is scratch, so the row is refused with evidence.scratch_path and
     credits nothing. The check's packet still shows its own pass."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     citation = carried_check(root, version_sha, {READBACK: "pass"})
     cited, link, target = SCRATCH_ALIASES[spelling]
     (root / link).parent.mkdir(parents=True, exist_ok=True)

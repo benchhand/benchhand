@@ -32,7 +32,7 @@ from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.gates import STAGES
 from benchhand_core.flow.next_actions import stage_findings, stage_line, unapproved_edges
 from benchhand_core.flow.transition import next_actions_for, transition
-from record.evidence.conftest import build_legacy as build
+from record.evidence.conftest import build
 
 from .test_gate_input_rehash import CAD, _rewrite_result
 from .test_transition import (
@@ -102,10 +102,11 @@ def _valid(actions: tuple[EnvelopeNextAction, ...]) -> None:
         assert violations(NEXT_ACTION, wire) == [], wire
 
 
-def _provisional_layout(root: Path) -> str:
+def _provisional_layout(root: Path, carried: tuple[str, ...] = ("assembly",)) -> str:
     """The record at `parts`: the gates before layout_freeze approved, v1 built with its fast check passing, and
-    layout_freeze's provisional decision DR-013 on v1 for its edge; returns v1's manifest sha256."""
-    sha = _staged_record(root)
+    layout_freeze's provisional decision DR-013 on v1 for its edge; returns v1's manifest sha256. v1 lists the
+    checks `carried` as carried: a caller that seals v1's full check lists it."""
+    sha = _staged_record(root, carried=carried)
     _decide(root, 13, "layout_freeze", "provisional", transition={"from": "layout", "to": "parts"})
     _at(root, "parts")
     return sha
@@ -152,7 +153,7 @@ def _full_passed(
     root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[LoadedFlow, FactReader]:
     """layout_freeze provisional on v1, whose full check passed with its sweep proving every interval."""
-    sha = _provisional_layout(root)
+    sha = _provisional_layout(root, ("assembly", "full"))
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
     _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
     return flow, NoLateFacts()
@@ -162,7 +163,7 @@ def _full_passed_unproved(
     root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[LoadedFlow, FactReader]:
     """As `_full_passed`, but the sweep leaves its interval unproved, which no decision accepts (FR-016)."""
-    sha = _provisional_layout(root)
+    sha = _provisional_layout(root, ("assembly", "full"))
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
     _derived_checks(monkeypatch, ["assembly"])
     return flow, NoLateFacts()
@@ -208,9 +209,9 @@ def _pending_void(
 ) -> tuple[LoadedFlow, FactReader]:
     """layout_freeze provisional on v1, whose full check failed: a pending VOID that reads the stage back at
     layout. v2 is built with its fast check passing."""
-    sha = _provisional_layout(root)
+    sha = _provisional_layout(root, ("assembly", "full"))
     _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
-    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2"))
+    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2", carried=("assembly",)))
     _derived_checks(monkeypatch, ["assembly"])
     return flow, NoLateFacts()
 
@@ -219,7 +220,7 @@ def _pending_void_unchecked(
     root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[LoadedFlow, FactReader]:
     """As `_pending_void`, but v2 is built with no fast check run on it."""
-    sha = _provisional_layout(root)
+    sha = _provisional_layout(root, ("assembly", "full"))
     _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
     build(root, "v2")
     _derived_checks(monkeypatch, ["assembly"])
@@ -239,7 +240,7 @@ def _recorded_void(
     _decide(
         root, 16, "layout_freeze", "void", supersedes=["DR-013"], transition={"from": "layout", "to": "parts"}
     )
-    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2"))
+    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2", carried=("assembly",)))
     _derived_checks(monkeypatch, ["assembly"])
     return flow, NoLateFacts()
 
@@ -247,7 +248,7 @@ def _recorded_void(
 def _held(root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch) -> tuple[LoadedFlow, FactReader]:
     """DR-013 holds no evidence digest (the 2.0.0 shape), so the VOID v1's failed full check forms can't be
     recorded. v2 is built with its fast check passing."""
-    sha = _staged_record(root)
+    sha = _staged_record(root, carried=("assembly", "full"))
     _decide(
         root,
         13,
@@ -258,7 +259,7 @@ def _held(root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch) -> tupl
     )
     _at(root, "parts")
     _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
-    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2"))
+    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2", carried=("assembly",)))
     _derived_checks(monkeypatch, ["assembly"])
     return flow, NoLateFacts()
 
@@ -275,7 +276,7 @@ def _release_held(root: Path, flow: LoadedFlow, _: pytest.MonkeyPatch) -> tuple[
     """The release gate's legacy approval on v1, which holds no evidence digest, with the stage at release; a
     bundle of v1 then goes stale, which voids that approval in a VOID the engine can't record. The release gate
     sits on no edge, and no gate before it is approved."""
-    sha = build(root)
+    sha = build(root, carried=("cad",))
     _bundle(root, "v1", "cad", _packet(_record(root), "pass"), sha)
     _decide(root, 11, "release", "approved", stage="release", evidence_sha256=None)
     _at(root, "release")
