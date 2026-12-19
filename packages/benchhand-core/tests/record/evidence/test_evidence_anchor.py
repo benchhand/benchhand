@@ -29,11 +29,13 @@ from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.record.rules.assembly import MAX_STEPS
 from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 from benchhand_core.storage.legacy import LegacyTree
 
+from ..test_assembly_budget import edit_assembly
 from .conftest import seal, sha256, write_yaml
 from .digest_case import write_case
 
@@ -486,3 +488,28 @@ def test_a_frozen_version_whose_snapshot_was_edited_is_reported_as_a_changed_sea
         ("version.file_changed", "hw/versions/v1/record/requirements.yaml", "error")
     ]
     assert found[0].message.startswith("flow/frozen/evidence_sha256 cannot be checked: ")
+
+
+def test_an_oversized_assembly_is_unassessed_though_the_frozen_folder_does_not_read(lamp_arm: Path) -> None:
+    """FR-055: the size bound is checked before the frozen folder is read, so an oversized assembly whose folder
+    read also fails (v2 is not built) is unassessed, not the not-built refusal."""
+    root = _frozen(lamp_arm)
+    _freeze(root, _assessed_anchor(root), version="v2")
+    edit_assembly(
+        root,
+        lambda record: record["operations"].extend(
+            {
+                "id": f"look{index}",
+                "kind": "inspect",
+                "part": "LMP-0001",
+                "acceptance": {"kind": "inspected", "features": ["face"]},
+            }
+            for index in range(MAX_STEPS)
+        ),
+    )
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value, finding.pointer) == (
+        EVIDENCE_ANCHOR_UNASSESSED,
+        "info",
+        "/flow/frozen/evidence_sha256",
+    )
