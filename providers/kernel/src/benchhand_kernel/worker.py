@@ -12,12 +12,17 @@ For each part the worker:
 
 1. makes the part's scratch folder its working directory, so a relative path a model writes lands there;
 2. points descriptors 1 and 2 at a pipe of its own and drains it, keeping at most ``KEEP_BYTES`` per part with each
-   line cut at ``LINE_BYTES``, so a model's output never reaches the pool's pipes and never grows without bound;
+   line cut at ``LINE_BYTES``, both counted in the UTF-8 of the text returned and cut on a character boundary, so a
+   model's output never reaches the pool's pipes and never grows without bound. The drain thread owns the pipe's
+   read end; when it hasn't finished by ``DRAIN_JOIN_S``, because a helper still holds the pipe, the worker is
+   discarded rather than reusing a descriptor the thread may still read;
 3. calls ``work(request)``, which returns a JSON value or raises. The error it reports is the exception's type, its
    message and the innermost frame, ``file:line in function``, the same whichever worker ran the part;
 4. resets itself before it takes another part: its working directory, the SDK's report state
    (``benchhand_sdk.report.reset()``, when a model loaded that module), descriptors 1 and 2 and ``sys.stdout`` and
-   ``sys.stderr``. A reset that fails is reported, and the pool discards the worker.
+   ``sys.stderr``, which get back the streams the worker started with. A stream a part closed, or a
+   ``sys.__stdout__`` or ``sys.__stderr__`` it replaced, fails the reset. A reset that fails is reported, and the
+   pool discards the worker.
 
 This contains ordinary mistakes and is not a sandbox (ADR-0026)."""
 
@@ -32,7 +37,7 @@ import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from benchhand_kernel.frames import FrameError, read_frame, write_frame
 
@@ -48,11 +53,27 @@ MAX_VALUE_BYTES = 1 << 19
 MAX_MESSAGE_CHARS = 4000
 
 
+Streams = tuple[TextIO | None, TextIO | None]
+"""``sys.stdout`` and ``sys.stderr`` as the worker started."""
+DRAIN_STUCK = "output drain: a helper still holds the part's output pipe"
+
+
+def _fit(text: str, limit: int) -> tuple[str, int]:
+    """``text`` cut to at most ``limit`` bytes of UTF-8 on a character boundary, and its size in those bytes."""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return text, len(data)
+    cut = data[:limit].decode("utf-8", "ignore")
+    return cut, len(cut.encode("utf-8"))
+
+
 class Lines:
-    """The bounded text of one part's output: whole lines, each cut at ``LINE_BYTES``, up to ``KEEP_BYTES``."""
+    """The bounded text of one part's output: whole lines, each cut at ``LINE_BYTES``, up to ``KEEP_BYTES``. Both
+    count the UTF-8 of the decoded text, so an invalid byte, which decodes to a three-byte replacement character,
+    counts as three."""
 
     def __init__(self) -> None:
-        self._kept: list[bytes] = []
+        self._kept: list[str] = []
         self._size = 0
         self._pending = b""
         self._dropping = False
@@ -69,24 +90,27 @@ class Lines:
         if self._dropping:
             self._dropping = False
             return
-        line = line[:LINE_BYTES]
-        if self._size + len(line) + 1 <= KEEP_BYTES:
-            self._kept.append(line)
-            self._size += len(line) + 1
+        text, size = _fit(line.decode("utf-8", "replace"), LINE_BYTES)
+        if self._size + size + 1 <= KEEP_BYTES:
+            self._kept.append(text)
+            self._size += size + 1
 
     def text(self) -> str:
         if self._pending and not self._dropping:
             self._keep(self._pending)
         self._pending = b""
-        return "".join(each.decode("utf-8", "replace") + "\n" for each in self._kept)
+        return "".join(each + "\n" for each in self._kept)
 
 
 class Capture:
-    """Descriptors 1 and 2 of this process, pointed at one pipe a thread drains, for the length of one part."""
+    """Descriptors 1 and 2 of this process, pointed at one pipe a thread drains, for the length of one part. The
+    thread owns the pipe's read end and closes it when the pipe ends."""
 
     def __init__(self, saved: tuple[int, int]) -> None:
         self._saved = saved
         self._lines = Lines()
+        self._lock = threading.Lock()
+        self._stopped = False
         self._read, write = os.pipe()
         os.dup2(write, 1)
         os.dup2(write, 2)
@@ -97,13 +121,18 @@ class Capture:
     def _drain(self) -> None:
         try:
             while chunk := os.read(self._read, 65536):
-                self._lines.feed(chunk)
+                with self._lock:
+                    if not self._stopped:
+                        self._lines.feed(chunk)
         except OSError:
-            return
+            pass
+        finally:
+            os.close(self._read)
 
-    def stop(self) -> str:
-        """Flush, give descriptors 1 and 2 back and return what the part wrote. A helper that still holds the pipe
-        keeps the drain open, and its later output is dropped."""
+    def stop(self) -> tuple[str, bool]:
+        """Flush, give descriptors 1 and 2 back, and return what the part wrote and whether the drain finished. A
+        helper that still holds the pipe keeps the drain open: its later output is dropped, and the worker that
+        started it is not reused."""
         for stream in (sys.stdout, sys.stderr):
             try:
                 stream.flush()
@@ -111,8 +140,9 @@ class Capture:
                 pass
         restore_descriptors(self._saved)
         self._thread.join(DRAIN_JOIN_S)
-        os.close(self._read)
-        return self._lines.text()
+        with self._lock:
+            self._stopped = True
+            return self._lines.text(), not self._thread.is_alive()
 
 
 def restore_descriptors(saved: tuple[int, int]) -> None:
@@ -138,11 +168,16 @@ def _reset_report() -> None:
     reset()
 
 
-def _reset_streams(saved: tuple[int, int]) -> None:
+def _reset_streams(saved: tuple[int, int], streams: Streams) -> None:
     restore_descriptors(saved)
-    sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
-    if sys.stdout is None or sys.stderr is None:
+    stdout, stderr = streams
+    if stdout is None or stderr is None:
         raise RuntimeError("the standard streams are gone")
+    if sys.__stdout__ is not stdout or sys.__stderr__ is not stderr:
+        raise RuntimeError("sys.__stdout__ or sys.__stderr__ isn't the stream the worker started with")
+    if stdout.closed or stderr.closed:
+        raise RuntimeError("a part closed sys.stdout or sys.stderr")
+    sys.stdout, sys.stderr = stdout, stderr
     if (os.fstat(1).st_ino, os.fstat(2).st_ino) != (os.fstat(saved[0]).st_ino, os.fstat(saved[1]).st_ino):
         raise RuntimeError("descriptors 1 and 2 are not the worker's own")
 
@@ -153,13 +188,13 @@ def _reset_directory(baseline: str) -> None:
         raise RuntimeError(f"the working directory is {os.getcwd()}, not {baseline}")
 
 
-def reset(baseline: str, saved: tuple[int, int]) -> str | None:
+def reset(baseline: str, saved: tuple[int, int], streams: Streams) -> str | None:
     """Restore what a part may have changed, or say which step failed. The worker takes no further part after a
     failure."""
     steps: tuple[tuple[str, Callable[[], None]], ...] = (
         ("working directory", lambda: _reset_directory(baseline)),
         ("report state", _reset_report),
-        ("standard streams", lambda: _reset_streams(saved)),
+        ("standard streams", lambda: _reset_streams(saved, streams)),
     )
     for name, step in steps:
         try:
@@ -177,8 +212,9 @@ def _serialisable(value: Any) -> None:
 
 def run_part(
     work: Callable[[dict[str, Any]], Any], request: dict[str, Any], scratch: str, saved: tuple[int, int]
-) -> dict[str, Any]:
-    """The reply fields of one part: ``ok``, its JSON ``value`` or its ``error``, and the part's ``output``."""
+) -> tuple[dict[str, Any], bool]:
+    """The reply fields of one part, ``ok``, its JSON ``value`` or its ``error``, and the part's ``output``, and
+    whether its output drain finished."""
     capture = Capture(saved)
     value: Any = None
     error: dict[str, str] | None = None
@@ -188,7 +224,8 @@ def run_part(
         _serialisable(value)
     except Exception as raised:  # noqa: BLE001 - a failing part fails alone, whatever it raised
         value, error = None, describe(raised)
-    return {"ok": error is None, "value": value, "error": error, "output": capture.stop()}
+    output, drained = capture.stop()
+    return {"ok": error is None, "value": value, "error": error, "output": output}, drained
 
 
 def _work_function(name: str) -> Callable[[dict[str, Any]], Any]:
@@ -207,6 +244,7 @@ def serve(requests: int, replies: int) -> int:
     sys.path[:0] = [str(each) for each in init["sys_path"]]
     baseline = os.getcwd()
     saved = (os.dup(1), os.dup(2))
+    streams: Streams = (sys.stdout, sys.stderr)
     try:
         work = _work_function(init["work"])
     except Exception as raised:  # noqa: BLE001 - the pool reports why no part can run here
@@ -215,8 +253,8 @@ def serve(requests: int, replies: int) -> int:
     write_frame(replies, {"op": "ready", "pid": os.getpid()})
     while (message := read_frame(requests)) is not None and message.get("op") == "part":
         started = time.monotonic()
-        done = run_part(work, message["request"], message["scratch"], saved)
-        failed = reset(baseline, saved)
+        done, drained = run_part(work, message["request"], message["scratch"], saved)
+        failed = reset(baseline, saved, streams) if drained else DRAIN_STUCK
         reply = {"op": "done", "pn": message["pn"], "seconds": time.monotonic() - started, "reset": failed}
         write_frame(replies, reply | done)
     return 0

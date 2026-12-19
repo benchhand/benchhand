@@ -104,17 +104,36 @@ def _step(root: Path, pn: str) -> bytes:
     return re.sub(rb"(Open CASCADE STEP translator [0-9.]+ )[0-9]+", rb"\1<n>", data)
 
 
+def _state(pid: int) -> str | None:
+    """The process state letter of ``pid``, ``Z`` for a zombie, or None once it is gone: from ``/proc`` where the
+    host has it (Linux), else from ``ps`` (macOS). A host with neither can't tell a zombie apart, and says ``R``."""
+    if Path("/proc/self/stat").exists():
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            return None  # it went between the signal and the read
+    try:
+        found = subprocess.run(  # noqa: S603 - the host's own ps, with a pid
+            ["ps", "-o", "stat=", "-p", str(pid)],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except FileNotFoundError:
+        return "R"
+    return found.stdout.strip()[:1] or None
+
+
 def _alive(pid: int) -> bool:
+    """Whether ``pid`` still runs: a signal reaches it and it isn't a zombie waiting for its parent."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except (FileNotFoundError, ProcessLookupError):
-        return False  # it went between the signal and the read
-    except OSError:
+    except PermissionError:
         return True
+    return _state(pid) not in (None, "Z")
 
 
 def _wait_gone(pids: Sequence[int], seconds: float = 20.0) -> list[int]:
@@ -338,15 +357,40 @@ def test_a_worker_whose_reset_fails_is_discarded(tmp_path: Path) -> None:
         "sys.modules['benchhand_sdk.report'] = report"
     )
     fresh = "import sys\nassert 'benchhand_sdk.report' not in sys.modules"
+    _assert_discarded(tmp_path, broken, fresh)
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_part_after_one_that_closed_a_standard_stream_prints(tmp_path: Path, stream: str) -> None:
+    closes = f"import sys\nsys.{stream}.close()"
+    prints = f"import sys\nprint('hello from', PN, file=sys.{stream})"
+
+    _first, second = _assert_discarded(tmp_path, closes, prints)
+
+    assert second.output == "hello from TST-0002\n"
+
+
+def test_a_worker_whose_output_drain_does_not_finish_is_discarded(tmp_path: Path) -> None:
+    holds = "import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'])"
+
+    _assert_discarded(tmp_path, holds, "")
+
+
+def _assert_discarded(tmp_path: Path, first_part: str, second_part: str) -> tuple[PartOutcome, PartOutcome]:
+    """Run ``first_part`` then ``second_part`` on one worker slot: both pass, and the second runs on a replacement
+    because the first worker's reset failed."""
     marks = tmp_path / "marks"
     marks.mkdir()
 
-    first, second = _run(tmp_path, _jobs(tmp_path, {"TST-0001": broken, "TST-0002": fresh}, marks=marks), 1)
+    first, second = _run(
+        tmp_path, _jobs(tmp_path, {"TST-0001": first_part, "TST-0002": second_part}, marks=marks), 1
+    )
 
     assert (first.ok, second.ok) == (True, True), (first.error, second.error)
     assert first.pid is not None and second.pid is not None
     assert first.pid != second.pid
     assert _wait_gone([first.pid], 5.0) == []
+    return first, second
 
 
 def test_a_parts_output_is_kept_bounded_with_each_line_cut(tmp_path: Path) -> None:
@@ -360,6 +404,29 @@ def test_a_parts_output_is_kept_bounded_with_each_line_cut(tmp_path: Path) -> No
     assert lines[1] == "line 0"
     assert len(outcome.output.encode()) <= 64 * 1024
     assert "to stderr" not in outcome.output
+
+
+def test_a_parts_output_stays_under_both_caps_in_utf_8_with_invalid_bytes_and_a_cut_character(
+    tmp_path: Path,
+) -> None:
+    noisy = (
+        "import sys\n"
+        "out = sys.stdout.buffer\n"
+        "out.write(('x' + 'é' * 3000 + '\\n').encode())\n"
+        "for n in range(100):\n"
+        "    out.write(b'\\xff' * 4000 + b'\\n')\n"
+        "out.flush()"
+    )
+
+    [outcome] = _run(tmp_path, _jobs(tmp_path, {"TST-0001": noisy}), 1)
+
+    assert outcome.ok, outcome.error
+    lines = outcome.output.splitlines()
+    assert lines[0] == "x" + "é" * 2047  # 4095 bytes: the character the cap cuts is dropped whole
+    assert lines[1] == "\ufffd" * 1365  # 4095 bytes of replacement characters, each three
+    assert all(len(line.encode()) <= 4096 for line in lines)
+    assert len(outcome.output.encode()) <= 64 * 1024
+    assert len(outcome.output.encode()) > 60 * 1024
 
 
 def _provider(tmp_path: Path, workers: int) -> tuple[subprocess.Popen[bytes], Path, list[list[int]]]:
