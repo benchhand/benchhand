@@ -197,6 +197,28 @@ def _change_a_carried_result(root: Path) -> None:
     _rewrite(folder / "manifest.json", json.dumps(manifest).encode())
 
 
+def _rebind(root: Path, version_sha256: str, subjects: tuple[str, ...]) -> None:
+    for subject in subjects:
+        path = root / f".benchhand/sealed/checks/v1/{subject}/manifest.json"
+        manifest = json.loads(path.read_bytes())
+        manifest["version_manifest_sha256"] = version_sha256
+        _rewrite(path, json.dumps(manifest).encode())
+
+
+def _drop_the_carried_list(root: Path) -> None:
+    """The version manifest without `carried`, each check still bound to its new digest."""
+    path = root / VERSION / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    del manifest["carried"]
+    data = json.dumps(manifest).encode()
+    _rewrite(path, data)
+    _rebind(root, hashlib.sha256(data).hexdigest(), ("storage-run-a", "storage-run-b"))
+
+
+def _bind_a_check_to_another_digest(root: Path) -> None:
+    _rebind(root, "0" * 64, ("storage-run-b",))
+
+
 @pytest.mark.parametrize(
     ("damage", "difference"),
     [
@@ -205,6 +227,8 @@ def _change_a_carried_result(root: Path) -> None:
             _change_a_carried_result,
             "checks/storage-run-a differs from its staged result: 1 listed and 1 published",
         ),
+        (_drop_the_carried_list, "the version manifest's carried list differs from the staged results"),
+        (_bind_a_check_to_another_digest, "checks/storage-run-b is bound to another version manifest"),
     ],
 )
 def test_a_seal_that_publishes_other_than_what_was_staged_stops_the_run_at_the_seal(
@@ -279,7 +303,7 @@ def make_large_record(tmp_path: Path) -> Path:
     return record
 
 
-def test_a_cut_reply_is_judged_by_the_storage_service_and_its_truncation_counts(tmp_path: Path) -> None:
+def test_a_cut_reply_is_judged_by_its_status_and_verdict_and_the_storage_service(tmp_path: Path) -> None:
     result = run(make_large_record(tmp_path), tmp_path / "work", convert_record=False)
     found = {step.name: step.outcome for step in result.steps}
 
@@ -290,24 +314,36 @@ def test_a_cut_reply_is_judged_by_the_storage_service_and_its_truncation_counts(
     assert found["verify-clone"].endswith("; storage findings version.bytes_absent info in - x1")
 
 
-def _absent_finding_uncounted(shown: storage_run.Envelope) -> storage_run.Envelope:
+def _cut_verdict_passes(shown: storage_run.Envelope) -> storage_run.Envelope:
     assert shown.truncated is not None
-    counts = shown.truncated.left_out.findings.model_copy(update={"info": 0})
-    left_out = shown.truncated.left_out.model_copy(update={"findings": counts})
-    return shown.model_copy(update={"truncated": shown.truncated.model_copy(update={"left_out": left_out})})
+    return shown.model_copy(update={"verdict": storage_run.Verdict.pass_})
 
 
-def test_a_cut_reply_whose_truncation_counts_disagree_with_the_storage_service_stops_the_run(
-    tmp_path: Path,
+def _cut_payload_shows_a_changed_file(shown: storage_run.Envelope) -> storage_run.Envelope:
+    assert shown.truncated is not None
+    changed = {"code": "version.file_changed", "severity": "error", "path": f"{VERSION}/manifest.json"}
+    return shown.model_copy(update={"payload": {**(shown.payload or {}), "findings": [changed]}})
+
+
+@pytest.mark.parametrize(
+    ("change", "difference"),
+    [
+        (_cut_verdict_passes, "the cut envelope's status or verdict differs from the storage service's"),
+        (
+            _cut_payload_shows_a_changed_file,
+            "the cut envelope's payload shows a finding the storage service doesn't give",
+        ),
+    ],
+)
+def test_a_cut_reply_that_disagrees_with_the_storage_service_stops_the_run(
+    tmp_path: Path, change: Callable[[storage_run.Envelope], storage_run.Envelope], difference: str
 ) -> None:
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(storage_run, "_verify", _verify_with(_absent_finding_uncounted, "verify-clone"))
+        patch.setattr(storage_run, "_verify", _verify_with(change, "verify-clone"))
         result = run(make_large_record(tmp_path), tmp_path / "work", convert_record=False)
 
     assert result.stopped_at == "verify-clone"
-    assert result.steps[-1].outcome.endswith(
-        "; the cut envelope's truncation counts differ from the storage service's findings"
-    )
+    assert result.steps[-1].outcome.endswith(f"; {difference}")
 
 
 def test_a_staged_result_the_seal_cannot_carry_stops_the_run_at_the_result(tmp_path: Path) -> None:
@@ -336,6 +372,24 @@ def test_a_record_with_its_own_main_line_runs_every_step_on_that_branch(tmp_path
         ["git", "-C", str(result.project), "symbolic-ref", "--short", "HEAD"], check=True, capture_output=True
     )
     assert branch.stdout.decode().strip() == "trunk"
+
+
+@pytest.mark.parametrize("choice", ["lfs", "git"])
+def test_a_record_under_another_storage_choice_than_ignored_stops_at_setup_and_exits_1(
+    tmp_path: Path, choice: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = make_record(tmp_path, {"sealed_binaries": choice})
+
+    code = main(["--record-copy", str(record), "--work", str(tmp_path / "work")])
+
+    printed = capsys.readouterr().out.splitlines()
+    assert code == 1
+    assert printed[3].startswith("setup: UNEXPECTED in ")
+    assert printed[3].endswith(
+        f": storage_run checks only the ignored storage choice; the record sets {choice}"
+    )
+    assert printed[4] == "stopped at setup: its outcome is not the expected one"
+    assert not (tmp_path / "work" / "project" / ".benchhand").exists()
 
 
 def test_a_prototype_record_without_the_convert_flag_stops_at_setup(tmp_path: Path) -> None:

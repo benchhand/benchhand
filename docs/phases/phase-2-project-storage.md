@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # Phase 2: the storage run on a copy of a real record
 
-Status: run for the owner's review gate (bead `bhn-nsrm`, spec 003, `specs/003-project-storage/quickstart.md` scenario 11). Written 2026-12-19 against `main` at `707c9ffc2`, which holds Phase 2 parts B1 to B10 of spec 003 and the swap `bhn-fz5a`. The run used a copy of the test project's record. The original was only read. This page gives commands, exit codes, counts, codes, folder kinds and timings, and no value or line from the record (constitution X).
+Status: run for the owner's review gate (bead `bhn-nsrm`, spec 003, `specs/003-project-storage/quickstart.md` scenario 11). Written 2026-12-19 against `main` at `707c9ffc2`, which holds Phase 2 parts B1 to B10 of spec 003 and the swap `bhn-fz5a`. The run used a copy of the test project's record. The original was only read. This page gives commands, exit codes, counts, codes and timings, and no value or line from the record (constitution X).
 
 ## Verdict
 
@@ -25,11 +25,11 @@ Status: run for the owner's review gate (bead `bhn-nsrm`, spec 003, `specs/003-p
 | 1 | `rsync -a --exclude versions --exclude checks --exclude releases --exclude .cad <test project>/hw/ "$D/record/"` | 0 |
 | 2 | `PYTHONPATH=tools/storage_run uv run python -m storage_run --record-copy "$D/record" --convert-prototype` | 1: `verify-clone` gave an unexpected outcome |
 | 3 | `git status --porcelain=v1 --untracked-files=all` in the work folder's repository and in its clone, by hand, since the tool stops before its own `git-status` step | 0 and 0, with 0 entries each |
-| 4 | `uv run pytest tests/test_storage_run.py -n 4 -rf` | 0 (20 passed) |
+| 4 | `uv run pytest tests/test_storage_run.py -n 4 -rf` | 0 (25 passed) |
 | 5 | `uv run pytest packages/benchhand-core/tests/storage -n 4 -rf` | 0 (858 passed) |
 | 6 | `uv run pytest -n 4 -rf` on the 9 test files that import `record_support` | 0 (340 passed) |
 | 7 | Command 4 with `verify-after-edit` moved before `edit` in the tool's step list | 1: `test_every_step_runs_in_order_and_gives_its_expected_outcome` fails |
-| 8 | Command 4 with each other new check of [the tool](#the-tool) taken out, one at a time. The nine checks run from the untracked snapshot files to the opt-in to a refused conversion | 1 each: the test of that check fails |
+| 8 | Command 4 with each check of [the tool](#the-tool) taken out, one at a time. The checks: the nine of the first fix round, the carried list, the check binding and the storage-choice stop. Also the cut reply's status and verdict, and its payload findings | 1 each: the test of that check fails |
 | 9 | `uvx slopvac lint docs/phases/phase-2-project-storage.md --format json` | 0, 0 errors |
 | 10 | `mise x -- just hooks` | 0 |
 | 11 | `rm -r` of `$D` and of the tool's work folder, by their exact paths | 0 |
@@ -44,27 +44,28 @@ Command 2 ran twice, with the same outcomes. The first run, on a cold file cache
 
 1. `copy`: the record copy becomes `design/` of a new project. With `--convert-prototype`, `convert` takes its place. It writes the record with migrate's dry-run changes, even under a migrate refusal, and prints migrate's status, the change count and each refusal's code and path. That copy rule now lives in `tools/storage_run/storage_run/convert.py`. The tests' `record_support.convert` calls it without the opt-in to a refused conversion, so a refusal there still fails the test before anything is written.
 2. `repository`: `git init` on the record's `storage.main_line`, or `main` when it records none, then a first commit.
-3. `setup`: the storage setup entry point, `storage.project_setup.setup`. Expected: a `SetupResult`.
+3. `setup`: the storage setup entry point, `storage.project_setup.setup`. Expected: a `SetupResult`. The tool checks only the default `ignored` storage choice, so a record that sets `lfs` or `git` stops here with `storage_run checks only the ignored storage choice`, and the tool exits 1.
 4. `build`: a staged build by `BuildWriter`, one text output and one generated binary. Expected: a build digest.
 5. `result-1` and `result-2`: two staged check results of that build, by `write_staged_result`. Expected: each carried in the state database; else the step prints the writer's finding codes.
-6. `seal`: the step first takes the sha256 of every record file, build output and staged result file. Expected: `v1` of that build, with both results carried, none left out, and the staged build removed. The version manifest must list exactly the staged inventory. Each carried result's manifest and published bytes must match its staged result.
+6. `seal`: the step first takes the sha256 of every record file, build output and staged result file. Expected: `v1` of that build, with both results carried, none left out, and the staged build removed. The version manifest must list exactly the staged inventory, and its `carried` list must name the staged results by kind and subject, sorted (FR-072). Each carried result's manifest and published bytes must match its staged result, and its `version_manifest_sha256` must be the sha256 of the published version manifest.
 7. `verify`: `version.verify` of `v1` through the shipped registry, wiring and chain. Expected: status `ok`, verdict `pass`, and no finding from the storage service's own verification, with each bundle `pass`.
 8. `edit`: a line appended to the product record. Expected: its sealed snapshot unchanged.
 9. `verify-after-edit`: as `verify`.
-10. `commit`: a commit, then `git ls-files` under `.benchhand/`. Expected: nothing outside `sealed/` and the two managed files; every record snapshot file and all other sealed text that the manifests list is tracked; the generated binaries are untracked under `ignored`, and tracked under `lfs` and `git`.
+10. `commit`: a commit, then `git ls-files` under `.benchhand/`. Expected: nothing outside `sealed/` and the two managed files; every record snapshot file and all other sealed text that the manifests list is tracked; the generated binaries are untracked, as `ignored` says.
 11. `clone`: `git clone`. Expected: the sealed manifest in the clone.
-12. `verify-clone`: `version.verify` in the clone. Expected under `ignored`: status `ok`, verdict `not_assessed`, and exactly one `version.bytes_absent` info on each generated binary's path, the version bundle `not_assessed` and each check bundle `pass`. Under `lfs` and `git`: as `verify`.
+12. `verify-clone`: `version.verify` in the clone. Expected: status `ok`, verdict `not_assessed`, and exactly one `version.bytes_absent` info on each generated binary's path, the version bundle `not_assessed` and each check bundle `pass`.
 13. `git-status`: expected no entry in either repository.
 
-Each verify step also runs `verify_version_bundles` itself and judges its result. A whole envelope must give the same bundle paths, bundle verdicts and findings, by code and path, as that result. A large record's envelope is cut to the chain's fallback result, which holds none of the storage findings (Findings, item 2). For a cut envelope, what it shows must come from that result. Its truncation counts, added to the findings it shows, must equal that result's findings by severity.
+Each verify step also runs `verify_version_bundles` itself and judges its result. A whole envelope must give the same bundle paths, bundle verdicts and findings, by code and path, as that result. A large record's envelope holds `chain.result.over_bound` and is cut to the chain's fallback result, which holds none of the storage findings (Findings, item 2). The tool credits a cut envelope with its status and verdict only, which must equal those the storage service's result gives, and judges the bundles and findings by that result alone. Any payload finding a cut envelope shows, by code and path, must still be in that result.
 
 `tests/test_storage_run.py` runs the tool on small synthetic records under `tmp_path`. It checks a step order of its own and each outcome. It also checks the stop at each failure a check exists for:
 
 - a result goes missing or can't be carried;
-- the seal publishes other than what was staged, or a sealed byte changes;
+- the seal publishes other than what was staged, drops its `carried` list, binds a check to another version manifest, or a sealed byte changes;
 - the record's own ignore rules hide a snapshot file;
 - a binary is tracked under `ignored`, or is present in the clone;
-- the envelope or its truncation counts disagree with the storage service.
+- a whole envelope disagrees with the storage service, or a cut one gives another verdict or shows a finding the service doesn't give;
+- the record sets `lfs` or `git`.
 
 It also checks a cut reply, a record with its own main line, a prototype record with and without the flag, a refused conversion with and without the opt-in, and the exit codes. Commands 7 and 8 show that each check's test fails without it.
 
@@ -87,7 +88,7 @@ The copy holds 1,298 files. 1,292 of them are record files to the snapshot; the 
 | verify-after-edit | as `verify` | yes |
 | commit | git offered 188 paths under `.benchhand/`: 178 record snapshot files, 0 of 1 generated binary, 0 outside `sealed/` and the managed files | yes, by the step's rule; but see Findings, item 1 |
 | clone | the sealed manifest is in the clone | yes |
-| verify-clone | status `ok`, verdict `fail`; storage findings: 1 `version.bytes_absent` info (the generated binary), and `version.file_missing` errors on 702 files in drawings, 358 in motion and 54 in renders | **no** |
+| verify-clone | status `ok`, verdict `fail`; storage findings: 1 `version.bytes_absent` info (the generated binary), and `version.file_missing` errors on 1,114 files | **no** |
 | git-status | not run by the tool; by hand, 0 entries in each repository | yes |
 
 Git tracks only 178 files of the design record itself too, because the same ignore rules apply there.
@@ -130,6 +131,6 @@ No storage code was changed by this gate.
 
 ## Not covered
 
-- **One real record on one machine.** The record sets no storage choice, so the default `ignored` held, and the `lfs` choice wasn't run. Its STEP files sit in two folder kinds. The clone verified those in one of them; some of those in the other are among the missing files of Findings, item 1.
+- **One real record on one machine.** The record sets no storage choice, so the default `ignored` held. The tool stops at `setup` under `lfs` and `git`, so neither was run.
 - **Collection, the state database's loss and the kill and race cases** (quickstart scenarios 6 to 8) aren't in the tool. The storage suite (command 5) and the API test cover them on the lamp-arm fixture.
 - **The tool stops at the first unexpected outcome**, so its own `git-status` step didn't run; command 3 stands in for it.

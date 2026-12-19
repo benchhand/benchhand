@@ -30,6 +30,7 @@ from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, build_chain
 from benchhand_core.record import documents
+from benchhand_core.record.errors import RecordError
 from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.migrate import Migration, MigrationStatus
 from benchhand_core.storage.hashing import snapshot
@@ -261,7 +262,20 @@ def repository(run: Run) -> Outcome:
     return True, f"commit {_git(run.project, 'rev-parse', '--short', 'HEAD').strip()} on {named}"
 
 
+def _choice(project: Path) -> SealedBinaries | None:
+    """The record's storage choice, or None when its product record can't be read; the setup then refuses it."""
+    try:
+        return storage_choice(project)
+    except (OSError, ValueError, RecordError):
+        return None
+
+
 def setup_step(run: Run) -> Outcome:
+    """The storage setup, on a record under the `ignored` storage choice alone: the run's commit and clone checks
+    judge that choice only, so a record that sets `lfs` or `git` stops here."""
+    choice = _choice(run.project)
+    if choice not in (None, SealedBinaries.ignored):
+        return False, f"storage_run checks only the ignored storage choice; the record sets {choice.value}"
     result = setup(run.layout)
     if not isinstance(result, SetupResult):
         return False, f"refused: {_codes(result.findings)}"
@@ -362,7 +376,7 @@ def edit(run: Run) -> Outcome:
 
 def commit(run: Run) -> Outcome:
     """The commit, judged by what git then tracks under `.benchhand/`: sealed paths and the managed files only;
-    every record snapshot file and all the other sealed text; the generated binaries as the storage choice says."""
+    every record snapshot file and all the other sealed text; no generated binary, as `ignored` says."""
     _git(run.project, "add", "-A")
     _git(run.project, "commit", "-q", "-m", "a sealed version")
     tracked = frozenset(
@@ -370,13 +384,12 @@ def commit(run: Run) -> Outcome:
     )
     stray = [path for path in tracked if path not in MANAGED and not path.startswith(".benchhand/sealed/")]
     sealed = sealed_paths(run.project, SUBJECTS)
-    choice = storage_choice(run.project)
-    differences = tracking_differences(sealed, tracked, choice)
+    differences = tracking_differences(sealed, tracked)
     return not stray and not differences, (
         f"committed; git tracks {len(tracked)} paths under .benchhand/: "
         f"{len(sealed.snapshots & tracked)} of {len(sealed.snapshots)} record snapshot files, "
         f"{len(sealed.text & tracked)} of {len(sealed.text)} other sealed text files, "
-        f"{len(sealed.binaries & tracked)} of {len(sealed.binaries)} generated binaries under {choice.value}, "
+        f"{len(sealed.binaries & tracked)} of {len(sealed.binaries)} generated binaries under ignored, "
         f"{len(stray)} outside sealed/ and the managed files"
         f"{_also(differences)}"
     )
@@ -389,11 +402,10 @@ def clone(run: Run) -> Outcome:
 
 
 def verify_clone(run: Run) -> Outcome:
-    """Text and record snapshots verify. Under `ignored` each generated binary is absent, exactly one
-    `version.bytes_absent` info on its path, and the verdict is `not_assessed`; under `lfs` and `git` it is a pass."""
+    """Text and record snapshots verify. Each generated binary is absent, as `ignored` leaves it, exactly one
+    `version.bytes_absent` info on its path, and the verdict is `not_assessed`."""
     binaries = sealed_paths(run.clone, SUBJECTS).binaries
-    ignored = storage_choice(run.clone) is SealedBinaries.ignored
-    absent = Counter((BYTES_ABSENT, "info", path) for path in binaries if ignored)
+    absent = Counter((BYTES_ABSENT, "info", path) for path in binaries)
     return _judged(run.clone, "verify-clone", absent)
 
 
