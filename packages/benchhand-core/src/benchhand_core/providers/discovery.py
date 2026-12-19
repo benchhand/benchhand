@@ -119,6 +119,9 @@ class ManifestLook:
     path: Path
     present: bool
     label: str
+    by_file: bool = False
+    """Whether ``present`` is the predicate discovery chose a manifest by, ``is_file``, rather than the entry's
+    presence: a candidate it passed over, such as a dangling link, counts as present only once it leads to a file."""
 
 
 @dataclass(frozen=True)
@@ -322,10 +325,15 @@ class _Scan:
                 )
             )
 
-    def probe(self, label: str, path: Path) -> None:
+    def probe(self, label: str, path: Path, *, by_file: bool = False) -> None:
         """Record a path discovery looked at and read no manifest from, so a call refuses a file that appears there
-        later: a manifest there could outrank the provider found instead. A path the system won't tell about is
-        left out, since no later answer could be compared with it."""
+        later: a manifest there could outrank the provider found instead. With ``by_file`` the path is a candidate
+        discovery passed over because ``is_file`` was false, and that is what is recorded, so a dangling link whose
+        target appears counts as a change. A path whose entry the system won't tell about is left out, since no
+        later answer could be compared with it."""
+        if by_file:
+            self.looked.append(ManifestLook(path, path.is_file(), label, by_file=True))
+            return
         present = entry_present(path)
         if present is not None:
             self.looked.append(ManifestLook(path, present, label))
@@ -339,7 +347,7 @@ class _Scan:
             if (folder / MANIFEST_FILE).is_file():
                 self.add(Source.BUILTIN, label, folder / MANIFEST_FILE)
             elif folder.is_dir():
-                self.probe(label, folder / MANIFEST_FILE)
+                self.probe(label, folder / MANIFEST_FILE, by_file=True)
 
     def settings(self, authorized: Iterable[AuthorizedLocation]) -> None:
         """Read each location the loader authorized, resolved again now, as launch resolves it (FR-074)."""
@@ -374,7 +382,7 @@ class _Scan:
         for point in sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=_entry_key):
             dist = point.dist.name if point.dist else "unknown"
             label = f"entry point {point.name} of {dist}"
-            manifest = _registered_manifest(point, partial(self.probe, label))
+            manifest = _registered_manifest(point, partial(self.probe, label, by_file=True))
             if manifest is None:
                 self._invalid(
                     label, ManifestInvalid([ManifestProblem(f"the package has no {MANIFEST_FILE}")])

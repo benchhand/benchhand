@@ -16,6 +16,8 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
 - ``preflight(name)`` is the preflight accessor (FR-030): the environment key of a runnable provider and the
   distributions it resolves, from its manifest and lock, before the environment is built or the provider starts.
+- ``launch_key(name, inputs)`` is the key a start of ``name`` builds now, resolved as its launch resolves it, from the
+  lock bytes a call opened and through the host's builder: the ``admin`` sharing check compares these (FR-039).
 - ``lease(name).call(method, params, reply_headroom=..., budget_cap=...)`` is the dispatch seam (FR-019): as the
   request's first byte goes out, the host writes the seconds left on its deadline, less the headroom and at most the
   cap, into it as ``input.budget_s``, or, with no more than the headroom left, sends nothing and fails it.
@@ -110,6 +112,7 @@ from benchhand_core.providers.inputs import (
     presence_changed,
     read_file,
     settings_file,
+    settings_target_changed,
 )
 from benchhand_core.providers.inspection import Inspection, inspect_discovery
 from benchhand_core.providers.process import Cancellation
@@ -279,13 +282,14 @@ class ProviderHost:
 
     def _presence_refusal(self) -> ProviderFailure | None:
         """``infra.provider.manifest_changed`` when a settings path the loader looked at, or a manifest path
-        discovery looked at, has a file now where it had none, or none where it had one; else None."""
-        settings = [(path, present, "a benchhand.toml") for path, present in self._loaded.looked]
+        discovery looked at, has a file now where it had none, or none where it had one, or a settings path it read
+        leads to another file now; else None."""
+        settings = [(path, present, "a benchhand.toml", False) for path, present in self._loaded.looked]
         manifests = [
-            (each.path, each.present, f"the provider manifest {each.label}")
+            (each.path, each.present, f"the provider manifest {each.label}", each.by_file)
             for each in self.discover().looked
         ]
-        return presence_changed([*settings, *manifests])
+        return presence_changed([*settings, *manifests]) or settings_target_changed(self._loaded.reads)
 
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """The files the host read, each under its project path or named root with the sha256 of the bytes it
@@ -342,6 +346,40 @@ class ProviderHost:
                 f"{name} has no environment key: the host builds no environment for it",
             )
         return Preflight(name, resolved.key, tuple(_pinned(each) for each in resolved.distributions))
+
+    def launch_key(self, name: str, inputs: OpenedInputs) -> EnvironmentKey:
+        """The environment key a start of the runnable provider ``name`` builds now, resolved the way its launch
+        resolves it: from the lock bytes ``inputs`` holds for a ``uv`` provider, through the host's own builder, and
+        from the pinned files of a ``freecad`` provider that lists them. Starts no provider process and builds,
+        installs, downloads and compiles nothing. Raises ``ProviderFailure``: ``name`` isn't runnable, the host has
+        no builder, the lock wasn't opened or doesn't match, the provider has no lock, whose key only its build
+        resolves, its kind builds no environment, the host is closed, or the resolution fails, such as its
+        interpreter lookup."""
+        with self._lock:
+            if self._closed:
+                raise closed_failure(name)
+        discovery = self.discover()
+        provider = next((each for each in discovery.providers if each.name == name), None)
+        if provider is None:
+            raise _not_runnable(discovery, name)
+        builder = self._builder
+        if builder is None:
+            raise host_failure(
+                PROVIDER_ENVIRONMENT_FAILED,
+                f"{name} has no environment key: this host has no environment builder",
+            )
+        request = _build_request(provider, inputs)
+        if isinstance(request, ProviderFailure):
+            raise request
+        try:
+            if provider.manifest.environment.kind == "freecad":
+                return builder.resolve_files_only(request).key
+            return builder.resolve(request).key
+        except OSError as error:
+            raise host_failure(
+                PROVIDER_ENVIRONMENT_FAILED,
+                f"the environment key of {name} can't be resolved: {error.strerror or error}",
+            ) from None
 
     def close(self) -> None:
         """Shut every provider down, resident or not, and close the warmer: every provider is marked closing before
@@ -481,9 +519,8 @@ def _files_environment(
             PROVIDER_ENVIRONMENT_FAILED,
             f"{provider.name} lists pinned files and this host has no environment builder, so it isn't started",
         )
-    files = tuple(getattr(provider.manifest.environment, "files", None) or ())
     try:
-        resolved = builder.resolve_files_only(BuildRequest(provider.name, "", (), None, files))
+        resolved = builder.resolve_files_only(_files_request(provider))
         return builder.build_resolved(resolved, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure
@@ -520,22 +557,16 @@ def _uv_environment(
     """The finished environment of a ``uv`` provider, built from the lock's bytes when it has a lock: the lock is
     checked against its sha256 before the builder runs any ``uv`` command, and the builder gets its text, never its
     path. The provider's close cancels the build."""
-    builder, environment = preparation.builder, provider.manifest.environment
+    builder = preparation.builder
     if builder is None:
         return host_failure(
             PROVIDER_ENVIRONMENT_FAILED,
             f"{provider.name} is a uv provider and this host has no environment builder, so it isn't started",
         )
-    lock = _lock_text(provider, preparation)
+    lock = _lock_text(provider, preparation.inputs)
     if isinstance(lock, ProviderFailure):
         return lock
-    request = BuildRequest(
-        provider.name,
-        getattr(environment, "requires_python", ""),
-        tuple(getattr(environment, "dependencies", ())),
-        lock,
-        tuple(getattr(environment, "files", None) or ()),
-    )
+    request = _uv_request(provider, lock)
     try:
         return builder.build(request, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
@@ -548,14 +579,52 @@ def _uv_environment(
         )
 
 
-def _lock_text(provider: DiscoveredProvider, preparation: _Preparation) -> str | None | ProviderFailure:
-    """The text of the lock's bytes this lease's call opened, or None for a provider with no lock, or the failure of
-    a lock that wasn't opened, is over the cap, doesn't match the manifest's sha256 over all its bytes or isn't
+def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:
+    """What the start of a ``uv`` provider builds its environment from, with ``lock`` the text of its lock."""
+    environment = provider.manifest.environment
+    return BuildRequest(
+        provider.name,
+        getattr(environment, "requires_python", ""),
+        tuple(getattr(environment, "dependencies", ())),
+        lock,
+        tuple(getattr(environment, "files", None) or ()),
+    )
+
+
+def _files_request(provider: DiscoveredProvider) -> BuildRequest:
+    """What the start of a ``freecad`` provider builds its files-only environment from."""
+    files = tuple(getattr(provider.manifest.environment, "files", None) or ())
+    return BuildRequest(provider.name, "", (), None, files)
+
+
+def _build_request(provider: DiscoveredProvider, inputs: OpenedInputs) -> BuildRequest | ProviderFailure:
+    """The request a start of ``provider`` builds its environment from, its lock taken from ``inputs``, or why no
+    key can be resolved before its build: a ``uv`` provider with no lock, or a kind that builds no environment."""
+    kind = provider.manifest.environment.kind
+    if kind == "freecad" and pinned_files(provider.manifest):
+        return _files_request(provider)
+    if kind != "uv":
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"{provider.name} has no environment key: the host builds no environment for it",
+        )
+    lock = _lock_text(provider, inputs)
+    if lock is None:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"{provider.name} has no lock, so its environment key is known only once its build resolves it",
+        )
+    return lock if isinstance(lock, ProviderFailure) else _uv_request(provider, lock)
+
+
+def _lock_text(provider: DiscoveredProvider, inputs: OpenedInputs) -> str | None | ProviderFailure:
+    """The text of the lock's bytes the call opened (``inputs``), or None for a provider with no lock, or the failure
+    of a lock that wasn't opened, is over the cap, doesn't match the manifest's sha256 over all its bytes or isn't
     text. The file is never read or resolved here (FR-066)."""
     lock = getattr(provider.manifest.environment, "lock", None)
     if lock is None:
         return None
-    opened = preparation.inputs.lock_of(provider.name)
+    opened = inputs.lock_of(provider.name)
     if opened is None:
         return host_failure(
             PROVIDER_ENVIRONMENT_FAILED,

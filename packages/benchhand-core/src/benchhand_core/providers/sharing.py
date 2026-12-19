@@ -10,9 +10,14 @@ another provider, or the image, depends on, and the host never runs it on a priv
 - *shared* when another runnable provider's environment has the same key, and
 - *prebuilt* when ``BENCHHAND_PREBUILT_ENVS`` holds a folder of that key.
 
-A ``system`` provider builds no environment, so it has none to share. For any other kind the key must be known: the
-warm-up state holds it once the environment was resolved, else the lock gives it (``ProviderHost.preflight``). A key
-that isn't known can't be shown private, so the subcommand isn't run (fail closed).
+A ``system`` provider builds no environment, so it has none to share. For any other kind the key must be the one its
+launch uses: ``ProviderHost.launch_key`` resolves it from the lock bytes the call opened, through the host's builder,
+as the start does. Each runnable peer's key is resolved the same way, from the call's opened bytes, so a peer whose
+environment was never warmed is compared too; the key a warm-up reported, for the provider or a peer, is compared as
+well, since a process started earlier may run in it. When a key can't be known before a build, a provider with no
+lock or a kind that builds no environment, sharing can't be ruled out and the subcommand isn't run (fail closed;
+``provider.cli_admin_shared_env``). A peer whose kind builds no environment has none to share. A resolution that
+fails, such as an interpreter lookup, isn't a refusal: its own ``infra.provider.*`` failure is raised (FR-065).
 """
 
 from __future__ import annotations
@@ -20,44 +25,73 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from benchhand_core.providers.diagnostics import CLI_ADMIN_SHARED_ENV, ProviderFailure, provider_failure
-from benchhand_core.providers.environments.key import EnvironmentKey
+from benchhand_core.providers.environments.key import EnvironmentKey, pinned_files
 from benchhand_core.providers.environments.store import prebuilt_root
 
 if TYPE_CHECKING:
     from benchhand_core.providers.discovery import DiscoveredProvider
     from benchhand_core.providers.host import ProviderHost
+    from benchhand_core.providers.inputs import OpenedInputs
 
 
-def admin_refusal(host: ProviderHost, provider: DiscoveredProvider) -> ProviderFailure | None:
-    """``provider.cli_admin_shared_env`` when ``provider``'s environment is shared or prebuilt, or its key isn't
-    known, else None. Starts, builds and downloads nothing."""
+def admin_refusal(
+    host: ProviderHost, provider: DiscoveredProvider, inputs: OpenedInputs
+) -> ProviderFailure | None:
+    """``provider.cli_admin_shared_env`` when ``provider``'s environment is shared or prebuilt, or its key, or a
+    peer's that could equal it, isn't known before a build, else None. ``inputs`` are the bytes the call opened, the
+    locks of every runnable provider among them. Starts, builds and downloads nothing. Raises the ``ProviderFailure``
+    of a key resolution that fails."""
     if provider.manifest.environment.kind == "system":
         return None
     name = provider.name
-    keys = {
-        each.name: each.environment.key
-        for each in host.inspect().providers
-        if each.authorization == "runnable"
-    }
-    key = keys.get(name) or _resolved_key(host, name)
-    if key is None:
-        return _refusal(name, "its environment key isn't known yet, so it can't be shown to be private")
-    if _prebuilt(key):
+    warm = {each.name: each.environment.key for each in host.inspect().providers if each.environment.key}
+    if _unknowable(provider) is not None:
+        return _refusal(
+            name, "its environment key isn't known before its build, so it can't be shown to be private"
+        )
+    ours = _keys(host, provider, inputs, warm)
+    if any(_prebuilt(key) for key in ours):
         return _refusal(name, "its environment is prebuilt, and an admin subcommand never changes one")
-    sharing = sorted(other for other, theirs in keys.items() if other != name and theirs == key)
+    sharing: list[str] = []
+    for peer in (each for each in host.discover().providers if each.name != name):
+        why = _unknowable(peer)
+        if why == "unlocked":
+            return _refusal(
+                name,
+                f"the environment key of {peer.name} isn't known before its build, "
+                "so it can't be shown that the two don't share one",
+            )
+        if why is None and ours & _keys(host, peer, inputs, warm):
+            sharing.append(peer.name)
     if sharing:
         return _refusal(
             name,
-            f"its environment is shared with {', '.join(sharing)}, and an admin subcommand never changes a shared one",
+            f"its environment is shared with {', '.join(sorted(sharing))}, "
+            "and an admin subcommand never changes a shared one",
         )
     return None
 
 
-def _resolved_key(host: ProviderHost, name: str) -> EnvironmentKey | None:
-    try:
-        return host.preflight(name).key
-    except ProviderFailure:
+def _unknowable(provider: DiscoveredProvider) -> str | None:
+    """Why ``provider``'s environment key can't be resolved before its build: ``"none"`` for a kind that builds no
+    keyed environment, ``"unlocked"`` for a ``uv`` provider with no lock, whose key only its build resolves; None
+    when the lock or the pinned files give it."""
+    environment = provider.manifest.environment
+    if environment.kind == "uv":
+        return None if getattr(environment, "lock", None) is not None else "unlocked"
+    if environment.kind == "freecad" and pinned_files(provider.manifest):
         return None
+    return "none"
+
+
+def _keys(
+    host: ProviderHost, provider: DiscoveredProvider, inputs: OpenedInputs, warm: dict[str, EnvironmentKey]
+) -> set[EnvironmentKey]:
+    """The key ``provider``'s launch resolves now, with the one its warm-up reported when that differs."""
+    keys = {host.launch_key(provider.name, inputs)}
+    if (reported := warm.get(provider.name)) is not None:
+        keys.add(reported)
+    return keys
 
 
 def _prebuilt(key: EnvironmentKey) -> bool:

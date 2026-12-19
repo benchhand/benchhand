@@ -17,6 +17,8 @@ import builtins
 import hashlib
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -34,7 +36,11 @@ from benchhand_core.middleware import CallContext, ChainSlots, PlaceholderBody, 
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost
-from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.builder import (
+    BuildRequest,
+    EnvironmentBuilder,
+    EnvironmentBuildFailure,
+)
 from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
 from benchhand_core.tools.provider_cli import provider_cli_body
@@ -173,6 +179,11 @@ def world(root: Path, manifests: dict[str, str], settings: str = "") -> World:
 def tool_chain(host: ProviderHost, cache: Path) -> Any:
     """The registry's chain with ``provider.cli`` and ``provider.cli_admin`` bound to the one body, and the provenance
     step asking ``host`` for the providers a call used."""
+    return tool_chain_over(host, cache=cache)
+
+
+def tool_chain_over(host: ProviderHost, *, cache: Path | None) -> Any:
+    """``tool_chain``, with the platform's cache folder (``BENCHHAND_CACHE_DIR``) when ``cache`` is None."""
     body = provider_cli_body(host, cache=cache)
     entries = json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())["tools"]
     bodies: dict[str, Any] = {
@@ -301,28 +312,155 @@ UV = 'kind = "uv"\nrequires-python = ">=3.12"\ndependencies = ["synthpkg"]'
 OTHER = "c" * 64
 
 
+LOCK = "--index-url https://index.test/simple\nsynthpkg==1.0.0 \\\n    --hash=sha256:" + "a" * 64 + "\n"
+"""A lock of ``synthpkg``, whose key resolves with no download: an index that is never reached."""
+OTHER_LOCK = LOCK.replace("1.0.0", "2.0.0")
+
+
+def locked(lock: str = LOCK) -> str:
+    """The ``[environment]`` lines of a ``uv`` provider whose lock is ``lock``, in its package folder."""
+    return f'{UV}\n[environment.lock]\npath = "requirements.txt"\nsha256 = "{hashlib.sha256(lock.encode()).hexdigest()}"\n'
+
+
+def uv_world(root: Path, locks: dict[str, str | None], admin: str = "probe-prov") -> World:
+    """The ``uv`` providers ``locks`` (by name; None for one with no lock), each with its lock in its package
+    folder, and ``admin`` the one whose ``probe`` entry is ``admin``."""
+    manifests = {
+        name: manifest_text(
+            name,
+            access="admin" if name == admin else "read",
+            environment=UV if lock is None else locked(lock),
+        )
+        for name, lock in locks.items()
+    }
+    where = world(root, manifests)
+    for name, lock in locks.items():
+        if lock is not None:
+            (where.user / name / "requirements.txt").write_text(lock)
+    return where
+
+
+def real_builder(cache: Path) -> EnvironmentBuilder:
+    uv = shutil.which("uv")
+    assert uv is not None, "the admin tests resolve a key with uv"
+    return EnvironmentBuilder(uv, cache)
+
+
+def launch_key(cache: Path, lock: str = LOCK) -> str:
+    """The environment key a start of a provider with ``lock`` builds, as its launch resolves it."""
+    return real_builder(cache).resolve(BuildRequest("any", ">=3.12", ("synthpkg",), lock, ())).key.digest
+
+
+def starts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """From now on, a provider process that is spawned or an environment that is built fails its start; returns the
+    attempts. The resolution of a key, which builds nothing, still runs."""
+    attempts: list[str] = []
+
+    def no_build(_self: Any, resolved: Any, **_kwargs: Any) -> None:
+        attempts.append(f"build {resolved.request.provider}")
+        raise EnvironmentBuildFailure("the test builds no environment", state="finished")
+
+    def no_spawn(*args: Any, **_kwargs: Any) -> None:
+        attempts.append(f"spawn {args}")
+        raise AssertionError("a provider was started")
+
+    monkeypatch.setattr(EnvironmentBuilder, "build_resolved", no_build)
+    monkeypatch.setattr(process_module.ProviderProcess, "__init__", no_spawn)
+    return attempts
+
+
 @pytest.mark.parametrize("sharing", ["shared", "prebuilt"])
 def test_body_an_admin_entry_on_a_shared_or_prebuilt_environment_is_refused_and_starts_no_process(
     tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch, sharing: str
 ) -> None:
-    manifests = {
-        "probe-prov": manifest_text("probe-prov", access="admin", environment=UV),
-        "other-prov": manifest_text("other-prov", environment=UV),
-    }
-    where = world(tmp_path, manifests)
-    keys = {"probe-prov": DIGEST, "other-prov": DIGEST if sharing == "shared" else OTHER}
-    if sharing == "prebuilt":
-        (tmp_path / "image" / DIGEST).mkdir(parents=True)
-        monkeypatch.setenv("BENCHHAND_PREBUILT_ENVS", str(tmp_path / "image"))
-    host = where.host(
-        warmer=KeyedWarmer(tmp_path / "cache", keys), builder=EnvironmentBuilder("uv", tmp_path)
+    where = uv_world(
+        tmp_path, {"probe-prov": LOCK, "other-prov": LOCK if sharing == "shared" else OTHER_LOCK}
     )
+    if sharing == "prebuilt":
+        (tmp_path / "image" / launch_key(tmp_path / "cache")).mkdir(parents=True)
+        monkeypatch.setenv("BENCHHAND_PREBUILT_ENVS", str(tmp_path / "image"))
+    host = where.host(warmer=KeyedWarmer(tmp_path / "cache", {}), builder=real_builder(tmp_path / "cache"))
     hosts.append(host)
     host.discover()
-    attempts = spawns(monkeypatch)
+    attempts = starts(monkeypatch)
     result = run(where, host, tool="provider.cli_admin")
     assert result.status is EnvelopeStatus.error
     assert finding_codes(result) == ["provider.cli_admin_shared_env"]
+    assert attempts == []
+
+
+def test_body_an_admin_entry_whose_peer_has_no_warm_up_outcome_is_refused_when_their_locks_share_a_key(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A fresh host: the admin provider's environment was warmed, its peer's never was. The peer's key comes from
+    # the lock the call opened, as its launch would resolve it, and it is the same key.
+    where = uv_world(tmp_path, {"probe-prov": LOCK, "other-prov": LOCK})
+    keys = {"probe-prov": launch_key(tmp_path / "cache")}
+    host = where.host(warmer=KeyedWarmer(tmp_path / "cache", keys), builder=real_builder(tmp_path / "cache"))
+    hosts.append(host)
+    host.discover()
+    attempts = starts(monkeypatch)
+    result = run(where, host, tool="provider.cli_admin")
+    assert result.status is EnvelopeStatus.error
+    assert finding_codes(result) == ["provider.cli_admin_shared_env"]
+    assert "shared with other-prov" in result.findings[0].message
+    assert attempts == []
+    assert ("user-config", "other-prov/requirements.txt") in reported(
+        result
+    )  # the peer's lock is a tool input
+
+
+def test_body_an_admin_entry_beside_a_peer_whose_key_is_known_only_once_built_is_refused(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The peer has no lock, so its launch resolves a set no one can know before: its warm-up key of another day
+    # doesn't show that its next build lands elsewhere.
+    where = uv_world(tmp_path, {"probe-prov": LOCK, "other-prov": None})
+    host = where.host(
+        warmer=KeyedWarmer(
+            tmp_path / "cache", {"probe-prov": launch_key(tmp_path / "cache"), "other-prov": OTHER}
+        ),
+        builder=real_builder(tmp_path / "cache"),
+    )
+    hosts.append(host)
+    host.discover()
+    attempts = starts(monkeypatch)
+    result = run(where, host, tool="provider.cli_admin")
+    assert finding_codes(result) == ["provider.cli_admin_shared_env"]
+    assert "other-prov" in result.findings[0].message
+    assert attempts == []
+
+
+def test_body_an_admin_entry_beside_a_peer_of_another_lock_is_not_refused_as_shared(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = uv_world(tmp_path, {"probe-prov": LOCK, "other-prov": OTHER_LOCK})
+    host = where.host(warmer=KeyedWarmer(tmp_path / "cache", {}), builder=real_builder(tmp_path / "cache"))
+    hosts.append(host)
+    host.discover()
+    attempts = starts(monkeypatch)
+    result = run(where, host, tool="provider.cli_admin")
+    assert (
+        finding_codes(result)[0] == "infra.provider.environment_failed"
+    )  # the test's builder builds nothing
+    assert attempts == ["build probe-prov"]
+
+
+def test_body_an_admin_entry_whose_key_resolution_fails_gives_the_infrastructure_failure_and_starts_nothing(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = uv_world(tmp_path, {"probe-prov": LOCK})
+    broken = EnvironmentBuilder(
+        str(tmp_path / "no-such-uv"), tmp_path / "cache"
+    )  # the interpreter lookup fails
+    host = where.host(warmer=KeyedWarmer(tmp_path / "cache", {}), builder=broken)
+    hosts.append(host)
+    host.discover()
+    attempts = starts(monkeypatch)
+    result = run(where, host, tool="provider.cli_admin")
+    assert result.status is EnvelopeStatus.error
+    assert finding_codes(result) == ["infra.provider.environment_failed"]
+    assert "no-such-uv" in result.findings[0].message
     assert attempts == []
 
 
@@ -555,3 +693,104 @@ def test_body_the_lock_of_a_uv_provider_is_reported_as_a_tool_input_when_its_env
     assert finding_codes(result)[0] == "infra.provider.environment_failed"
     assert attempts == []
     assert ("user-config", "probe-prov/locks/requirements.txt") in reported(result)
+
+
+def test_body_a_settings_link_switched_to_another_file_after_discovery_is_refused_before_any_start(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    settings = where.user / "benchhand.toml"
+    (where.user / "full.toml").write_text(settings.read_text())
+    (where.user / "none.toml").write_text(
+        settings.read_text().replace("[providers]\n", "[providers]\nselect = []\n")
+    )
+    settings.unlink()
+    settings.symlink_to("full.toml")
+    host = where.host()
+    hosts.append(host)
+    assert [each.name for each in host.discover().providers] == ["probe-prov"]
+    settings.unlink()
+    settings.symlink_to("none.toml")  # the profile that selects no provider
+    attempts = spawns(monkeypatch)
+    result = run(where, host)
+    assert result.status is EnvelopeStatus.error
+    assert finding_codes(result) == ["infra.provider.manifest_changed"]
+    assert "a benchhand.toml" in result.findings[0].message
+    assert attempts == []
+
+
+# ------------------------------------------------------------------------------------------------ the out folder
+
+
+def test_body_a_cli_folder_that_is_a_link_out_of_the_cache_is_refused_before_the_provider_starts(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "cli").symlink_to(elsewhere)
+    host = where.host()
+    hosts.append(host)
+    host.discover()
+    attempts = spawns(monkeypatch)
+    result = run(where, host)
+    assert result.status is EnvelopeStatus.error
+    assert finding_codes(result) == ["infra.provider.out_dir_refused"]
+    assert attempts == []
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_body_a_cache_folder_inside_the_project_is_refused_before_the_provider_starts(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    monkeypatch.setenv("BENCHHAND_CACHE_DIR", str(where.project / ".cache"))
+    host = where.host()
+    hosts.append(host)
+    host.discover()
+    attempts = spawns(monkeypatch)
+    chain = tool_chain_over(host, cache=None)
+    arguments = {"provider": "probe-prov", "command": "probe", "args": []}
+    result = chain.call("provider.cli", json.dumps(arguments).encode(), where.context())
+    assert result.status is EnvelopeStatus.error
+    assert finding_codes(result) == ["infra.provider.out_dir_refused"]
+    assert attempts == []
+    assert not (where.project / ".cache" / "cli").exists()
+
+
+@pytest.mark.parametrize("ending", ["result", "hook-error"])
+def test_body_an_out_folder_the_host_cannot_remove_is_reported_after_the_calls_own_findings(
+    tmp_path: Path, hosts: list[ProviderHost], ending: str
+) -> None:
+    # The provider leaves a folder it took the write bit off, so the empty folder inside it can't be removed.
+    setup = [
+        {"op": "mkdir", "path": "@out/kept/inner"},
+        {"op": "chmod", "path": "@out/kept", "mode": 0o500},
+    ]
+    error = {
+        "code": -32007,
+        "message": "FreeCAD is missing",
+        "data": {"code": "external-missing", "fix": "install it"},
+    }
+    config: dict[str, Any] = {"setup": setup, **({"hook_error": error} if ending == "hook-error" else {})}
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", config=config)})
+    host = where.host()
+    hosts.append(host)
+    try:
+        result = run(where, host)
+        left = [path for path in (tmp_path / "cache" / "cli").rglob("kept")]
+    finally:
+        for folder in (tmp_path / "cache" / "cli").rglob("kept"):
+            os.chmod(folder, 0o700)
+    codes = finding_codes(result)
+    assert result.status is EnvelopeStatus.ok, [(f.code, f.message) for f in result.findings]
+    if ending == "result":
+        assert (result.verdict, codes) == (Verdict.pass_, ["provider.cli_out_dir_kept"])
+    else:
+        assert (result.verdict, codes) == (
+            Verdict.unknown,
+            ["provider.external_missing", "provider.cli_out_dir_kept"],
+        )
+    assert result.findings[-1].severity.value == "warning"
+    assert len(left) == 1

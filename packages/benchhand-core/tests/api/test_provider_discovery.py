@@ -2679,6 +2679,22 @@ def test_a_built_in_manifest_created_after_discovery_in_a_folder_that_had_none_r
     refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
 
 
+def test_a_dangling_built_in_manifest_link_whose_target_is_created_after_discovery_refuses_the_call(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The link is there at discovery and after, so its entry alone shows no change: the manifest it now leads to
+    # is one discovery would have chosen.
+    register(
+        site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    folder = tmp_path / "builtin" / "omega"
+    folder.mkdir(parents=True)
+    (folder / "benchhand-provider.toml").symlink_to("real.toml")  # dangling: real.toml isn't there yet
+    host = omega_host(tmp_path, site, fake_uv)
+    (folder / "real.toml").write_text(manifest_text("omega", environment=UV, command=UV_PROGRAM))
+    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
+
+
 def test_discovery_records_the_presence_of_every_manifest_path_it_probes(tmp_path: Path, site: Path) -> None:
     register(site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega"))
     (tmp_path / "builtin" / "idle").mkdir(parents=True)

@@ -12,11 +12,16 @@ The caller gives ``{provider, command, args}`` and nothing of the host. The body
    ends the call with ``infra.provider.manifest_changed`` before any provider is negotiated or built;
 2. finds the runnable provider and the ``cli`` entry, and refuses an entry whose declared access differs from the
    descriptor the call runs under (``provider.cli_access_mismatch``), and an ``admin`` entry of a provider whose
-   environment is shared or prebuilt (``provider.cli_admin_shared_env``, which starts no process);
-3. takes a lease, which starts the provider, and calls ``cli/run`` with the host's ``projectRoot`` and a fresh
-   ``outDir`` under ``<cache>/cli``, with ``input: {command, args}``. The folder is removed afterwards and no
-   artifact of the result is accepted anywhere (FR-053);
-4. gives the host the ``ProviderUse`` of the call and reports the provider to the provenance step.
+   environment is shared or prebuilt, or can't be shown not to be (``provider.cli_admin_shared_env``, which starts
+   no process). An ``admin`` call opens the files of every runnable provider, so each peer's key is resolved from
+   the locks it reported (``sharing.py``);
+3. checks ``<cache>/cli``: a folder of its own inside the cache, links resolved, and not inside the project, or the
+   call ends with ``infra.provider.out_dir_refused`` before any provider starts;
+4. takes a lease, which starts the provider, and calls ``cli/run`` with the host's ``projectRoot`` and a fresh
+   ``outDir`` under ``<cache>/cli``, with ``input: {command, args}``. The folder is removed afterwards, and what
+   can't be removed is a warning, ``provider.cli_out_dir_kept``, after the call's own findings. No artifact of the
+   result is accepted anywhere (FR-053);
+5. gives the host the ``ProviderUse`` of the call and reports the provider to the provenance step.
 
 A start or transport failure is status ``error`` with its ``infra.provider.*`` finding first (exit 2); a refusal of
 the body is an ``error`` with a ``provider.*`` finding (exit 1). A result is ``ok`` with the verdict of its coverage,
@@ -24,10 +29,12 @@ and so is a failure that isn't one of those, with verdict ``unknown`` (FR-054). 
 
 from __future__ import annotations
 
+import errno
+import os
 import shutil
+import stat
 import tempfile
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,13 +50,17 @@ from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import (
     CLI_ACCESS_MISMATCH,
     CLI_ADMIN_SHARED_ENV,
+    CLI_OUT_DIR_KEPT,
     HOOK_MISSING,
+    OUT_DIR_REFUSED,
     ProviderFailure,
+    host_failure,
     provider_failure,
 )
 from benchhand_core.providers.discovery import DiscoveredProvider
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
 from benchhand_core.providers.findings import failure_finding
+from benchhand_core.providers.inputs import OpenedInputs
 from benchhand_core.providers.sharing import admin_refusal
 from benchhand_core.record.finding import Finding, Severity
 
@@ -80,26 +91,46 @@ def _run(host: ProviderHost, cache: Path | None, call: CallState) -> Envelope:
     assert call.descriptor is not None  # a body runs only for a tool the chain dispatched
     access = call.descriptor.access.value
     try:
-        opened = host.open_inputs(call.report, [name])
+        opened = host.open_inputs(call.report, _providers_read(host, name, access))
         provider = _runnable(host, name)
-        _check_entry(host, provider, command, access)
+        _check_entry(host, provider, _Entry(command, access, opened))
+        parent = _out_parent(cache, host.project_root)
     except ProviderFailure as failure:
         return _ended(failure, name)
+    except CacheDirRefused as refused:
+        return _envelope(EnvelopeStatus.error, [refused.finding])
     lease = host.lease(name, report=call.report, inputs=opened)
     if lease.failure is not None:
         return _ended(lease.failure, name)
     with lease:
-        return _called(host, lease, call, _Request(name, command, words, cache))
+        return _called(host, lease, call, _Request(name, command, words, parent))
 
 
 @dataclass(frozen=True)
 class _Request:
-    """What one call asks: the provider, the entry, its words and the cache folder."""
+    """What one call asks: the provider, the entry, its words and the checked folder that holds its ``outDir``."""
 
     provider: str
     command: str
     args: list[str]
-    cache: Path | None
+    parent: Path
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """The entry a call names, the access of the tool it runs under, and the bytes the call opened."""
+
+    command: str
+    access: str
+    opened: OpenedInputs
+
+
+def _providers_read(host: ProviderHost, name: str, access: str) -> list[str]:
+    """The providers whose files the call opens: ``name``, and for an ``admin`` call every runnable provider, whose
+    locks give the keys the sharing check compares (FR-039)."""
+    if access != "admin":
+        return [name]
+    return [name, *(each.name for each in host.discover().providers if each.name != name)]
 
 
 def _runnable(host: ProviderHost, name: str) -> DiscoveredProvider:
@@ -109,16 +140,17 @@ def _runnable(host: ProviderHost, name: str) -> DiscoveredProvider:
     return found
 
 
-def _check_entry(host: ProviderHost, provider: DiscoveredProvider, command: str, access: str) -> None:
+def _check_entry(host: ProviderHost, provider: DiscoveredProvider, entry: _Entry) -> None:
     """Raise ``ProviderFailure`` when ``provider`` has no entry ``command`` (``provider.hook_missing``), the entry's
     access isn't ``access`` (``provider.cli_access_mismatch``), or an ``admin`` entry's environment is shared or
-    prebuilt (``provider.cli_admin_shared_env``). Starts nothing."""
-    entry = next((item for item in provider.cli if item.name == command), None)
-    if entry is None:
-        raise provider_failure(HOOK_MISSING, f"{provider.name} declares no cli entry {command}")
-    if entry.access.value != access:
-        raise _mismatch(provider.name, entry, access)
-    if access == "admin" and (refusal := admin_refusal(host, provider)) is not None:
+    prebuilt, or can't be shown not to be (``provider.cli_admin_shared_env``); a key resolution that fails raises its
+    own failure. Starts nothing."""
+    item = next((each for each in provider.cli if each.name == entry.command), None)
+    if item is None:
+        raise provider_failure(HOOK_MISSING, f"{provider.name} declares no cli entry {entry.command}")
+    if item.access.value != entry.access:
+        raise _mismatch(provider.name, item, entry.access)
+    if entry.access == "admin" and (refusal := admin_refusal(host, provider, entry.opened)) is not None:
         raise refusal
 
 
@@ -130,60 +162,111 @@ def _mismatch(name: str, entry: CliItem, access: str) -> ProviderFailure:
     )
 
 
+def _out_parent(cache: Path | None, project: Path) -> Path:
+    """The folder ``<cache>/cli`` that holds each call's ``outDir``, made when missing, with its links resolved.
+    Raises ``CacheDirRefused`` for a cache folder the environment can't name, and ``infra.provider.out_dir_refused``
+    for one inside the project, a ``cli`` entry that isn't a folder of its own inside the cache, a link out of it
+    included, or one that can't be made or checked. Nothing is made inside the project."""
+    root = cache or cache_root()
+    try:
+        inside_project = Path(os.path.realpath(root)).is_relative_to(os.path.realpath(project))
+        if inside_project:
+            raise _out_refused("the cache folder lies inside the project")
+        parent = root / _OUT_FOLDER
+        parent.mkdir(parents=True, exist_ok=True)
+        entry, real = os.lstat(parent), Path(os.path.realpath(parent))
+        expected = Path(os.path.realpath(root)) / _OUT_FOLDER
+    except (OSError, ValueError) as error:
+        raise _out_refused(
+            f"the cache's {_OUT_FOLDER} folder can't be made or checked ({_errno(error)})"
+        ) from None
+    if stat.S_ISLNK(entry.st_mode) or not stat.S_ISDIR(entry.st_mode) or real != expected:
+        raise _out_refused(f"the cache's {_OUT_FOLDER} folder isn't a folder of its own inside the cache")
+    if real.is_relative_to(os.path.realpath(project)):
+        raise _out_refused(f"the cache's {_OUT_FOLDER} folder lies inside the project")
+    return real
+
+
+def _out_refused(why: str) -> ProviderFailure:
+    return host_failure(
+        OUT_DIR_REFUSED, f"{why}, so no provider is given an outDir there and none is started"
+    )
+
+
+def _errno(error: OSError | ValueError) -> str:
+    number = getattr(error, "errno", None)
+    return errno.errorcode.get(number, "error") if isinstance(number, int) else "error"
+
+
 def _called(host: ProviderHost, lease: ProviderLease, call: CallState, request: _Request) -> Envelope:
     try:
-        with _out_dir(request.cache) as out_dir:
-            params = {
-                "projectRoot": str(host.project_root),
-                "outDir": str(out_dir),
-                "input": {"command": request.command, "args": request.args},
-            }
-            pending = lease.call(CLI_HOOK, params)
-            outcome = pending.result()
-    except CacheDirRefused as refused:
-        return _envelope(EnvelopeStatus.error, [refused.finding])
+        out_dir = Path(tempfile.mkdtemp(dir=request.parent))
+    except OSError as error:
+        failure = _out_refused(f"the call's outDir can't be made ({_errno(error)})")
+        return _ended(failure, request.provider)
+    try:
+        params = {
+            "projectRoot": str(host.project_root),
+            "outDir": str(out_dir),
+            "input": {"command": request.command, "args": request.args},
+        }
+        pending = lease.call(CLI_HOOK, params)
+        outcome = pending.result()
+    finally:
+        kept = _removal_failure(out_dir, request.provider)
     host.record_uses(call.context.call_id, pending.uses)
     for use in pending.uses:
         call.report.provider(use.name)
-    return _of_outcome(outcome, request.provider, pending.uses)
+    return _of_outcome(outcome, request.provider, pending.uses, kept)
 
 
-@contextmanager
-def _out_dir(cache: Path | None) -> Iterator[Path]:
-    """A fresh folder ``<cache>/cli/<random>``, removed when the call is over. Raises ``CacheDirRefused`` for a
-    cache folder the environment can't name."""
-    parent = (cache or cache_root()) / _OUT_FOLDER
-    parent.mkdir(parents=True, exist_ok=True)
-    folder = Path(tempfile.mkdtemp(dir=parent)).resolve()
-    try:
-        yield folder
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+def _removal_failure(folder: Path, name: str) -> list[Finding]:
+    """Remove the call's ``outDir``, all that can be, and give a warning, ``provider.cli_out_dir_kept``, when some
+    of it stays; none when it is all gone."""
+    errors: list[BaseException] = []
+    shutil.rmtree(folder, onexc=lambda _function, _path, error: errors.append(error))
+    if not errors:
+        return []
+    first = errors[0]
+    why = _errno(first) if isinstance(first, OSError) else "error"
+    failure = provider_failure(
+        CLI_OUT_DIR_KEPT,
+        f"the call's outDir can't be removed in full ({why}), so what the provider left there stays in the cache",
+    )
+    return [_warning(failure_finding(failure, name, "cli", "run"))]
 
 
 # ---------------------------------------------------------------------------------------------------- envelopes
 
 
-def _of_outcome(outcome: HookOutcome, name: str, uses: Sequence[ProviderUse]) -> Envelope:
+def _of_outcome(
+    outcome: HookOutcome, name: str, uses: Sequence[ProviderUse], after: Sequence[Finding] = ()
+) -> Envelope:
     """The envelope of a hook outcome: a failure as ``_ended`` makes it, a result as ``ok`` with the verdict of
-    its coverage and the host's own findings as warnings."""
+    its coverage and the host's own findings as warnings. ``after`` follows the outcome's own findings."""
     if outcome.failure is not None:
-        return _ended(outcome.failure, name, uses)
+        return _ended(outcome.failure, name, uses, after)
     payload = {**(outcome.result or {}), "artifacts": []}  # no artifact is accepted (FR-053)
     findings = [_warning(failure_finding(each, name, "cli", "run")) for each in outcome.findings]
     return _envelope(
-        EnvelopeStatus.ok, findings, payload=payload, verdict=_VERDICTS[outcome.coverage], uses=uses
+        EnvelopeStatus.ok,
+        [*findings, *after],
+        payload=payload,
+        verdict=_VERDICTS[outcome.coverage],
+        uses=uses,
     )
 
 
-def _ended(failure: ProviderFailure, name: str, uses: Sequence[ProviderUse] = ()) -> Envelope:
+def _ended(
+    failure: ProviderFailure, name: str, uses: Sequence[ProviderUse] = (), after: Sequence[Finding] = ()
+) -> Envelope:
     """The envelope of a failure. A start or transport failure, and a refusal of the body, is ``error`` with the
     finding first; any other, such as a provider's own error or a reason the host gives, is ``ok`` with verdict
-    ``unknown`` (FR-054)."""
-    finding = failure_finding(failure, name, "cli", "run")
+    ``unknown`` (FR-054). ``after`` follows the failure's finding, which it never replaces."""
+    findings = [failure_finding(failure, name, "cli", "run"), *after]
     if failure.infrastructure or failure.diagnostic in _ERROR_REFUSALS:
-        return _envelope(EnvelopeStatus.error, [finding], uses=uses)
-    return _envelope(EnvelopeStatus.ok, [finding], verdict=Verdict.unknown, uses=uses)
+        return _envelope(EnvelopeStatus.error, findings, uses=uses)
+    return _envelope(EnvelopeStatus.ok, findings, verdict=Verdict.unknown, uses=uses)
 
 
 def _warning(finding: Finding) -> Finding:
