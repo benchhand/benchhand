@@ -248,3 +248,94 @@ def test_create_synced_files_writes_each_file_and_raises_the_first_failure(tmp_p
     with pytest.raises(FileExistsError):
         atomic.create_synced_files((path, b"x") for path in [present[0], *later])
     assert sum(path.exists() for path in later) < len(later)
+
+
+_FAKE_FULLFSYNC = 51  # F_FULLFSYNC's value on macOS; set on any platform so the macOS path runs
+
+
+@pytest.mark.parametrize("code", [errno.EIO, errno.ENOSPC])
+def test_a_full_sync_that_fails_raises_instead_of_falling_back_to_fsync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    """A real F_FULLFSYNC failure is the sync's failure: plain fsync doesn't flush a macOS drive's cache, so
+    falling back to it would report bytes durable that may not be."""
+    fsyncs: list[int] = []
+    monkeypatch.setattr(atomic.fcntl, "F_FULLFSYNC", _FAKE_FULLFSYNC, raising=False)
+
+    def fcntl(fd: int, command: int, *args: object) -> int:
+        assert command == _FAKE_FULLFSYNC
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(atomic.fcntl, "fcntl", fcntl)
+    monkeypatch.setattr(atomic.os, "fsync", fsyncs.append)
+    with pytest.raises(OSError) as raised:
+        atomic.create_synced_files([(tmp_path / "a.bin", b"a")])
+    assert raised.value.errno == code
+    assert fsyncs == []
+
+
+def test_a_file_system_without_full_sync_falls_back_to_fsync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fsyncs: list[int] = []
+    monkeypatch.setattr(atomic.fcntl, "F_FULLFSYNC", _FAKE_FULLFSYNC, raising=False)
+
+    def fcntl(fd: int, command: int, *args: object) -> int:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(atomic.fcntl, "fcntl", fcntl)
+    monkeypatch.setattr(atomic.os, "fsync", fsyncs.append)
+    atomic.create_synced_files([(tmp_path / "a.bin", b"a")])
+    assert len(fsyncs) == 1
+    assert (tmp_path / "a.bin").read_bytes() == b"a"
+
+
+def _tracked_closes(monkeypatch: pytest.MonkeyPatch, root: Path, fail_at: int) -> list[int]:
+    """Track each close of a descriptor opened under `root`, and fail the `fail_at`-th of them after closing it."""
+    real_open, real_close = os.open, os.close
+    ours: set[int] = set()
+    closed: list[int] = []
+
+    def opener(path: object, *args: object, **kwargs: object) -> int:
+        fd = real_open(path, *args, **kwargs)  # type: ignore[arg-type]
+        if Path(str(path)).is_relative_to(root):
+            ours.add(fd)
+        return fd
+
+    def close(fd: int) -> None:
+        real_close(fd)
+        if fd in ours:
+            ours.discard(fd)
+            closed.append(fd)
+            if len(closed) == fail_at:
+                raise OSError(errno.EBADF, "close failed")
+
+    monkeypatch.setattr(atomic.os, "open", opener)
+    monkeypatch.setattr(atomic.os, "close", close)
+    return closed
+
+
+def test_a_close_error_closes_every_other_descriptor_and_keeps_the_first_sync_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_sync = atomic._sync
+
+    def sync(fd: int) -> None:  # the second file's sync fails; the syncs run at once, so it is picked by name
+        real_sync(fd)
+        if os.fstat(fd).st_ino == (tmp_path / "1.bin").stat().st_ino:
+            raise OSError(errno.EIO, "sync failed")
+
+    closed = _tracked_closes(monkeypatch, tmp_path, fail_at=1)
+    monkeypatch.setattr(atomic, "_sync", sync)
+    with pytest.raises(OSError) as raised:
+        atomic.create_synced_files([(tmp_path / f"{n}.bin", b"x") for n in range(3)])
+    assert raised.value.errno == errno.EIO
+    assert len(closed) == 3
+
+
+def test_a_close_error_alone_is_raised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    closed = _tracked_closes(monkeypatch, tmp_path, fail_at=2)
+    with pytest.raises(OSError) as raised:
+        atomic.create_synced_files([(tmp_path / f"{n}.bin", b"x") for n in range(3)])
+    assert raised.value.errno == errno.EBADF
+    assert len(closed) == 3

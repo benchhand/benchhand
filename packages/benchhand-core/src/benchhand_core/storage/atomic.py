@@ -17,6 +17,7 @@ refuses it, plain `fsync` is used.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import itertools
 import os
@@ -34,14 +35,22 @@ _SYNC_WORKERS = 8
 # Files written before their descriptors are synced, which bounds the descriptors open at once. Writing each file
 # and syncing it at once, eight at a time, took twice as long: a file's flush starts only at its sync.
 _HELD_FILES = 64
+# The errors of a file system that doesn't support F_FULLFSYNC, where plain fsync is the sync.
+_FULLSYNC_UNSUPPORTED = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOTTY})
 
 
 def _sync(fd: int) -> None:
     """Flush the open file or folder `fd` to the disk."""
     full = getattr(fcntl, "F_FULLFSYNC", None)
     if full is not None:
-        with contextlib.suppress(OSError):  # a file system without it: plain fsync below
+        try:
             fcntl.fcntl(fd, full)
+        except OSError as problem:
+            if (
+                problem.errno not in _FULLSYNC_UNSUPPORTED
+            ):  # a real failure, such as EIO, is the sync's failure
+                raise
+        else:
             return
     os.fsync(fd)
 
@@ -175,10 +184,22 @@ def _create_batch(pool: ThreadPoolExecutor, batch: list[tuple[Path, bytes]]) -> 
             syncs.append(pool.submit(_sync, fd))
     finally:
         wait(syncs)  # no descriptor is closed while a sync still holds it
-        for fd in fds:
-            os.close(fd)
+        closing = _close_all(fds)
     for sync in syncs:
         sync.result()
+    if closing is not None:
+        raise closing
+
+
+def _close_all(fds: list[int]) -> OSError | None:
+    """Close every descriptor of `fds`, and return the first close error, or None."""
+    first: OSError | None = None
+    for fd in fds:
+        try:
+            os.close(fd)
+        except OSError as problem:
+            first = first or problem
+    return first
 
 
 def make_dirs(path: Path) -> None:
