@@ -194,7 +194,7 @@ def test_a_supported_probe_needs_every_module_imported() -> None:
 
 
 @pytest.mark.parametrize(("verdict", "status"), [("supported", "supported"), ("deprecated", "deprecated")])
-@pytest.mark.parametrize("missing", [["Part", "TechDraw", "Assembly"], ["Assembly"], ["TechDraw"]])
+@pytest.mark.parametrize("missing", [["Part", "TechDraw", "Assembly"], ["Part"], ["Assembly"], ["TechDraw"]])
 def test_a_passing_probe_needs_part_techdraw_and_assembly_reported(
     verdict: str, status: str, missing: list[str]
 ) -> None:
@@ -231,6 +231,14 @@ def test_the_probe_examples_offer_no_1_1_4_download_and_hold_it_only_as_unlisted
         if report.get("version") == "1.1.4":
             assert (report["version_status"], report["verdict"]) == ("unlisted", "unknown")
         assert "download FreeCAD 1.1.4" not in report.get("fix", "")
+
+
+def test_no_probe_example_promises_a_download() -> None:
+    """FR-014: setup offers a download only for a supported version that has one for the platform, which a probe
+    report doesn't know, so no example's fix promises one."""
+    fixes = [report["fix"] for _, report in _examples("freecad-probe") if "fix" in report]
+    assert fixes
+    assert [fix for fix in fixes if "download" in fix.lower()] == []
 
 
 def test_a_supported_probe_needs_a_supported_listed_status() -> None:

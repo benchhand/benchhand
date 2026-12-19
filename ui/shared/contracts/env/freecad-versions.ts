@@ -53,7 +53,7 @@ export interface FreecadVersion {
    */
   release_url: string;
   /**
-   * The release's published checksum asset. A change to a platform's url or sha256 is checked against it (FR-063); setup never fetches it
+   * Where the release publishes the sha256 of each download: a checksum asset of lines of a sha256 and a file name, or, ending in /, the release's download folder, where FreeCAD publishes <file>-SHA256.txt beside each download. A change to a platform's url or sha256 is checked against it (FR-063); setup never fetches it
    */
   checksums_url: string;
   /**
