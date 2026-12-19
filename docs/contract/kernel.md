@@ -1,0 +1,106 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+SPDX-License-Identifier: MPL-2.0
+-->
+# Kernel contract
+
+Decisions: [ADR-0006](../adr/0006-providers-everywhere.md), [ADR-0013](../adr/0013-provider-protocol.md), [ADR-0017](../adr/0017-contracts.md), [ADR-0026](../adr/0026-threat-model.md). Sources: [spec 016](../../specs/016-build-kernel-interface/spec.md), its [plan](../../specs/016-build-kernel-interface/plan.md), its [research](../../specs/016-build-kernel-interface/research.md) and its [data model](../../specs/016-build-kernel-interface/data-model.md). The protocol side of the hooks is in [the provider protocol](provider-protocol.md#4-hooks).
+
+This page states the rules of the build kernel interface that a schema can't hold. The shapes are in the generated references, and this page copies none of their fields:
+
+| Contract | Reference | What it holds |
+|---|---|---|
+| `provider/protocol` | [protocol](generated/provider/protocol.md) | The params and results of `kernel/build`, `kernel/export` and `kernel/inspect` |
+| `record/part-build` | [part-build](generated/record/part-build.md) | `PartBuildRecord`, one part's build record |
+| `kernel/settings` | [settings](generated/kernel/settings.md) | `KernelSettings`, the `kernel` table of `benchhand.toml` |
+| `model/build` | [build](generated/model/build.md) | The `model.build` tool |
+| `model/export` | [export](generated/model/export.md) | The `model.export` tool |
+| `model/inspect` | [inspect](generated/model/inspect.md) | The five inspect tools |
+| `model/diff` | [diff](generated/model/diff.md) | The `model.diff` tool and `VersionDiffResult` |
+| `sdk/describe` | [describe](generated/sdk/describe.md) | The `sdk.describe` tool |
+| `kernel/build-jobs` | [build-jobs](generated/kernel/build-jobs.md) | A build's child job inputs, their result and the two private descriptors |
+| `jobs/job` | [job](generated/jobs/job.md) | The three build kinds in `OwnToolJobKind` |
+
+Code paths below are under `packages/benchhand-core/src/benchhand_core/`. The build coordinator, which runs the parent build and its children, isn't built yet. Until it lands, the rules for the parent build and the slots describe the contract, not the running code.
+
+## The hooks and their coverage
+
+benchhand ships two providers of kind `kernel`, `kernel-cadquery` and `kernel-build123d`. Each runs in its own environment, and the two never share a process (FR-006). Each declares three hooks:
+
+- `kernel/build` runs part scripts and writes their geometry, at one of the two stages below.
+- `kernel/export` writes STL and 3MF files from a version's verified geometry.
+- `kernel/inspect` measures that geometry: a distance, a section, mass properties, interference, a static inspection and a diff.
+
+Every hook result states its coverage. A missing hook, or a missing provider, gives UNKNOWN and never PASS (FR-004). A provider measures and never judges the record.
+
+## The build stages
+
+A `kernel/build` request is at one stage, `parts` or `assemble`.
+
+- **`parts`** builds the parts one provider owns, each in its own worker. The result holds one part result per requested part, in request order. A failed part names its model file and line (FR-002, FR-003). A build sends one `parts` request to each kernel provider that has parts to build, and none to a provider with nothing to build (FR-057).
+- **`assemble`** writes each exported model's product and scene files from the trees and from the verified geometry of every part a leaf names (FR-021, FR-058). That geometry is each part's STEP and GLB with their sha256: the host's verified copies for a built part, or the stored outputs for a reused one. A tree may mix parts that either kernel built and parts reused from storage. The provider hashes the bytes it reads, uses only those bytes, and fails the request on a mismatch with `kernel.geometry_mismatch`. One `assemble` request runs after every part is built or reused.
+
+The provider that assembles is a fixed function of the kernels the record uses, so the same inputs give the same bytes: the only kernel when there is one, and `kernel-build123d` when there are both.
+
+## The per-face GLB
+
+Each part's GLB holds one glTF primitive per B-rep face, plus an edge layer: a second node with one `LINES` primitive per B-rep edge. Every node's mesh exists and has at least one primitive (FR-023; research R7). The part's `PartBuildRecord` names the face count and the edge layer's node index for the viewer. The build checks that each GLB depicts the STEP shape it is placed for (FR-024). A disagreement fails the part with `kernel.glb_disagrees`. An agreement that abstains passes the part with `kernel.agreement_unknown`, and no later step may credit it as agreement.
+
+## The reuse rule
+
+A build builds again only the parts whose inputs changed (FR-020). `kernel/keys.py` holds the two keys:
+
+- A part's key covers the request it is built from, without its output paths, and the sha256 of each file of its part folder. It also covers the pinned font's sha256 when the part has text, and its runtime.
+- An assembly's key covers the trees, the STEP and GLB sha256 of every leaf's geometry, and the runtime of the provider that assembles (FR-058).
+
+The runtime input of both keys is spec 010's environment key of the provider that builds or assembles (010 FR-030), which the host gives before it starts that provider. Spec 016 computes no copy of it (FR-059). A stored part or assembly stands in for a build only when all three of these hold:
+
+- that environment key names the provider's code as a distribution with its wheel sha256;
+- the key matches;
+- the stored outputs still hash to their names.
+
+The code digest a running provider reports in its `initialize` reply is provenance and never part of a key. An absent digest, or one that only the provider reports, never counts as a match.
+
+When no environment key covers a provider's code, every part and assembly of that provider is built again, and the build reports `kernel.reuse_unkeyed` once with the provider's name. Until spec 010's environment-key accessor lands, the host gives no key (`STUB(bhn-cy83)`), so nothing is reused.
+
+## The child jobs and their admission
+
+Every `model.build` runs as one spec 004 job, the parent build, of kind `model/build`. Its coordinator starts one `kernel/build_parts` child per kernel provider with parts to build, then one `kernel/build_assemble` child (FR-057). Each child is one request on one provider connection (010 FR-047). The parent aggregates the children's progress, cancels every active child when it is cancelled, and writes staging only after every child has finished and succeeded.
+
+Admission follows spec 004's own-tool rule, not a separate admission context (FR-061; research R16):
+
+- The three kinds are members of `OwnToolJobKind`, as `version/seal` is. `jobs.start` refuses each with `jobs.kind_requires_own_tool`, and journals nothing.
+- Only the `model.build` body starts a parent, and only a running parent's coordinator starts its children. `kernel/jobs.py` builds each start. A parent's journaled arguments are the `model.build` call's own, and a child's are its generated input, so the journal holds no admission field.
+- Before a child starts, `kernel/jobs.py` checks that its input is its kind's stage, that its parent is a running `model/build` job of this server, and that its work's provider is the one its input names. A mismatch is `kernel.build_job_mismatch`. Work for a provider other than the two kernel providers is `jobs.provider_not_approved`. Both are refused before anything is journaled.
+- Each kind's tool is the kind with `/` read as `.`. The child kinds name the private descriptors `kernel.build_parts` and `kernel.build_assemble`. These are generated into the internal tool registry, `benchhand_contracts/internal_tools/`, which only the coordinator's chain loads. No surface's view holds them, and a surface call that names one gets `chain.dispatch.unknown_tool` (FR-060).
+- A child's payload names each verified artifact by its part or model, its role, its sha256 and its size, never by a path. The host keeps the verified copies for the coordinator, so `jobs.result` on a child is diagnostics only.
+- The server that starts a parent owns it and its children. After a restart, each one answers `interrupted`, spec 004 removes the staging folder that has no `build.json`, and the next action of each is the parent's `model.build` call with its original arguments.
+
+## The job slots a build needs
+
+A build that can't get a job slot fails at once (FR-062). The parts children run at the same time, and the assembly child starts after they end. So a build holds at most one slot for the parent and one for each kernel with parts to build:
+
+| Build | Slots at once |
+|---|---|
+| Every part and the assembly reused | 1, the parent alone |
+| One kernel | 2: the parent and its one parts child, then the parent and the assembly child |
+| Two kernels | 3: the parent and both parts children, then the parent and the assembly child |
+
+Spec 004 bounds the running jobs of one service with `jobs.max_running_jobs`, default 8 (004 FR-055). When it refuses a child with `jobs.too_many_running`, the parent cancels its other children, fails at once with that refusal, and writes nothing to staging. So a two-kernel build needs `jobs.max_running_jobs` of at least 3 with no other job running, and a one-kernel build at least 2.
+
+## The fixed caps
+
+ADR-0026 makes these caps fixed constants, so no setting changes them:
+
+- **Diagnostics (FR-066).** Each part runs with its own scratch folder, `outDir/scratch/<pn>/`, as its worker's working directory, and the provider removes it before it replies. A worker's stdout and stderr never reach the protocol stream. The provider keeps at most 64 KiB of them per part, with each line cut at 4 KiB, and forwards them to the job log under the part number.
+- **Workers (FR-067).** One server runs at most as many kernel workers at once as it has CPUs, and never more than 16, across every kernel request of every job. The limit `kernel.build_workers` and a request's `workers` value are preferences inside that bound. Each request gets at least one worker and at most its value, and a request that gets none waits in arrival order within its own deadline. The diff's voxel fallback runs on at most 2^24 cells per part. A part whose fallback doesn't fit is `unknown`, with the reason `budget`.
+- **Outputs (FR-069).** The host makes every output destination of a kernel request under a fresh request output root before dispatch, and refuses a destination outside that root, or one that two outputs share. At the reply it matches each expected output to exactly one verified artifact. It refuses a reply that advertises a file over 1 GiB, or over 4 GiB for the request, before it copies any of them.
+- **Inputs (FR-070).** A provider reads each input file that comes with a digest once, as a copy of at most 1 GiB, and uses only the bytes it hashed. These inputs are stored geometry, an external STEP and the pinned font. A missing, unreadable, non-regular, oversized or mismatched input gives `kernel.input_missing`, `kernel.input_unreadable`, `kernel.input_too_large` or `kernel.geometry_mismatch`.
+
+## The publication point
+
+A staged build becomes complete at one point: spec 003's writer writes `build.json`, last, under the project lock (FR-071). The coordinator checks for an accepted cancel under that lock just before it writes `build.json`. A cancel accepted before then leaves no `build.json`, and the parent ends `cancelled`. Once `build.json` is written the parent ends `succeeded`, and a later cancel doesn't claim it stopped the build. A server that dies after that point and before the job's final write leaves a complete staged build that stays sealable, and the job answers `interrupted`. A disk error in the staging write fails the parent and leaves no `build.json`.
+
+## Where `model.export` writes
+
+`model.export` resolves the named version once, a sealed version from spec 003's snapshot or a staged build by its job id, and sends the provider that version's verified geometry (FR-065). The server writes the verified STL and 3MF files under `.benchhand/exports/<version>/`. These files are machine data that no evidence credits. `model.export` writes nothing into the record, into staging or into `.benchhand/sealed/`.
