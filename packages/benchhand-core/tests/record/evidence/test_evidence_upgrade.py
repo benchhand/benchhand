@@ -143,6 +143,22 @@ def test_a_v2_snapshot_that_cannot_be_upgraded_leaves_staleness_not_computed(mig
     assert "interfaces.yaml" in built.staleness.reason
 
 
+def test_a_v2_snapshot_with_a_bare_carriage_return_after_record_version_leaves_staleness_not_computed(
+    migrated_v2: Path,
+) -> None:
+    """The record-version rule has an edit to make, and an edit of a text with a bare \\r line break is refused
+    (fail-closed): the sealed bytes are not changed, and staleness is not computed."""
+    product = migrated_v2 / VERSION / "record/product.yaml"
+    text = product.read_bytes()
+    assert b"record_version: 2\n" in text
+    product.write_bytes(text.replace(b"record_version: 2\n", b"record_version: 2\r", 1))
+    seal(migrated_v2 / VERSION, version="v1")
+    _, built = read(migrated_v2)
+    assert isinstance(built.staleness, NotComputed)
+    assert "product.yaml" in built.staleness.reason
+    assert "bare carriage return" in built.staleness.reason
+
+
 def test_a_v2_packet_that_cannot_be_upgraded_is_a_finding_and_counts_as_nothing(migrated_v2: Path) -> None:
     result_json = migrated_v2 / PACKET / "result.json"
     data = json.loads(result_json.read_text(encoding="utf-8"))
