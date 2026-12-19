@@ -14,15 +14,17 @@ the scan reports either.
 from __future__ import annotations
 
 import os
-import shutil
+import stat
+from collections.abc import Mapping
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 from benchhand_core.record import documents
+from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.record.store import read_bounded
+from benchhand_core.record.store import project_file, read_bounded
 
 # Version snapshots, check bundles and releases are sealed: their bytes are what a digest or a seal states,
 # so no rule rewrites them, even when they hold v2 forms.
@@ -135,24 +137,86 @@ def scan(root: Path, folder: str = documents.LEGACY) -> tuple[Inventory, list[Fi
     return Inventory(tuple(sorted(files)), frozenset(links)), findings
 
 
-def copy_for_validation(root: Path, inventory: Inventory, target: Path) -> None:
+MAX_COPY_BYTES = 512 * 1024 * 1024
+"""The bytes the dry run's validation copy may hold in all (CWE-400): a large honest record can't fill the temporary
+volume. Past it the copy stops with `migrate.copy_too_large`, before the file that would pass it is copied whole.
+The count is of the bytes the copy holds, each file's rewritten bytes in place of its own where a rule changed it."""
+_CHUNK = 1024 * 1024
+
+
+def _over_budget(relative: str) -> RecordError:
+    return RecordError(
+        relative,
+        f"the validation copy would pass {MAX_COPY_BYTES:,} bytes with this file; the dry run must copy every file "
+        "under hw/ outside sealed history to validate the record, cited by it or not",
+        code="migrate.copy_too_large",
+    )
+
+
+def _not_regular(relative: str) -> RecordError:
+    return RecordError(
+        relative,
+        "the validation copy cannot hold this file: it is not a regular file, such as a named pipe or a device; "
+        "the dry run does not open one",
+        code="migrate.copy_failed",
+    )
+
+
+def _stream(source: Path, copy: Path, relative: str, budget: int) -> int:
+    """Copy the regular file `source` to `copy` in chunks, at most `budget` bytes; the bytes copied. Past the budget
+    `migrate.copy_too_large` before the chunk that would pass it is written."""
+    size = 0
+    with source.open("rb") as reader, copy.open("wb") as writer:
+        while chunk := reader.read(_CHUNK):
+            size += len(chunk)
+            if size > budget:
+                raise _over_budget(relative)
+            writer.write(chunk)
+    return size
+
+
+def _copy_file(source: Path, copy: Path, relative: str, budget: int, rewritten: bytes | None) -> int:
+    """Copy `source`, the resolved place of `relative`, to `copy` within `budget` bytes; the bytes the copy holds.
+    `rewritten`, when given, is written in place of the file's bytes. `source` is checked with lstat before it is
+    opened: anything but a regular file is `migrate.copy_failed`, so a named pipe is never opened (it would block)."""
+    if not stat.S_ISREG(source.lstat().st_mode):
+        raise _not_regular(relative)
+    if rewritten is not None:
+        if len(rewritten) > budget:
+            raise _over_budget(relative)
+        copy.write_bytes(rewritten)
+        return len(rewritten)
+    if relative.endswith(".yaml"):
+        data = read_bounded(source, relative)
+        if len(data) > budget:
+            raise _over_budget(relative)
+        copy.write_bytes(data)
+        return len(data)
+    return _stream(source, copy, relative, budget)
+
+
+def copy_for_validation(
+    root: Path, inventory: Inventory, target: Path, rewritten: Mapping[str, bytes] | None = None
+) -> None:
     """Copy every file of `inventory` outside sealed history to `target`, a fresh project root, each from
-    hw/ to its place under design/ (`copied`). A symbolic link (whose target is inside the project) becomes a
-    link to its resolved target. A record YAML file is read bounded (`read_bounded`), so one past
+    hw/ to its place under design/ (`copied`). The dry run copies all of them, cited by the record or not: what
+    validation reads is found by validating, not known beforehand, so no file can be left out. Each is resolved
+    inside the project first, as the record reader resolves it (`project_file`): one that resolves outside it now,
+    though the scan found it inside, gives `record.path_refused`. A symbolic link becomes a copy of the file it
+    resolves to, so the copy holds no link out of itself. Anything that resolves to other than a regular file is
+    `migrate.copy_failed` before it is opened. A record YAML file is read bounded (`read_bounded`), so one past
     `record.yaml_max_bytes` gives RecordTooLargeError unread; any other file, which may be a large binary the
-    record cites, is streamed."""
+    record cites, is streamed. `rewritten` maps a path to the bytes a rule changed it to, which the copy holds in
+    place of the file's own. The copy holds at most `MAX_COPY_BYTES` in all, rewritten bytes included
+    (`migrate.copy_too_large`); a failed read or write is an OSError."""
     (target / documents.DESIGN).mkdir(parents=True)
+    budget = MAX_COPY_BYTES
     for relative in [*inventory.readable(), *sorted(inventory.links - set(inventory.files))]:
         if is_sealed(relative):
             continue
-        source, copy = root / relative, target / copied(relative)
+        source, copy = project_file(root, relative), target / copied(relative)
         copy.parent.mkdir(parents=True, exist_ok=True)
-        if relative in inventory.links:
-            copy.symlink_to(source.resolve())
-        elif relative.endswith(".yaml"):
-            copy.write_bytes(read_bounded(source, relative))
-        else:
-            shutil.copyfile(source, copy)
+        budget -= _copy_file(source, copy, relative, budget, (rewritten or {}).get(relative))
 
 
 def copy_complete(inventory: Inventory, target: Path) -> Finding | None:

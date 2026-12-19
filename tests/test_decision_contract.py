@@ -147,6 +147,22 @@ def test_the_engine_s_provisional_layout_freeze_with_channel_auto_is_valid() -> 
     assert violations(DECISION_ID, _provisional()) == []
 
 
+def test_a_provisional_decision_cites_the_result_files_of_checks_a_seal_carried() -> None:
+    """The provisional step cites each fast check it passed on, which a seal carried under .benchhand/sealed/: the
+    only checks a gate credits (audit G2, bhn-nshgn)."""
+    evidence = [".benchhand/sealed/checks/v3/assembly/result.json"]
+    front = DecisionFront.model_validate(_provisional(approval={"channel": "auto"}, evidence=evidence)).root
+    assert isinstance(front, GateDecision) and front.evidence == evidence
+
+
+@pytest.mark.parametrize(
+    "path",
+    [".benchhand/staging/job-1/results/checks/assembly/result.json", ".benchhand/sealed/../hw/x", "x.json"],
+)
+def test_a_decision_citing_evidence_outside_the_record_and_the_sealed_store_is_refused(path: str) -> None:
+    assert {"/evidence/0"} <= _pointers(_provisional(approval={"channel": "auto"}, evidence=[path]))
+
+
 @pytest.mark.parametrize("channel", ["chat", "app", "form"])
 def test_a_provisional_decision_approved_by_a_person_is_refused(channel: str) -> None:
     approval = {"channel": channel, "by": "A. Owner", "quote": "Yes."}
@@ -325,3 +341,70 @@ def test_the_generated_models_read_the_new_fields() -> None:
     ).root
     assert isinstance(design, DesignDecision) and design.carry_forward is not None
     assert design.carry_forward.evidence == ["EV-002"]
+
+
+# The 2.2.0 recheck scope of a design decision: a lowered flow.recheck_from (spec 013, FR-043; lead ruling 12-18).
+RECHECK = {"from": "layout", "to": "specify", "impact": BASIS}
+
+
+def _recheck(**fields: Any) -> dict[str, Any]:
+    return (
+        _design(
+            title="Recheck from specify (was layout)",
+            decision_makers=["benchhand flow engine"],
+            recheck=RECHECK,
+        )
+        | fields
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"from": "layout", "to": "specify"},
+        {"from": "layout", "to": "specify", "impact": "not a digest"},
+        {"from": "layout", "to": "nowhere", "impact": BASIS},
+        {**RECHECK, "reason": "extra"},
+    ],
+    ids=["no-impact", "impact-not-sha256", "to-not-a-stage", "unknown-field"],
+)
+def test_a_design_decision_records_a_lowered_recheck_from_as_from_to_and_the_impact_digest(
+    invalid: dict[str, Any],
+) -> None:
+    assert violations(DECISION_ID, _recheck()) == []
+    assert violations(DECISION_ID, _recheck(recheck=invalid)) != []
+
+
+def test_the_recheck_scope_stays_off_a_gate_decision() -> None:
+    assert violations(DECISION_ID, _gate(recheck=RECHECK)) != []
+
+
+def test_the_schema_leaves_the_lowering_of_a_recheck_scope_to_the_writer() -> None:
+    # `to` earlier than `from` is the engine writer's check, not the schema's (lead ruling 12-18).
+    assert violations(DECISION_ID, _recheck(recheck={**RECHECK, "to": "parts"})) == []
+
+
+def test_the_generated_model_reads_the_recheck_scope() -> None:
+    design = DecisionFront.model_validate(_recheck()).root
+    assert isinstance(design, DesignDecision) and design.recheck is not None
+    assert (design.recheck.from_.value, design.recheck.to.value, design.recheck.impact) == (
+        "layout",
+        "specify",
+        BASIS,
+    )
+
+
+# A recheck decision is audit only, and exclusive: it carries none of accepts, confirms or migrated_gate. That is the
+# record's rule, decision.recheck_exclusive, which the store's writes and record validation apply
+# (packages/benchhand-core/tests/record/test_recheck_exclusive.py). The schema adds no constraint for it, so
+# record/decision stays an additive 2.2.0 (bead bhn-mol-g7o.18, fix r2).
+AUDIT_ONLY_PAIRINGS = {
+    "accepts": _accepts(),
+    "confirms": ["DR-002"],
+    "migrated_gate": {"from": "concept", "to": "layout"},
+}
+
+
+@pytest.mark.parametrize("field", sorted(AUDIT_ONLY_PAIRINGS))
+def test_the_schema_leaves_a_recheck_decisions_exclusivity_to_the_record_rules(field: str) -> None:
+    assert violations(DECISION_ID, _recheck(**{field: AUDIT_ONLY_PAIRINGS[field]})) == []

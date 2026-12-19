@@ -44,13 +44,11 @@ export type GateDecision = {
    */
   version?: string;
   /**
-   * The result files the gate decided on
+   * The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths
    *
    * @minItems 1
-   *
-   * Items: A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
    */
-  evidence?: [string, ...string[]];
+  evidence?: [string | string, ...(string | string)[]];
   supersedes?: Decisions;
   approval?: Approval;
   commits?: CommitmentScope;
@@ -208,7 +206,7 @@ export interface RemovedItem {
   id: string;
 }
 /**
- * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
+ * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate. That exclusion is a validation rule (decision.recheck_exclusive), not a schema rule
  */
 export interface DesignDecision {
   /**
@@ -236,6 +234,7 @@ export interface DesignDecision {
   chosen_options?: [string, ...string[]];
   carry_forward?: CarryForward;
   policy?: PolicyScope;
+  recheck?: RecheckScope;
 }
 /**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result
@@ -314,6 +313,46 @@ export interface CarryForward {
 export interface PolicyScope {
   before: string;
   after: string;
+}
+/**
+ * The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive)
+ */
+export interface RecheckScope {
+  /**
+   * A flow stage, in flow order
+   */
+  from:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * A flow stage, in flow order
+   */
+  to:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  impact: string;
 }
 export interface DecisionFrontMatter2 {
   /**
@@ -411,4 +450,44 @@ export interface MigratedGate1 {
     | "reconcile"
     | "design_freeze"
     | "release";
+}
+/**
+ * A lowered recheck threshold: from, the recorded flow.recheck_from before the change; to, the lowered value; impact, the sha256 of the RFC 8785 canonical JSON of the change-impact payload whose proposed_recheck_from was applied. to is earlier than from: the flow engine's decision writer checks that, and the schema doesn't
+ */
+export interface RecheckScope1 {
+  /**
+   * A flow stage, in flow order
+   */
+  from:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * A flow stage, in flow order
+   */
+  to:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  impact: string;
 }

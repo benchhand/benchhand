@@ -9,7 +9,7 @@ producers, and the next actions of a result, are wired into it by bead `bhn-qgpq
 `check_transition` is the preflight: it runs every step below but the write, without the lock, and `transition`
 runs the same steps before it writes, so the next actions (`next_actions_for`) judge a step by the transition's
 own checks and never by a second copy of them. A refusal's own next actions are judged the same way before it gives
-them (`_refused`, `vetted_actions`): no result names a step the transition refuses.
+them (`_refused`, `vetted_gate_actions`): no result names a step the transition refuses.
 
 `transition(state, to, version, request)` runs a fixed list of step functions over one `TransitionState` (R9). Each
 returns None to go on, or the result that ends the call:
@@ -65,7 +65,9 @@ returns None to go on, or the result that ends the call:
     staged gate's human step leaves the stage where its provisional step moved it. A VOID the user names writes
     its decision and moves the stage back to the voided stage when it is later; it withdraws the decision the
     gate's active state rests on, and one that names another version is refused with
-    `flow.transition.void_not_active`.
+    `flow.transition.void_not_active`. When spec 013's latest comparison proposes a `recheck_from` earlier than the
+    recorded one, the same transaction lowers `flow.recheck_from` and writes the design decision that records it,
+    before the step's own decision; an equal or later proposal writes nothing (spec 013, FR-043; lead ruling 12-18).
 
 A pending VOID takes effect for the call as soon as the record is read (FR-017): the gate reads `void` and the
 stage reads as the voided stage, when that is earlier than `flow.stage`. Every step judges the call against that
@@ -146,13 +148,17 @@ from benchhand_core.flow.gates import (
     counted_gate_decisions,
 )
 from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, item_states
+from benchhand_core.flow.items import Membership
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.next_actions import (
+    GateAction,
+    ItemAction,
     Preflight,
     asks_user,
     decision_line,
     held_question,
+    item_next_actions,
     next_actions,
     stage_findings,
     stage_line,
@@ -160,12 +166,13 @@ from benchhand_core.flow.next_actions import (
     step_version,
     traced_edges,
     unapproved_edges,
-    vetted_actions,
+    vetted_gate_actions,
     withdrawn_decision,
 )
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
+from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
-from benchhand_core.flow.snapshot import Sealed, sealed_snapshot, unsealed_items
+from benchhand_core.flow.snapshot import Sealed, sealed_record, sealed_snapshot, unsealed_items
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.evidence.reader import (
@@ -186,6 +193,8 @@ __all__ = [
     "FlowResult",
     "TransitionState",
     "check_transition",
+    "derived_gates_for",
+    "item_next_actions_for",
     "next_actions_for",
     "stage_findings",
     "transition",
@@ -234,13 +243,19 @@ class FlowResult:
     among `findings` (spec 013, FR-055). `records` is what the write session's settles did before the call's own
     step, apart from its outcome (spec 005, FR-081). `gate_view` is the gate view of a refusal that waits on the
     user's approval: the view the user is shown, with its `listing_sha256`, or the fresh one of an
-    `approval.view_stale` refusal (spec 012, FR-065, FR-073)."""
+    `approval.view_stale` refusal (spec 012, FR-065, FR-073). `origins` holds the id of the gate each next action
+    originates from, in their order, None for one that originates from no gate: the refused step's own gate, or
+    another, such as the held gate whose question a refusal puts first (spec 008, FR-016). `bindings` holds the version
+    each next action is bound to, in the same order, None for the record as it reads now: a step's the version it
+    names, a held gate's question that gate's recorded version, a stage's question none (`GateAction`)."""
 
     status: EnvelopeStatus
     stage: Stage | None
     reason: str | None = None
     findings: tuple[Finding, ...] = ()
     next_actions: tuple[EnvelopeNextAction, ...] = ()
+    origins: tuple[str | None, ...] = ()
+    bindings: tuple[str | None, ...] = ()
     decision_id: str | None = None
     records: tuple[Finding, ...] = ()
     gate_view: GateView | None = None
@@ -295,6 +310,9 @@ class TransitionState:
     read_stage: Stage | None = None
     # Every gate that read `void` on a pending VOID as the call read the record, recordable or not, earliest first.
     reopening: tuple[DerivedGate, ...] = ()
+    # The policy load's warnings (`flow.policy.relaxation_not_approving`, a relaxation it ignored), which the
+    # call's result carries whatever its outcome.
+    notes: tuple[Finding, ...] = ()
     # Whether a refusal's next actions are judged by the preflight before they are given (`_refused`). The preflight
     # that judges them runs without, so it never judges the actions of its own refusals.
     vet: bool = True
@@ -319,36 +337,58 @@ def _failed(call: TransitionState, findings: Sequence[Finding]) -> FlowResult:
 def _refused(
     call: TransitionState,
     reason: str,
-    next_actions: Sequence[EnvelopeNextAction],
+    next_actions: Sequence[EnvelopeNextAction | GateAction],
     findings: Sequence[Finding] = (),
     gate_view: GateView | None = None,
 ) -> FlowResult:
     """The refusal of FR-010: the reason, at least one next action and the stage as it is. Each step it names is
     judged by the transition's own preflight for its exact arguments, and one it refuses gives the prerequisite
-    that refusal names, or nothing (`vetted_actions`). With no call left to name, the next action is the guide."""
-    actions = _reopened_first(call, tuple(next_actions) or (_guide(reason),))
+    that refusal names, or nothing (`vetted_gate_actions`). With no call left to name, the next action is the
+    guide. Each next action keeps the gate it originates from and the version it is bound to (`FlowResult.origins`,
+    `FlowResult.bindings`): a bare one, the call's own edge's gate and the request's version."""
+    given = tuple(a if isinstance(a, GateAction) else _own(call, a) for a in next_actions)
+    actions = _reopened_first(call, given or (_own(call, _guide(reason)),))
     if call.vet:
-        actions = vetted_actions(actions, _bare_preflight(call)) or (_guide(reason),)
+        actions = vetted_gate_actions(actions, _bare_preflight(call)) or (_own(call, _guide(reason)),)
     return FlowResult(
-        EnvelopeStatus.refused, _stage(call), reason, tuple(findings), actions, gate_view=gate_view
+        EnvelopeStatus.refused,
+        _stage(call),
+        reason,
+        tuple(findings),
+        tuple(found.action for found in actions),
+        tuple(found.gate for found in actions),
+        tuple(found.version for found in actions),
+        gate_view=gate_view,
     )
+
+
+def _own(call: TransitionState, action: EnvelopeNextAction) -> GateAction:
+    """`action` as one of the call's own: from its edge's gate, bound to the request's version."""
+    return GateAction(action, None if call.edge is None else call.edge.gate, call.request.version)
+
+
+def _own_on(call: TransitionState, action: EnvelopeNextAction, version: str | None) -> GateAction:
+    """`action` as one of the call's own, bound to `version`: the one in its own arguments, which a redirected call
+    names instead of the request's."""
+    return GateAction(action, None if call.edge is None else call.edge.gate, version)
 
 
 def _guide(reason: str) -> EnvelopeNextAction:
     return EnvelopeNextAction(tool=GUIDE_TOOL, reason=reason, needs_user=False)
 
 
-def _reopened_first(
-    call: TransitionState, actions: tuple[EnvelopeNextAction, ...]
-) -> tuple[EnvelopeNextAction, ...]:
-    """`actions`, each once, with the reopened gate's first step first while a pending VOID stands (FR-017): the
-    call that takes the first edge through the voided gate, or else the first edge that leaves its stage. A gate
-    whose VOID the engine can't record takes no step, so its first action asks the user (`_check_unrecorded`)."""
-    distinct = tuple(a for index, a in enumerate(actions) if a not in actions[:index])
+def _reopened_first(call: TransitionState, actions: tuple[GateAction, ...]) -> tuple[GateAction, ...]:
+    """`actions`, each once with the gate it first originates from, with the reopened gate's first step first while
+    a pending VOID stands (FR-017): the call that takes the first edge through the voided gate, or else the first
+    edge that leaves its stage, originating from the voided gate. A gate whose VOID the engine can't record takes no
+    step, so its first action asks the user (`_check_unrecorded`)."""
+    calls = [found.action for found in actions]
+    distinct = tuple(found for index, found in enumerate(actions) if found.action not in calls[:index])
     first = _reopened_step(call)
     if first is None:
         return distinct
-    return (first, *(a for a in distinct if not _same_call(a, first)))
+    rest = (found for found in distinct if not _same_call(found.action, first.action))
+    return (dataclasses.replace(first, gate=call.reopening[0].id), *rest)
 
 
 def _same_call(one: EnvelopeNextAction, other: EnvelopeNextAction) -> bool:
@@ -357,13 +397,13 @@ def _same_call(one: EnvelopeNextAction, other: EnvelopeNextAction) -> bool:
     return same and (one.tool != GUIDE_TOOL or one.reason == other.reason)
 
 
-def _reopened_step(call: TransitionState) -> EnvelopeNextAction | None:
+def _reopened_step(call: TransitionState) -> GateAction | None:
     if not call.reopening:
         return None
     gate = call.reopening[0]
     held = _held(call, gate.id)
     if held is not None:
-        return _ask_unrecorded(call, held)
+        return _hold(call, held)
     edges = call.flow.flow.edges
     edge = next((e for e in edges if e.gate == gate.id), None) or next(
         (e for e in edges if e.from_ == gate.stage), None
@@ -385,18 +425,21 @@ def _gate(call: TransitionState, gate_id: str) -> DerivedGate | None:
     return None if call.context is None else next((g for g in call.context.gates if g.id == gate_id), None)
 
 
-def _step_call(call: TransitionState, edge: FlowEdge, why: str) -> EnvelopeNextAction:
-    """The `flow.transition` call that takes the step on `edge`; on a gate whose pending VOID the engine can't
-    record, which takes no step, the question for the user instead (`_check_unrecorded`)."""
+def _step_call(call: TransitionState, edge: FlowEdge, why: str) -> GateAction:
+    """The `flow.transition` call that takes the step on `edge`, from its gate and bound to the version it names; on
+    a gate whose pending VOID the engine can't record, which takes no step, the question for the user instead
+    (`_check_unrecorded`, `_hold`)."""
     held = _held(call, edge.gate)
     if held is not None:
-        return _ask_unrecorded(call, held)
-    return EnvelopeNextAction(
+        return _hold(call, held)
+    arguments = _step_arguments(call, edge)
+    action = EnvelopeNextAction(
         tool=TRANSITION_TOOL,
-        arguments=_step_arguments(call, edge),
+        arguments=arguments,
         reason=f"{why}: {_describe(edge)}.",
         needs_user=_asks(call, edge),
     )
+    return GateAction(action, edge.gate, arguments.get("version"))
 
 
 def _step_arguments(call: TransitionState, edge: FlowEdge) -> dict[str, str]:
@@ -489,7 +532,7 @@ def _load(call: TransitionState) -> FlowResult | None:
     }
     call.states = _item_states(call, root, read.record)
     inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states)
-    call.policy, call.sealed = loaded.policy, routed_versions(inputs, sealed)
+    call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
     call.read_stage = read.record.product.flow.stage
     _derive(call)
     call.reopening = call.pending
@@ -669,14 +712,18 @@ def _recorded_ambiguous(call: TransitionState, steps: Sequence[FlowEdge]) -> Flo
     (`asks_user`): a gate whose full check passed asks for its human step's approval, and a provisional step, which
     replays plain, asks for none."""
     actions = [
-        EnvelopeNextAction(
-            tool=TRANSITION_TOOL,
-            arguments={"to": edge.to.value, "version": call.request.version},
-            reason=f"A candidate step: {_describe(edge)}; name it with `to`.",
-            needs_user=_asks(call, edge),
+        GateAction(
+            EnvelopeNextAction(
+                tool=TRANSITION_TOOL,
+                arguments={"to": edge.to.value, "version": call.request.version},
+                reason=f"A candidate step: {_describe(edge)}; name it with `to`.",
+                needs_user=_asks(call, edge),
+            ),
+            edge.gate,
+            call.request.version,
         )
         if (held := _held(call, edge.gate)) is None
-        else _ask_unrecorded(call, held)
+        else _hold(call, held)
         for edge in steps
     ]
     finding = error(
@@ -767,7 +814,7 @@ def _check_order(call: TransitionState) -> FlowResult | None:
     edge = f"{first.from_.value} to {first.to.value}"
     reason = f"the stage is past gate {first.gate} with no decision that approves its edge {edge}"
     findings = stage_findings(behind, _product_stage_line(call))
-    return _refused(call, reason, [stage_question(first)], findings)
+    return _refused(call, reason, [GateAction(stage_question(first), first.gate, None)], findings)
 
 
 def _product_stage_line(call: TransitionState) -> int | None:
@@ -998,7 +1045,7 @@ def _void_elsewhere(call: TransitionState, gate: DerivedGate | None) -> FlowResu
         reason=f"Ask the user, then withdraw the active decision on {active}: {_describe(call.edge)}.",
         needs_user=True,
     )
-    return _refused(call, reason, [action], [finding])
+    return _refused(call, reason, [_own_on(call, action, active)], [finding])
 
 
 def _human_approval(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
@@ -1138,7 +1185,7 @@ def _human_opens(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
             reason=f"Take the human step on the provisional version: {_describe(call.edge)}.",
             needs_user=_asks(call, call.edge),
         )
-        return _refused(call, reason, [action])
+        return _refused(call, reason, [_own_on(call, action, gate.version)])
     if gate.state != "full_passed":
         reason = f"the human step of gate {gate.id} opens only after the full check passes on {gate.version}"
         action = EnvelopeNextAction(
@@ -1147,7 +1194,7 @@ def _human_opens(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
             reason=f"Run the full check on {gate.version}; the human step of gate {gate.id} opens once it passes.",
             needs_user=False,
         )
-        return _refused(call, reason, [action])
+        return _refused(call, reason, [_own_on(call, action, gate.version)])
     return None
 
 
@@ -1306,7 +1353,7 @@ def _freeze_entries(call: TransitionState) -> tuple[Listing, GateDecision | None
     return call.listing, front if isinstance(front, GateDecision) else None
 
 
-def _freeze_action(call: TransitionState, edge: FlowEdge) -> EnvelopeNextAction:
+def _freeze_action(call: TransitionState, edge: FlowEdge) -> EnvelopeNextAction | GateAction:
     """The next step after a refused freeze: a gated one shows the user the gate view and repeats; an ungated one has
     no step that confirms anything, so the user confirms the entries at a gate first."""
     if edge.gate is not None:
@@ -1315,12 +1362,15 @@ def _freeze_action(call: TransitionState, edge: FlowEdge) -> EnvelopeNextAction:
     return EnvelopeNextAction(tool=GUIDE_TOOL, reason=reason, needs_user=True)
 
 
-def _moved_product(call: TransitionState, stage: Stage) -> str:
-    """The new text of product.yaml: the stage moved to `stage`, every other value and its order as it was."""
+def _moved_product(call: TransitionState, stage: Stage, lowered: Lowered | None = None) -> str:
+    """The new text of product.yaml: the stage moved to `stage` and, with `lowered`, `recheck_from` lowered to its
+    threshold, every other value and its order as it was."""
     assert call.record is not None
     before = as_json(call.record.product)
     after = as_json(call.record.product)
     after["flow"]["stage"] = stage.value
+    if lowered is not None:
+        after["flow"]["recheck_from"] = lowered.recheck_from.value
     return render_yaml(ordered_like(after, before))
 
 
@@ -1393,7 +1443,7 @@ def _unrecorded(call: TransitionState, reason: str, first: DerivedGate) -> FlowR
         for gate in call.pending
         for path, at, line in (_withdrawn_location(call, gate),)
     ]
-    return _refused(call, reason, [_ask_unrecorded(call, first)], findings)
+    return _refused(call, reason, [_hold(call, first)], findings)
 
 
 def _withdrawn_location(call: TransitionState, gate: DerivedGate) -> tuple[str, str | None, int | None]:
@@ -1414,6 +1464,12 @@ def _withdrawn_location(call: TransitionState, gate: DerivedGate) -> tuple[str, 
 
 def _ask_unrecorded(call: TransitionState, gate: DerivedGate) -> EnvelopeNextAction:
     return EnvelopeNextAction(tool=GUIDE_TOOL, reason=_unrecorded_action(call, gate), needs_user=True)
+
+
+def _hold(call: TransitionState, gate: DerivedGate) -> GateAction:
+    """The question for the user about held `gate` (`_ask_unrecorded`), from that gate and bound to its recorded
+    version, never to the version of the step it holds."""
+    return GateAction(_ask_unrecorded(call, gate), gate.id, gate.version)
 
 
 def _unrecorded_action(call: TransitionState, gate: DerivedGate) -> str:
@@ -1463,16 +1519,20 @@ def _write(call: TransitionState) -> FlowResult | None:
     judged on it is. A plain edge, and a replayed provisional step on an edge out of the stage, write the stage
     alone. A recorded step moves no stage: its human step writes its decision alone, and its replay writes nothing
     and gives the recorded decision's id (spec 012, FR-023); the VOIDs, and the stage they move back, are written
-    either way."""
+    either way. A lowered recheck threshold is written with its decision, after the VOIDs and before the call's own
+    decision, whatever else the call writes (`_lowered`)."""
     assert call.session is not None and call.edge is not None
-    if call.recorded and call.decision is None and not call.voids:
+    lowered = _lowered(call)
+    if call.recorded and call.decision is None and not call.voids and lowered is None:
         return FlowResult(EnvelopeStatus.ok, _stage(call), decision_id=call.found)
     stage = _written_stage(call)
-    effects = {} if stage == call.read_stage else {PRODUCT: _moved_product(call, stage)}
+    moves = stage != call.read_stage or lowered is not None
+    effects = {PRODUCT: _moved_product(call, stage, lowered)} if moves else {}
     own = () if call.decision is None else (call.decision,)
-    if call.voids or own:
-        expected = (*(void.id for void in call.voids), *((None,) if own else ()))
-        written = call.session.commit_ordered((*call.voids, *own), effects, expected)
+    unnumbered = (*(() if lowered is None else (lowered.decision,)), *own)
+    if call.voids or unnumbered:
+        expected = (*(void.id for void in call.voids), *(None for _ in unnumbered))
+        written = call.session.commit_ordered((*call.voids, *unnumbered), effects, expected)
     else:
         written = call.session.commit_effects(effects)
     if written.findings:
@@ -1483,6 +1543,13 @@ def _write(call: TransitionState) -> FlowResult | None:
     return FlowResult(
         EnvelopeStatus.ok, _own_stage(call), decision_id=decision_id, advanced=moved, voided=voided
     )
+
+
+def _lowered(call: TransitionState) -> Lowered | None:
+    """The recheck threshold the call lowers, with its decision: the `proposed_recheck_from` of spec 013's latest
+    comparison when it is earlier than the recorded `flow.recheck_from`, else None (FR-043)."""
+    assert call.record is not None
+    return lowered_threshold(call.facts.change_impact(), call.record.product.flow.recheck_from, call.today)
 
 
 def _own_stage(call: TransitionState) -> Stage:
@@ -1566,6 +1633,7 @@ def _fresh(
         voids=(),
         read_stage=None,
         reopening=(),
+        notes=(),
         vet=vet,
     )
 
@@ -1584,7 +1652,9 @@ def _once(
     try:
         with call.boundary.write([PRODUCT]) as session:
             call.session = session
-            return dataclasses.replace(_run(call), records=session.state.records)
+            result = _run(call)
+            findings = (*call.notes, *result.findings)
+            return dataclasses.replace(result, findings=findings, records=session.state.records)
     except JournalRefusedError as refusal:
         return FlowResult(EnvelopeStatus.error, None, findings=tuple(refusal.findings()))
     except (FlowFileError, RecordTooLargeError) as failure:
@@ -1630,18 +1700,61 @@ def _bare_preflight(state: TransitionState) -> Preflight:
     return preflight
 
 
-def next_actions_for(state: TransitionState, version: str | None = None) -> tuple[EnvelopeNextAction, ...]:
-    """The next actions of the project `state` names for a result on `version` (FR-038 to FR-040): its gate state,
-    read as a call on `version` reads it, and each step judged by `check_transition`. Nothing when the record
-    doesn't read, as a call would fail there too."""
+def _loaded_context(state: TransitionState, version: str | None) -> GateContext | None:
+    """The gate state of the project `state` names, read as a call on `version` reads it; None when the record
+    doesn't read."""
     call = _fresh(state, None, version, None)
     try:
         failed = _load(call)
     except (FlowFileError, RecordTooLargeError):
+        return None
+    return _context_of(call) if failed is None else None
+
+
+def _membership(state: TransitionState, record: Record) -> Membership:
+    """Where the items of the project `state` names are read (`items.Membership`): `record`, read now, and each
+    version's verified record snapshot, each read once."""
+    root = root_path(state.boundary.root)
+    read: dict[str, Record | None] = {}
+
+    def snapshot(label: str) -> Record | None:
+        if label not in read:
+            read[label] = sealed_record(root, record, label, legacy_record=state.legacy_record)
+        return read[label]
+
+    return Membership(record, snapshot)
+
+
+def derived_gates_for(state: TransitionState, version: str | None = None) -> tuple[DerivedGate, ...]:
+    """Every gate of the project `state` names, in flow order, as a call on `version` reads it: pending VOIDs
+    applied (FR-017), each with the record items it concerns (`DerivedGate.items`): a gate on a recorded version
+    those of that version's verified snapshot, any other those of the record now (`items.Membership`). Nothing when
+    the record doesn't read."""
+    context = _loaded_context(state, version)
+    if context is None:
         return ()
-    if failed is not None:
+    membership = _membership(state, context.record)
+    return tuple(
+        dataclasses.replace(gate, items=membership.items(gate.stage, gate.version)) for gate in context.gates
+    )
+
+
+def next_actions_for(state: TransitionState, version: str | None = None) -> tuple[EnvelopeNextAction, ...]:
+    """The next actions of the project `state` names for a result on `version` (FR-038 to FR-040): its gate state,
+    read as a call on `version` reads it, and each step judged by `check_transition`. Nothing when the record
+    doesn't read, as a call would fail there too."""
+    context = _loaded_context(state, version)
+    return () if context is None else next_actions(context, version, _bare_preflight(state))
+
+
+def item_next_actions_for(state: TransitionState, version: str | None = None) -> tuple[ItemAction, ...]:
+    """`next_actions_for`'s calls, in its order, each with the record item it concerns, or None when it concerns
+    the project as a whole (`next_actions.item_next_actions`; spec 008, FR-016, SC-006). Nothing when the record
+    doesn't read."""
+    context = _loaded_context(state, version)
+    if context is None:
         return ()
-    return next_actions(_context_of(call), version, _bare_preflight(state))
+    return item_next_actions(context, version, _bare_preflight(state), _membership(state, context.record))
 
 
 def transition(

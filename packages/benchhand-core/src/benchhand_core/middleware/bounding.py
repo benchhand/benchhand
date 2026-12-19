@@ -87,7 +87,7 @@ def bound(
         return cut.envelope
     if cut.truncated is None:
         raise ValueError("spec 008's cut gave no truncation for a result that doesn't fit")
-    return fallback(cut.envelope, cut.truncated, budget)
+    return fallback(cut.envelope, cut.truncated, budget, left=cut.envelope.findings)
 
 
 def marks_later(call: CallState, *, send: bool) -> bool:
@@ -363,14 +363,17 @@ def _fallen_back(call: CallState, envelope: Envelope, budget: int, store: Result
     held = process_store() if store is None else store
     handle = RetrieveHandle(str(truncated.handle))
     found = held.lookup(call.context, handle)
+    saved: list[finding_schema.Finding] = []
     if isinstance(found, PartFound):
         left = left_out_after(found.whole, Cursor())
         held.set_cursor(call.context, handle, Cursor(metadata=(0, 0)))
-    else:  # no saved whole answers the handle, which says so: the counts are the part's own
+        saved = list(found.whole.findings)
+    else:  # no saved whole answers the handle, which says so: the counts are the part's own, and no code is named
         left = EnvelopeLeftOut(
             findings=_plus(truncated.left_out.findings, shown), payload_bytes=truncated.left_out.payload_bytes
         )
-    return fallback(envelope, EnvelopeTruncation(left_out=left, handle=truncated.handle), budget, later)
+    truncation = EnvelopeTruncation(left_out=left, handle=truncated.handle)
+    return fallback(envelope, truncation, budget, later, left=saved)
 
 
 def _plus(

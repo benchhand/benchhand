@@ -22,6 +22,9 @@ fingerprints: a file the item relies on that changed since the build is the evid
 model source is the exception: its sha256 as the approval scope read it is compared with the `source_sha256` the
 version's manifest records, whether or not any evidence cites it, since the snapshot holds no copy of it.
 
+`sealed_record` gives the same snapshot as the record it holds, from which item attribution reads the parts and
+concept variants a version contains (`items.Membership`; spec 008, FR-016).
+
 Reading a snapshot writes nothing. A binary of the version that the clone lacks is not assessed.
 """
 
@@ -43,7 +46,7 @@ from benchhand_core.record.impact.sides import NoSide, version_side
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.storage.verify import FILE_CHANGED
 
-__all__ = ["ABSENT", "Key", "Sealed", "record_values", "sealed_snapshot", "unsealed_items"]
+__all__ = ["ABSENT", "Key", "Sealed", "record_values", "sealed_record", "sealed_snapshot", "unsealed_items"]
 
 Key = tuple[ApprovedItemKind, str]
 
@@ -108,6 +111,13 @@ def sealed_snapshot(
     scope = side_scope(side.record, side)
     fingerprints = {(item.kind, item.id): item.fingerprint for item in scope.items}
     return Sealed(label, record_values(side.record), fingerprints, dict(side.geometry))
+
+
+def sealed_record(root: Path, record: Record, version: str, *, legacy_record: bool = False) -> Record | None:
+    """The record sealed `version` of the project at `root` was built from, read and checked as `sealed_snapshot`
+    reads it; None when it holds no snapshot values."""
+    side = version_side(root, record, version, legacy_record=legacy_record)
+    return None if isinstance(side, NoSide) else side.record
 
 
 def _model_moved(sealed: Sealed, scope: ItemScope, key: Key) -> bool:

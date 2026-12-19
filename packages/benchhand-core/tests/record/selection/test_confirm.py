@@ -178,6 +178,37 @@ def test_a_changed_input_gives_confirm_stale_and_leaves_the_tree_as_it_was(ready
     refused(ready, confirm(ready, review), "selection.confirm_stale", before)
 
 
+RECHECK = {"from": "layout", "to": "specify", "impact": "ab" * 32}
+NOT_APPROVING = {
+    "a recheck record": {
+        "status": "accepted",
+        "decision_makers": ["benchhand flow engine"],
+        "recheck": RECHECK,
+    },
+    "a proposed decision": {"status": "proposed"},
+}
+
+
+@pytest.mark.parametrize("decision", sorted(NOT_APPROVING))
+def test_a_decision_that_does_not_approve_confirms_no_selection(ready: Path, decision: str) -> None:
+    """The confirmed selection cites its decision as the intent gate's credit (`record.selection.decision`), so a
+    recheck record or a decision not accepted is refused before anything is read (spec 013, FR-043)."""
+    fields = {"id": "DR-001", "kind": "design", "title": TITLE, "date": "2031-02-03"} | NOT_APPROVING[
+        decision
+    ]
+    citing = Decision(slug_of(TITLE), DesignDecision.model_validate(fields), BODY)
+    review = reviewed(ready)
+    before = tree(ready)
+    with WriteBoundary(ready, RecordStoreDecisionWriter()).write([SELECTION]) as session:
+        confirmation = SelectionRefresh(ready, lambda: TODAY).confirm(
+            citing, review, part=FIRST_PART, candidate="machined", lock=session.lock
+        )
+
+    refused(ready, confirmation, "decision.not_approving", before)
+    assert [(f.path, f.pointer) for f in confirmation.findings] == [(SELECTION, "/assessment/decision")]
+    assert not (ready / DECISION_FILE).exists()
+
+
 def test_an_eliminated_chosen_candidate_gives_confirm_ineligible(ready: Path) -> None:
     write_record(
         ready, bracket(machined("machined", FIRST_PART, "fail"), printed("printed", FIRST_PART, "pass"))

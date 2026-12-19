@@ -19,6 +19,7 @@ under hw/. A future apply copies the authored files from hw/ to design/ and leav
 from __future__ import annotations
 
 import difflib
+import errno
 import os
 import re
 import shutil
@@ -37,8 +38,8 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import (
     RECORD_VERSION,
     SOURCE_VERSIONS,
+    RecordError,
     RecordMissingError,
-    RecordTooLargeError,
 )
 from benchhand_core.record.finding import Finding, Severity, error, info
 from benchhand_core.record.formats import FormatError, parse_yaml
@@ -53,7 +54,7 @@ from benchhand_core.record.rules.stage_documents import (
     shipped_flow,
     stage_outputs,
 )
-from benchhand_core.record.store import read_bounded
+from benchhand_core.record.store import project_file, read_bounded
 from benchhand_core.record.validate import validate
 
 # The prototype product.yaml under hw/, the one file whose record_version picks the rules.
@@ -166,10 +167,10 @@ def source_version(root: Path) -> tuple[int | None, Any, tuple[Finding, ...]]:
         missing = RecordMissingError(documents.LEGACY, f"the project has no {documents.LEGACY}/ directory")
         return None, None, tuple(missing.findings())
     try:
-        data = parse_yaml(read_bounded(root / path, path).decode("utf-8"))
+        data = parse_yaml(read_bounded(project_file(root, path), path).decode("utf-8"))
     except FileNotFoundError:
         return None, None, tuple(RecordMissingError(path).findings())
-    except RecordTooLargeError as refusal:
+    except RecordError as refusal:  # past its byte bound, or resolving outside the project
         return None, None, tuple(refusal.findings())
     except (OSError, UnicodeDecodeError, FormatError) as failure:
         return None, None, (_unreadable(path, f"cannot read: {failure}"),)
@@ -184,8 +185,8 @@ def source_version(root: Path) -> tuple[int | None, Any, tuple[Finding, ...]]:
 
 def _migrate_file(root: Path, path: str) -> tuple[FileChange | None, list[Finding]]:
     try:
-        before = read_bounded(root / path, path).decode("utf-8")
-    except RecordTooLargeError as refusal:
+        before = read_bounded(project_file(root, path), path).decode("utf-8")
+    except RecordError as refusal:  # past its byte bound, or resolving outside the project
         return None, refusal.findings()
     except (OSError, UnicodeDecodeError) as failure:
         return None, [_unreadable(path, f"cannot read: {failure}")]
@@ -294,26 +295,51 @@ def _validate_copy(
     """The validation findings of a real copy of the migrated record, its files under design/ as a future
     apply copies them, against `profile`'s stage outputs and declared edges, and any refusal or cleanup warning about
     the copy itself."""
-    directory = Path(tempfile.mkdtemp(prefix="benchhand-migrate-"))
+    try:
+        directory = Path(tempfile.mkdtemp(prefix="benchhand-migrate-"))
+    except OSError as failure:
+        return (), [_copy_failed(failure)]
     notes: list[Finding] = []
     try:
         copy = directory / "project"
-        scanning.copy_for_validation(root, inventory, copy)
-        for change in changes:
-            (copy / scanning.copied(change.path)).write_bytes(change.after.encode("utf-8"))
-        incomplete = scanning.copy_complete(inventory, copy)
-        if incomplete is not None:
-            return (), [incomplete]
+        refusals = _copy(root, inventory, changes, copy)
+        if refusals:
+            return (), refusals
         return tuple(validate(copy, stage_outputs=profile.outputs, edges=profile.edges)), notes
-    except ScanError as failure:
-        return (), [failure.finding()]
-    except RecordTooLargeError as refusal:
-        return (), refusal.findings()
     finally:
         try:
             shutil.rmtree(directory)
         except OSError as failure:
             notes.append(_cleanup_failed(failure, f"Delete {directory} by hand."))
+
+
+def _copy(root: Path, inventory: Inventory, changes: tuple[FileChange, ...], copy: Path) -> list[Finding]:
+    """Make the validation copy at `copy`, with `changes` written over it; the refusals that stop it: a file past
+    its byte bound, resolving outside the project, one that isn't a regular file, the copy's byte budget (the rewritten
+    bytes count), a read or write that failed, or a copy that doesn't hold what the scan found."""
+    try:
+        rewritten = {change.path: change.after.encode("utf-8") for change in changes}
+        scanning.copy_for_validation(root, inventory, copy, rewritten)
+        incomplete = scanning.copy_complete(inventory, copy)
+    except ScanError as failure:
+        return [failure.finding()]
+    except RecordError as refusal:
+        return refusal.findings()
+    except OSError as failure:
+        return [_copy_failed(failure)]
+    return [] if incomplete is None else [incomplete]
+
+
+def _copy_failed(failure: OSError) -> Finding:
+    """A fixed message with the errno's symbolic name: the system's own text can name a host path."""
+    name = errno.errorcode.get(failure.errno) if failure.errno is not None else None
+    return error(
+        "migrate.copy_failed",
+        documents.LEGACY,
+        f"the validation copy of the record could not be made: the system refused it ({name or 'unknown'})",
+        action="Free space on the temporary volume or fix the file's permissions, then migrate again; nothing was "
+        "changed.",
+    )
 
 
 def _cleanup_failed(failure: OSError, fix: str) -> Finding:

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "./bundle-manifest.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -13,7 +14,7 @@ namespace Records.Decision;
 /** The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted */
 @summary("benchhand decision record front matter (design/decisions/DR-###-<slug>.md)")
 @id("https://benchhand.github.io/benchhand/contracts/record/decision.schema.json")
-@extension("x-version", "2.1.0")
+@extension("x-version", "2.2.0")
 @extension(
   "oneOf",
   #[#{ $ref: "#/$defs/gate_decision" }, #{ $ref: "#/$defs/design_decision" }]
@@ -113,10 +114,10 @@ model gate_decision {
   /** The built version the gate decided on */
   version?: Common.version;
 
-  /** The result files the gate decided on */
+  /** The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths */
   @minItems(1)
   @uniqueItems
-  evidence?: Common.project_path[];
+  evidence?: (BundleManifest.sealed_bundle_path | Common.project_path)[];
 
   supersedes?: decisions;
   approval?: approval;
@@ -180,7 +181,7 @@ model acceptance_scope {
   result: Common.sha256;
 }
 
-/** A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by */
+/** A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate. That exclusion is a validation rule (decision.recheck_exclusive), not a schema rule */
 @extension("if", #{ properties: #{ status: #{ `const`: "superseded" } } })
 @extension("then", #{ required: #["superseded_by"] })
 @extension("else", #{ not: #{ required: #["superseded_by"] } })
@@ -214,6 +215,9 @@ model design_decision {
 
   /** The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052) */
   policy?: policy_scope;
+
+  /** The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive) */
+  recheck?: recheck_scope;
 }
 
 /** The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once */
@@ -235,6 +239,13 @@ model policy_scope {
 model migrated_gate {
   from: Common.stage;
   to: Common.stage;
+}
+
+/** A lowered recheck threshold: from, the recorded flow.recheck_from before the change; to, the lowered value; impact, the sha256 of the RFC 8785 canonical JSON of the change-impact payload whose proposed_recheck_from was applied. to is earlier than from: the flow engine's decision writer checks that, and the schema doesn't */
+model recheck_scope {
+  from: Common.stage;
+  to: Common.stage;
+  impact: Common.sha256;
 }
 
 @@example(
@@ -430,6 +441,22 @@ model migrated_gate {
     policy: #{
       before: "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
       after: "7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730",
+    },
+  }
+);
+@@example(
+  DecisionFrontMatter,
+  #{
+    id: "DR-027",
+    kind: "design",
+    title: "Recheck from specify (was layout)",
+    date: "2026-12-01",
+    status: "accepted",
+    decision_makers: #["benchhand flow engine"],
+    recheck: #{
+      from: Common.stage.layout,
+      to: Common.stage.specify,
+      impact: "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea",
     },
   }
 );

@@ -43,6 +43,7 @@ from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware import BoundTool, CallState, Chain, ChainSlots, Envelope
 from benchhand_core.middleware.chain import _steps_for
+from benchhand_core.middleware.containment import InputOutsideRoots
 from benchhand_core.middleware.step import INPUT_DEF, NO_PROVIDER_RAN, CallContext, Surface, ToolReport
 from benchhand_core.providers import InputRoots, PinnedDistribution, ProviderHost
 from benchhand_core.providers.calls import start_provider
@@ -665,7 +666,7 @@ def test_an_entry_point_manifest_is_resolved_once_and_that_target_is_read(
             type(self).calls += 1
             return inside.resolve() if type(self).calls == 1 else outside
 
-    monkeypatch.setattr(discovery_module, "_registered_manifest", lambda _point: Flipping(inside))
+    monkeypatch.setattr(discovery_module, "_registered_manifest", lambda _point, _missed: Flipping(inside))
     found = run(tmp_path, site)
     assert names(found) == ["gamma"]
     assert codes(found) == []
@@ -1279,7 +1280,8 @@ def test_host_lease_on_a_uv_provider_with_no_builder_starts_no_thread(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = host_of(tmp_path, site, install_synthetic_providers(tmp_path, site))
-    opened = host.open_inputs(call_report(host), ["beta"])
+    report = call_report(host)
+    opened = host.open_inputs(report, ["beta"])
     managed: list[str] = []
     real_init = residency_module.ManagedProvider.__init__
 
@@ -1289,7 +1291,7 @@ def test_host_lease_on_a_uv_provider_with_no_builder_starts_no_thread(
 
     monkeypatch.setattr(residency_module.ManagedProvider, "__init__", recording)
     before = set(threading.enumerate())
-    lease = host.lease("beta", inputs=opened)
+    lease = host.lease("beta", report=report, inputs=opened)
     started = set(threading.enumerate()) - before
     host.close()
     assert started == set()
@@ -2289,7 +2291,9 @@ def test_input_files_a_call_refused_before_negotiation_still_reports_the_files_r
     report = report_of(tmp_path, site)
     opened = host.open_inputs(report, ["gamma"])
     try:
-        outcome = host.lease("gamma", inputs=opened).call("solver/solve", {}).result(WAIT_SECONDS)
+        outcome = (
+            host.lease("gamma", report=report, inputs=opened).call("solver/solve", {}).result(WAIT_SECONDS)
+        )
     finally:
         host.close()
     assert outcome.failure is not None
@@ -2306,7 +2310,7 @@ def test_input_files_a_named_refusal_before_negotiation_reports_every_file_disco
     for name in ("delta", "omega"):  # unselected, and a name no provider has
         report = report_of(tmp_path, site)
         opened = host.open_inputs(report, [name])
-        assert host.lease(name, inputs=opened).failure is not None
+        assert host.lease(name, report=report, inputs=opened).failure is not None
         report.freeze()
         assert sorted(named(report.inputs), key=str) == all_files(tmp_path, site)
 
@@ -2320,7 +2324,7 @@ def test_input_files_a_named_call_on_a_collision_reports_both_refused_manifests(
     host = host_of(tmp_path, site, listed("one/benchhand-provider.toml", "two/benchhand-provider.toml"))
     report = report_of(tmp_path, site)
     opened = host.open_inputs(report, ["twin"])
-    lease = host.lease("twin", inputs=opened)
+    lease = host.lease("twin", report=report, inputs=opened)
     assert lease.failure is not None
     assert lease.failure.code == "provider.hook_missing"
     report.freeze()
@@ -2387,7 +2391,7 @@ def call_alpha(host: ProviderHost, tmp_path: Path, inputs: Any, pids: Any = None
         "outDir": str(tmp_path / "project" / "out"),
         "input": {},
     }
-    with host.lease("alpha", inputs=inputs) as lease:
+    with host.lease("alpha", report=inputs.report, inputs=inputs) as lease:
         if pids is not None and lease.identity is not None:
             pids.known.append(lease.identity.pid)
         return lease.call("solver/solve", params).result(WAIT_SECONDS)
@@ -2505,7 +2509,7 @@ def test_input_files_a_uv_provider_with_a_lock_that_no_tool_opened_is_not_built(
 def as_on_disk(host: ProviderHost, name: str) -> OpenedInputs:
     """Inputs that hold the bytes each of the files of a call on ``name`` holds on disk now, as if opened."""
     files = host.input_files([name])
-    return OpenedInputs({file.real: file.real.read_bytes() for file in files}, files)
+    return OpenedInputs({file.real: file.real.read_bytes() for file in files}, files, call_report(host))
 
 
 UV_PROGRAM = ("python", str(BUILT_PROVIDER), "synthpkg")
@@ -2528,7 +2532,8 @@ def test_an_unlocked_uv_provider_whose_manifest_or_selection_changed_after_disco
         with pytest.raises(ProviderFailure) as refused:
             host.open_inputs(report_of(tmp_path, site), ["alpha"])
         bare = host.lease("alpha")  # no input opened: refused, fail closed
-        stale = host.lease("alpha", inputs=as_on_disk(host, "alpha"))  # the edited bytes
+        edited = as_on_disk(host, "alpha")
+        stale = host.lease("alpha", report=edited.report, inputs=edited)  # the edited bytes
         outcome = stale.call("solver/solve", {}).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2547,6 +2552,34 @@ def test_an_unlocked_uv_provider_whose_manifest_or_selection_changed_after_disco
     assert spawned == []  # nothing started
 
 
+def test_a_lease_over_the_snapshot_an_earlier_call_opened_is_refused_before_uv_or_a_spawn(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, None, selecting("alpha"), builder=builder)
+    first = report_of(tmp_path, site)
+    snapshot = host.open_inputs(first, ["alpha"])  # the first call opens its files and reports them
+    manifest.write_text(manifest.read_text() + "# edited between the calls\n")
+    second = report_of(tmp_path, site)  # the second call opens and reports nothing
+    spawned = spawns(monkeypatch)
+    try:
+        lease = host.lease("alpha", report=second, inputs=snapshot)
+        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.inputs_unopened",
+        "the files of alpha weren't opened through the step interface by this call, so it isn't started",
+    )
+    assert outcome.coverage == "unknown"
+    assert fake_uv.commands() == []  # nothing built
+    assert spawned == []  # nothing started
+    second.freeze()
+    assert second.inputs == []  # the second call reported no input, and started nothing from the first's
+
+
 def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a_spawn(
     tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2561,7 +2594,8 @@ def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a
     try:
         with pytest.raises(ProviderFailure) as refused:
             host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        lease = host.lease("alpha", inputs=as_on_disk(host, "alpha"))  # the files discovery read, as on disk
+        on_disk = as_on_disk(host, "alpha")  # the files discovery read, as on disk
+        lease = host.lease("alpha", report=on_disk.report, inputs=on_disk)
         outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2576,6 +2610,114 @@ def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a
     assert outcome.coverage == "unknown"
     assert fake_uv.commands() == []
     assert spawned == []
+
+
+def refused_after_a_manifest_appears(
+    host: ProviderHost, tmp_path: Path, site: Path, fake_uv: FakeUv, spawned: list[list[str]]
+) -> None:
+    """The next call of ``omega``, its files opened and then leased, is refused as ``manifest_changed`` with the
+    manifest that appeared named, and nothing is built or started."""
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.open_inputs(report_of(tmp_path, site), ["omega"])
+        lease = host.lease("omega", report=(on_disk := as_on_disk(host, "omega")).report, inputs=on_disk)
+        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.manifest_changed"
+    assert refused.value.message.endswith(
+        " appeared since discovery looked for it, so the call is refused; restart to pick up the change"
+    )
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (refused.value.code, refused.value.message)
+    assert outcome.coverage == "unknown"
+    assert fake_uv.commands() == []  # nothing built
+    assert spawned == []  # nothing started
+
+
+def omega_host(tmp_path: Path, site: Path, fake_uv: FakeUv, user: str | None = None) -> ProviderHost:
+    host = host_of(
+        tmp_path, site, user, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    )
+    assert [(each.name, each.source) for each in host.discover().providers] == [("omega", Source.ENTRY_POINT)]
+    return host
+
+
+def test_a_user_listed_manifest_created_after_discovery_outranks_the_cached_entry_point_and_refuses_the_call(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register(
+        site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    host = omega_host(
+        tmp_path, site, fake_uv, listed("omega/benchhand-provider.toml")
+    )  # listed, not there yet
+    write_manifest(tmp_path / "user" / "omega", "omega", environment=UV, command=UV_PROGRAM)
+    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
+
+
+def test_a_manifest_created_after_discovery_in_a_nearer_package_of_an_entry_point_refuses_the_call(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The manifest is the parent package's; the module's own folder is the nearer place a manifest would be found.
+    register(
+        site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    host = omega_host(tmp_path, site, fake_uv)
+    write_manifest(site / "omega_pkg" / "sub", "omega", environment=UV, command=UV_PROGRAM)
+    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
+
+
+def test_a_built_in_manifest_created_after_discovery_in_a_folder_that_had_none_refuses_the_call(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register(
+        site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    (tmp_path / "builtin" / "omega").mkdir(parents=True)  # a folder with no manifest yet
+    host = omega_host(tmp_path, site, fake_uv)
+    write_manifest(tmp_path / "builtin" / "omega", "omega", environment=UV, command=UV_PROGRAM)
+    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
+
+
+def test_a_dangling_built_in_manifest_link_whose_target_is_created_after_discovery_refuses_the_call(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The link is there at discovery and after, so its entry alone shows no change: the manifest it now leads to
+    # is one discovery would have chosen.
+    register(
+        site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    folder = tmp_path / "builtin" / "omega"
+    folder.mkdir(parents=True)
+    (folder / "benchhand-provider.toml").symlink_to("real.toml")  # dangling: real.toml isn't there yet
+    host = omega_host(tmp_path, site, fake_uv)
+    (folder / "real.toml").write_text(manifest_text("omega", environment=UV, command=UV_PROGRAM))
+    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
+
+
+def test_discovery_records_the_presence_of_every_manifest_path_it_probes(tmp_path: Path, site: Path) -> None:
+    register(site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega"))
+    (tmp_path / "builtin" / "idle").mkdir(parents=True)
+    found = run(tmp_path, site, listed("gone/benchhand-provider.toml"))
+    looked = sorted(((each.label, each.path, each.present) for each in found.looked), key=str)
+    assert looked == sorted(
+        [
+            ("built-in idle", tmp_path / "builtin" / "idle" / "benchhand-provider.toml", False),
+            (
+                "providers.manifests gone/benchhand-provider.toml",
+                tmp_path / "user" / "gone" / "benchhand-provider.toml",
+                False,
+            ),
+            (
+                "entry point omega of omega-dist",
+                site / "omega_pkg" / "sub" / "benchhand-provider.toml",
+                False,
+            ),
+            ("entry point omega of omega-dist", site / "omega_pkg" / "benchhand-provider.toml", True),
+        ],
+        key=str,
+    )
 
 
 def test_a_settings_path_whose_presence_the_system_wont_tell_refuses_the_call_before_uv_or_a_spawn(
@@ -2598,7 +2740,8 @@ def test_a_settings_path_whose_presence_the_system_wont_tell_refuses_the_call_be
     try:
         with pytest.raises(ProviderFailure) as refused:
             host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        lease = host.lease("alpha", inputs=as_on_disk(host, "alpha"))
+        on_disk = as_on_disk(host, "alpha")
+        lease = host.lease("alpha", report=on_disk.report, inputs=on_disk)
         outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2621,13 +2764,14 @@ def test_a_settings_file_removed_after_discovery_refuses_the_call_before_uv_or_a
     write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
     builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
     host = host_of(tmp_path, site, None, selecting("alpha"), builder=builder)
-    opened = host.open_inputs(report_of(tmp_path, site), ["alpha"])  # the call opens its files
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["alpha"])  # the call opens its files
     (tmp_path / "project" / "benchhand.toml").unlink()  # then the file is gone
     spawned = spawns(monkeypatch)
     try:
         with pytest.raises(ProviderFailure) as refused:
             host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        lease = host.lease("alpha", inputs=opened)
+        lease = host.lease("alpha", report=report, inputs=opened)
         outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2652,8 +2796,11 @@ def test_a_lease_over_inputs_that_miss_the_providers_manifest_is_refused(
     settings_only = tuple(file for file in host.input_files() if file.kind == "settings")
     assert len(settings_only) == 1
     spawned = spawns(monkeypatch)
-    inputs = OpenedInputs({file.real: file.real.read_bytes() for file in settings_only}, settings_only)
-    lease = host.lease("alpha", inputs=inputs)
+    report = report_of(tmp_path, site)
+    inputs = OpenedInputs(
+        {file.real: file.real.read_bytes() for file in settings_only}, settings_only, report
+    )
+    lease = host.lease("alpha", report=report, inputs=inputs)
     host.close()
     assert lease.failure is not None
     assert (lease.failure.code, lease.failure.message) == (
@@ -2775,3 +2922,236 @@ def test_a_cold_rebuild_after_an_idle_shutdown_reads_the_lock_its_own_call_opene
     assert fake_uv.commands().count("pip sync") == syncs + 1  # built again, from this call's bytes
     report.freeze()
     assert lock_entry in named(report.inputs)  # the call that rebuilt reports the lock it read
+
+
+# --- grp9 r2 P1: the input check refuses a manifest that appeared at a path an entry point's discovery probed ------
+
+
+def test_check_inputs_refuses_a_manifest_created_after_discovery_in_a_nearer_package_of_an_entry_point(
+    tmp_path: Path, site: Path
+) -> None:
+    # The manifest is the parent package's; the module's own folder is the nearer place a fresh discovery takes.
+    register(
+        site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    host = host_of(tmp_path, site)
+    assert [(each.name, each.source) for each in host.discover().providers] == [("omega", Source.ENTRY_POINT)]
+    assert host.check_inputs() is None
+    write_manifest(site / "omega_pkg" / "sub", "omega", environment=UV)
+    failure = host.check_inputs()
+    host.close()
+    assert failure is not None
+    assert failure.code == "infra.provider.manifest_changed"
+    assert failure.message == (
+        "the provider manifest entry point omega of omega-dist appeared since discovery looked for it, "
+        "so the call is refused; restart to pick up the change"
+    )
+
+
+def test_check_inputs_refuses_an_entry_point_manifest_link_switched_after_discovery(
+    tmp_path: Path, site: Path
+) -> None:
+    register(site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", None)
+    package = site / "omega_pkg"
+    package.mkdir()
+    (package / "one.toml").write_text(manifest_text("omega"))
+    (package / "benchhand-provider.toml").symlink_to("one.toml")
+    host = host_of(tmp_path, site)
+    assert [(each.name, each.source) for each in host.discover().providers] == [("omega", Source.ENTRY_POINT)]
+    (package / "two.toml").write_text(manifest_text("omega", environment=UV))
+    (package / "staged").symlink_to("two.toml")
+    (package / "staged").replace(package / "benchhand-provider.toml")  # one.toml stays as discovery read it
+    failure = host.check_inputs()
+    host.close()
+    assert failure is not None
+    assert failure.code == "infra.provider.manifest_changed"
+    assert failure.message == (
+        "the provider manifest entry point omega of omega-dist leads to another file than the one discovery "
+        "read, so the call is refused; restart to pick up the change"
+    )
+
+
+# ----------------------------------------------- a shared lock, one resolution for containment and open, a moved link
+
+
+def shared_lock_world(tmp_path: Path, site: Path, wheels: Path, **options: Any) -> tuple[str, ProviderHost]:
+    """Two ``uv`` providers that pin one lock: ``outer`` names the lock of the package ``inner`` nested in its folder."""
+    lock = lock_for(wheels, "1.0")
+    outer = tmp_path / "user" / "outer"
+    inner = outer / "inner"
+    (inner / "locks").mkdir(parents=True)
+    (inner / LOCK_PATH).write_text(lock)
+    pin = f'{UV}\n[environment.lock]\npath = "{{path}}"\nsha256 = "{sha(lock.encode())}"\n'
+    write_manifest(outer, "outer", environment=pin.format(path=f"inner/{LOCK_PATH}"), command=UV_PROGRAM)
+    write_manifest(inner, "inner", environment=pin.format(path=LOCK_PATH), command=UV_PROGRAM)
+    listing = listed("outer/benchhand-provider.toml", "outer/inner/benchhand-provider.toml")
+    return lock, host_of(tmp_path, site, listing, **options)
+
+
+def test_two_providers_pinning_one_lock_both_keep_it_and_the_file_is_read_once(
+    tmp_path: Path, site: Path, wheels: Path
+) -> None:
+    lock, host = shared_lock_world(tmp_path, site, wheels)
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["outer", "inner"])
+    report.freeze()
+    entry = ("user-config", f"outer/inner/{LOCK_PATH}", sha(lock.encode()))
+    assert named(report.inputs).count(entry) == 1  # deduplicated: read once
+    assert [(file.owner, file.kind) for file in opened.files if file.kind == "lock"] == [
+        ("outer", "lock"),
+        ("inner", "lock"),
+    ]
+    for name in ("outer", "inner"):
+        found = opened.lock_of(name)
+        assert found is not None
+        assert found[1] == lock.encode()
+
+
+def test_two_providers_pinning_one_lock_both_start(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    _, host = shared_lock_world(tmp_path, site, wheels, builder=builder)
+    (tmp_path / "project" / "out").mkdir(exist_ok=True)
+    params = {
+        "projectRoot": str(tmp_path / "project"),
+        "outDir": str(tmp_path / "project" / "out"),
+        "input": {},
+    }
+    try:
+        opened = host.open_inputs(report_of(tmp_path, site), ["outer", "inner"])
+        outcomes = []
+        for name in ("outer", "inner"):
+            with host.lease(name, report=opened.report, inputs=opened) as lease:
+                outcomes.append(
+                    (name, lease.failure, lease.call("solver/solve", params).result(WAIT_SECONDS))
+                )
+    finally:
+        host.close()
+    assert [(name, failure) for name, failure, _ in outcomes] == [("outer", None), ("inner", None)]
+    assert [outcome.coverage for _, _, outcome in outcomes] == ["pass", "pass"]
+
+
+def test_a_nested_owner_whose_lock_is_outside_its_package_gets_its_own_refusal_after_a_valid_outer_owner(
+    tmp_path: Path, site: Path, wheels: Path
+) -> None:
+    lock = lock_for(wheels, "1.0")
+    outer = tmp_path / "user" / "outer"
+    inner = outer / "inner"
+    (outer / "locks").mkdir(parents=True)
+    inner.mkdir()
+    (outer / LOCK_PATH).write_text(lock)
+    (inner / "locks").mkdir()
+    (inner / LOCK_PATH).symlink_to(outer / LOCK_PATH)  # the same file, outside inner's package
+    pin = f'{UV}\n[environment.lock]\npath = "{LOCK_PATH}"\nsha256 = "{sha(lock.encode())}"\n'
+    write_manifest(outer, "outer", environment=pin, command=UV_PROGRAM)  # valid, and visited first
+    write_manifest(inner, "inner", environment=pin, command=UV_PROGRAM)
+    host = host_of(
+        tmp_path, site, listed("outer/benchhand-provider.toml", "outer/inner/benchhand-provider.toml")
+    )
+    with pytest.raises(ProviderFailure) as refused:
+        host.open_inputs(report_of(tmp_path, site), ["outer", "inner"])
+    assert (refused.value.code, refused.value.message) == (
+        "infra.provider.environment_failed",
+        "the lock of inner resolves outside its provider's package, so it isn't read and nothing is built",
+    )
+
+
+class SwappingReport:
+    """A call's report that runs ``swap`` just before it opens a file: the folder of the lock changes after the host
+    chose and checked the path, as an ordinary concurrent edit would."""
+
+    def __init__(self, report: ToolReport, swap: Any) -> None:
+        self.report = report
+        self.swap = swap
+
+    def open_input(self, path: Any, **options: Any) -> Any:
+        self.swap()
+        return self.report.open_input(path, **options)
+
+
+def test_a_lock_folder_linked_out_of_the_package_between_the_check_and_the_open_is_refused_by_the_opener(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    lock, lock_path = built_in_world(tmp_path, site, wheels)
+    host = host_of(tmp_path, site, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache"))
+    outside = (
+        tmp_path / "project" / "locks"
+    )  # an allowed root, but not alpha's package, holding the same bytes
+    outside.mkdir()
+    (outside / "requirements.txt").write_text(lock)
+
+    def swap() -> None:
+        if not lock_path.parent.is_symlink():  # the host resolved a folder; the opener now finds a link out
+            shutil.rmtree(lock_path.parent)
+            lock_path.parent.symlink_to(outside)
+
+    report = report_of(tmp_path, site)
+    try:
+        with pytest.raises(InputOutsideRoots):
+            host.open_inputs(SwappingReport(report, swap), ["alpha"])  # type: ignore[arg-type]
+    finally:
+        host.close()
+    report.freeze()
+    assert [row for row in named(report.inputs) if row[1].endswith("requirements.txt")] == []
+    assert [finding.code for finding in report.refusals] == ["chain.provenance.input_outside_roots"]
+
+
+def test_a_nested_package_moved_and_linked_back_between_the_check_and_the_open_refuses_the_outer_owner(
+    tmp_path: Path, site: Path, wheels: Path
+) -> None:
+    # The host checks that the shared lock lies in both packages; then inner moves to a sibling of outer and leaves a
+    # link behind. The lock now resolves outside outer's package, which the opener must refuse (data-model.md).
+    _, host = shared_lock_world(tmp_path, site, wheels)
+    inner = tmp_path / "user" / "outer" / "inner"
+    sibling = tmp_path / "user" / "sibling"
+
+    def swap() -> None:
+        if not inner.is_symlink():
+            inner.rename(sibling)
+            inner.symlink_to(sibling)
+
+    report = report_of(tmp_path, site)
+    try:
+        with pytest.raises(InputOutsideRoots) as refused:
+            host.open_inputs(SwappingReport(report, swap), ["outer", "inner"])  # type: ignore[arg-type]
+    finally:
+        host.close()
+    report.freeze()
+    assert inner.is_symlink()  # the swap ran before the open
+    assert str(refused.value) == "A reported input resolves outside the folder it must stay in."
+    assert [row for row in named(report.inputs) if row[1].endswith(LOCK_PATH)] == []
+    assert [finding.code for finding in report.refusals] == ["chain.provenance.input_outside_roots"]
+
+
+def test_a_settings_symlink_retargeted_after_discovery_is_refused_as_manifest_changed(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
+    project = tmp_path / "project"
+    project.mkdir(exist_ok=True)
+    (project / "first.toml").write_text(selecting("alpha"))
+    (project / "second.toml").write_text(selecting("alpha"))  # the same bytes: only the target differs
+    (project / "benchhand.toml").symlink_to("first.toml")
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, None, builder=builder)
+    opened = host.open_inputs(report_of(tmp_path, site), ["alpha"])  # the call opens its files
+    (project / "benchhand.toml").unlink()
+    (project / "benchhand.toml").symlink_to("second.toml")
+    spawned = spawns(monkeypatch)
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.open_inputs(report_of(tmp_path, site), ["alpha"])
+        lease = host.lease("alpha", inputs=opened)
+    finally:
+        host.close()
+    changed = (
+        "infra.provider.manifest_changed",
+        "a benchhand.toml leads to another file than the one discovery read, so the call is refused; "
+        "restart to pick up the change",
+    )
+    assert (refused.value.code, refused.value.message) == changed
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == changed
+    assert fake_uv.commands() == []
+    assert spawned == []
