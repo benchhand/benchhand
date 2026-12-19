@@ -138,6 +138,7 @@ from benchhand_core.record.model import (
     Trials,
     VerificationRow,
     as_json,
+    recheck_exclusive_fields,
 )
 from benchhand_core.record.rules import run_limits
 from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic, write_new
@@ -807,6 +808,16 @@ def read_inconsistent() -> RecordTransactionError:
     return RecordTransactionError(TXN_GENERATION, message, code=READ_INCONSISTENT)
 
 
+def read_decisions(root: Path) -> dict[str, Decision]:
+    """Every decision record under `root/design/decisions` that reads and meets its contract, by id, as one pass of
+    the record reader reads them: a file that doesn't read is left out, so a citation of it approves nothing
+    (`cites_approval`). It takes no lock and writes nothing; a caller that needs one committed state samples the
+    transaction state around it."""
+    reader = _Reader(root)
+    reader.decisions()
+    return reader.read.decisions
+
+
 def _read_once(root: Path, *, from_legacy: bool) -> RecordRead:
     reader = _Reader(root, from_legacy=from_legacy)
     read = reader.read
@@ -931,8 +942,9 @@ def _check_one_file_per_decision(root: Path, key: str, path: str) -> None:
 
 
 def _checked_decision(key: str, decision: Decision) -> tuple[str, Any]:
-    """The decision file's path and front matter as data, after checking its file name, its front matter and
-    that its id is `key`. Reads no file."""
+    """The decision file's path and front matter as data, after checking its file name, its front matter, that
+    its id is `key` and that a recheck record carries none of accepts, confirms or migrated_gate
+    (`decision.recheck_exclusive`, which record validation reports on a file written another way). Reads no file."""
     path = documents.decision_path(f"{key}-{decision.slug}.md")
     _check_decision_name(path, decision.slug)
     front = as_json(decision.front)
@@ -940,6 +952,12 @@ def _checked_decision(key: str, decision: Decision) -> tuple[str, Any]:
     if front["id"] != key:
         message = f"front matter id {front['id']} is saved as {key}"
         raise RecordError(path, message, code="decision.id_mismatch")
+    if found := recheck_exclusive_fields(decision):
+        message = (
+            f"{key} records a lowered recheck threshold and carries {', '.join(found)}; a recheck decision is "
+            "audit only and carries none of accepts, confirms or migrated_gate"
+        )
+        raise RecordError(path, message, code="decision.recheck_exclusive")
     return path, front
 
 

@@ -42,7 +42,7 @@ from benchhand_core.flow.basis import BASIS_KINDS, changed_items
 from benchhand_core.flow.item_states import ItemStates, human_approvals
 from benchhand_core.flow.migration import JudgedCommitments
 from benchhand_core.middleware.digest import canonical_sha256
-from benchhand_core.record.model import Record
+from benchhand_core.record.model import Record, cites_approval
 
 __all__ = ["NO_HISTORY", "ActivationFacts", "BasisHistory", "basis_sha256", "commitment_facts"]
 
@@ -66,7 +66,10 @@ def basis_sha256(basis: Sequence[BasisItem]) -> str:
 
 def _owner_commits(record: Record, commitment: Commitment) -> bool:
     """Whether the commitment's decision is the owner's approval in chat, with their quoted words, that scopes this
-    commitment's kind, version and basis."""
+    commitment's kind, version and basis. A decision that approves nothing (`cites_approval`), such as a recheck
+    record, commits nothing (spec 013, FR-043)."""
+    if not cites_approval(commitment.decision, record.decisions):
+        return False
     front = next((front for front in human_approvals(record) if front.id == commitment.decision), None)
     approval = front.approval if front is not None else None
     owner = record.product.owner
@@ -179,8 +182,12 @@ class ActivationFacts:
     history: BasisHistory = field(default=NO_HISTORY)
 
     def migrated_gate_version(self, decision: str) -> str | None:
+        """The version the frozen marker names when it cites `decision` and that decision approves
+        (`cites_approval`); a freeze on a recheck record, or any decision that approves nothing, dates no gate."""
         frozen = self.record.product.flow.frozen
-        return frozen.version if frozen is not None and frozen.decision == decision else None
+        if frozen is None or frozen.decision != decision:
+            return None
+        return frozen.version if cites_approval(decision, self.record.decisions) else None
 
     def commitment_states(self, commitments: Sequence[Commitment]) -> JudgedCommitments | None:
         found = commitment_facts(self.record, commitments, self.states, self.history)

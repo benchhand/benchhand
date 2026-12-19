@@ -71,6 +71,7 @@ direction: right
     "chosen_options": "nonblank_text[1..*]"
     "carry_forward": "carry_forward"
     "policy": "policy_scope"
+    "recheck": "recheck_scope"
   }
   "record_decision__acceptance_scope": {
     class: owned
@@ -102,6 +103,14 @@ direction: right
     shape: sql_table
     "before": "sha256" { constraint: "req" }
     "after": "sha256" { constraint: "req" }
+  }
+  "record_decision__recheck_scope": {
+    class: owned
+    label: "recheck_scope  «type»"
+    shape: sql_table
+    "from": "stage" { constraint: "req" }
+    "to": "stage" { constraint: "req" }
+    "impact": "sha256" { constraint: "req" }
   }
   "record_decision": {
     class: union
@@ -140,3 +149,4 @@ direction: right
 "aggregate__record_decision"."record_decision__design_decision"."migrated_gate" -> "aggregate__record_decision"."record_decision__migrated_gate": "migrated_gate [0..1]" { class: composition }
 "aggregate__record_decision"."record_decision__design_decision"."carry_forward" -> "aggregate__record_decision"."record_decision__carry_forward": "carry_forward [0..1]" { class: composition }
 "aggregate__record_decision"."record_decision__design_decision"."policy" -> "aggregate__record_decision"."record_decision__policy_scope": "policy [0..1]" { class: composition }
+"aggregate__record_decision"."record_decision__design_decision"."recheck" -> "aggregate__record_decision"."record_decision__recheck_scope": "recheck [0..1]" { class: composition }
