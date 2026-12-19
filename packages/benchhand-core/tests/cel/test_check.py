@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""CelHost.check and CelHost.program (spec 002, FR-025, FR-026, FR-049; SC-001), and the string literal of a
-rule-list output."""
+"""CelHost.check and CelHost.program (spec 002, FR-025, FR-026, FR-049; SC-001), the string literal of a
+rule-list output, and the load-time check of a part's design-parameter rules (FR-044)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_contracts.models.record.part_schema import Part
+from benchhand_contracts.validation import violations
 from benchhand_core.cel import (
     CelHost,
     CheckedProgram,
@@ -25,9 +27,13 @@ from benchhand_core.cel import (
 from benchhand_core.cel.findings import (
     CHECK_FAILED,
     CHECK_OUTPUT_TYPE,
+    EVAL_UNKNOWN,
     LATER_ISSUE_MESSAGE,
     LIMIT_EXCEEDED,
     NESTING_MESSAGE,
+    PARAMETERS_DIMENSION_MISMATCH,
+    PARAMETERS_RULE_FAILED,
+    PARAMETERS_UNRESOLVED_READ,
 )
 from benchhand_core.cel.host import (
     PACKAGED_PROFILES,
@@ -37,7 +43,8 @@ from benchhand_core.cel.host import (
     _verified_bundle_program,
     engine_issues,
 )
-from benchhand_core.cel.limits import MAX_EXPRESSION_DEPTH
+from benchhand_core.cel.limits import MAX_AUTHORED_TEXT_BYTES, MAX_EXPRESSION_DEPTH
+from benchhand_core.cel.parameters import ParameterRulesCheck, check_parameter_rules
 from cel_expr_python import cel
 
 from .conftest import GATE, TEST_PART, generated_host, rewrite_manifest
@@ -46,6 +53,7 @@ CHECKS = "rule_list.checks_by_iteration"
 GATE_TYPE = "benchhand.contracts.flow.activation.GateFacts"
 PART_TYPE = "benchhand.contracts.record.part.Part"
 SELECTOR = "flow.reapproval_scope"
+PART_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json"
 SCOPES = {
     ScopeSlot.gate_requirement: GATE,
     ScopeSlot.checks_by_iteration: CHECKS,
@@ -437,3 +445,342 @@ def test_string_literal_recognises_every_spelling_of_one_literal(expression: str
 )
 def test_string_literal_refuses_anything_but_one_literal(expression: str) -> None:
     assert string_literal(expression) is None
+
+
+# --- the rules across a part's design parameters (FR-044, FR-049) ------------------------------------------
+
+
+PN = "TST-0001"
+PART_FILE = "design/parts/TST-0001/part.yaml"
+GUARDS = (
+    "has(part.parameters.boss_diameter.default.value) && has(part.parameters.hole_diameter.default.value) && "
+)
+BOSS_WALL = GUARDS + (
+    "part.parameters.boss_diameter.default.value - part.parameters.hole_diameter.default.value >= 4.0"
+)
+BOSS_WALL_MESSAGE = "The boss wall around the hole is under 2 mm: widen the boss or shrink the hole"
+ANGLE_GUARDS = (
+    "has(part.parameters.hole_diameter.default.value) && has(part.parameters.draft_angle.default.value) && "
+)
+
+
+def _quantity(value: float, units: str) -> dict[str, object]:
+    return {"value": value, "units": units}
+
+
+def _parameter(default: float, low: float, high: float, units: str, description: str) -> dict[str, object]:
+    return {
+        "description": description,
+        "default": _quantity(default, units),
+        "min": _quantity(low, units),
+        "max": _quantity(high, units),
+        "role": "editable",
+    }
+
+
+def _part(rules: dict[str, dict[str, str]], **parameters: dict[str, object]) -> Part:
+    """A synthetic made part with a hole in a boss: a 5 mm hole, a 0.012 m boss and a 3 deg draft, unless
+    ``parameters`` replaces one, and ``rules``."""
+    stated = {
+        "hole_diameter": _parameter(5, 3, 8, "mm", "Diameter of the pivot hole"),
+        "boss_diameter": _parameter(0.012, 0.01, 0.02, "m", "Outside diameter of the boss around the hole"),
+        "draft_angle": _parameter(3, 1, 5, "deg", "Draft of the boss's outer wall"),
+    }
+    record = {
+        "PN": PN,
+        "rev": "X1",
+        "title": "Pivot plate",
+        "material": "PETG",
+        "process": "fdm",
+        "finish": "As printed",
+        "mass_target": 20,
+        "make_buy": "make",
+        "parameters": stated | parameters,
+        "parameter_rules": rules,
+    }
+    assert violations(PART_SCHEMA, record) == []
+    return Part.model_validate(record)
+
+
+def _rule(condition: str, message: str = BOSS_WALL_MESSAGE) -> dict[str, str]:
+    return {"condition": condition, "message": message}
+
+
+def _codes(check: ParameterRulesCheck) -> list[str]:
+    return [finding.code for finding in check.findings]
+
+
+class Test_design_parameters:  # named so that `-k design_parameters` selects these cases (bead bhn-fale)
+    def test_rule_holds(self) -> None:
+        # The 12 mm boss around the 5 mm hole leaves a 3.5 mm wall: 12 - 5 >= 4.
+        check = check_parameter_rules(_part({"boss_wall": _rule(BOSS_WALL)}))
+        assert check == ParameterRulesCheck((), False)
+
+    def test_rule_false(self) -> None:
+        thin = GUARDS + (
+            "part.parameters.boss_diameter.default.value - part.parameters.hole_diameter.default.value >= 8.0"
+        )
+        check = check_parameter_rules(
+            _part({"boss_wall": _rule(thin), "boss_fits": _rule(BOSS_WALL, "unused")})
+        )
+        assert check.refused is False, "a false rule reports its error and the load goes on"
+        (finding,) = check.findings
+        assert finding.model_dump(mode="json", exclude_none=True) == {
+            "code": PARAMETERS_RULE_FAILED,
+            "severity": "error",
+            "path": PART_FILE,
+            "pointer": "/parameter_rules/boss_wall/condition",
+            "subject": PN,
+            "message": (
+                f"part {PN}, rule boss_wall: {BOSS_WALL_MESSAGE} (parameters read: boss_diameter, hole_diameter)"
+            ),
+        }
+
+    def test_rule_false_text(self) -> None:
+        secret = "sk-live-7f3a9c2e11d04b6a"
+        message = "\x1b[31mBoss wall too thin\n" + "A" * 2000
+        part = _part(
+            {
+                "boss_wall": _rule(BOSS_WALL, message),
+                "unknown": _rule("has(part.parameters.missing.default.value)"),
+            },
+            hole_diameter=_parameter(9.8765, 3, 10, "mm", f"Diameter of the pivot hole {secret}"),
+        )
+        check = check_parameter_rules(part)
+        mismatch = check_parameter_rules(
+            _part(
+                {
+                    "mixed": _rule(
+                        ANGLE_GUARDS
+                        + "part.parameters.hole_diameter.default.value > part.parameters.draft_angle.default.value"
+                    )
+                },
+                hole_diameter=_parameter(9.8765, 3, 10, "mm", f"Diameter of the pivot hole {secret}"),
+            )
+        )
+        assert _codes(check) == [PARAMETERS_RULE_FAILED, EVAL_UNKNOWN]
+        assert _codes(mismatch) == [PARAMETERS_DIMENSION_MISMATCH]
+        dumped = [f.model_dump_json() for f in (*check.findings, *mismatch.findings)]
+        for text in dumped:
+            assert secret not in text
+            assert "9.8765" not in text and "98765" not in text
+            assert "12.0" not in text and "0.012" not in text
+        authored = "\\x1b[31mBoss wall too thin\\n" + "A" * 996
+        assert len(authored.encode("utf-8")) == MAX_AUTHORED_TEXT_BYTES == 1024
+        assert check.findings[0].message == (
+            f"part {PN}, rule boss_wall: {authored} (parameters read: boss_diameter, hole_diameter)"
+        )
+        assert "\x1b" not in check.findings[0].message and "\n" not in check.findings[0].message
+
+    @pytest.mark.parametrize(
+        ("operation", "expression"),
+        [
+            (
+                "compare",
+                "part.parameters.hole_diameter.default.value < part.parameters.draft_angle.default.value",
+            ),
+            (
+                "add",
+                "part.parameters.hole_diameter.default.value + part.parameters.draft_angle.default.value > 10.0",
+            ),
+        ],
+    )
+    def test_dimension_mismatch(self, operation: str, expression: str) -> None:
+        check = check_parameter_rules(
+            _part({"draft_clear": _rule(ANGLE_GUARDS + expression), "boss_wall": _rule(BOSS_WALL)})
+        )
+        assert check.refused is True, f"a rule that mixes dimensions ({operation}) stops the load"
+        (finding,) = check.findings
+        assert (finding.code, finding.path, finding.pointer, finding.subject) == (
+            PARAMETERS_DIMENSION_MISMATCH,
+            PART_FILE,
+            "/parameter_rules/draft_clear/condition",
+            PN,
+        )
+        assert finding.message == (
+            f"part {PN}, rule draft_clear: the condition compares, adds or subtracts values of different "
+            "dimensions: hole_diameter against draft_angle"
+        )
+
+    @pytest.mark.parametrize(
+        ("expression", "sides"),
+        [
+            ("(HOLE > 1.0 ? HOLE : ANGLE) > 0.0", "hole_diameter against draft_angle"),
+            ("math.greatest(HOLE, ANGLE) > 0.0", "hole_diameter against draft_angle"),
+            ("HOLE * HOLE > HOLE", "hole_diameter against hole_diameter"),
+            ("HOLE / ANGLE > HOLE", "draft_angle, hole_diameter against hole_diameter"),
+            (
+                'part.parameters[["hole_diameter"][0]].default.?value.orValue(0.0) < HOLE',
+                "a parameter read by a computed name against hole_diameter",
+            ),
+            ("part.parameters.hole_diameter.min.value - ANGLE > 0.0", "hole_diameter against draft_angle"),
+        ],
+    )
+    def test_dimension_mismatch_in_every_form_stops_the_load(self, expression: str, sides: str) -> None:
+        hole, angle = (
+            "part.parameters.hole_diameter.default.value",
+            "part.parameters.draft_angle.default.value",
+        )
+        guarded = ANGLE_GUARDS + "has(part.parameters.hole_diameter.min.value) && "
+        condition = guarded + f"({expression})".replace("HOLE", hole).replace("ANGLE", angle)
+        check = check_parameter_rules(_part({"mixed": _rule(condition)}))
+        assert (check.refused, _codes(check)) == (True, [PARAMETERS_DIMENSION_MISMATCH])
+        assert check.findings[0].message.endswith(f"different dimensions: {sides}")
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "BOSS / HOLE >= 2.0",
+            "BOSS * HOLE > HOLE * HOLE",
+            "math.abs(BOSS - HOLE) >= 4.0 && ANGLE <= 5.0",
+            "math.greatest(BOSS, HOLE) > HOLE && int(BOSS) > int(HOLE)",
+            'part.parameters.exists(name, name == "hole_diameter") && [1.0, 2.0].all(x, x < HOLE)',
+            "part.parameters.hole_diameter.default.units == part.parameters.draft_angle.default.units || ANGLE > 0.0",
+            'part.parameters.all(name, part.parameters[name].role == "editable")',
+            '"hole_diameter" in part.parameters && part.parameters.size() == 3 && has(part.parameters.boss_diameter)'
+            " && HOLE < BOSS",
+        ],
+    )
+    def test_rules_of_one_dimension_load(self, expression: str) -> None:
+        hole, boss = (
+            "part.parameters.hole_diameter.default.value",
+            "part.parameters.boss_diameter.default.value",
+        )
+        angle = "part.parameters.draft_angle.default.value"
+        condition = (
+            GUARDS
+            + "has(part.parameters.draft_angle.default.value) && "
+            + f"({expression})".replace("HOLE", hole).replace("BOSS", boss).replace("ANGLE", angle)
+        )
+        assert check_parameter_rules(_part({"same": _rule(condition)})) == ParameterRulesCheck((), False)
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            # A 5 mm hole against a 3 deg draft: true, so an alias the check can't follow would pass it.
+            "[part.parameters].exists(p, has(p.hole_diameter.default.value) && has(p.draft_angle.default.value)"
+            " && p.hole_diameter.default.value > p.draft_angle.default.value)",
+            "[part.parameters].all(p, has(p.hole_diameter.default.value) && has(p.draft_angle.default.value)"
+            " && p.hole_diameter.default.value > p.draft_angle.default.value)",
+            "[part.parameters].map(p, p.hole_diameter.?default.?value.orValue(0.0)).all(x, x > ANGLE)",
+            "(ANGLE > 0.0 ? part.parameters : part.parameters).hole_diameter.?default.?value.orValue(0.0) > ANGLE",
+            '{"p": part.parameters}["p"].hole_diameter.?default.?value.orValue(0.0) > ANGLE',
+            "[part].exists(q, q.parameters.hole_diameter.?default.?value.orValue(0.0)"
+            " > q.parameters.draft_angle.?default.?value.orValue(0.0))",
+            'part.?parameters.value()["hole_diameter"].?default.?value.orValue(0.0) > ANGLE',
+            # A parameter's value in a list, a map or a message: the check can't follow it out of one.
+            '[{"reading": HOLE}][0].reading > ANGLE',
+            "{int(HOLE): true}.exists(k, k > int(ANGLE))",
+            '{"reading": HOLE}.reading > ANGLE',
+            "[HOLE, BOSS][0] > 1.0",
+            "[HOLE].exists(x, x > ANGLE)",
+            "{int(HOLE): 1}.size() == 1",
+            "google.protobuf.DoubleValue{value: HOLE} > 1.0",
+            "part.parameters.map(name, HOLE).size() == 3",
+            'dyn(part.parameters.hole_diameter).exists(field, field == "default")',
+        ],
+        ids=[
+            "exists",
+            "all",
+            "map",
+            "ternary",
+            "map-literal",
+            "part-alias",
+            "optional-select",
+            "list-of-map-field",
+            "map-key-range",
+            "map-value",
+            "list-element",
+            "list-range",
+            "map-key",
+            "message-field",
+            "map-macro",
+            "parameter-range",
+        ],
+    )
+    def test_reads_the_check_cant_follow_stop_the_load(self, expression: str) -> None:
+        hole, boss, angle = (
+            "part.parameters.hole_diameter.default.value",
+            "part.parameters.boss_diameter.default.value",
+            "part.parameters.draft_angle.default.value",
+        )
+        condition = (
+            GUARDS
+            + "has(part.parameters.draft_angle.default.value) && "
+            + f"({expression})".replace("HOLE", hole).replace("BOSS", boss).replace("ANGLE", angle)
+        )
+        check = check_parameter_rules(_part({"aliased": _rule(condition), "boss_wall": _rule(BOSS_WALL)}))
+        assert check.refused is True, "a read the check can't follow fails closed: the load stops"
+        (finding,) = check.findings
+        assert (finding.code, finding.path, finding.pointer, finding.subject) == (
+            PARAMETERS_UNRESOLVED_READ,
+            PART_FILE,
+            "/parameter_rules/aliased/condition",
+            PN,
+        )
+        assert finding.message == (
+            f"part {PN}, rule aliased: the condition puts a parameter's value, part or part.parameters where the "
+            "dimension check can't follow it"
+        )
+        assert finding.action is not None and "don't put it in a list, map or message" in finding.action
+
+    def test_rule_unknown(self) -> None:
+        # The rule reads a parameter the part doesn't state, so its evaluation fails: UNKNOWN, never a pass.
+        check = check_parameter_rules(
+            _part(
+                {
+                    "vent": _rule("has(part.parameters.vent_diameter.default.value)"),
+                    "boss_wall": _rule(BOSS_WALL),
+                }
+            )
+        )
+        assert check.refused is False
+        (finding,) = check.findings
+        assert (finding.code, finding.pointer, finding.message) == (
+            EVAL_UNKNOWN,
+            "/parameter_rules/vent/condition",
+            f"part {PN}, rule vent: the evaluation read a map key that the map doesn't hold",
+        )
+
+    def test_canonical_units(self) -> None:
+        # The boss is stated in m and the hole in mm. Read in mm, the boss is 12, which a rule compares with the
+        # hole and with literals in mm; read as stated (0.012) the first two would fail and the third pass.
+        boss = "part.parameters.boss_diameter.default.value"
+        hole = "part.parameters.hole_diameter.default.value"
+        check = check_parameter_rules(
+            _part(
+                {
+                    "wider": _rule(f"{GUARDS}{boss} > {hole}"),
+                    "twelve": _rule(f"{GUARDS}{boss} == 12.0 && {hole} == 5.0"),
+                    "under_one": _rule(f"{GUARDS}{boss} < 1.0", "the boss is under 1 mm"),
+                }
+            )
+        )
+        assert [(f.code, f.pointer) for f in check.findings] == [
+            (PARAMETERS_RULE_FAILED, "/parameter_rules/under_one/condition")
+        ]
+
+    def test_part_rules_contract(self) -> None:
+        part = schema_at(PART_SCHEMA)
+        assert part["x-version"] == "2.1.0"
+        assert part["properties"]["parameter_rules"] == {
+            "type": "object",
+            "additionalProperties": {"$ref": "#/$defs/parameter_rule"},
+            "propertyNames": {"$ref": "common.schema.json#/$defs/semantic_id"},
+            "description": part["properties"]["parameter_rules"]["description"],
+        }
+        rule = schema_at(f"{PART_SCHEMA}#/$defs/parameter_rule")
+        assert rule["required"] == ["condition", "message"]
+        assert rule["properties"]["condition"]["$ref"].endswith("common/cel.schema.json#/$defs/CelExpression")
+        stated = _part({"boss_wall": _rule(BOSS_WALL)}).model_dump(
+            mode="json", by_alias=True, exclude_none=True
+        )
+        assert violations(PART_SCHEMA, stated) == []
+        for rules in (
+            {"boss_wall": {"condition": BOSS_WALL}},
+            {"boss_wall": {"message": BOSS_WALL_MESSAGE}},
+            {"boss_wall": _rule("")},
+            {"boss_wall": _rule(BOSS_WALL) | {"severity": "warning"}},
+            {"Boss-Wall": _rule(BOSS_WALL)},
+        ):
+            assert violations(PART_SCHEMA, stated | {"parameter_rules": rules}) != [], rules

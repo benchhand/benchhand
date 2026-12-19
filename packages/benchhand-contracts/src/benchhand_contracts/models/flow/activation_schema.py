@@ -12,6 +12,7 @@ from ..record import (
     common_schema,
     decision_schema,
     manufacturing_findings_schema,
+    part_schema,
     policy_schema,
     product_schema,
 )
@@ -64,6 +65,26 @@ class Activation(RootModel[Any]):
                             "release": 12,
                         }
                     },
+                },
+                {
+                    "part": {
+                        "parameters": {
+                            "grip_diameter": {
+                                "description": "Outside diameter of the knob's grip",
+                                "default": {"value": 32, "units": "mm"},
+                                "min": {"value": 24, "units": "mm"},
+                                "max": {"value": 45, "units": "mm"},
+                                "role": "editable",
+                            },
+                            "rib_pitch_angle": {
+                                "description": "Angle between two neighbouring ribs",
+                                "default": {"value": 30, "units": "deg"},
+                                "min": {"value": 15, "units": "deg"},
+                                "max": {"value": 60, "units": "deg"},
+                                "role": "derived",
+                            },
+                        }
+                    }
                 },
             ],
             title="benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
@@ -1133,6 +1154,18 @@ class DispatchActivation(ContractModel):
     """
 
 
+class DesignParameterFacts(ContractModel):
+    """
+    One part's design parameters by name, as its part.yaml states them (Records.Part.parameter_spec) but with each default, min and max converted to its dimension's canonical unit (spec 005, to_canonical), so that a rule never compares values in two units. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    parameters: dict[str, part_schema.ParameterSpec]
+
+
 class CommitmentStates(ContractModel):
     """
     The state of every commitment the record holds. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
@@ -1332,6 +1365,18 @@ class RigorActivation(ContractModel):
     )
     policy: RigorPolicy
     record: RecordFacts
+
+
+class DesignParametersActivation(ContractModel):
+    """
+    What a rule across one part's design parameters sees (spec 002, FR-044): the part's parameters, in canonical units
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    part: DesignParameterFacts
 
 
 class GateActivation(ContractModel):

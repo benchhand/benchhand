@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/part.schema.json",
   "title": "benchhand part record (design/parts/<PN>/part.yaml)",
   "description": "One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.",
-  "x-version": "2.0.0",
+  "x-version": "2.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -273,6 +273,16 @@
       },
       "additionalProperties": {
         "$ref": "#/$defs/parameter_spec"
+      }
+    },
+    "parameter_rules": {
+      "description": "The rules across the part's design parameters, by name (spec 002, FR-044; lead decision 002-Q2), such as a hole that must stay clear of a boss. The flow's load checks each condition in spec 002's design_parameters scope and evaluates it: a false condition is an error finding with the rule's message, and the load goes on. Each name is a semantic_id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/semantic_id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/parameter_rule"
       }
     }
   },
@@ -892,6 +902,12 @@
           },
           "role": "derived"
         }
+      },
+      "parameter_rules": {
+        "ribs_fit_the_circle": {
+          "condition": "has(part.parameters.rib_pitch_angle.default.value) && has(part.parameters.grip_ribs.default.value) && part.parameters.rib_pitch_angle.default.value * part.parameters.grip_ribs.default.value <= 360.0",
+          "message": "The ribs at their pitch go round the grip more than once: lower the rib count or the pitch"
+        }
       }
     },
     {
@@ -1029,6 +1045,25 @@
     }
   ],
   "$defs": {
+    "parameter_rule": {
+      "description": "One rule across a part's design parameters: a condition that must hold, and the message a false condition reports. The condition sees the part's parameters with each default, min and max in its dimension's canonical unit, and may not compare, add or subtract two parameters of different dimensions (spec 002, FR-044). The message is design text: the host bounds it and escapes its control characters, and the finding names the parameters, never their values (FR-049)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "message"
+      ],
+      "properties": {
+        "condition": {
+          "description": "a bool expression over part.parameters, such as part.parameters.boss_diameter.default.value - part.parameters.hole_diameter.default.value >= 4.0 behind its has() guards",
+          "$ref": "../common/cel.schema.json#/$defs/CelExpression"
+        },
+        "message": {
+          "description": "what a false condition reports",
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      }
+    },
     "parameter_spec": {
       "description": "One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)",
       "type": "object",
