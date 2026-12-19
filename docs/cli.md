@@ -83,7 +83,7 @@ The table holds for both modes. Without `--json`, stdout holds the text output i
 
 The text output has one line for each finding: `<severity> <code> <location>: <message>`. The line after it, `  fix: <action>`, gives the fix. The first actionable finding comes first. A refusal ends with `refused: <reason>`. A command adds the lines of an `ok` payload: `config list` one line for each limit, and `doctor` its check table. A path under the home folder is shown as `~` in every human-readable stream.
 
-`doctor` prints one block for each check: `<status> <id> (required|optional): <title>`, then its reason, its facts and its fix, each on a line of its own, and last a line for the report's status. That status covers the required checks only. While spec 008's finding for a check isn't built, the checks are in the payload and the envelope has no finding of its own for them.
+`doctor` prints one block for each check: `<status> <id> (required|optional): <title>`, then its reason, its facts and its fix, each on a line of its own, and last a line for the report's status. That status covers the required checks only. Each check that isn't `pass` or `skip` is also a finding of the envelope: code `doctor.<check id>.<status>`, severity `error` for a failed required check and `warning` otherwise, the check's fix as `action`, and the check id as `subject`. A finding about the user's `benchhand.toml` names it in `host_path` with `~` for the home folder.
 
 ## `--json`
 

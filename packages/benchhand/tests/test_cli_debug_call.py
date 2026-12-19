@@ -123,7 +123,10 @@ def test_a_read_tool_prints_its_envelope_on_stdout_through_the_debug_surface(
 
     # the text output shows the payload, and no argument means {}
     code, text, _err = _run(["debug", "call", "env.doctor"], capsys)
-    assert (code, json.loads(text)["status"]) == (1, "unknown")
+    assert text.startswith(
+        "warning doctor.chromium.unknown chromium:"
+    )  # the findings come before the payload
+    assert (code, json.loads(text[text.index("{\n") :])["status"]) == (1, "unknown")
 
 
 def test_a_dash_reads_the_arguments_from_stdin(

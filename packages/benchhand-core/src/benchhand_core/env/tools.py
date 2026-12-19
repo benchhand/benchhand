@@ -6,7 +6,8 @@
 
 It runs ``DoctorService`` over the Phase 3 sources and returns status ``ok``, the verdict of the report's status, and
 the report as the payload. ``benchhand doctor`` and the MCP tool share it, so both give one report (FR-026). Until
-spec 008's machine finding lands (bhn-xl9n) the checks stay in the payload, with no finding of their own.
+the checks are in the payload, and each one that isn't ``pass`` or ``skip`` is also a finding (``doctor.<id>.<status>``,
+spec 009 FR-009).
 
 The body reports its inputs to the call's ``ToolReport`` (FR-058): each configuration file the loader read, through
 the run's inputs, and ``design/product.yaml`` when the FEA gate read it, under the project, with the digest of the
@@ -20,8 +21,10 @@ environment its one probe, ``uv --version``, runs in."""
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.env.doctor_schema import DoctorInput, DoctorReport, DoctorStatus
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 
@@ -32,6 +35,7 @@ from benchhand_core.record.rules import run_limits
 
 from .checks import ConfigCheck, phase3_sources
 from .doctor import DoctorService
+from .findings import doctor_findings
 
 __all__ = ["VERDICT_OF_STATUS", "env_doctor_body"]
 
@@ -77,9 +81,10 @@ def env_doctor_body(inputs: RunInputs) -> ToolBody:
         _arguments(call)
         inputs.report_config(call)
         reads: dict[str, bytes] = {}
+        config = ConfigCheck(inputs.config_findings, inputs.limits)
         sources = phase3_sources(
             environ=inputs.environ,
-            config=ConfigCheck(inputs.config_findings, inputs.limits),
+            config=config,
             project_root=call.context.project_root,
             on_read=reads.__setitem__,
         )
@@ -90,13 +95,19 @@ def env_doctor_body(inputs: RunInputs) -> ToolBody:
             report = service.run()
         if call.context.project_root is not None:
             _report_reads(call, call.context.project_root, reads)
-        return _envelope(report)
+        lead = config.lead
+        return _envelope(report, {config.id: lead} if lead is not None else {})
 
     return body
 
 
-def _envelope(report: DoctorReport) -> Envelope:
+def _envelope(report: DoctorReport, places: Mapping[str, Finding]) -> Envelope:
     payload = report.model_dump(mode="json", by_alias=True, exclude_none=True)
     return build(
-        ResultParts(status=EnvelopeStatus.ok, payload=payload, check=[VERDICT_OF_STATUS[report.status]])
+        ResultParts(
+            status=EnvelopeStatus.ok,
+            findings=doctor_findings(report.checks, places),
+            payload=payload,
+            check=[VERDICT_OF_STATUS[report.status]],
+        )
     )

@@ -22,6 +22,7 @@ import pytest
 import yaml
 from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
+from benchhand_contracts import validation
 from benchhand_core.middleware import findings as codes
 from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
@@ -96,7 +97,6 @@ def test_the_exit_code_and_json_of_a_failed_required_check(
     envelope = json.loads(out)
     assert code == 1
     assert (envelope["status"], envelope["verdict"], envelope["payload"]["status"]) == ("ok", "fail", "fail")
-    assert envelope["findings"] == []
     assert err == "doctor: fail\n"
 
 
@@ -174,6 +174,71 @@ def test_an_unreadable_config_file_is_a_failed_config_check(
     config = _checks(json.loads(out)["payload"])["config"]
     assert (code, config["status"]) == (1, "fail")
     assert config["fix"]
+
+
+ENVELOPE_SCHEMA = "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json"
+
+
+def test_each_check_that_isnt_pass_or_skip_is_a_finding_and_the_envelope_validates(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-009, FR-021 (bhn-xl9n): with no uv, a failed required check is an error finding, and each optional or
+    unknown check is a warning, in the check's order after the errors; the envelope validates against its schema
+    and a skipped check has no finding."""
+    _write_user("[chain\nbroken")
+    code, out, _err = _run(["doctor", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 1
+    assert validation.violations(ENVELOPE_SCHEMA, envelope) == []
+    checks = _checks(envelope["payload"])
+    assert (checks["fea.solver"]["status"], checks["freecad"]["status"]) == ("skip", "unknown")
+    summary = [(f["code"], f["severity"], f["subject"]) for f in envelope["findings"]]
+    assert summary == [
+        ("doctor.uv.fail", "error", "uv"),
+        ("doctor.config.fail", "error", "config"),
+        ("doctor.chromium.unknown", "warning", "chromium"),
+        ("doctor.viewer.threejs.unknown", "warning", "viewer.threejs"),
+        ("doctor.freecad.unknown", "warning", "freecad"),
+    ]
+    uv = envelope["findings"][0]
+    assert uv["action"] == UV_FIX
+    assert envelope["guidance"].startswith('The first finding blocks: doctor.uv.fail on "uv"')
+    assert not any(f["code"] == "doctor.fea.solver.skip" for f in envelope["findings"])
+
+
+def test_an_optional_failed_check_is_a_warning_and_a_skipped_one_has_no_finding(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _install_uv(machine)
+    code, out, _err = _run(["doctor", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 1
+    by_code = {f["code"]: f for f in envelope["findings"]}
+    assert "doctor.uv.pass" not in by_code
+    assert by_code["doctor.freecad.unknown"]["severity"] == "warning"
+    assert (
+        by_code["doctor.freecad.unknown"]["action"]
+        == "Upgrade benchhand to a version with the FreeCAD runtime."
+    )
+    assert by_code["doctor.chromium.unknown"]["severity"] == "warning"
+
+
+def test_a_finding_about_the_users_config_shows_the_home_folder_as_a_tilde(
+    machine: Path, capsys: pytest.CaptureFixture[str], private_user_state: Path
+) -> None:
+    """FR-065: the user's benchhand.toml is outside the project, so the finding names it in ``host_path`` with ``~``
+    in place of the home folder, with the line and column of the break."""
+    file = _write_user("[chain\nbroken")
+    code, out, _err = _run(["doctor", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 1
+    assert validation.violations(ENVELOPE_SCHEMA, envelope) == []
+    config = next(f for f in envelope["findings"] if f["code"] == "doctor.config.fail")
+    expected = "~/" + file.relative_to(private_user_state).as_posix()
+    assert config["host_path"] == expected
+    assert config["line"] >= 1 and config["column"] >= 1
+    assert "path" not in config
+    assert str(private_user_state) not in out
 
 
 def _converted_template(root: Path) -> Path:

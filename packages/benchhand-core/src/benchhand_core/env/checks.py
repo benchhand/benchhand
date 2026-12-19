@@ -263,6 +263,13 @@ class ConfigCheck:
         self._findings = tuple(finding.model_copy(deep=True) for finding in (*findings, *resolved))
         self._limit_facts = _limit_facts(limits) if limits is not None else []
 
+    @property
+    def lead(self) -> Finding | None:
+        """The finding that gives the check its status, message and fix (the most severe, the first among equals),
+        which says where the file is; ``None`` when the check passes."""
+        ordered = sorted(self._findings, key=lambda finding: _SEVERITY_RANK[finding.severity])
+        return ordered[0].model_copy(deep=True) if ordered else None
+
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if not self._findings:
