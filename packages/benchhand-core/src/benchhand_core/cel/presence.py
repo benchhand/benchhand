@@ -291,6 +291,15 @@ def _checked(payload: bytes, pool: descriptor_pool.DescriptorPool) -> tuple[Expr
     return decoded.expr, _Checked(dict(decoded.type_map), positions, pool, [])
 
 
+def checked_tree(payload: bytes) -> Expr:
+    """The root ``cel.expr.Expr`` of ``payload``, the serialized ``google.protobuf.Any`` of a ``cel.expr.CheckedExpr``,
+    for a lint over its tree. Raises ``UnreadableExpression`` when the bytes don't decode."""
+    try:
+        return _checked_expr_class().FromString(any_pb2.Any.FromString(payload).value).expr
+    except DecodeError:
+        raise UnreadableExpression from None
+
+
 def presence_refusals(payload: bytes, pool: descriptor_pool.DescriptorPool) -> tuple[Refusal, ...]:
     """The refusals of ``payload``, the serialized ``google.protobuf.Any`` of a ``cel.expr.CheckedExpr`` whose
     messages ``pool`` holds, in source order. Raises ``UnreadableExpression`` when the bytes don't decode, or name

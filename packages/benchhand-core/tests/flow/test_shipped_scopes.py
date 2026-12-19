@@ -239,6 +239,7 @@ MAPPED_CONTRACTS = {
     "flow/flow.schema.json": "each standalone slot of flow.yaml, by its field (flow/loader.py SLOTS)",
     "flow/rules.schema.json": "the rule-list kind the example is named after",
     "policy/contribution.schema.json": "gate requirement",
+    "record/part.schema.json": "a part's parameter_rules, checked by benchhand_core.cel.parameters (cel/test_check.py)",
     "common/cel.schema.json": "gate requirement",
 }
 """The scope each CEL-bearing contract's examples check against in this module."""

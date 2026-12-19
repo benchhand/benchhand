@@ -79,14 +79,20 @@ class DoctorService:
         started = self._clock()
         collision = self._provider_name_check()
         checks = [collision] if collision else _with_warm(self._collect(), self._warm_states)
+        unknown = not collision and (results_unknown or self._source_accepted_unsupported())
         elapsed_ms = max(0, round((self._clock() - started) * 1000))
         return DoctorReport(
             status=fold_status(checks),
             checks=checks,
-            results_unknown=results_unknown,
+            results_unknown=unknown,
             benchhand_version=self._version,
             elapsed_ms=elapsed_ms,
         )
+
+    def _source_accepted_unsupported(self) -> bool:
+        """FR-029: a source that accepted an unsupported FreeCAD says so through ``results_unknown``, true after
+        the run, and the report then says its results are UNKNOWN."""
+        return any(getattr(source, "results_unknown", False) is True for source in self._sources)
 
     def _provider_name_check(self) -> DoctorCheck | None:
         try:

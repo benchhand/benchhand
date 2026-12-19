@@ -19,6 +19,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from . import warnings
+
 OPERATIONS = ("cut", "fuse", "common")
 
 SLACK_RELATIVE = 1e-7
@@ -120,17 +122,40 @@ def _copy(shape: Any) -> Any:
     return BRepBuilderAPI_Copy(shape).Shape()
 
 
+def filler_warnings(filler: Any) -> list[str]:
+    """The warnings OCCT's intersection step reported, one text per distinct kind, with its count when it came more
+    than once. For diagnosis only: nothing decides from them."""
+    from OCP.Message import Message_Gravity
+
+    counts: dict[str, int] = {}
+    for alert in filler.GetReport().GetAlerts(Message_Gravity.Message_Warning):
+        key = str(alert.GetMessageKey())
+        counts[key] = counts.get(key, 0) + 1
+    return [key if count == 1 else f"{key} (x{count})" for key, count in counts.items()]
+
+
 def run_boolean(operation: str, argument: Any, tools: Iterable[Any]) -> Any:
     """One OCCT Boolean, ``cut``, ``fuse`` or ``common``, of ``argument`` with every shape of ``tools``, on copies, so
-    the inputs are left as they were. Raises :class:`GeometryError` when OCCT reports it couldn't carry it out."""
+    the inputs are left as they were. Raises :class:`GeometryError` when OCCT reports it couldn't carry it out.
+
+    The intersection step runs on a filler this function owns and hands to the algorithm, which is the work the
+    algorithm does itself when it is given none, with every option at its default, the fuzzy value included. Owning
+    the filler is what lets its warnings be read, and :func:`benchhand_sdk.warnings.record` keeps them (FR-046)."""
+    from OCP.BOPAlgo import BOPAlgo_PaveFiller
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 
     algorithms = {"cut": BRepAlgoAPI_Cut, "fuse": BRepAlgoAPI_Fuse, "common": BRepAlgoAPI_Common}
     if operation not in algorithms:
         raise ValueError(f"no Boolean operation {operation!r}: one of {', '.join(OPERATIONS)}")
-    algorithm = algorithms[operation]()
-    algorithm.SetArguments(_shape_list([_copy(argument)]))
-    algorithm.SetTools(_shape_list(_copy(tool) for tool in tools))
+    arguments, copied = [_copy(argument)], [_copy(tool) for tool in tools]
+    filler = BOPAlgo_PaveFiller()
+    filler.SetArguments(_shape_list([*arguments, *copied]))
+    filler.SetRunParallel(False)
+    filler.Perform()
+    warnings.record(f"{operation}: {text}" for text in filler_warnings(filler))
+    algorithm = algorithms[operation](filler)
+    algorithm.SetArguments(_shape_list(arguments))
+    algorithm.SetTools(_shape_list(copied))
     algorithm.SetRunParallel(False)
     algorithm.Build()
     if not algorithm.IsDone():

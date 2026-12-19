@@ -4,11 +4,14 @@
 
 """The profile check (spec 005, FR-008, FR-009, FR-047, FR-082 and FR-087; research R12).
 
-`check_profile(root)` reads the record once and returns findings only, each at the location of the offending value:
+`check_profile(root)` reads the record once, and its authored cases in the same pass, so all of one committed state
+(FR-081), and returns findings only, each at the location of the offending value:
 
 - the read errors of every file it reads: product.yaml, requirements.yaml, interfaces.yaml, design/policy.yaml,
   the parts folder and each part file, the cited decision and, while the profile turns FEA off, the listing of
   design/analysis/cases/, so a malformed input is a named finding, never a crash or a pass (FR-047);
+- `record.work_limit`, in place of the reader's `record.too_large`, for a file past a byte, depth or alias bound or
+  a case listing past its bound, and for a record with more part files than `PROFILE_PART_FILES` (FR-083);
 - `profile.missing`, a product with no `flow.profile`;
 - `profile.decision_missing`, a profile that cites no decision; a cited decision with no readable record is
   `decision.reference`, and one that doesn't approve `decision.not_approving` with the approvals reason, both by
@@ -34,15 +37,17 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordMissingError
+from benchhand_core.record.errors import RecordMissingError, RecordTransactionError, RecordWorkLimitError
 from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import as_json
 from benchhand_core.record.profile.cases import authored_cases
 from benchhand_core.record.profile.conflicts import PROFILE, Record, at, conflicts
 from benchhand_core.record.profile.questions import Field, applicable
 from benchhand_core.record.rules.decisions import profile_citation
-from benchhand_core.record.store import RecordRead, read_record
+from benchhand_core.record.store import PROFILE_PART_FILES, RecordRead, read_consistent, read_pass
 
+TOO_LARGE = "record.too_large"
+WORK_LIMIT = "record.work_limit"
 MISSING = "profile.missing"
 DECISION_MISSING = "profile.decision_missing"
 NOT_ASKED = "profile.not_asked"
@@ -54,9 +59,51 @@ LEGACY_STORAGE = (("storage", "results_in_git"), (*PROFILE, "storage_results_in_
 INPUTS = frozenset({documents.PRODUCT.path, documents.REQUIREMENTS.path, documents.INTERFACES.path})
 
 
+Cases = tuple[tuple[str | None, ...], list[Finding]]
+"""The authored FEA cases the check read, and the findings of their listing and reads (`cases.authored_cases`)."""
+
+
 def check_profile(root: Path) -> list[Finding]:
-    """The profile findings of the project at `root`."""
-    read = read_record(root)
+    """The profile findings of the project at `root`. A work bound of FR-083 that a document or the part count is past
+    gives one `record.work_limit` for it, never a partial pass: past `PROFILE_PART_FILES`, counted from the listing
+    the pass reads its parts from, that one finding alone, and no part or case is read."""
+    read, cases = _read(root)
+    refused = _parts_refused(read)
+    if refused is not None:
+        return refused.findings()
+    return [_work_limit(finding) for finding in _check(read, cases)]
+
+
+def _parts_refused(read: RecordRead) -> RecordWorkLimitError | None:
+    """The refusal of a parts folder past `PROFILE_PART_FILES`, when the pass gave one."""
+    for failure in read.errors:
+        if isinstance(failure, RecordWorkLimitError) and failure.path == documents.PARTS_DIR:
+            return failure
+    return None
+
+
+def _work_limit(finding: Finding) -> Finding:
+    """`finding` as `record.work_limit` when it is a refusal at a work bound (`record.too_large`)."""
+    return finding.model_copy(update={"code": WORK_LIMIT}) if finding.code == TOO_LARGE else finding
+
+
+def _read(root: Path) -> tuple[RecordRead, Cases]:
+    """The record and, while the profile turns FEA off, its authored cases, all of one committed state (FR-081):
+    the cases are read in the same pass as the documents, and the pass is checked against the transaction state as
+    a whole, so a commit between them reads both again."""
+
+    def once() -> tuple[RecordRead, Cases]:
+        read = read_pass(root, part_files=PROFILE_PART_FILES)
+        product = None if read.product is None else as_json(read.product)
+        fea_off = at(product, *PROFILE, "fea", "enabled") is False
+        return read, authored_cases(root) if fea_off and _parts_refused(read) is None else ((), [])
+
+    found = read_consistent(root, once)
+    return (RecordRead(errors=[found]), ((), [])) if isinstance(found, RecordTransactionError) else found
+
+
+def _check(read: RecordRead, found: Cases) -> list[Finding]:
+    cases, listing = found
     product = None if read.product is None else as_json(read.product)
     cited = at(product, *PROFILE, "decision")
     findings = _read_errors(read, cited if isinstance(cited, str) else None)
@@ -70,7 +117,6 @@ def check_profile(root: Path) -> list[Finding]:
     parts = {pn: as_json(part) for pn, part in read.parts.items()}
     findings += _citation(cited, read)
     findings += _asked(product, parts)
-    cases, listing = authored_cases(root) if at(profile, "fea", "enabled") is False else ((), [])
     findings += listing
     findings += conflicts(_record(read, product, parts, cases))
     return findings

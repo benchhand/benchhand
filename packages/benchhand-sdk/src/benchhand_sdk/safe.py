@@ -25,21 +25,31 @@ bounds its inputs allow, widened on each side by :func:`volume_slack` of the vol
   smaller input is empty: the inputs don't overlap. The slack of the smaller input, not the larger, so a small valid
   intersection of a large solid is kept.
 
+``safe_cut`` and ``safe_fuse`` take an opt-in guard of keyword arguments (FR-045, see :mod:`benchhand_sdk.guards`):
+``require_change``, ``expected_net_mm3`` with ``tolerance_mm3``, and for a fuse ``single_solid``. A result that breaks
+one is refused with a finding that names it. Without them the edit keeps the generic contract above.
+
 A refused edit raises :class:`SafeEditError`, a ``ValueError``, and accepts no result. A Boolean OCCT can't carry out
 is one too, chained from the kernel's :class:`GeometryError`; any other exception passes through as it is. Too few
-arguments is a plain ``ValueError``, raised before anything else.
+arguments, or a guard that is not well formed, is a plain ``ValueError``, raised before anything else.
+
+The kernel's warnings from the edit's Booleans (FR-046) are kept by :mod:`benchhand_sdk.warnings` and, when the edit
+is refused, added to its error text as ``; kernel warnings: ...``. They are for diagnosis only and never decide the
+outcome.
 """
 
 from __future__ import annotations
 
 import importlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from . import _occ
+from . import _occ, warnings
 from ._occ import GeometryError, volume_slack
+from .guards import Guard
+from .guards import mm3 as _mm3
 
 __all__ = ["SafeEditError", "safe_cut", "safe_fuse", "safe_intersect"]
 
@@ -51,14 +61,18 @@ class SafeEditError(ValueError):
     """A safe edit refused an input or its result, and accepted no result."""
 
 
-def _mm3(volume: float) -> str:
-    """A volume as a refusal states it: six significant digits, a half rounded away from zero, once the float noise
-    past the twelfth digit is dropped, so 1.0156249999999998 reads 1.01563."""
-    cleaned = Decimal(f"{volume:.12g}")
-    if not cleaned:
-        return "0"
-    step = Decimal(1).scaleb(cleaned.adjusted() - 5)
-    return f"{cleaned.quantize(step, rounding=ROUND_HALF_UP).normalize():f}"
+@contextmanager
+def _diagnosed() -> Iterator[None]:
+    """Add the kernel warnings kept while the block ran to the text of the refusal it raises. The refusal is
+    otherwise as it was, with its chain."""
+    position = warnings.mark()
+    try:
+        yield
+    except SafeEditError as error:
+        kept = warnings.since(position)
+        if kept:
+            error.args = (f"{error}; kernel warnings: {'; '.join(kept)}",)
+        raise
 
 
 @dataclass(frozen=True)
@@ -152,26 +166,56 @@ def _wrapped(template: Any, result: Any) -> Any:
     return result
 
 
-def safe_cut(source: Any, *tools: Any) -> Any:
-    """``source`` less every one of ``tools``, in one Boolean."""
+def _guarded(edit: str, guard: Guard, result: Any, *, source: float, occupied: float) -> None:
+    """Refuse a ``result`` that breaks the caller's ``guard``, naming the broken condition."""
+    finding = guard.broken(edit, solids=len(_occ.solids(result)), source=source, result=occupied)
+    if finding is not None:
+        raise SafeEditError(f"{finding}; {REFUSED}")
+
+
+def safe_cut(
+    source: Any,
+    *tools: Any,
+    require_change: bool = False,
+    expected_net_mm3: float | None = None,
+    tolerance_mm3: float | None = None,
+) -> Any:
+    """``source`` less every one of ``tools``, in one Boolean. The opt-in guard requires a change and a net removal
+    of ``expected_net_mm3`` within ``tolerance_mm3``."""
     if not tools:
         raise ValueError("safe_cut needs at least one tool")
-    checked = _inputs("safe_cut", [source, *tools], "tool")
-    kept, removed = checked[0].volume, sum(tool.volume for tool in checked[1:])
-    result = _run("safe_cut", "cut", checked[0].shape, [tool.shape for tool in checked[1:]])
-    volumes = tuple(each.volume for each in checked)
-    _checked_result("safe_cut", result, _Bounds("remaining", max(0.0, kept - removed), kept, volumes))
+    guard = Guard(False, require_change, expected_net_mm3, tolerance_mm3)
+    with _diagnosed():
+        checked = _inputs("safe_cut", [source, *tools], "tool")
+        kept, removed = checked[0].volume, sum(tool.volume for tool in checked[1:])
+        result = _run("safe_cut", "cut", checked[0].shape, [tool.shape for tool in checked[1:]])
+        volumes = tuple(each.volume for each in checked)
+        bounds = _Bounds("remaining", max(0.0, kept - removed), kept, volumes)
+        occupied = _checked_result("safe_cut", result, bounds)
+        _guarded("safe_cut", guard, result, source=kept, occupied=occupied)
     return _wrapped(source, result)
 
 
-def safe_fuse(source: Any, *others: Any) -> Any:
-    """The union of ``source`` and every one of ``others``, in one Boolean."""
+def safe_fuse(
+    source: Any,
+    *others: Any,
+    single_solid: bool = False,
+    require_change: bool = False,
+    expected_net_mm3: float | None = None,
+    tolerance_mm3: float | None = None,
+) -> Any:
+    """The union of ``source`` and every one of ``others``, in one Boolean. The opt-in guard requires one solid, a
+    change and a net gain of ``expected_net_mm3`` within ``tolerance_mm3``."""
     if not others:
         raise ValueError("safe_fuse needs at least two shapes")
-    checked = _inputs("safe_fuse", [source, *others], "input")
-    volumes = tuple(each.volume for each in checked)
-    result = _run("safe_fuse", "fuse", checked[0].shape, [other.shape for other in checked[1:]])
-    _checked_result("safe_fuse", result, _Bounds("union", max(volumes), sum(volumes), volumes))
+    guard = Guard(single_solid, require_change, expected_net_mm3, tolerance_mm3)
+    with _diagnosed():
+        checked = _inputs("safe_fuse", [source, *others], "input")
+        volumes = tuple(each.volume for each in checked)
+        result = _run("safe_fuse", "fuse", checked[0].shape, [other.shape for other in checked[1:]])
+        bounds = _Bounds("union", max(volumes), sum(volumes), volumes)
+        occupied = _checked_result("safe_fuse", result, bounds)
+        _guarded("safe_fuse", guard, result, source=volumes[0], occupied=occupied)
     return _wrapped(source, result)
 
 
@@ -179,16 +223,17 @@ def safe_intersect(source: Any, *others: Any) -> Any:
     """The space ``source`` and every one of ``others`` share: one Boolean per other input, each step checked."""
     if not others:
         raise ValueError("safe_intersect needs at least two shapes")
-    checked = _inputs("safe_intersect", [source, *others], "input")
-    result, held = checked[0].shape, checked[0].volume
-    for other in checked[1:]:
-        result = _run("safe_intersect", "common", result, [other.shape])
-        compared = (held, other.volume)
-        held = _checked_result(
-            "safe_intersect", result, _Bounds("intersection", 0.0, min(compared), compared)
-        )
-        if held <= volume_slack(min(compared)):
-            raise SafeEditError(
-                f"safe_intersect rejected an empty result: the inputs do not overlap; {REFUSED}"
+    with _diagnosed():
+        checked = _inputs("safe_intersect", [source, *others], "input")
+        result, held = checked[0].shape, checked[0].volume
+        for other in checked[1:]:
+            result = _run("safe_intersect", "common", result, [other.shape])
+            compared = (held, other.volume)
+            held = _checked_result(
+                "safe_intersect", result, _Bounds("intersection", 0.0, min(compared), compared)
             )
+            if held <= volume_slack(min(compared)):
+                raise SafeEditError(
+                    f"safe_intersect rejected an empty result: the inputs do not overlap; {REFUSED}"
+                )
     return _wrapped(source, result)

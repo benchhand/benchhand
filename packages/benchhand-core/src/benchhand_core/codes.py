@@ -170,6 +170,7 @@ _OWN: Mapping[str, str] = {
     "record.unreadable": "a record file can't be read as its format",
     "record.unused_part": "a part is in no bill of materials line",
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
+    "record.work_limit": "the profile check or the annotation rules stopped at a work bound: the document, or its count of references or part files, is past it, so nothing is judged",
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "freecad.absent": "no supported FreeCAD is found: no override, no managed install and none on PATH",
@@ -389,6 +390,9 @@ _OWN: Mapping[str, str] = {
     "cel.bundle.payload_mismatch": "a payload of a bundle isn't the one its digest names",
     "cel.bundle.stale": "a rule list's bundle isn't of the list, profile or checker as they are now",
     "cel.bundle.wrong_list": "a bundle is of another rule list",
+    "cel.parameters.dimension_mismatch": "a design-parameter rule compares, adds or subtracts values of two dimensions",
+    "cel.parameters.rule_failed": "a design-parameter rule's condition is false",
+    "cel.parameters.unresolved_read": "a design-parameter rule reads parameters through an alias the dimension check can't follow",
     "cel.path.outside_root": "a rule list or bundle path leaves the roots it may be read from",
     "cel.presence.dynamic_receiver": "a select is on a receiver that is neither a message nor a map",
     "cel.presence.has_on_required": "a has() tests a required scalar field",
@@ -397,6 +401,7 @@ _OWN: Mapping[str, str] = {
     "cel.profile.not_canonical": "a profile manifest isn't in its canonical form",
     "cel.profile.unknown_type": "a descriptor set has no message of the type a variable names",
     # chain: the middleware chain every tool call runs through (spec 011)
+    "chain.arguments_changed": "a step changed the validated arguments in place, so the tool didn't run",
     "chain.audit.not_written": "a call's audit entry isn't written",
     "chain.cache.failed": "the cache step failed, so nothing is stored",
     "chain.dispatch.admin_refused": "an admin command was called as a tool",
@@ -509,6 +514,9 @@ _OWN: Mapping[str, str] = {
     "jobs.journal_reset": "the jobs in a reset state database were lost to the job journal, or couldn't be checked",
     "jobs.unknown_job": "no job of that id is known",
     # kernel: the kernel tools and their reuse keys (spec 016)
+    "kernel.header_incompatible": "a part's inline header asks for a Python or a pin that the chosen provider's lock doesn't satisfy",
+    "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
+    "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
     # recheck: the recheck of a record against its stamp
     "recheck.baseline_unreadable": "the product record of the baseline commit can't be read as a valid record",

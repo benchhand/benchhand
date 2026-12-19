@@ -115,6 +115,18 @@ class RecordTooLargeError(RecordError):
         return [error(self.code, self.path, self.message, subject=self.limit.name)]
 
 
+class RecordWorkLimitError(RecordTooLargeError):
+    """A work bound of spec 005 (FR-083) that a document exhausted: the same refusal as `RecordTooLargeError`, under
+    the code `record.work_limit`, for the documents the profile check and the annotation rules bound."""
+
+    code = "record.work_limit"
+
+    @classmethod
+    def of(cls, refusal: RecordTooLargeError) -> RecordWorkLimitError:
+        """`refusal` as the work-limit refusal of the same path and bound."""
+        return cls(refusal.path, refusal.limit)
+
+
 class RecordVersionError(RecordError):
     code = "record.version_unsupported"
 

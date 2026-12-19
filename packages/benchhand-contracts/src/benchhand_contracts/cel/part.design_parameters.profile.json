@@ -1,0 +1,48 @@
+{
+  "manifest_version": 1,
+  "name": "part.design_parameters",
+  "descriptor_set": {
+    "file": "part.design_parameters.binpb",
+    "sha256": "20d7060d09f01c07e6406ebd39e688de7193bd1331e9e20208a2575b5965197b"
+  },
+  "variables": [
+    {
+      "name": "part",
+      "type": "benchhand.contracts.flow.activation.DesignParameterFacts"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 1
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}

@@ -38,7 +38,18 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.inside import PathOutsideRootError
 
-from .conftest import WritePacket, build, build_legacy, seal, seal_check, sealed_root_of, sha256, write_yaml
+from .conftest import (
+    WritePacket,
+    build,
+    build_legacy,
+    host_seal,
+    seal,
+    seal_check,
+    sealed_root_of,
+    sha256,
+    stage_results,
+    write_yaml,
+)
 
 TODAY = date(2026, 6, 1)
 READBACK = "cad.readback@LMP-0001"
@@ -1282,7 +1293,11 @@ def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packe
 def test_a_ledger_pass_citing_a_legacy_check_result_as_an_artifact_credits_nothing(lamp_arm: Path) -> None:
     """A row citing a file of a check bundle as an artifact cites that check too. Built at the prototype's hw/, the
     check is one no seal carried: its packet is never read and no sealed manifest holds the file, so the row's pass
-    shows nowhere and credits nothing (audit G2, bhn-nshgn)."""
+    shows nowhere and credits nothing (audit G2, bhn-nshgn).
+
+    A deliberate diagnostic change (review of #622): the row reports `evidence.unsealed_check_file`, the citation
+    rule that runs before any credit (ledger.py `_citation`), and no longer `evidence.result_mismatch` with "no packet
+    of ... was read". A file no seal holds is the earlier and truer reason, and the row credits nothing either way."""
     root, version_sha = lamp_arm, build_legacy(lamp_arm)
     citation = carried_check(root, version_sha, {READBACK: "fail"})
     result_json = f"{citation['path']}/result.json"
@@ -1292,6 +1307,7 @@ def test_a_ledger_pass_citing_a_legacy_check_result_as_an_artifact_credits_nothi
     result = run(root)
 
     assert statuses(result)[READBACK]["result"] == "unknown"
+    assert "evidence.result_mismatch" not in codes(result)
     [unsealed] = [f for f in result["findings"] if f["code"] == "evidence.unsealed_check_file"]
     assert (unsealed["severity"], unsealed["pointer"]) == ("error", "/entries/0")
     assert result_json in unsealed["message"]
@@ -1303,13 +1319,14 @@ def test_a_ledger_pass_citing_a_legacy_check_result_as_an_artifact_credits_nothi
 
 @pytest.mark.parametrize("packet_shows", ["pass", "fail"])
 def test_a_file_copied_into_a_check_bundle_after_sealing_earns_no_credit_and_no_digest(
-    built: tuple[Path, str], packet_shows: str
+    lamp_arm: Path, packet_shows: str
 ) -> None:
     """Review r1 of #608, P1: notes.txt copied into the sealed route bundle after sealing, and cited with its correct
     hash as the only artifact of a row. The bundle's manifest doesn't list it, so no seal holds it: the row credits
     nothing, even when the route packet passes the row's obligation, and no acceptance digest forms beside it (a
-    bundle is judged by its manifest.json). The packet's own outcome still counts."""
-    root, version_sha = built
+    bundle is judged by its manifest.json). The version carried the route check, so its packet is read, and its own
+    outcome still counts (review of #622, P2)."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     citation = carried_check(root, version_sha, {READBACK: packet_shows})
     copied = f"{citation['path']}/notes.txt"
     (root / copied).write_text("readback passed\n", encoding="utf-8")
@@ -1323,6 +1340,10 @@ def test_a_file_copied_into_a_check_bundle_after_sealing_earns_no_credit_and_no_
     assert (finding["severity"], finding["pointer"]) == ("error", "/entries/0")
     assert copied in finding["message"]
     assert "EV-001 cites a check file no seal holds" in statuses(result)[READBACK]["reasons"]
+    assert "EV-001 cad_valid pass" not in statuses(result)[READBACK]["reasons"]
+    assert "packet.invalid" not in codes(result)
+    assert statuses(result)[READBACK]["result"] == packet_shows
+    assert statuses(result)[READBACK]["sources"] == [f"{SEALED_ROOT}/checks/v1/route", "EV-001"]
     assert result["acceptance"]["status"] == "refused"
     assert copied not in result["acceptance"].get("inventory", {})
     digest = version_digest(root, load_record(root), "v1", legacy_record=True)
@@ -1739,6 +1760,122 @@ def test_a_carried_check_is_current_whichever_checker_version_produced_it(
     after = statuses(run(root))[READBACK]
     assert after["result"] == "pass"
     assert after["reasons"] == ["TST", "EV-001 cad_valid pass"]
+
+
+def sealed_route(root: Path, shows: dict[str, str]) -> tuple[str, str, str]:
+    """The route check showing `shows`, staged beside a build and carried into v1 by the host's seal: the sealed path
+    the seal answered (spec 003, FR-057), the sha256 of the sealed bundle's manifest, and the sha256 of the staged
+    manifest the seal names it by (`staged_manifest_sha256`, its staged identity)."""
+    sealed = host_seal(root, {"route": json.dumps(packet(root, shows), indent=1).encode()})
+    [carried] = sealed.carried
+    assert (carried.subject, carried.sealed_path) == ("route", f"{SEALED_ROOT}/checks/v1/route")
+    manifest = sha256(root / carried.sealed_path / "manifest.json")
+    return carried.sealed_path, manifest, carried.staged_manifest_sha256
+
+
+def test_a_carried_check_cited_by_the_sealed_path_the_seal_gave_is_credited(lamp_arm: Path) -> None:
+    """FR-034: the host's seal carries the staged route check into v1 and answers its sealed path. The ledger cites
+    that path and its sealed manifest's sha256, and the reader credits the row through the bundle it verified."""
+    root = lamp_arm
+    path, manifest, _ = sealed_route(root, {READBACK: "pass"})
+    version_sha = sha256(root / SEALED_ROOT / "versions/v1/manifest.json")
+    write_ledger(root, carried_entry(root, version_sha, {"path": path, "manifest_sha256": manifest}))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert statuses(result)[READBACK]["sources"] == [".benchhand/sealed/checks/v1/route", "EV-001"]
+    assert "EV-001 cad_valid pass" in statuses(result)[READBACK]["reasons"]
+    assert result["acceptance"]["status"] == "formed"
+    assert ".benchhand/sealed/checks/v1/route/manifest.json" in result["acceptance"]["inventory"]
+
+
+def test_a_carried_check_cited_by_its_staged_manifest_sha256_is_a_hash_mismatch(lamp_arm: Path) -> None:
+    """FR-034: the ledger never cites a carried check's staged identity. The staged manifest's sha256, which the seal
+    names the check by, is not the sealed manifest's, so the row credits nothing and no acceptance digest forms.
+    The sealed packet's own outcome still counts."""
+    root = lamp_arm
+    path, manifest, staged = sealed_route(root, {READBACK: "pass"})
+    assert staged != manifest
+    version_sha = sha256(root / SEALED_ROOT / "versions/v1/manifest.json")
+    write_ledger(root, carried_entry(root, version_sha, {"path": path, "manifest_sha256": staged}))
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding["message"] == (
+        f"EV-001 cites .benchhand/sealed/checks/v1/route/manifest.json with sha256 {staged}, but it reads as "
+        f"{manifest}"
+    )
+    assert statuses(result)[READBACK]["reasons"] == ["TST", "EV-001 cites a bundle manifest does not match"]
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_staged_check_result_is_no_packet_before_a_seal_carries_it(lamp_arm: Path) -> None:
+    """FR-035: a route result the staged-result writer wrote beside a build that no seal took is never read as a
+    packet of the built v1, so the obligations it passes stay unknown."""
+    root = lamp_arm
+    build(root)
+    stage_results(
+        root, {"route": json.dumps(packet(root, {ROUTE: "pass", READBACK: "pass"}), indent=1).encode()}
+    )
+    assert (root / ".benchhand/staging/job-1/results/checks/route/result.json").is_file()
+
+    result = run(root)
+
+    assert (statuses(result)[ROUTE]["result"], statuses(result)[READBACK]["result"]) == ("unknown", "unknown")
+    assert statuses(result)[ROUTE]["sources"] == []
+
+
+def test_a_staged_check_result_the_writer_wrote_cited_in_prose_is_scratch(lamp_arm: Path) -> None:
+    """FR-035: a ledger entry citing the result.json of a staged check, where the staged-result writer put it, is
+    `evidence.scratch_path`: it earns nothing and no acceptance digest forms."""
+    root = lamp_arm
+    version_sha = build(root)
+    stage_results(root, {"route": json.dumps(packet(root, {READBACK: "pass"}), indent=1).encode()})
+    note = "readback passed per .benchhand/staging/job-1/results/checks/route/result.json"
+    write_ledger(root, ledger_entry(root, version_sha, note=note))
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.scratch_path"]
+    assert finding["message"] == (
+        "EV-001: note cites .benchhand/staging/job-1/results/checks/route/result.json, which is scratch space, not "
+        "the record: cite the sealed bundle (bundle.path) or a tracked packet"
+    )
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert result["acceptance"]["status"] == "refused"
+
+
+@pytest.mark.parametrize(
+    ("field", "rule"),
+    [
+        ("bundle", "/entries/0/bundle/path"),
+        ("artifacts", "/entries/0/artifacts/0/path"),
+    ],
+)
+def test_a_staged_check_cited_in_a_path_field_refuses_the_ledger(
+    lamp_arm: Path, field: str, rule: str
+) -> None:
+    """FR-035: the ledger's path fields take a sealed path under .benchhand/sealed/ or a design/ path, never a staged
+    one (manufacturing-evidence.tsp, common.tsp `file_hash`). A bundle or artifact citing the staging area is
+    refused when the record loads, before any assessment could credit it."""
+    root = lamp_arm
+    version_sha = build(root)
+    [folder] = stage_results(
+        root, {"route": json.dumps(packet(root, {READBACK: "pass"}), indent=1).encode()}
+    ).values()
+    staged = {
+        "bundle": {"bundle": {"path": folder, "manifest_sha256": sha256(root / folder / "manifest.json")}},
+        "artifacts": {
+            "artifacts": [{"path": f"{folder}/result.json", "sha256": sha256(root / folder / "result.json")}]
+        },
+    }[field]
+    write_ledger(root, ledger_entry(root, version_sha, **staged))
+
+    with pytest.raises(RecordSchemaError, match=f"{rule}: the value doesn't match the field's rule"):
+        run(root)
 
 
 # Path rules

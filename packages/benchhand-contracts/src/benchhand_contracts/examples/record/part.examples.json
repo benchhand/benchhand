@@ -541,6 +541,12 @@
               },
               "role": "derived"
             }
+          },
+          "parameter_rules": {
+            "ribs_fit_the_circle": {
+              "condition": "has(part.parameters.rib_pitch_angle.default.value) && has(part.parameters.grip_ribs.default.value) && part.parameters.rib_pitch_angle.default.value * part.parameters.grip_ribs.default.value <= 360.0",
+              "message": "The ribs at their pitch go round the grip more than once: lower the rib count or the pitch"
+            }
           }
         },
         {
@@ -2249,6 +2255,12 @@
                 },
                 "role": "derived"
               }
+            },
+            "parameter_rules": {
+              "ribs_fit_the_circle": {
+                "condition": "has(part.parameters.rib_pitch_angle.default.value) && has(part.parameters.grip_ribs.default.value) && part.parameters.rib_pitch_angle.default.value * part.parameters.grip_ribs.default.value <= 360.0",
+                "message": "The ribs at their pitch go round the grip more than once: lower the rib count or the pitch"
+              }
             }
           }
         },
@@ -2316,6 +2328,12 @@
                 "role": "derived"
               }
             },
+            "parameter_rules": {
+              "ribs_fit_the_circle": {
+                "condition": "has(part.parameters.rib_pitch_angle.default.value) && has(part.parameters.grip_ribs.default.value) && part.parameters.rib_pitch_angle.default.value * part.parameters.grip_ribs.default.value <= 360.0",
+                "message": "The ribs at their pitch go round the grip more than once: lower the rib count or the pitch"
+              }
+            },
             "x-conformance-unknown": true
           }
         },
@@ -2381,6 +2399,12 @@
                   "units": "deg"
                 },
                 "role": "derived"
+              }
+            },
+            "parameter_rules": {
+              "ribs_fit_the_circle": {
+                "condition": "has(part.parameters.rib_pitch_angle.default.value) && has(part.parameters.grip_ribs.default.value) && part.parameters.rib_pitch_angle.default.value * part.parameters.grip_ribs.default.value <= 360.0",
+                "message": "The ribs at their pitch go round the grip more than once: lower the rib count or the pitch"
               }
             }
           }

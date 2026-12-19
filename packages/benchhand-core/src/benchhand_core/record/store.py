@@ -97,6 +97,7 @@ from benchhand_core.record.errors import (
     RecordTooLargeError,
     RecordTransactionError,
     RecordVersionError,
+    RecordWorkLimitError,
     WorkLimit,
 )
 from benchhand_core.record.finding import Finding, info
@@ -161,6 +162,12 @@ MAX_DOCUMENT_BYTES = WorkLimit("record.text_bytes", MAX_TEXT_BYTES, "bytes")
 MAX_DOCUMENT_DEPTH = WorkLimit("record.yaml_depth", MAX_YAML_DEPTH, "levels of nesting")
 YAML_ALIASES = WorkLimit("record.yaml_aliases", MAX_YAML_ALIASES, "aliases")
 CSV_ROWS = WorkLimit("record.csv_rows", MAX_CSV_ROWS, "rows")
+# Spec 005's bounds (FR-083), fixed (ADR-0026): the bytes, depth and aliases of a file are the ones above; past one
+# of them, or past these two counts, the profile check and the annotation rules give one `record.work_limit`.
+ANNOTATION_REFERENCES = WorkLimit("record.max_annotation_references", 10_000, "references")
+"""The most references (ids an edit names) the annotation rules resolve in one annotations document."""
+PROFILE_PART_FILES = WorkLimit("record.max_profile_part_files", 2_000, "part files")
+"""The most part files (`parts/<PN>/part.yaml`) `check_profile` reads (`read_pass`, `part_files`)."""
 YAML_FILE_BYTES = ENTRIES["record.yaml_max_bytes"]
 """The registry entry of the size bound of one record YAML file: 1 MiB unless the run resolved another value."""
 
@@ -439,6 +446,20 @@ def _parse(spec: DocumentSpec, text: str) -> Any:
         raise RecordReadError.from_format(spec.path, error) from error
 
 
+def read_yaml(root: Path, path: str) -> Any:
+    """The YAML value of the file `path` under `root`, read and parsed with the record's bounds: its bytes
+    (`byte_limit`), depth and aliases. RecordTooLargeError past one, `RecordReadError` for text that isn't YAML or
+    can't be read, RecordMissingError for an absent file and `record.path_refused` for one outside the project. The
+    value is no document of the record, so no contract is applied."""
+    text = read_text(root, path)
+    try:
+        return parse_yaml(text)
+    except TooLarge as refusal:
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
+    except FormatError as error:
+        raise RecordReadError.from_format(path, error) from error
+
+
 def read_document(root: Path, spec: DocumentSpec) -> Any:
     """One document as its model (a CSV file as a list of row models), checked against its contract;
     product.yaml also against the record version."""
@@ -683,13 +704,31 @@ def _part_folders(root: Path, directory: Path, at: str) -> tuple[list[str], list
     return sorted(names), refused
 
 
+def _part_files(directory: Path, names: list[str]) -> list[str]:
+    """The part folders `names` of `directory` that hold a part.yaml, by no read of a part: the one set a pass
+    counts and reads. A folder whose part.yaml can't be probed is kept, so its read gives its named finding."""
+    return [name for name in names if _may_hold_part(directory / name / "part.yaml")]
+
+
+def _may_hold_part(path: Path) -> bool:
+    """Whether `path` is present, or can't be probed; False only when it is plainly absent."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
 class _Reader:
     """One read pass. With `from_legacy`, each document path under design/ is read at its place under hw/, the
     prototype record root, and every error still names the design/ path."""
 
-    def __init__(self, root: Path, *, from_legacy: bool = False) -> None:
+    def __init__(self, root: Path, *, from_legacy: bool = False, part_files: WorkLimit | None = None) -> None:
         self.root = root
         self.from_legacy = from_legacy
+        self.part_files = part_files
         self.read = RecordRead()
 
     def at(self, path: str) -> str:
@@ -724,6 +763,8 @@ class _Reader:
 
     def keep(self, error: RecordError) -> None:
         """Keep `error`; one past a work bound also names its path in `refused_paths`."""
+        if isinstance(error, RecordTooLargeError) and error.path == documents.ANNOTATIONS.path:
+            error = RecordWorkLimitError.of(error)  # spec 005's own document: FR-083's refusal code
         self.read.errors.append(error)
         if isinstance(error, RecordTooLargeError):
             self.read.refused_paths.add(error.path)
@@ -766,6 +807,11 @@ class _Reader:
             return
         names, refused = _part_folders(self.root, directory, self.at(documents.PARTS_DIR))
         self.read.errors.extend(refused)
+        limit = self.part_files
+        names = _part_files(directory, names)  # one snapshot, counted and read, per pass
+        if limit is not None and len(names) > limit.value:
+            self.keep(RecordWorkLimitError(documents.PARTS_DIR, limit))  # none read
+            return
         found: dict[str, list[str]] = {}
         for name in names:
             part = self._part(name)
@@ -773,6 +819,10 @@ class _Reader:
                 found.setdefault(part.pn, []).append(name)
                 if part.pn == name:
                     self.read.parts[name] = part
+        self._misnamed(found)
+
+    def _misnamed(self, found: dict[str, list[str]]) -> None:
+        """The error of each part folder whose part.yaml states another PN, by the folders `found` per PN."""
         for pn, names_of_pn in found.items():
             for name in names_of_pn:
                 if name != pn:
@@ -837,15 +887,25 @@ def read_record(root: Path, *, from_legacy: bool = False) -> RecordRead:
     state that can't be read gives one `RecordTransactionError` and no document. It takes no lock and writes
     nothing. With `from_legacy`, the documents are read where a prototype record lies, under `root/hw`, with the
     same caps, and each document and error keeps its design/ path (spec 003, FR-002)."""
+    read = read_consistent(root, lambda: read_pass(root, from_legacy=from_legacy))
+    return RecordRead(errors=[read]) if isinstance(read, RecordTransactionError) else read
+
+
+def read_consistent[T](root: Path, once: Callable[[], T]) -> T | RecordTransactionError:
+    """What `once` reads of the project at `root`, all of one committed state (FR-081): `once` runs again when the
+    transaction state changed from before it to after it, and the read is given up on the second change. A
+    transaction open when a pass starts, a second change, or a transaction state that can't be read is the
+    `RecordTransactionError` returned in place of a value. A caller that reads more than the record's documents
+    reads all of it inside `once`, so no part of it is of another state."""
     try:
         for _ in range(READ_PASSES):
             before = settled_transaction_state(root)
-            read = _read_once(root, from_legacy=from_legacy)
+            value = once()
             if transaction_state(root) == before:
-                return read
+                return value
     except RecordTransactionError as refusal:
-        return RecordRead(errors=[refusal])
-    return RecordRead(errors=[read_inconsistent()])
+        return refusal
+    return read_inconsistent()
 
 
 def read_inconsistent() -> RecordTransactionError:
@@ -864,8 +924,12 @@ def read_decisions(root: Path) -> dict[str, Decision]:
     return reader.read.decisions
 
 
-def _read_once(root: Path, *, from_legacy: bool) -> RecordRead:
-    reader = _Reader(root, from_legacy=from_legacy)
+def read_pass(root: Path, *, from_legacy: bool = False, part_files: WorkLimit | None = None) -> RecordRead:
+    """One pass of the record reader over every document, with no check of the transaction state: only for a
+    `read_consistent` pass, which checks it around the pass. With `part_files`, a parts folder whose listing holds
+    more part files than it is one `record.work_limit` at the folder, and no part is read: the count and the reads
+    are of the one listing."""
+    reader = _Reader(root, from_legacy=from_legacy, part_files=part_files)
     read = reader.read
     read.product = reader.attempt(documents.PRODUCT)
     read.requirements = reader.attempt(documents.REQUIREMENTS)
