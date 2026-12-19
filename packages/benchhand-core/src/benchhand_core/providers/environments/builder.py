@@ -267,23 +267,6 @@ class EnvironmentBuilder:
             raise _stopped(stopped, call) from None
         return BuiltEnvironment(resolved.key, path, built, self._note_key(resolved.request, resolved.key))
 
-    def locked_key(self, request: BuildRequest) -> EnvironmentKey:
-        """The key of ``request``, a locked one, as ``resolve`` gives it, with nothing written: no folder is made in
-        the cache or anywhere else, and only the interpreter lookup and its probe run, from the cache's ``envs``
-        folder, or the nearest folder above it that exists, as ``resolve`` runs them there. Raises
-        ``EnvironmentBuildFailure``, for a request with no lock too, whose key only a resolution that writes gives."""
-        if request.lock is None:
-            raise EnvironmentBuildFailure(
-                f"{request.provider} has no lock, so its key is known only once a resolution gives it",
-                state="finished",
-            )
-        call = _Call(threading.Event(), None, _capped_tail(self.tail_bytes), self.build_timeout_s)
-        call.begin()
-        try:
-            return self._resolve(request, call, _existing(environments_folder(self.cache))).key
-        except ToolStopped as stopped:
-            raise _stopped(stopped, call) from None
-
     @staticmethod
     def resolve_files_only(request: BuildRequest) -> ResolvedBuild:
         """The key of the ``freecad`` kind's environment of ``request``: a folder that holds the pinned files and
@@ -484,13 +467,6 @@ def _refuse_aliases(files: tuple[PinnedFile, ...]) -> None:
                 state="finished",
             )
         seen[pinned.name.casefold()] = pinned.name
-
-
-def _existing(folder: Path) -> Path:
-    """``folder``, or the nearest folder above it that exists."""
-    while not folder.is_dir() and folder.parent != folder:
-        folder = folder.parent
-    return folder
 
 
 def _stopped(stopped: ToolStopped, call: _Call) -> EnvironmentBuildFailure:

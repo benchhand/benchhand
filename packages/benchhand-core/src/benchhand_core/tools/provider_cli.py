@@ -11,10 +11,11 @@ The caller gives ``{provider, command, args}`` and nothing of the host. The body
    ``uv`` provider included, which reports each as a tool input; a settings or manifest file changed since discovery
    ends the call with ``infra.provider.manifest_changed`` before any provider is negotiated or built;
 2. finds the runnable provider and the ``cli`` entry, and refuses an entry whose declared access differs from the
-   descriptor the call runs under (``provider.cli_access_mismatch``), and an ``admin`` entry of a provider whose
-   environment is shared or prebuilt, or can't be shown not to be (``provider.cli_admin_shared_env``, which starts
-   no process). An ``admin`` call opens the files of every installed provider, selected or not, so each peer's key
-   is resolved from the locks it reported (``sharing.py``);
+   descriptor the call runs under (``provider.cli_access_mismatch``). An ``admin`` entry of a provider whose
+   environment the host builds, any kind but ``system``, is always refused with ``provider.cli_admin_shared_env``
+   and starts no process: the host can't yet show that such an environment is private to the provider, across its
+   processes, sessions and projects, so it never lets a subcommand change one (FR-039; bead bhn-oc3v9). A
+   ``system`` provider runs in no environment the host builds, so its ``admin`` entries run;
 3. checks ``<cache>/cli``: a folder of its own inside the cache, links resolved, made from the cache's resolved path
    and never its spelling, and not inside the project, judged by the identity of each folder above it, or the
    call ends with ``infra.provider.out_dir_refused`` before any provider starts;
@@ -61,8 +62,6 @@ from benchhand_core.providers.diagnostics import (
 from benchhand_core.providers.discovery import DiscoveredProvider
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
 from benchhand_core.providers.findings import failure_finding
-from benchhand_core.providers.inputs import OpenedInputs
-from benchhand_core.providers.sharing import admin_refusal
 from benchhand_core.record.finding import Finding, Severity
 
 __all__ = ["CLI_HOOK", "provider_cli_body"]
@@ -92,11 +91,8 @@ def _run(host: ProviderHost, cache: Path | None, call: CallState) -> Envelope:
     assert call.descriptor is not None  # a body runs only for a tool the chain dispatched
     access = call.descriptor.access.value
     try:
-        opened = host.open_inputs(
-            call.report, _providers_read(host, name, access), unselected=access == "admin"
-        )
-        provider = _runnable(host, name)
-        _check_entry(host, provider, _Entry(command, access, opened))
+        opened = host.open_inputs(call.report, [name])
+        _check_entry(_runnable(host, name), command, access)
         parent = _out_parent(cache, host.project_root)
     except ProviderFailure as failure:
         return _ended(failure, name)
@@ -119,24 +115,6 @@ class _Request:
     parent: Path
 
 
-@dataclass(frozen=True)
-class _Entry:
-    """The entry a call names, the access of the tool it runs under, and the bytes the call opened."""
-
-    command: str
-    access: str
-    opened: OpenedInputs
-
-
-def _providers_read(host: ProviderHost, name: str, access: str) -> list[str]:
-    """The providers whose files the call opens: ``name``, and for an ``admin`` call every installed provider,
-    runnable or unselected, whose locks give the keys the sharing check compares (FR-039)."""
-    if access != "admin":
-        return [name]
-    discovery = host.discover()
-    return [name, *(each.name for each in (*discovery.providers, *discovery.unselected) if each.name != name)]
-
-
 def _runnable(host: ProviderHost, name: str) -> DiscoveredProvider:
     found = host.provider(name)
     if isinstance(found, ProviderFailure):
@@ -144,18 +122,23 @@ def _runnable(host: ProviderHost, name: str) -> DiscoveredProvider:
     return found
 
 
-def _check_entry(host: ProviderHost, provider: DiscoveredProvider, entry: _Entry) -> None:
+def _check_entry(provider: DiscoveredProvider, command: str, access: str) -> None:
     """Raise ``ProviderFailure`` when ``provider`` has no entry ``command`` (``provider.hook_missing``), the entry's
-    access isn't ``access`` (``provider.cli_access_mismatch``), or an ``admin`` entry's environment is shared or
-    prebuilt, or can't be shown not to be (``provider.cli_admin_shared_env``); a key resolution that fails raises its
-    own failure. Starts nothing."""
-    item = next((each for each in provider.cli if each.name == entry.command), None)
+    access isn't ``access`` (``provider.cli_access_mismatch``), or it is an ``admin`` entry of a provider whose
+    environment the host builds (``provider.cli_admin_shared_env``). Starts, builds and resolves nothing."""
+    item = next((each for each in provider.cli if each.name == command), None)
     if item is None:
-        raise provider_failure(HOOK_MISSING, f"{provider.name} declares no cli entry {entry.command}")
-    if item.access.value != entry.access:
-        raise _mismatch(provider.name, item, entry.access)
-    if entry.access == "admin" and (refusal := admin_refusal(host, provider, entry.opened)) is not None:
-        raise refusal
+        raise provider_failure(HOOK_MISSING, f"{provider.name} declares no cli entry {command}")
+    if item.access.value != access:
+        raise _mismatch(provider.name, item, access)
+    if access == "admin" and provider.manifest.environment.kind != "system":
+        raise provider_failure(
+            CLI_ADMIN_SHARED_ENV,
+            f"an admin subcommand of {provider.name} isn't run: environment-changing admin commands aren't "
+            "supported yet; the host can't yet show that the environment it builds for a provider is private to "
+            "it, and an admin subcommand could change one another provider, session or project also uses "
+            "(bead bhn-oc3v9)",
+        )
 
 
 def _mismatch(name: str, entry: CliItem, access: str) -> ProviderFailure:

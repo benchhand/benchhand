@@ -16,10 +16,6 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
 - ``preflight(name)`` is the preflight accessor (FR-030): the environment key of a runnable provider and the
   distributions it resolves, from its manifest and lock, before the environment is built or the provider starts.
-- ``launch_key(name, inputs)`` is the key a start of the installed provider ``name``, selected or not, builds now,
-  resolved as its launch resolves it, from the lock bytes a call opened and through the host's builder, with nothing
-  written; ``running_keys(name)`` are the keys recorded at the launch of its processes that are up. The ``admin``
-  sharing check compares these (FR-039).
 - ``lease(name).call(method, params, reply_headroom=..., budget_cap=...)`` is the dispatch seam (FR-019): as the
   request's first byte goes out, the host writes the seconds left on its deadline, less the headroom and at most the
   cap, into it as ``input.budget_s``, or, with no more than the headroom left, sends nothing and fails it.
@@ -119,7 +115,6 @@ from benchhand_core.providers.inputs import (
 from benchhand_core.providers.inspection import Inspection, inspect_discovery
 from benchhand_core.providers.process import Cancellation
 from benchhand_core.providers.residency import (
-    Launched,
     ManagedProvider,
     ProviderLease,
     ProviderUse,
@@ -304,26 +299,21 @@ class ProviderHost:
         fails before negotiation reports it all."""
         return tuple(file for file in self._call_files(providers) if file.refusal is None)
 
-    def _call_files(
-        self, providers: Sequence[str] | None, *, unselected: bool = False
-    ) -> tuple[InputFile, ...]:
-        """``input_files(providers)``, with a refused lock kept, so that its opening fails. With ``unselected``,
-        the lock of each named unselected provider is added too."""
+    def _call_files(self, providers: Sequence[str] | None) -> tuple[InputFile, ...]:
+        """``input_files(providers)``, with a refused lock kept, so that its opening fails."""
         discovery = self.discover()
         files = self._settings_files() + [read_file(each, self._input_roots) for each in discovery.reads]
-        candidates = (*discovery.providers, *(discovery.unselected if unselected else ()))
-        for each in (item for item in candidates if providers is not None and item.name in providers):
+        for each in (
+            item for item in discovery.providers if providers is not None and item.name in providers
+        ):
             lock = lock_file(each, self._input_roots)
             files += [] if lock is None else [lock]
         return _distinct_files(files)
 
-    def open_inputs(
-        self, report: ToolReport, providers: Sequence[str] | None = None, *, unselected: bool = False
-    ) -> OpenedInputs:
+    def open_inputs(self, report: ToolReport, providers: Sequence[str] | None = None) -> OpenedInputs:
         """Open ``input_files(providers)`` through ``report``, spec 011's step interface, which reports each as a tool
         input with the digest of the bytes it opens, and keep the bytes: the start of a provider takes them and opens
-        no path again. With ``unselected``, the locks of the named unselected providers are opened too, whose keys
-        the ``admin`` sharing check compares. Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file
+        no path again. Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file
         that differs from the one discovery read, ``infra.provider.environment_failed`` for a lock outside its
         provider's package, which isn't opened, or over the cap, and the opener's ``InputOutsideRoots`` for a file
         outside every root. A settings or manifest path that had no file at discovery and has one now, or had one and
@@ -331,7 +321,7 @@ class ProviderHost:
         refusal = self._presence_refusal()
         if refusal is not None:
             raise refusal
-        return open_inputs(report, self._call_files(providers, unselected=unselected))
+        return open_inputs(report, self._call_files(providers))
 
     def preflight(self, name: str) -> Preflight:
         """The environment key and the pinned distributions of the runnable provider ``name``, from its manifest and
@@ -354,49 +344,6 @@ class ProviderHost:
                 f"{name} has no environment key: the host builds no environment for it",
             )
         return Preflight(name, resolved.key, tuple(_pinned(each) for each in resolved.distributions))
-
-    def launch_key(self, name: str, inputs: OpenedInputs) -> EnvironmentKey:
-        """The environment key a start of the installed provider ``name``, runnable or unselected, builds now,
-        resolved the way its launch resolves it: from the lock bytes ``inputs`` holds for a ``uv`` provider, through
-        the host's own builder, and from the pinned files of a ``freecad`` provider that lists them. Starts no
-        provider process, builds, installs, downloads and compiles nothing, and writes nothing, in the builder's
-        cache or elsewhere. Raises ``ProviderFailure``: ``name`` isn't installed, the host has no builder, the lock
-        wasn't opened or doesn't match, the provider has no lock, whose key only its build resolves, its kind builds
-        no environment, the host is closed, or the resolution fails, such as its interpreter lookup."""
-        with self._lock:
-            if self._closed:
-                raise closed_failure(name)
-        discovery = self.discover()
-        installed = (*discovery.providers, *discovery.unselected)
-        provider = next((each for each in installed if each.name == name), None)
-        if provider is None:
-            raise _not_runnable(discovery, name)
-        builder = self._builder
-        if builder is None:
-            raise host_failure(
-                PROVIDER_ENVIRONMENT_FAILED,
-                f"{name} has no environment key: this host has no environment builder",
-            )
-        request = _build_request(provider, inputs)
-        if isinstance(request, ProviderFailure):
-            raise request
-        try:
-            if provider.manifest.environment.kind == "freecad":
-                return builder.resolve_files_only(request).key
-            return builder.locked_key(request)
-        except OSError as error:
-            raise host_failure(
-                PROVIDER_ENVIRONMENT_FAILED,
-                f"the environment key of {name} can't be resolved: {error.strerror or error}",
-            ) from None
-
-    def running_keys(self, name: str) -> frozenset[EnvironmentKey | None]:
-        """The environment key recorded at the launch of each process of ``name`` that is up, None for one with no
-        key recorded or a start under way (``ManagedProvider.environment_keys``); empty when none is. Starts
-        nothing."""
-        with self._lock:
-            managed = self._managed.get(name)
-        return frozenset() if managed is None else managed.environment_keys()
 
     def close(self) -> None:
         """Shut every provider down, resident or not, and close the warmer: every provider is marked closing before
@@ -469,7 +416,7 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
 
     def start(
         *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
-    ) -> Launched | ProviderFailure:
+    ) -> Connection | ProviderFailure:
         prepared: tuple[list[str], dict[str, str], FreeCADInterpreter | None] | ProviderFailure = (
             list(provider.manifest.command),
             {},
@@ -487,7 +434,7 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
         if isinstance(prepared, ProviderFailure):
             return prepared
         command, variables, selection = prepared
-        started = start_provider(
+        return start_provider(
             provider.manifest,
             command,
             project_root=project_root,
@@ -497,18 +444,8 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
             host_variables=variables,
             selection=selection,
         )
-        return _launched(started, variables)
 
     return start
-
-
-def _launched(started: Connection | ProviderFailure, variables: dict[str, str]) -> Launched | ProviderFailure:
-    """A started connection with the environment key its launch set, which the provider's process records, or
-    the start failure."""
-    if isinstance(started, ProviderFailure):
-        return started
-    digest = variables.get(ENV_KEY_VARIABLE)
-    return Launched(started, None if digest is None else EnvironmentKey(digest))
 
 
 def _freecad_launch(
@@ -622,26 +559,6 @@ def _files_request(provider: DiscoveredProvider) -> BuildRequest:
     """What the start of a ``freecad`` provider builds its files-only environment from."""
     files = tuple(getattr(provider.manifest.environment, "files", None) or ())
     return BuildRequest(provider.name, "", (), None, files)
-
-
-def _build_request(provider: DiscoveredProvider, inputs: OpenedInputs) -> BuildRequest | ProviderFailure:
-    """The request a start of ``provider`` builds its environment from, its lock taken from ``inputs``, or why no
-    key can be resolved before its build: a ``uv`` provider with no lock, or a kind that builds no environment."""
-    kind = provider.manifest.environment.kind
-    if kind == "freecad" and pinned_files(provider.manifest):
-        return _files_request(provider)
-    if kind != "uv":
-        return host_failure(
-            PROVIDER_ENVIRONMENT_FAILED,
-            f"{provider.name} has no environment key: the host builds no environment for it",
-        )
-    lock = _lock_text(provider, inputs)
-    if lock is None:
-        return host_failure(
-            PROVIDER_ENVIRONMENT_FAILED,
-            f"{provider.name} has no lock, so its environment key is known only once its build resolves it",
-        )
-    return lock if isinstance(lock, ProviderFailure) else _uv_request(provider, lock)
 
 
 def _lock_text(provider: DiscoveredProvider, inputs: OpenedInputs) -> str | None | ProviderFailure:
