@@ -83,6 +83,33 @@
     },
     {
       "descriptor": {
+        "name": "contracts.describe",
+        "title": "Describe a published contract",
+        "description": "Returns a published schema bundled with the installed package, by its `$id`, with its version and sha256. With `field`, a JSON Pointer into that schema to an enumerated property, returns that property's accepted values in schema order instead. An `$id` that isn't published, or a `field` that isn't an enumerated property, is refused. Reads only the bundled schemas.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/server/contracts-describe.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/server/contracts-describe.schema.json#/$defs/DescribePayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "contracts.describe.input.schema.json",
+      "output_schema": "contracts.describe.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "env.doctor",
         "title": "Check the machine",
         "description": "Reports each prerequisite on this machine with its status, and the fix for each that isn't met: uv, `benchhand.toml`, the provider manifests and environments, Chromium and the viewer cache, FreeCAD against the supported list, and the registered hosts. In a project whose profile enables FEA, it also checks the solver. Installs, downloads and starts nothing.",
@@ -380,6 +407,33 @@
       },
       "input_schema": "jobs.status.input.schema.json",
       "output_schema": "jobs.status.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "project.open",
+        "title": "Open a project",
+        "description": "Reports the project this session is bound to: its folder, what set it and whether the calling client's sandbox is read-only. With `folder`, an absolute path, binds the session to that folder when no project is bound yet and the folder holds a record. A session holds one project: a folder with no record, or a folder other than the bound project, is refused and the session keeps its project. Writes nothing in the project.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/server/project-open.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/server/project-open.schema.json#/$defs/ProjectOpenPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "project.open.input.schema.json",
+      "output_schema": "project.open.output.schema.json"
     },
     {
       "descriptor": {

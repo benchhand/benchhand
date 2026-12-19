@@ -73,7 +73,7 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -183,7 +183,8 @@ class SealOutcome:
 @dataclass(frozen=True)
 class SealRefused:
     """A seal that published no version, or whose version stands with steps left (`version.seal_incomplete`): the
-    error findings that say so."""
+    error findings that say so. A `version.no_staged_build` refusal also carries every warning of the recovery
+    before it; other refusals may not."""
 
     findings: tuple[Finding, ...]
 
@@ -271,14 +272,17 @@ def _policy(layout: ProjectLayout, environ: Mapping[str, str]) -> Any:
     return product
 
 
-def _no_staged_build() -> _Refused:
+def _no_staged_build(warnings: Sequence[Finding]) -> _Refused:
+    """The refusal with no build to seal, followed by the `warnings` the recovery before it gave, such as a
+    `storage.cleanup_failed` for debris it couldn't remove."""
     return _Refused(
         _finding(
             NO_STAGED_BUILD,
             "staging",
             "No completed staged build is left to seal.",
             "Run a build, then seal it.",
-        )
+        ),
+        *warnings,
     )
 
 
@@ -685,7 +689,7 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
         if build is None:
             if recovered:
                 return _recovered_only(held, recovery)
-            raise _no_staged_build()
+            raise _no_staged_build(recovery.findings)
         label = next_label(layout)
         _check_tracking(layout, build, label, choice, environ)
         stale = _stale(layout, choice)

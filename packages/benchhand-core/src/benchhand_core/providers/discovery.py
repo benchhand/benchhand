@@ -16,8 +16,8 @@ provider and starts none of them:
   loaded: ``importlib.util.find_spec`` on ``pkg.sub`` would import ``pkg``, so it isn't used (FR-040, FR-042).
 
 Each manifest is validated before anything starts. One that fails stays out with ``infra.provider.manifest_invalid``
-naming the manifest and the schema path of the broken rule (FR-001). No hash of provider code or of a manifest is
-computed here (FR-046).
+naming the manifest and the schema path of the broken rule (FR-001). No hash of provider code is computed here
+(FR-046); the sha256 of each manifest's bytes it read, valid or not, is kept for the call's file report (FR-066).
 
 Precedence (FR-043, A-7): a manifest listed twice by its resolved path is one provider; then the built-in provider
 wins over the settings one, and that over an entry point, and every other provider of the name is refused with
@@ -66,7 +66,8 @@ from benchhand_core.config.providers import (
 )
 from benchhand_core.providers.calls import HookOutcome, failed, missing_hook
 from benchhand_core.providers.diagnostics import ProviderFailure, host_failure, provider_failure
-from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, load_manifest
+from benchhand_core.providers.inputs import entry_present
+from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, read_manifest
 
 ENTRY_POINT_GROUP = "benchhand.providers"
 """The entry-point group an installed package registers its provider under."""
@@ -93,6 +94,27 @@ _PRECEDENCE: tuple[Source, ...] = (Source.BUILTIN, Source.SETTINGS, Source.ENTRY
 
 
 @dataclass(frozen=True)
+class ManifestRead:
+    """One manifest file discovery read whole, valid or not (FR-066): its real path, the sha256 of the bytes read,
+    the label findings name it by, and the provider name its manifest gives, or None for one that was refused."""
+
+    path: Path
+    sha256: str
+    label: str
+    name: str | None = None
+
+
+@dataclass(frozen=True)
+class ManifestLook:
+    """One manifest path discovery looked at: the resolved path it tried to read, whether an entry was there (False
+    only for one ``lstat`` proved absent), and the label findings name it by."""
+
+    path: Path
+    present: bool
+    label: str
+
+
+@dataclass(frozen=True)
 class DiscoveredProvider:
     """A validated manifest and where it came from. ``cli`` holds the entries FR-053 keeps."""
 
@@ -110,6 +132,9 @@ class DiscoveredProvider:
     findings: tuple[Finding, ...] = ()
     """The findings about this manifest itself, such as a repeated ``cli`` name; ``Discovery.findings`` lists them
     too."""
+    sha256: str = ""
+    """The sha256 of the manifest bytes that discovery validated (FR-066): the one read of the file, which a call's
+    opener compares its own bytes with."""
 
     @property
     def name(self) -> str:
@@ -144,6 +169,12 @@ class Discovery:
     findings: tuple[Finding, ...]
     settings: ProviderSettings = field(default_factory=ProviderSettings)
     refused: tuple[DiscoveredProvider, ...] = ()
+    reads: tuple[ManifestRead, ...] = ()
+    """Every manifest file read, apart from the candidates: an invalid, unselected or refused one too, so a call's
+    report names each file the discovery read (FR-066)."""
+    looked: tuple[ManifestLook, ...] = ()
+    """Every manifest path discovery looked at, and whether a file was there, so a call refuses one that appeared or
+    is gone since."""
 
     def serving(self, kind: str, hook_id: str) -> tuple[DiscoveredProvider, ...]:
         """The runnable providers that declare the hook."""
@@ -231,6 +262,8 @@ class _Scan:
     def __init__(self) -> None:
         self.candidates: list[DiscoveredProvider] = []
         self.findings: list[Finding] = []
+        self.reads: list[ManifestRead] = []
+        self.looked: list[ManifestLook] = []
 
     def add(  # noqa: PLR0913 - one candidate's source, name and place
         self, source: Source, label: str, path: Path, location: str | None = None, holder: Path | None = None
@@ -252,15 +285,21 @@ class _Scan:
         self, source: Source, label: str, real: Path, location: str | None = None, holder: Path | None = None
     ) -> None:
         """Read and validate the manifest at ``real``, an already resolved path, and open nothing else."""
+        self.looked.append(ManifestLook(real, entry_present(real) is not False, label))
         try:
-            manifest = load_manifest(real)
+            manifest, digest = read_manifest(real)
         except ManifestInvalid as invalid:
+            if invalid.sha256:
+                self.reads.append(ManifestRead(real, invalid.sha256, label))
             self._invalid(label, invalid)
         except (OSError, ValueError):
             self._invalid(label, ManifestInvalid([ManifestProblem("can't be read")]))
         else:
+            self.reads.append(ManifestRead(real, digest, label, manifest.name))
             cli = tuple(manifest.cli or ())
-            self.candidates.append(DiscoveredProvider(manifest, source, label, real, cli, location, holder))
+            self.candidates.append(
+                DiscoveredProvider(manifest, source, label, real, cli, location, holder, sha256=digest)
+            )
 
     def _invalid(self, label: str, invalid: ManifestInvalid) -> None:
         for problem in invalid.problems:
@@ -479,4 +518,6 @@ def discover(
         tuple([*findings, *not_selectable]),
         loaded.config.providers or ProviderSettings(),
         tuple(refused),
+        tuple(scan.reads),
+        tuple(scan.looked),
     )

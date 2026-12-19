@@ -366,7 +366,9 @@ seal the same label, merge them, and validate.
 - **FR-003**: benchhand MUST write machine data only under `.benchhand/`, to these places: `sealed/<kind>/`,
   `objects/sha256/` (FR-035), the state database, the staging area `staging/` outside `sealed/`,
   `work/<unit>/`, `logs/` with `logs/jobs/` for job result files (spec 004) and `logs/audit/` (spec 011),
-  `rules/` for the host's compiled project rule bundles (spec 002), `lock`, the project lock file (FR-069),
+  `rules/` for the host's compiled project rule bundles (spec 002),
+  `exports/<version>/` for the STL and 3MF output of `model.export` (spec 016, FR-065; generated output, so not
+  sealed and ignored by git), `lock`, the project lock file (FR-069),
   `jobs/` for spec 004's per-job fence files (FR-063), and the two managed files. A project of the previous
   release may still hold `flow/`. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. History: spec 001 settles it once and renames it (spec 001, FR-061). (Source: ADR-0023
   Decision 1; owner decision, 2026-11-28, the separate seal; lead decision 002-Q1; ledger 004-M5.)
