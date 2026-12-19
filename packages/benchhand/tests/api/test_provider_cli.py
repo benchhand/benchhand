@@ -31,7 +31,10 @@ import benchhand_core.providers.process as process_module
 import pytest
 import typer
 from benchhand.cli import _mounted, main
+from benchhand.cli.app import CORE_COMMANDS
+from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Host, build_edge
+from benchhand.cli.readonly import READ_ONLY_COMMANDS
 from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.config import ConfigPaths, load_config
@@ -40,7 +43,9 @@ from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost
+from benchhand_core.providers import discovery as discovery_module
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.findings import STDERR_LABEL
 from benchhand_core.tools.provider_cli import provider_cli_body
 from typer.testing import CliRunner
 
@@ -979,3 +984,174 @@ def test_mount_a_seeded_stderr_marker_never_reaches_the_terminal(
     assert code == 0
     assert SEEDED not in out
     assert SEEDED not in err
+
+
+def test_mount_a_failures_stderr_tail_reaches_the_terminal_as_written_cut_at_the_4_kib_tail_limit(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # T031 (FR-073): the provider exits on the hook after writing its standard error, about 11 KB that end with the
+    # marker; the failure's finding carries the last 4 KiB of it, as written, and the CLI prints that finding.
+    written = "".join(f"stderr line {number:05d}\n" for number in range(600)) + SEEDED + "\n"
+    config = {"fault": "exit-on-hook", "stderr_text": written}
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", config=config)})
+    at(where)
+    tail = written.encode()[-4096:].decode()
+    assert len(tail.encode()) == 4096 and tail.endswith(SEEDED + "\n")
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    assert code == 2
+    first = json.loads(out)["findings"][0]
+    assert first["code"].startswith("infra.provider.")
+    assert first["message"].endswith(f"\n{STDERR_LABEL}:\n{tail}")
+    assert written.encode()[-4097:].decode() not in first["message"]
+    code, out, _ = cli(["probe-prov", "probe"], capsys)
+    assert code == 2
+    assert f"\n{STDERR_LABEL}:\n{tail}" in out
+    assert written.encode()[-4097:].decode() not in out
+
+
+# ------------------------------------------------------------------------------- the names of the core commands
+
+
+def test_mount_every_registered_and_read_only_command_name_is_reserved() -> None:
+    registered = set(typer.main.get_group(cli_app).commands)
+    assert registered | {words[0] for words in READ_ONLY_COMMANDS} <= CORE_COMMANDS
+    assert {"doctor", "setup", "mcp", "serve", "install", "policy", "rules", "debug"} <= CORE_COMMANDS
+
+
+@pytest.mark.parametrize("name", sorted(CORE_COMMANDS))
+def test_mount_a_provider_named_like_any_core_command_is_never_mounted(
+    tmp_path: Path, at: Any, name: str
+) -> None:
+    where = world(tmp_path, {name: manifest_text(name)})
+    at(where)
+    edge = build_edge(None, Host.current())
+    try:
+        group = typer.main.get_group(_mounted(edge))
+        command = group.commands.get(name)
+        assert command is None or "probe" not in getattr(command, "commands", {})
+    finally:
+        edge.providers.close()  # type: ignore[union-attr]
+
+
+def test_mount_a_provider_named_doctor_gets_no_settings_exemption_and_is_refused_before_dispatch(
+    tmp_path: Path,
+    at: Any,
+    capsys: pytest.CaptureFixture[str],
+    chain_calls: list[tuple[str, Surface]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # spec 009 reserves doctor (FR-001) before it is registered; doctor's exemption from the settings checks must
+    # never go to a provider of that name, so the refused limit stops the run before any call or start.
+    where = world(tmp_path, {"doctor": manifest_text("doctor")})
+    at(where)
+    (where.project / "benchhand.toml").write_text("[chain]\nmax_arguments_bytes = 987654321\n")
+    attempts = spawns(monkeypatch)
+    code, out, err = cli(["doctor", "probe", "--json"], capsys)
+    assert code == 2
+    assert err.startswith("error a benchhand.toml sets a limit to a value benchhand refuses"), err
+    assert "chain.max_arguments_bytes" in err
+    assert attempts == []
+    assert chain_calls == []
+
+
+# ------------------------------------------------------------------------------ the host the edge builds
+
+
+def test_mount_a_listed_provider_runs_beside_an_installed_one_whose_manifest_is_under_the_provider_root(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An installed provider's manifest lies in the server environment's site-packages. The edge gives the host and
+    # the call's context that folder as the provider root, so every call opens it, a listed provider's included.
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    site = tmp_path / "site"
+    info = site / "inst_dist-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: inst-dist\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text("[benchhand.providers]\ninst-prov = inst_pkg:main\n")
+    (site / "inst_pkg").mkdir()
+    (site / "inst_pkg" / "benchhand-provider.toml").write_text(manifest_text("inst-prov"))
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(discovery_module, "provider_roots", lambda: (site.resolve(),))
+    at(where)
+    for provider in ("probe-prov", "inst-prov"):
+        code, out, _ = cli([provider, "probe", "--json"], capsys)
+        envelope = json.loads(out)
+        assert code == 0, envelope["findings"]
+        assert envelope["verdict"] == "pass"
+        inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
+        assert ("provider", "inst_pkg/benchhand-provider.toml") in inputs
+        assert ("user-config", "probe-prov/benchhand-provider.toml") in inputs
+
+
+BUILT_PROVIDER = SYNTHETIC.parent / "built_provider.py"
+"""A provider that runs under a built environment's Python on the standard library alone."""
+NO_DEPENDENCIES = 'kind = "uv"\nrequires-python = ">=3.12"\ndependencies = []'
+
+
+def test_mount_a_uv_providers_read_entry_builds_its_environment_and_runs_while_its_admin_entry_stays_refused(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The edge's host has the environment builder, with the uv on PATH and the user cache, so a uv provider's read
+    # entry builds its environment, offline, and runs under that environment's Python. An admin entry of a uv
+    # provider is still refused before anything is built (FR-039, bead bhn-oc3v9).
+    for name in [name for name in os.environ if name.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    for name, value in {"UV_OFFLINE": "1", "UV_NO_CONFIG": "1", "UV_PYTHON_DOWNLOADS": "never"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    monkeypatch.setenv("BENCHHAND_CACHE_DIR", str(tmp_path / "cache"))
+    command = ["python", str(BUILT_PROVIDER), "json", "cli/run"]
+    manifests = {
+        "uv-prov": manifest_text("uv-prov", command=command, environment=NO_DEPENDENCIES),
+        "uv-admin": manifest_text("uv-admin", access="admin", command=command, environment=NO_DEPENDENCIES),
+    }
+    where = world(tmp_path, manifests)
+    at(where)
+    code, out, _ = cli(["uv-prov", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 0, envelope["findings"]
+    assert envelope["verdict"] == "pass"
+    output = envelope["payload"]["output"]
+    prefix = Path(output["prefix"])
+    assert prefix.parent == (tmp_path / "cache" / "envs").resolve()
+    assert output["env_key"] == prefix.name
+    built = sorted((tmp_path / "cache" / "envs").iterdir())
+    code, out, _ = cli(["uv-admin", "probe", "--json"], capsys)
+    assert code == 1
+    assert [each["code"] for each in json.loads(out)["findings"]] == ["provider.cli_admin_shared_env"]
+    assert sorted((tmp_path / "cache" / "envs").iterdir()) == built
+
+
+# ---------------------------------------------------------------------------------------- the host's cleanup
+
+REFUSED_BEFORE_DISPATCH = [
+    pytest.param(("[chain]\nmax_arguments_bytes = 987654321\n", []), id="refused-limit-setting"),
+    pytest.param(("[chain\n", []), id="unreadable-settings"),
+    pytest.param(("", ["--limit", "chain.no_such_limit=1"]), id="unknown-limit-option"),
+]
+
+
+@pytest.mark.parametrize("case", REFUSED_BEFORE_DISPATCH)
+def test_mount_a_run_the_edge_refuses_before_dispatch_still_closes_the_host(
+    tmp_path: Path,
+    at: Any,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[str, list[str]],
+) -> None:
+    settings, options = case
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    (where.project / "benchhand.toml").write_text(settings)
+    closed: list[ProviderHost] = []
+    real = ProviderHost.close
+
+    def recording(self: ProviderHost) -> None:
+        closed.append(self)
+        real(self)
+
+    monkeypatch.setattr(ProviderHost, "close", recording)
+    code, _, err = cli(["probe-prov", "probe", *options], capsys)
+    assert code == 2, err
+    assert err.startswith("error "), err
+    assert len(closed) == 1

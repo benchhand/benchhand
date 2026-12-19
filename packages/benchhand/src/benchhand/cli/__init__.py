@@ -15,6 +15,7 @@ from benchhand.cli.edge import (
     Edge,
     EdgeFailed,
     Host,
+    Invocation,
     UsageFailed,
     build_edge,
     parse_limit_options,
@@ -73,26 +74,38 @@ def main(args: Sequence[str] | None = None) -> None:
         return
     home = host.resolved_home()
     try:
-        cli_limits = parse_limit_options(invocation.limits)
-        edge = build_edge(invocation.project, host, cli_limits)
-        require_valid_cli_limits(edge)
-        require_readable_settings(edge, argv)
-        require_known_limits(edge, argv)
-        print_config_findings(edge, argv)
-    except UsageFailed as failed:
-        # A usage error of the edge, such as a malformed --limit: the finding on stderr, nothing on stdout, exit 2
-        # (FR-064).
-        raise SystemExit(print_usage_failure(str(failed), failed.findings, home=home)) from None
+        edge = build_edge(invocation.project, host, parse_limit_options(invocation.limits))
     except EdgeFailed as failed:
-        # An edge failure before dispatch: the finding on stderr, with --json, as the command that runs parsed it,
-        # one error envelope on stdout, and exit 2 (FR-064).
-        raise SystemExit(
-            print_edge_failure(str(failed), failed.findings, as_json=invocation.json, home=home)
-        ) from None
+        raise SystemExit(_failure_exit(failed, invocation, home)) from None
+    # From here on the host is the run's: every exit, a refused setting's included, closes it.
     try:
+        _require_settings(edge, invocation, home)
         _mounted(edge)(args=argv, obj=edge, prog_name="benchhand")
     finally:
         _close(edge)
+
+
+def _require_settings(edge: Edge, invocation: Invocation, home: Path | None) -> None:
+    """The edge's checks before dispatch, for the command the parser resolved (``Invocation.command``): each
+    ``--limit`` names a limit in its range, and every setting that exists can be read and applied, unless the command
+    reports the settings itself; then each other configuration finding on stderr. A refusal exits as
+    ``_failure_exit`` says."""
+    try:
+        require_valid_cli_limits(edge)
+        require_readable_settings(edge, invocation.command)
+        require_known_limits(edge, invocation.command)
+    except EdgeFailed as failed:
+        raise SystemExit(_failure_exit(failed, invocation, home)) from None
+    print_config_findings(edge, invocation.command)
+
+
+def _failure_exit(failed: EdgeFailed, invocation: Invocation, home: Path | None) -> int:
+    """Print an edge failure before dispatch and give its exit code, 2 (FR-064). A usage error of the edge, such as a
+    malformed ``--limit``, prints its finding on stderr and nothing on stdout. Any other prints its finding on stderr
+    and, with ``--json`` as the command that runs parsed it, one error envelope on stdout."""
+    if isinstance(failed, UsageFailed):
+        return print_usage_failure(str(failed), failed.findings, home=home)
+    return print_edge_failure(str(failed), failed.findings, as_json=invocation.json, home=home)
 
 
 __all__ = ["cli_app", "main"]

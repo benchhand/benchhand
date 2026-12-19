@@ -23,6 +23,7 @@ import errno
 import json
 import os
 import re
+import shutil
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -72,7 +73,9 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
-from benchhand_core.providers import InputRoots, ProviderHost
+from benchhand_core.providers import InputRoots, ProviderHost, discovery
+from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
@@ -95,11 +98,13 @@ PROJECT_REQUIRED = "cli.project_required"
 """The refusal of a command that works on a project, run outside one (FR-011)."""
 REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
-CONFIG_REPORTERS = frozenset({"doctor"})
-"""The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076). Every
-other command is refused when a file that exists gave no layer (``require_readable_settings``) or sets a limit to a
-value that can't be applied (``require_known_limits``), and prints any other finding on stderr and goes on. Each
-check tells a reporter by ``reports_config``, the one rule."""
+CONFIG_REPORTERS = frozenset({("doctor",)})
+"""The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by
+its command path: the names the parser resolved, root excluded. Every other command is refused when a file that
+exists gave no layer (``require_readable_settings``) or sets a limit to a value that can't be applied
+(``require_known_limits``), and prints any other finding on stderr and goes on. Each check tells a reporter by
+``reports_config``, the one rule. Each name is a core command's (``cli.app.CORE_COMMANDS``), which no provider is
+mounted under, so the path names the core command whenever the parser resolves it."""
 LIMIT_OPTION = "--limit"
 LIMIT_USAGE = "--limit takes NAME=VALUE, a limit's name and a whole number, given once per limit"
 """Fixed text of the usage error of a malformed ``--limit`` (FR-064, FR-073); it never quotes the value given."""
@@ -168,7 +173,13 @@ class Host:
     flag_provider: Callable[[], FeatureProvider]
     registry_folder: Traversable = REGISTRY_FOLDER
     environ: Mapping[str, str] = field(default_factory=dict)
-    """The process environment, read only for ``BENCHHAND_STATE_DIR``, once, when the edge is built."""
+    """The process environment, read for ``BENCHHAND_STATE_DIR`` and ``BENCHHAND_CACHE_DIR``, once, when the edge is
+    built."""
+    provider_dir: Path | None = None
+    """The site-packages folder an installed provider's manifest must lie under, the folder of the ``provider`` root
+    (spec 011, FR-065), or None: then no installed provider is read."""
+    uv: str | None = None
+    """The ``uv`` program the environment builder runs, found once, or None: then no ``uv`` provider is started."""
 
     def resolved_home(self) -> Path | None:
         """The home folder with links resolved, as the loader labels a path under it and the text output shows it
@@ -177,8 +188,9 @@ class Host:
 
     @classmethod
     def current(cls) -> Host:
-        """This process's host: the working directory, the platform's folders, the shipped flags file and the
-        process environment."""
+        """This process's host: the working directory, the platform's folders, the shipped flags file, the process
+        environment, the server environment's site-packages, where discovery looks for an installed provider's
+        manifest (its first, the pure-Python one), and the ``uv`` on ``PATH``."""
         return cls(
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
@@ -186,6 +198,8 @@ class Host:
             package_dir=Path(benchhand.__file__).parent,
             flag_provider=file_provider,
             environ=os.environ,
+            provider_dir=discovery.provider_roots()[0],
+            uv=shutil.which("uv", path=os.environ.get("PATH")),
         )
 
 
@@ -326,6 +340,10 @@ class Invocation:
     nothing: no command runs, so the edge isn't built."""
     json: bool = False
     """Whether the command that runs has the ``--json`` option and was given it, as the parser read it."""
+    command: tuple[str, ...] = ()
+    """The path of the command that runs, as the parser resolved it, the root's name left out, such as
+    ``("config", "get")``: empty when the parser refused the command line or resolved no command, such as for a
+    word that names none."""
 
 
 def read_invocation(app: typer.Typer, argv: Sequence[str]) -> Invocation:
@@ -345,6 +363,7 @@ def read_invocation(app: typer.Typer, argv: Sequence[str]) -> Invocation:
         limits=_limits_of(ctx for ctx, _ in parsed),
         help=asks_help,
         json=_json_of(ctx for ctx, _ in reversed(parsed)),
+        command=tuple(ctx.info_name or "" for ctx, _ in parsed[1:]),
     )
 
 
@@ -457,7 +476,13 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
     limits = resolve_limits(loaded.layers, cli_limits)
     package_root = _resolved(host.package_dir)
-    providers = _provider_host(loaded, project, user_config_root, package_root)
+    roots = InputRoots(
+        project=project,
+        user_config=user_config_root,
+        package=package_root,
+        provider=None if host.provider_dir is None else _resolved(host.provider_dir),
+    )
+    providers = _provider_host(loaded, roots, host, limits)
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -478,8 +503,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         project_root=project,
         user_config_root=user_config_root,
         package_root=package_root,
-        # STUB(bhn-cy83.1): no spec names the installed-provider root folder yet, so the provider root holds none.
-        provider_root=None,
+        provider_root=roots.provider,
         home=host.resolved_home(),
         state_dir=state_dir,
         registry=registry,
@@ -490,15 +514,50 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
 
 
 def _provider_host(
-    loaded: LoadedConfig[BenchhandConfig], project: Path | None, user_config_root: Path, package_root: Path
+    loaded: LoadedConfig[BenchhandConfig], roots: InputRoots, host: Host, limits: ResolvedLimits
 ) -> ProviderHost | None:
-    """The run's provider host over the loaded settings, whose files the chain's opener places under the roots of the
-    call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run with none
-    mounts no provider subcommand. Discovery runs when the host is first asked, and starts nothing (FR-074)."""
-    if project is None:
+    """The run's provider host over the loaded settings, whose files the chain's opener places under ``roots``, the
+    roots of the call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run
+    with none mounts no provider subcommand. Discovery reads an installed provider's manifest only under the
+    ``provider`` root, the folder the opener holds it to, and none when the run has no such root. The host's
+    environment builder (``_builder``) builds a ``uv`` provider's environment. Discovery runs when the host is first
+    asked, and starts nothing (FR-074)."""
+    if roots.project is None:
         return None
-    roots = InputRoots(project=project, user_config=user_config_root, package=package_root, provider=None)
-    return ProviderHost(loaded, project_root=project, input_roots=roots)
+    installed = [] if roots.provider is None else [roots.provider]
+    return ProviderHost(
+        loaded,
+        project_root=roots.project,
+        roots=installed,
+        builder=_builder(host, limits),
+        input_roots=roots,
+    )
+
+
+def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
+    """The environment builder of the run's provider host: the host's ``uv``, the user cache folder of
+    ``BENCHHAND_CACHE_DIR`` or the platform's, and the limits the run resolved. None when the host has no ``uv``, or
+    when ``BENCHHAND_CACHE_DIR`` can't name the cache: no ``uv`` provider is started then, and the tool body refuses
+    the call with the cache's own finding first (spec 010, FR-030, FR-075; A-3)."""
+    if host.uv is None:
+        return None
+    try:
+        cache = cache_root(host.environ)
+    except CacheDirRefused:
+        return None
+
+    def value(name: str) -> int:
+        return limits.values[name].value
+
+    return EnvironmentBuilder(
+        host.uv,
+        cache,
+        build_timeout_s=value("providers.build_timeout_s"),
+        lock_wait_s=value("providers.build_lock_wait_s"),
+        download_timeout_s=value("providers.download_timeout_s"),
+        download_max_bytes=value("providers.download_max_bytes"),
+        tail_bytes=value("providers.stderr_tail_bytes"),
+    )
 
 
 def _one_shot_session(project: Path | None, given: Path | None) -> OneShotSession:
@@ -582,24 +641,21 @@ def _resolved(folder: Path) -> Path:
     return Path(os.path.realpath(folder))
 
 
-def command_word(argv: Sequence[str]) -> str | None:
-    """The first word of ``argv`` that isn't an option: the command."""
-    return next((word for word in argv if not word.startswith("-")), None)
+def reports_config(command: Sequence[str]) -> bool:
+    """Whether ``command``, the path of the command that runs as the parser resolved it (``Invocation.command``), is
+    a config reporter (``CONFIG_REPORTERS``), which reports each configuration finding and each limit's value in
+    force itself and goes on, so no settings check of the edge refuses it. It is never told by a word of the command
+    line: a word that names no command resolves to no path, and gets no exemption."""
+    return tuple(command) in CONFIG_REPORTERS
 
 
-def reports_config(argv: Sequence[str]) -> bool:
-    """Whether the command of ``argv`` is a config reporter (``CONFIG_REPORTERS``), which reports each configuration
-    finding and each limit's value in force itself and goes on, so no settings check of the edge refuses it."""
-    return command_word(argv) in CONFIG_REPORTERS
-
-
-def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
+def print_config_findings(edge: Edge, command: Sequence[str]) -> None:
     """Print each configuration finding on stderr, unless the command reports it itself (FR-063), then each limit
     finding of the registry; the command goes on with the value in force. A limit value the loader or
     the registry refused never gets here: ``require_known_limits`` refuses the command first (FR-073). The line
     is fixed text with the finding's code and which file it is in: never a host path, a value or an error string
     from the system (FR-065)."""
-    if reports_config(argv):
+    if reports_config(command):
         return
     _print_load_findings(edge.loaded.findings)
     _print_limit_findings(edge.limits.findings)
@@ -654,15 +710,16 @@ UNREADABLE_SETTINGS_MESSAGE = (
 """Fixed text of the refusal of a run whose user or project file exists and gave the loader no layer."""
 
 
-def require_readable_settings(edge: Edge, argv: Sequence[str]) -> None:
+def require_readable_settings(edge: Edge, command: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` with the loader's own finding when the user's or the project's ``benchhand.toml`` exists
     and gave no layer (``LoadedConfig.unusable``): it can't be read (``settings.unreadable``), it is a link out of
     its folder, which the loader refuses before it reads (``settings.outside_roots``), it isn't UTF-8 text or valid
     TOML (``settings.parse_error``), or it can't be checked as a whole (``settings.invalid_value``). Each leaves
     every setting the file may set unknown, a limit the user lowered there included, so only a missing file gives
     the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). The finding names the file alone, never its
-    text. The config reporter, ``doctor``, is exempt: it reports each finding itself."""
-    if reports_config(argv):
+    text. The config reporter, ``doctor``, is exempt when it is the ``command`` that runs (``reports_config``): it
+    reports each finding itself."""
+    if reports_config(command):
         return
     unusable = edge.loaded.unusable
     if unusable:
@@ -675,7 +732,7 @@ LIMIT_SETTINGS_MESSAGE = (
 """Fixed text of the refusal of a run whose settings set a limit it reads to a value that can't be applied."""
 
 
-def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
+def require_known_limits(edge: Edge, command: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` when the user's or the project's file sets a registered limit to a value that can't be
     applied, by the one rule every reader of a limit refuses by (``config.limit_refusals``; spec 009, FR-073, owner
     ruling REFUSE of 2026-12-05): a value of the wrong type, one the contract check pruned, or one
@@ -683,9 +740,10 @@ def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
     and so do ``config get`` and ``config set`` (they could pass only the limits they read to
     ``limit_refusals``, FR-075). The findings are the loader's or the resolver's own,
     each naming the file and the key and never the value, so no run takes the layer below for a limit a file set.
-    The config reporter, ``doctor``, is exempt: it reports each finding itself and goes on. A file that exists and
-    gave the loader no layer is refused earlier, by ``require_readable_settings``."""
-    if reports_config(argv):
+    The config reporter, ``doctor``, is exempt when it is the ``command`` that runs (``reports_config``): it reports
+    each finding itself and goes on. A file that exists and gave the loader no layer is refused earlier, by
+    ``require_readable_settings``."""
+    if reports_config(command):
         return
     refusals = limit_refusals(edge.loaded.layers, edge.limits, edge.limits.values)
     if refusals:

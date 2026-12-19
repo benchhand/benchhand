@@ -18,7 +18,8 @@ The CLI prints the envelope through the shared printer, and the exit code is its
 start failure, a timeout and a protocol error are ``error`` envelopes with an ``infra.`` finding first, exit 2. This
 module keeps no list of codes.
 
-A provider whose name is a core command's is not mounted (spec 009's rule, FR-053, owns the finding). Words after the
+A provider whose name is a core command's is not mounted (spec 009's rule, FR-053, owns the finding): every name
+``CORE_COMMANDS`` reserves, registered yet or not, as well as every command and group the app holds. Words after the
 command go to the provider, unknown options included; ``--project``, ``--limit`` and ``--json`` are the CLI's own, and
 ``--`` ends them."""
 
@@ -34,6 +35,7 @@ import typer
 from benchhand_contracts import Envelope
 from benchhand_core.middleware import Surface
 
+from benchhand.cli.app import CORE_COMMANDS
 from benchhand.cli.edge import Edge, JsonOption, LimitOption, ProjectOption
 from benchhand.cli.output import print_envelope
 
@@ -80,11 +82,12 @@ def provider_mount(edge: Edge) -> dict[str, list[MountedCommand]]:
 
 def with_providers(app: typer.Typer, mount: Mount) -> typer.Typer:
     """A copy of ``app`` with a group for each provider of ``mount``; ``app`` itself is left as it is. A provider whose
-    name is already a command or group of ``app`` gets none, so a provider never shadows a core command."""
+    name is already a command or group of ``app``, or a name ``CORE_COMMANDS`` reserves, gets none, so a provider
+    never shadows a core command, nor takes the name of one that isn't registered yet."""
     copied = copy.copy(app)
     copied.registered_commands = list(app.registered_commands)
     copied.registered_groups = list(app.registered_groups)
-    taken = _names(app)
+    taken = _taken(app)
     for provider, commands in mount.items():
         if provider in taken:
             continue
@@ -101,11 +104,17 @@ def provisional(app: typer.Typer, argv: Sequence[str]) -> typer.Typer:
     """``app`` plus, when ``argv``'s first word names no command of it, a group of that name with the command of the
     second word, each taking the CLI's own options. It is for reading the command line before the run's project is
     known, which the providers depend on: the parser then finds ``--project``, ``--limit`` and ``--json`` wherever
-    they stand. It is never run, so the provider and the command need not exist."""
-    if not argv or argv[0].startswith("-") or argv[0] in _names(app):
+    they stand. It is never run, so the provider and the command need not exist. A name ``CORE_COMMANDS`` reserves
+    gets no group, so the parser reads no command there when the core command isn't registered."""
+    if not argv or argv[0].startswith("-") or argv[0] in _taken(app):
         return app
     second = argv[1] if len(argv) > 1 and not argv[1].startswith("-") else None
     return with_providers(app, {argv[0]: [MountedCommand(second, "", READ_TOOL)] if second else []})
+
+
+def _taken(app: typer.Typer) -> set[str]:
+    """The names no provider is mounted under: each command and group of ``app`` and each core command's name."""
+    return _names(app) | CORE_COMMANDS
 
 
 def _names(app: typer.Typer) -> set[str]:
