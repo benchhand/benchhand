@@ -3335,14 +3335,16 @@ def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two opt
     files: tuple[PinnedFile, ...] = (),
     freecad: Any = None,
     builder: EnvironmentBuilder | None = None,
+    environment: tuple[str, ...] = (),
 ) -> ProviderHost:
-    """A host over one listed provider named ``kindly`` of kind ``kind``, with the command and pinned files given."""
+    """A host over one listed provider named ``kindly`` of kind ``kind``, with the command and pinned files given,
+    and the ``environment`` lines that follow its kind."""
     user, project = tmp_path / "user", tmp_path / "project"
     (user / "kindly").mkdir(parents=True)
     project.mkdir()
     lines = ['name = "kindly"', 'version = "1.0.0"', 'kinds = ["solver"]', f"command = {json.dumps(command)}"]
     lines += ["", "[protocol]", "min = 1", "max = 1", "", "[[hooks]]", 'kind = "solver"', 'id = "solve"', ""]
-    lines += ["[environment]", f'kind = "{kind}"', ""]
+    lines += ["[environment]", f'kind = "{kind}"', *environment, ""]
     for pinned in files:
         lines += ["[[environment.files]]", f'name = "{pinned.name}"', f'url = "{pinned.url}"']
         lines += [f'sha256 = "{pinned.sha256}"', ""]
@@ -3612,6 +3614,94 @@ def test_a_close_that_comes_as_the_pinned_files_are_ready_spawns_no_provider(
     assert codes(lease.failure) == ("provider-exited", "infra.provider.exited")
     assert lease.failure.message == "the host closed the provider kindly"
     assert files_server.requests == ["/ccx.bin"]
+
+
+# ------------------------------------------------------------------------------------------------------- uv
+
+UV_ENVIRONMENT = ('requires-python = ">=3.12"', 'dependencies = ["synthpkg"]')
+UV_COMMAND = ["python", str(BUILT_PROVIDER), "synthpkg"]
+"""A ``uv`` manifest's command: its program is the environment's ``python``, which imports the synthetic package."""
+
+
+def uv_host(
+    tmp_path: Path, builder: EnvironmentBuilder | None, command: list[str] | None = None
+) -> ProviderHost:
+    return kind_host(tmp_path, "uv", command or UV_COMMAND, builder=builder, environment=UV_ENVIRONMENT)
+
+
+def test_uv_provider_starts_in_its_built_environment(tmp_path: Path, wheels: Path) -> None:
+    builder = builder_in(tmp_path)
+    outcome = solved_by(uv_host(tmp_path, builder), tmp_path)
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    (folder,) = [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"]
+    assert outcome.result["output"]["version"] == "1.0"  # synthpkg, which only the environment has
+    assert Path(outcome.result["output"]["prefix"]).resolve() == folder.resolve()
+    assert outcome.result["output"]["env_key"] == folder.name
+    assert outcome.result["output"]["files"] is None
+
+
+def test_uv_provider_whose_program_is_not_in_its_environment_is_refused_after_the_build(
+    tmp_path: Path, wheels: Path
+) -> None:
+    builder = builder_in(tmp_path)
+    outcome = solved_by(uv_host(tmp_path, builder, ["not-installed", "provider.py"]), tmp_path)
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message == (
+        "the command of kindly must name a program in its environment's bin folder, "
+        "such as python or an installed script, so it isn't started"
+    )
+
+
+def test_uv_provider_with_a_program_path_is_refused_not_run_outside_its_environment(
+    tmp_path: Path, wheels: Path
+) -> None:
+    outcome = solved_by(
+        uv_host(tmp_path, builder_in(tmp_path), [sys.executable, str(BUILT_PROVIDER)]), tmp_path
+    )
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message.startswith("the command of kindly must name a program in its environment")
+
+
+def test_uv_provider_the_launch_check_refuses_builds_nothing(tmp_path: Path, wheels: Path) -> None:
+    builder = builder_in(tmp_path)
+    host = uv_host(tmp_path, builder)
+    (provider,) = host.discover().providers
+    moved = dataclasses.replace(provider, location="kindly/../../outside/benchhand-provider.toml")
+    host._discovery = dataclasses.replace(host.discover(), providers=(moved,))  # the location changed since
+    outcome = solved_by(host, tmp_path)
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ("outside-root", "infra.provider.outside_root")
+    assert not builder.cache.exists()
+
+
+def test_closing_the_host_during_a_uv_build_starts_no_provider_and_stops_the_build(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_SLOW="venv", FAKE_UV_SLOW_SECONDS="30")
+    builder = builder_in(tmp_path, fake_uv.path)
+    host = uv_host(tmp_path, builder)
+    host.discover()
+    leased: list[ProviderLease] = []
+    leasing = threading.Thread(target=lambda: leased.append(host.lease("kindly")), daemon=True)
+    leasing.start()
+    assert wait_until(lambda: "venv" in fake_uv.commands(), WAIT_SECONDS)  # the build is under way
+    started = time.monotonic()
+    host.close()
+    leasing.join(10)
+    assert not leasing.is_alive()
+    assert time.monotonic() - started < 10  # the close cancelled the build; it didn't wait it out
+    (lease,) = leased
+    assert lease.identity is None
+    assert lease.failure is not None
+    assert codes(lease.failure) == ("provider-exited", "infra.provider.exited")
+    assert lease.failure.message == "the host closed the provider kindly"
+    assert_no_build_process(fake_uv)
+    assert partial_folders(builder) == []
+    assert fake_uv.commands() == ["python find", "pip compile", "venv"]  # no sync: the provider never started
 
 
 @pytest.fixture
