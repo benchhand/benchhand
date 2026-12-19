@@ -26,6 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from benchhand_contracts import kernel_tree_bounds
 from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildInput,
@@ -107,9 +108,28 @@ HOOKS = (
 )
 
 
+def _tree_bounds_refusal(raw: Any) -> ProtocolError | None:
+    """The refusal of an ``assemble`` request that holds a tree past the protocol's depth or node bound, or None.
+    Only the stage's trees are looked at, each of its two roots, and the tree's shape is the schema's to judge."""
+    trees = raw.get("trees") if isinstance(raw, dict) and raw.get("stage") == "assemble" else None
+    for number, tree in enumerate(trees if isinstance(trees, list) else []):
+        for side in ("product", "scene"):
+            reason = kernel_tree_bounds(tree.get(side)) if isinstance(tree, dict) else None
+            if reason is not None:
+                return ProtocolError(
+                    "invalid-params",
+                    f"the input breaks ExportTreeNode at /trees/{number}/{side}: {reason}",
+                    detail={"pointer": f"/input/trees/{number}/{side}", "schemaPath": "ExportTreeNode"},
+                )
+    return None
+
+
 def checked_input(hook: _Hook, params: HookParamsBase) -> Any:
     """The request's ``input`` as the hook's generated model, read as a receiver reads it. Refused with
-    ``invalid-params`` when it breaks the contract, with the violation's schema path in ``data.detail``."""
+    ``invalid-params`` when it breaks the contract, with the violation's schema path in ``data.detail``. An
+    ``assemble`` tree past either bound is refused first, before the schema reads it (protocol, ``ExportTreeNode``)."""
+    if (refusal := _tree_bounds_refusal(params.input)) is not None:
+        raise refusal
     received, found = contract.receive(hook.definition, params.input)
     if found:
         first = found[0]

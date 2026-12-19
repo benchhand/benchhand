@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_provider import HookParamsBase, ProtocolError
 from benchhand_provider.conformance import load_inputs, load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
@@ -132,6 +133,75 @@ def test_a_provider_input_that_breaks_its_contract_is_refused_with_invalid_param
     error = reply.message["error"]
     assert error["data"]["code"] == "invalid-params"
     assert error["data"]["detail"]["pointer"] == pointer
+
+
+def _group(key: str, *children: dict[str, Any]) -> dict[str, Any]:
+    return {"key": key, "label": key, "hidden": False, "children": list(children)}
+
+
+def _nested(depth: int) -> dict[str, Any]:
+    """A chain of ``depth`` nodes below its root, so the deepest sits at ``depth``."""
+    node = _group("n")
+    for _ in range(depth):
+        node = _group("n", node)
+    return node
+
+
+def _assemble_with(side: str, tree: dict[str, Any]) -> dict[str, Any]:
+    call = load_inputs(INPUTS)["kernel/build"]["outside"]
+    call["trees"][0][side] = tree
+    return call
+
+
+def _wide(groups: int, leaves: int) -> dict[str, Any]:
+    return _group(
+        "scene", *[_group(f"g{n}", *[_group(f"h{m}") for m in range(leaves)]) for n in range(groups)]
+    )
+
+
+def _read(call: dict[str, Any]) -> Any:
+    """The provider's own reading of an assemble request's ``input``, with no process in between."""
+    from benchhand_kernel.provider import HOOKS, checked_input
+
+    return checked_input(HOOKS[0], HookParamsBase.model_construct(input=call))
+
+
+@pytest.mark.parametrize(
+    ("side", "tree", "reason"),
+    [
+        ("product", _nested(289), "the tree nests deeper than 288 levels"),
+        ("scene", _nested(300), "the tree nests deeper than 288 levels"),
+        ("scene", _wide(150, 150), "the tree holds more than 20,000 nodes and leaves"),
+    ],
+    ids=["product_depth", "scene_depth", "scene_nodes"],
+)
+def test_an_assemble_tree_past_the_protocols_bounds_is_refused_with_invalid_params(
+    side: str, tree: dict[str, Any], reason: str
+) -> None:
+    with pytest.raises(ProtocolError) as refused:
+        _read(_assemble_with(side, tree))
+    assert refused.value.code == "invalid-params"
+    assert refused.value.detail["pointer"] == f"/input/trees/0/{side}"
+    assert reason in refused.value.message
+
+
+@pytest.mark.usefixtures("cadquery")
+def test_an_assemble_tree_past_the_node_bound_is_refused_over_the_protocol(tmp_path: Path) -> None:
+    kit = _kit(
+        tmp_path, "kernel-cadquery", {"kernel/build": {"outside": _assemble_with("scene", _wide(150, 150))}}
+    )
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(session, "kernel/build", kit.hook_params(session, "kernel/build", "outside"))
+    error = reply.message["error"]
+    assert error["data"]["code"] == "invalid-params"
+    assert error["data"]["detail"]["pointer"] == "/input/trees/0/scene"
+
+
+def test_an_assemble_tree_at_the_node_bound_passes_the_preflight() -> None:
+    read = _read(
+        _assemble_with("scene", _wide(1, 19_998))
+    )  # the root, one group and 19,998 below it: 20,000 nodes
+    assert read.root.stage == "assemble"
 
 
 @pytest.mark.parametrize(
