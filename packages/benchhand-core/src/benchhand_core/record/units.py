@@ -23,16 +23,20 @@ __all__ = [
     "ABSOLUTE_TOLERANCE",
     "RELATIVE_TOLERANCE",
     "REVERSED_INTERVAL",
+    "UNIT_DIMENSION_MISMATCH",
     "UNIT_INCOMPARABLE",
     "UNIT_OVERFLOW",
     "Ordering",
     "Unknown",
     "compare",
+    "dimension_of",
     "equal",
     "reversed_interval",
     "to_canonical",
 ]
 
+# The code of a unit whose dimension is not the one its field expects (FR-053).
+UNIT_DIMENSION_MISMATCH = "record.unit_dimension_mismatch"
 UNIT_INCOMPARABLE = "record.unit_incomparable"
 UNIT_OVERFLOW = "record.unit_overflow"
 # The code of a reversed interval: the one `record.rules.assembly_steps` gives a hold interval (spec 005 FR-049).
@@ -138,6 +142,11 @@ def _entry(quantity: Quantity | Quantity4) -> UnitEntry:
     if entry is None:
         raise LookupError(f"unit {quantity.units.value} has no entry in the packaged x-units table")
     return entry
+
+
+def dimension_of(quantity: Quantity | Quantity4) -> str:
+    """The dimension of `quantity`'s unit, as the contract's `x-units` table names it."""
+    return _entry(quantity).dimension
 
 
 def _bounds(quantity: Quantity | Quantity4) -> tuple[float, float]:

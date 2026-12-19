@@ -2951,6 +2951,33 @@ def test_a_lock_folder_linked_out_of_the_package_between_the_check_and_the_open_
     assert [finding.code for finding in report.refusals] == ["chain.provenance.input_outside_roots"]
 
 
+def test_a_nested_package_moved_and_linked_back_between_the_check_and_the_open_refuses_the_outer_owner(
+    tmp_path: Path, site: Path, wheels: Path
+) -> None:
+    # The host checks that the shared lock lies in both packages; then inner moves to a sibling of outer and leaves a
+    # link behind. The lock now resolves outside outer's package, which the opener must refuse (data-model.md).
+    _, host = shared_lock_world(tmp_path, site, wheels)
+    inner = tmp_path / "user" / "outer" / "inner"
+    sibling = tmp_path / "user" / "sibling"
+
+    def swap() -> None:
+        if not inner.is_symlink():
+            inner.rename(sibling)
+            inner.symlink_to(sibling)
+
+    report = report_of(tmp_path, site)
+    try:
+        with pytest.raises(InputOutsideRoots) as refused:
+            host.open_inputs(SwappingReport(report, swap), ["outer", "inner"])  # type: ignore[arg-type]
+    finally:
+        host.close()
+    report.freeze()
+    assert inner.is_symlink()  # the swap ran before the open
+    assert str(refused.value) == "A reported input resolves outside the folder it must stay in."
+    assert [row for row in named(report.inputs) if row[1].endswith(LOCK_PATH)] == []
+    assert [finding.code for finding in report.refusals] == ["chain.provenance.input_outside_roots"]
+
+
 def test_a_settings_symlink_retargeted_after_discovery_is_refused_as_manifest_changed(
     tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
