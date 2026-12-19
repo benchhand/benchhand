@@ -18,7 +18,7 @@ One run, `pytest -q -rf -n 6`, exit 0, of `tests/record/test_assembly_budget.py`
 
 | Task | Verdict | Evidence |
 | --- | --- | --- |
-| T001 contract | done | `contracts/record/part.tsp:22-39,170-205` (`existing`, `purchased_class`, conditionals); `contracts/record/assembly.tsp:29-33,79-88,103` (`role`, `context_group`, `parent`, `placement`, `final_assembly`); `docs/contract/versioning.md:221,236` (part 1.3.0, assembly 1.1.0); `tests/test_part_contract.py`, `tests/test_assembly_contract.py`; commit `f21bc16d` |
+| T001 contract | done | Contracts: `contracts/record/part.tsp:22-39,170-205` (`existing`, `purchased_class`, conditionals) and `contracts/record/assembly.tsp:29-33,79-88,103` (`role`, `context_group`, `parent`, `placement`, `final_assembly`).<br>Versions: `docs/contract/versioning.md:221,236` (part 1.3.0, assembly 1.1.0).<br>Tests: `tests/test_part_contract.py`, `tests/test_assembly_contract.py`.<br>Commit `f21bc16d`. |
 | T002 nesting | done | `rules/nesting.py:33-35` (`subassembly_parent_unknown`, `subassembly_cycle`, `final_assembly_repeated`); `tests/record/test_assembly_structure.py:50-175` (unknown parent, self and two-node cycle, three-deep placement, second and nested final marker) |
 | T003 resolver | done | `rules/roles.py:84-108` (`ResolvedOccurrence`); `tests/record/test_assembly_roles.py:306-355` (stowed), `:430-512` (paths) |
 | T004 validate rules | done | `rules/role_checks.py:24-27` (four codes); `rules/bom.py:312-335` (`_quantities` counts `BOM_ROLES`); tests in `test_assembly_roles.py` and `test_record_validate.py` |
