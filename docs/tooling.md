@@ -225,7 +225,7 @@ Option (c), no skipping and only parallelism, is the choice. A hash stamp would 
 | Duplicate code | none | `jscpd` as a report, not a gate | None | Recommend only. Run `jscpd` once as a report on `packages/` and `tools/` before choosing a threshold. |
 | Complexity | slopvac lizard (`-C 15`) | cognitive 15 with `complexipy`; cyclomatic 10-12 | ruff `C901` at 10, `PLR0912/0913/0915`, enforced | Kept. Add `complexipy` (cognitive 15) only if the owner wants Sonar-style nesting weights. |
 | Secrets | slopvac trufflehog (CI) and trivy secret scan; astro-up and platevault gitleaks (hook) | gitleaks offline in the hook, trufflehog over history in CI | None | Added gitleaks 8.30.1 on the staged diff (hook) and over the whole history (`secrets` workflow). trufflehog is the steering's pick for the history scan; gitleaks does both here to keep one tool. Trivy isn't used: see "Trivy against osv-scanner and gitleaks". |
-| Dependency vulnerabilities | slopvac osv-scanner on `uv.lock`; Dependabot or Renovate | `pip-audit` or `uv audit`; osv-scanner where several ecosystems share a repo | None | Added osv-scanner 2.7.1 on `uv.lock`, `ui/pnpm-lock.yaml` and `contracts/pnpm-lock.yaml`: it covers Python and pnpm in one tool. 0 findings. Runs on lockfile changes and weekly. |
+| Dependency vulnerabilities | slopvac osv-scanner on `uv.lock`; Dependabot or Renovate | `pip-audit` or `uv audit`; osv-scanner where several ecosystems share a repo | None | Added osv-scanner 2.7.1 on `uv.lock`, `ui/pnpm-lock.yaml` and `contracts/pnpm-lock.yaml`: it covers Python and pnpm in one tool. 0 findings. Now part of `security.yml` (the shared `supply-chain.yml`), on every pull request and nightly. |
 | Licences | slopvac `cargo-deny licenses`; `about.toml` | inventory against policy; REUSE for published source | None; the repo had no `LICENSE` file | The repo is MPL-2.0 (owner decision), checked by REUSE (next row). The dependency allowlist is still open: `osv-scanner --licenses` or `pip-licenses` fits. |
 | REUSE | The owner's `benchhand-test-src` and `cad-agent-v6-showcase` (MPL-2.0, `REUSE.toml`) | `reuse lint` in `just check`, the REUSE hook, `fsfe/reuse-action` in a required job | None | Added reuse 6.3.0 (`uvx` in the `justfile`, with the `charset-normalizer` extra), `REUSE.toml`, SPDX headers on the hand-written sources, `LICENSES/`, `NOTICE`. See "REUSE" below. |
 | CLA | platevault `cla-assistant.yml` (CLA Assistant v2.6.1, GitHub App token) | n/a | None | Hosted cla-assistant.io, linked to the benchhand organisation, with the Benchhand gist. `CLA.md` is the gist's text. No workflow and no secrets. See "CLA" below. |
@@ -293,7 +293,7 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 
 ## Left for the owner
 
-- ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, weekly.
+- ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, nightly.
 - Semgrep or Opengrep. The container image scan (`trivy image`) waits for the Phase 7 image.
 - Mutation testing. The steering puts it in a scheduled job. It would be slow on this suite.
 - An SBOM and OIDC publishing, with the Phase 7 publishing steps. Release candidates attest their build provenance already (`actions/attest` in `release-candidate.yml`, [docs/release/candidates.md](release/candidates.md)).

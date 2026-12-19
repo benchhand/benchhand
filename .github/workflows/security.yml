@@ -35,6 +35,9 @@ jobs:
     with:
       # No workflow here uploads SARIF to code scanning, so no artifact is kept for it.
       sarif: false
+      # Any unwaived advisory fails, as `just audit` did: osv-scanner, dependency-review and zizmor count every
+      # severity, unscored included.
+      severity: low
       # Not audited: the research spikes under research/, which ship nothing, and the provider and kernel lock
       # projects, whose path dependencies on the workspace packages pip-audit cannot resolve. The root uv.lock covers
       # those packages' own dependencies.

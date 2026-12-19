@@ -129,7 +129,8 @@ def test_the_title_check_allows_the_conventional_types_and_the_spec_and_design_t
         "spec",
         "design",
     ]
-    assert "edited" in PR_TITLE[True]["pull_request"]["types"]
+    # edited: a retitled PR is checked again. synchronize: every new head gets a verdict of its own.
+    assert {"opened", "edited", "reopened", "synchronize"} <= set(PR_TITLE[True]["pull_request"]["types"])
 
 
 @pytest.mark.parametrize("scope", ["contracts", "011", "spec-017", "contracts_gen", "adr-0020,plan"])
