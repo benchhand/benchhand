@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from api.wheel_support import FakeUv
 from benchhand_contracts.models.env.setup_schema import SetupResult, SetupStep
+from benchhand_core.env.providers import ProviderEnvironmentSource, warm_provider
 from benchhand_core.env.setup import (
     CONSENT_MISSING,
     FREECAD_DECLINED,
@@ -40,6 +42,10 @@ from benchhand_core.env.setup import (
 )
 from benchhand_core.env.steps import LIBRARIES_STEP, SystemLibrariesSource, read_os_release
 from benchhand_core.middleware.digest import canonical_sha256
+from benchhand_core.providers.environments.store import environments_folder
+
+from .provider_support import FREECAD_WITH_FILES, SYSTEM, Session, session
+from .provider_support import UV as UV_ENVIRONMENT
 
 FREECAD_URL = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.0/FreeCAD_1.1.0-Linux-x86_64.AppImage"
 FREECAD_SHA = "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a"
@@ -870,3 +876,92 @@ def test_a_root_that_cant_be_resolved_is_refused_before_any_source(machine: Mach
     assert [finding.code for finding in outcome.findings] == [SOURCE_FAILED]
     assert "resolve the project folder" in outcome.findings[0].message
     assert outcome.result.steps == []
+
+
+# --- bhn-grp9: the provider-environment step over spec 010's real host and warmer (FR-035, FR-036) --------------------
+
+
+def environment_source(live: Session) -> ProviderEnvironmentSource:
+    return ProviderEnvironmentSource(
+        live.host.inspect, warm_provider(live.host.discover, live.warmer), live.cache
+    )
+
+
+def test_environment_step_plans_and_builds_a_missing_environment(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(
+        tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha", "beta")
+    )
+    planner = SetupPlanner([environment_source(live)], machine.home)
+
+    reviewed = planner.plan(machine.root)
+    assert fake_uv.commands() == []
+    (planned,) = reviewed.result.steps
+    assert (planned.id, planned.kind.value, planned.needs_freecad, planned.state.value) == (
+        "provider.environment.beta",
+        "automatic",
+        False,
+        "planned",
+    )
+    assert planned.title == "Build the environment of beta"
+    assert planned.destination == environments_folder(live.cache).as_posix()
+
+    applied = approve(planner, machine.root, reviewed, "prompt")
+
+    assert states(applied) == {"provider.environment.beta": "done"}
+    assert fake_uv.commands() == ["python find", "venv", "pip sync"]
+    assert live.warmer.state("beta").availability == "ready"
+    assert planner.plan(machine.root).result.steps == []
+    live.host.close()
+
+
+def test_environment_step_is_skipped_for_the_freecad_provider_when_freecad_is_declined(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT, "gamma": FREECAD_WITH_FILES})
+    download = machine.source("freecad", machine.freecad_download())
+    planner = SetupPlanner([download, environment_source(live)], machine.home)
+
+    reviewed = planner.plan(machine.root)
+    assert {item.id: item.needs_freecad for item in reviewed.result.steps} == {
+        FREECAD_DOWNLOAD_STEP: False,
+        "provider.environment.beta": False,
+        "provider.environment.gamma": True,
+    }
+
+    applied = approve(planner, machine.root, reviewed, "prompt")
+
+    assert states(applied) == {
+        FREECAD_DOWNLOAD_STEP: "skipped",
+        "provider.environment.beta": "done",
+        "provider.environment.gamma": "skipped",
+    }
+    gamma = next(item for item in applied.result.steps if item.id == "provider.environment.gamma")
+    assert gamma.skip_reason == "It needs FreeCAD, and the download was declined."
+    assert live.warmer.state("gamma").warm_up == "missing"
+    assert live.warmer.state("beta").warm_up == "finished"
+    assert FREECAD_DECLINED in [finding.code for finding in applied.findings]
+    live.host.close()
+
+
+def test_environment_step_fails_with_a_fix_that_names_the_provider_and_others_still_run(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_FAIL="pip sync")
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    effects = machine.source("after", step("after.step"))
+    planner = SetupPlanner([environment_source(live), effects], machine.home)
+
+    applied = approve(planner, machine.root, planner.plan(machine.root), "prompt")
+
+    assert states(applied) == {"provider.environment.beta": "failed", "after.step": "done"}
+    failed = applied.result.steps[0]
+    assert failed.fix == (
+        "Read the finding of the failed build of beta, correct what it names, then run benchhand setup again."
+    )
+    assert [(finding.code, finding.subject) for finding in applied.findings] == [
+        ("infra.provider.environment_failed", "provider.environment.beta")
+    ]
+    assert "benchhand setup" in failed.fix and "Install uv" not in failed.fix
+    live.host.close()

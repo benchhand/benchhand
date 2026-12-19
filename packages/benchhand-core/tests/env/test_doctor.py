@@ -9,6 +9,7 @@ and :78 (the report carries elapsed time)."""
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import json
 import os
@@ -24,9 +25,10 @@ from typing import Any
 
 import pytest
 import yaml
+from api.wheel_support import FakeUv
 from benchhand_contracts import Finding, validation
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorStatus
-from benchhand_contracts.models.provider.warm_state_schema import WarmState
+from benchhand_contracts.models.provider.warm_state_schema import WarmState, WarmUpValue
 from benchhand_core.config import REGISTRY, ConfigPaths, ResolvedLimits, load_config, resolve_limits
 from benchhand_core.env import (
     CHROMIUM_PLACEHOLDER,
@@ -51,13 +53,20 @@ from benchhand_core.env import (
     phase3_sources,
     provider_id_segment,
     provider_id_segments,
-    provider_placeholders,
     run_probe,
 )
 from benchhand_core.env import probe as probe_module
 from benchhand_core.env.probe import probe_environment
+from benchhand_core.env.providers import ProviderEnvironmentCheck, provider_checks
+from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.providers.environments import builder as builder_module
+from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.warmer import EnvironmentState
 from job_support import running, wait_until
 from record_support import convert
+
+from .provider_support import SYSTEM, Session, manifest_text, session
+from .provider_support import UV as UV_ENVIRONMENT
 
 P, W, F, S, U = (
     CheckStatus.pass_,
@@ -774,7 +783,6 @@ def test_doctor_secret_absent(tmp_path: Path, template_product: dict[str, Any], 
         environ=environ,
         config=ConfigCheck(findings),
         project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_OFF}),
-        provider_names=["kernel-local"],
     )
     report = DoctorService(sources, benchhand_version="1").run()
     config = next(check for check in report.checks if check.id == "config")
@@ -942,32 +950,6 @@ def test_a_placeholder_is_unknown_with_its_reason_and_fix(placeholder: CheckSour
     assert check.fix and check.fix.startswith("Upgrade benchhand")
 
 
-def test_provider_placeholders_per_name() -> None:
-    sources = provider_placeholders(["kernel-cadquery", "solver"])
-    assert [source.id for source in sources] == [
-        "provider.manifest.kernel_cadquery",
-        "provider.manifest.solver",
-        "provider.environment.kernel_cadquery",
-        "provider.environment.solver",
-    ]
-    check = only(sources[2])
-    assert (check.status, check.required, check.owner) == (U, True, "provider-runtime")
-    assert (check.reason, check.fix) == (
-        "The provider runtime isn't installed.",
-        "Upgrade benchhand to a version with the provider runtime.",
-    )
-
-
-def test_colliding_provider_names_give_no_placeholder_and_the_service_reports_them(tmp_path: Path) -> None:
-    names = ["a-b", "a_b"]
-    assert provider_placeholders(names) == ()
-    sources = phase3_sources(
-        environ=machine(tmp_path, UV_OK), config=ConfigCheck([]), project_root=None, provider_names=names
-    )
-    report = DoctorService(sources, benchhand_version="1", provider_names=names).run()
-    assert [check.id for check in report.checks] == [PROVIDER_NAMES_CHECK_ID]
-
-
 def test_phase3_report_is_unknown_and_freecad_never_changes_it(tmp_path: Path) -> None:
     environ = machine(tmp_path, UV_OK)
     report = DoctorService(
@@ -1010,12 +992,7 @@ def every_fix(tmp_path: Path, template: dict[str, Any]) -> dict[str, str]:
     )
     malformed = project_with(tmp_path / "bad", template, {**PROFILE, "fea": {"enabled": "yes"}})
     fixes["fea.malformed"] = only(FeaSolverCheck(malformed)).fix or ""
-    placeholders = [
-        *provider_placeholders(["kernel-local"]),
-        CHROMIUM_PLACEHOLDER,
-        VIEWER_PLACEHOLDER,
-        FREECAD_PLACEHOLDER,
-    ]
+    placeholders = [CHROMIUM_PLACEHOLDER, VIEWER_PLACEHOLDER, FREECAD_PLACEHOLDER]
     for source in placeholders:
         fixes[source.id] = only(source).fix or ""
     return fixes
@@ -1042,7 +1019,6 @@ def test_probe_allowlist(
         environ=machine(tmp_path, UV_OK),
         config=ConfigCheck([]),
         project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON}),
-        provider_names=["kernel-local"],
     )
     assert {source.id: source.probe for source in sources if source.probe is not None} == {"uv": UV_PROBE}
     assert UV_PROBE == Probe("uv", ("--version",))
@@ -1084,7 +1060,7 @@ def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_pro
         from pathlib import Path
         from benchhand_core.env import ConfigCheck, DoctorService, phase3_sources
         environ, root = json.loads(sys.argv[1]), Path(sys.argv[2])
-        sources = phase3_sources(environ=environ, config=ConfigCheck([]), project_root=root, provider_names=["k"])
+        sources = phase3_sources(environ=environ, config=ConfigCheck([]), project_root=root)
         before = {name.split(".")[0] for name in sys.modules}
         DoctorService(sources, benchhand_version="1").run()
         after = {name.split(".")[0] for name in sys.modules}
@@ -1096,3 +1072,240 @@ def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_pro
         [sys.executable, "-c", script, environ, str(root)], capture_output=True, text=True, check=True
     )
     assert json.loads(done.stdout) == []
+
+
+# the provider checks over spec 010's real host (bhn-grp9; FR-019, FR-036)
+
+UV_MISSING_FIX = "Install uv, then run benchhand setup."
+MANIFEST_INVALID_FIX = "fix the manifest so it matches the provider/manifest schema"
+COLLISION_FIX = "rename the provider in its manifest, or remove all but one source"
+UNAUTHORIZED_FIX = "add the location to providers.manifests in the user's benchhand.toml"
+
+
+@pytest.fixture
+def nothing_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A provider spawn, an environment build and a pinned-file download fail the test that reaches them."""
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("a provider was started, or an environment built or downloaded")
+
+    monkeypatch.setattr(SupervisedProcess, "__init__", forbidden)
+    for method in ("build", "resolve", "build_resolved"):
+        monkeypatch.setattr(EnvironmentBuilder, method, forbidden)
+    monkeypatch.setattr(builder_module, "download_pinned", forbidden)
+
+
+def provider_report(tmp_path: Path, live: Session) -> Any:
+    """The doctor report over the provider checks of ``live``'s host and a passing ``uv``."""
+    sources = phase3_sources(
+        environ=machine(tmp_path, UV_OK),
+        config=ConfigCheck([]),
+        project_root=None,
+        providers=provider_checks(live.host.inspect),
+    )
+    return DoctorService(sources, benchhand_version="1").run()
+
+
+def by_id(report: Any) -> dict[str, DoctorCheck]:
+    return {check.id: check for check in report.checks}
+
+
+def warm_up(live: Session) -> None:
+    assert live.warmer.start(live.host.discover()).ended.wait(120)
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_doctor_manifest_checks_validate_without_starting_a_provider(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(
+        tmp_path,
+        wheels,
+        fake_uv,
+        {"alpha": SYSTEM, "beta": UV_ENVIRONMENT},
+        raw={"broken": "name = \n"},
+    )
+    report = provider_report(tmp_path, live)
+    checks = by_id(report)
+    assert [check.id for check in report.checks if check.id.startswith("provider.")] == [
+        "provider.manifests",
+        "provider.manifest.alpha",
+        "provider.manifest.beta",
+        "provider.environment.alpha",
+        "provider.environment.beta",
+    ]
+    assert checks["provider.manifest.alpha"].status is P
+    assert checks["provider.manifest.beta"].status is P
+    assert facts_of(checks["provider.manifest.beta"]) == {
+        "version": "1.0.0",
+        "source": "settings",
+        "kinds": "solver",
+    }
+    broken = checks["provider.manifests"]
+    assert (broken.status, broken.required, broken.fix) == (F, True, MANIFEST_INVALID_FIX)
+    assert facts_of(broken)["code"] == "infra.provider.manifest_invalid"
+    assert fake_uv.commands() == []
+    live.host.close()
+
+
+def test_doctor_environment_check_passes_after_a_build_and_fails_after_a_failed_one(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    before = by_id(provider_report(tmp_path, live))["provider.environment.beta"]
+    warm_up(live)
+    after = by_id(provider_report(tmp_path, live))["provider.environment.beta"]
+    live.host.close()
+    assert before.warm is not None and after.warm is not None
+    assert (before.status, before.warm.state.value) == (U, "missing")
+    assert before.fix and "benchhand setup" in before.fix
+    assert (after.status, after.fix, after.reason) == (P, None, None)
+    assert (after.warm.state.value, facts_of(after)) == (
+        "finished",
+        {"warm_up": "finished", "availability": "ready"},
+    )
+
+
+def test_doctor_environment_check_fails_with_its_own_fix_after_a_failed_build(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_FAIL="pip sync")
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    warm_up(live)
+    report = provider_report(tmp_path, live)
+    live.host.close()
+    check = by_id(report)["provider.environment.beta"]
+    assert (check.status, check.required) == (F, True)
+    assert check.reason == "The last build of the environment failed."
+    assert facts_of(check)["code"] == "infra.provider.environment_failed"
+    assert check.fix == (
+        "Read the finding of the failed build of beta, correct what it names, then run benchhand setup again."
+    )
+    assert report.status is DoctorStatus.fail
+
+
+def test_doctor_failures_name_different_fixes(tmp_path: Path, wheels: Path, fake_uv: FakeUv) -> None:
+    """FR-036: uv, a manifest and an environment each fail with an action of their own."""
+    fake_uv.set(FAKE_UV_FAIL="pip sync")
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT}, raw={"broken": "name = \n"})
+    warm_up(live)
+    sources = phase3_sources(
+        environ=machine(tmp_path, None),
+        config=ConfigCheck([]),
+        project_root=None,
+        providers=provider_checks(live.host.inspect),
+    )
+    checks = by_id(DoctorService(sources, benchhand_version="1").run())
+    live.host.close()
+    fixes = [checks[name].fix for name in ("uv", "provider.manifests", "provider.environment.beta")]
+    assert fixes == [
+        UV_MISSING_FIX,
+        MANIFEST_INVALID_FIX,
+        "Read the finding of the failed build of beta, correct what it names, then run benchhand setup again.",
+    ]
+    assert [checks[name].status for name in ("uv", "provider.manifests", "provider.environment.beta")] == [
+        F,
+        F,
+        F,
+    ]
+
+
+def test_doctor_a_name_collision_fails_the_refused_manifest_with_the_collision_fix(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"alpha": SYSTEM}, raw={"twin": manifest_text("alpha")})
+    checks = by_id(provider_report(tmp_path, live))
+    live.host.close()
+    manifest = checks["provider.manifest.alpha"]
+    assert (manifest.status, manifest.fix) == (F, COLLISION_FIX)
+    assert manifest.reason == "A name collision refused the manifest, so the provider isn't used."
+    assert facts_of(manifest) == {"code": "provider.name_collision"}
+    environment = checks["provider.environment.alpha"]
+    assert (environment.status, environment.reason) == (
+        S,
+        "The provider isn't used (a name collision refused it), so nothing builds its environment.",
+    )
+
+
+def test_doctor_an_unselected_provider_is_skipped_with_the_selection_fix(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha",))
+    checks = by_id(provider_report(tmp_path, live))
+    live.host.close()
+    manifest = checks["provider.manifest.beta"]
+    assert (manifest.status, manifest.reason, manifest.fix) == (
+        S,
+        "providers.select doesn't name the provider, so it stays inert.",
+        "add beta to providers.select in the project's benchhand.toml",
+    )
+    assert checks["provider.environment.beta"].status is S
+    assert checks["provider.manifest.alpha"].status is P
+
+
+def test_doctor_a_location_only_the_project_names_warns_with_the_inspections_fix(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(
+        tmp_path, wheels, fake_uv, {"alpha": SYSTEM}, project_listing=("evil/benchhand-provider.toml",)
+    )
+    check = by_id(provider_report(tmp_path, live))["provider.manifests"]
+    live.host.close()
+    assert (check.status, check.fix) == (W, UNAUTHORIZED_FIX)
+    assert facts_of(check) == {"location": "evil/benchhand-provider.toml", "reason": "project-only"}
+
+
+def test_doctor_a_system_provider_has_no_environment_to_build(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"alpha": SYSTEM})
+    report = provider_report(tmp_path, live)
+    live.host.close()
+    check = by_id(report)["provider.environment.alpha"]
+    assert (check.status, check.reason) == (S, "A system provider has no environment to build.")
+
+
+def inspected_as(live: Session, environment: EnvironmentState) -> Any:
+    """The inspection of ``live``'s only provider, with its environment state replaced."""
+    inspection = live.host.inspect()
+    (entry,) = inspection.providers
+    return lambda: dataclasses.replace(
+        inspection, providers=(dataclasses.replace(entry, environment=environment),)
+    )
+
+
+@pytest.mark.parametrize(
+    ("environment", "status", "reason"),
+    [
+        (
+            EnvironmentState("beta", "running", "unavailable", "Downloading synthpkg"),
+            U,
+            "The environment is being built.",
+        ),
+        (
+            EnvironmentState("beta", "stopped", "unavailable"),
+            F,
+            "The warm-up ended and left no finished environment.",
+        ),
+        (
+            EnvironmentState("beta", "finished", "prebuilt"),
+            P,
+            None,
+        ),
+    ],
+    ids=["running", "stopped", "prebuilt"],
+)
+def test_doctor_environment_states_the_warmer_can_report(  # noqa: PLR0913 - the session's fixtures and one case
+    tmp_path: Path,
+    wheels: Path,
+    fake_uv: FakeUv,
+    environment: EnvironmentState,
+    status: CheckStatus,
+    reason: str | None,
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    inspect = inspected_as(live, environment)
+    live.host.close()
+    check = only(ProviderEnvironmentCheck("beta", "beta", inspect))
+    assert (check.status, check.reason) == (status, reason)
+    assert check.warm == WarmState(state=WarmUpValue(environment.warm_up), progress=environment.progress)

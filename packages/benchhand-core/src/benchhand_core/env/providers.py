@@ -1,0 +1,408 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The provider checks of the doctor and the provider-environment step of setup (spec 009, FR-019, FR-035,
+FR-036; spec 010, FR-036, FR-045), over spec 010's host inspection.
+
+Every source here reads one ``Inspection`` (``ProviderHost.inspect``): the manifests discovery already validated
+and each environment's state as the warmer holds it. None starts a provider, installs, downloads or builds, so the
+manifest check validates without starting the provider (FR-019). Only the setup step builds, by running the
+host's warm-up, and only after the user consented to the plan.
+
+- ``provider.manifest.<name>``: ``pass`` for a valid, runnable manifest, ``warn`` for one with a warning,
+  ``fail`` for one with an error finding or one a name collision refused, ``skip`` for one ``providers.select``
+  leaves out.
+- ``provider.manifests``: the manifests and locations that have no provider name: an invalid manifest, an entry
+  point or location outside its root, a selected name no provider has, and each location only a project's file
+  names. The fix is the inspection's own.
+- ``provider.environment.<name>``: ``pass`` when a finished environment is there, ``fail`` after a failed or
+  stopped build, ``unknown`` while a build runs or when no warm-up of this session has looked, since an
+  environment state of ``missing`` implies nothing about the cache (spec 010, ``WarmState``).
+- :class:`ProviderEnvironmentSource` plans one automatic step for each runnable provider whose environment isn't
+  there, ``needs_freecad`` for a ``freecad`` provider's (FR-035), and runs the host's warm-up for it.
+
+A reason, a fact and a fix hold fixed text, finding codes and manifest names: never a host path, and never the
+text a failed build or a provider gave."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from pathlib import Path
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorFact
+from benchhand_contracts.models.env.setup_schema import SetupStep
+from benchhand_contracts.models.provider.warm_state_schema import WarmState, WarmUpValue
+
+from benchhand_core.env.checks import CheckSource, provider_id_segments
+from benchhand_core.env.probe import Probe
+from benchhand_core.env.setup import SetupContext, StepDone, StepFailed, StepOutcome
+from benchhand_core.providers.discovery import NAME_COLLISION, Discovery, select_fix
+from benchhand_core.providers.environments.builder import BUILD_TIMEOUT_SECONDS
+from benchhand_core.providers.environments.store import environments_folder
+from benchhand_core.providers.environments.warmer import EnvironmentWarmer, WarmStart
+from benchhand_core.providers.inspection import Inspection, ProviderInspection
+
+__all__ = [
+    "ENVIRONMENT_STEP_PREFIX",
+    "MANIFESTS_CHECK_ID",
+    "InspectionOf",
+    "ProviderEnvironmentCheck",
+    "ProviderEnvironmentSource",
+    "ProviderLocationsCheck",
+    "ProviderManifestCheck",
+    "provider_checks",
+    "provider_names",
+    "warm_provider",
+]
+
+InspectionOf = Callable[[], Inspection]
+"""How a source reads the providers: ``ProviderHost.inspect``, which starts nothing."""
+
+MANIFESTS_CHECK_ID = "provider.manifests"
+"""The check of what has no provider name to key it by."""
+ENVIRONMENT_STEP_PREFIX = "provider.environment."
+"""The id of an environment step is this and the provider's check id segment."""
+OWNER = "provider-runtime"
+WAIT_SECONDS = 2 * BUILD_TIMEOUT_SECONDS
+"""How long a step waits for the warm-up: a build ends within its own limit, and two limits cover a pool that
+builds the providers in turns."""
+
+_ENVIRONMENT_FAILED = "infra.provider.environment_failed"
+_AGAIN_FIX = "Run benchhand doctor again; if the check stays unknown, report its id."
+_MANIFEST_FIX = "Correct the provider's manifest, then run benchhand doctor again."
+_LOCATION_FIX = "Correct the location in providers.manifests of the user's benchhand.toml."
+_LOCATION_CODES = {
+    "infra.provider.manifest_invalid",
+    "infra.provider.outside_root",
+    "settings.provider_not_selectable",
+}
+_RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
+_FINISHED = ("ready", "prebuilt")
+
+
+def provider_names(inspection: Inspection) -> tuple[str, ...]:
+    """The distinct provider names of ``inspection``, in its order: runnable, unselected, then refused."""
+    return tuple(dict.fromkeys(each.name for each in inspection.providers))
+
+
+def provider_checks(inspect: InspectionOf) -> tuple[CheckSource, ...]:
+    """The provider sources for the providers ``inspect`` reports now: the locations check, then each name's
+    manifest check, then each name's environment check. Names that break the check id rule give none: the doctor
+    service reports them on its own (``provider.names``)."""
+    names = provider_names(inspect())
+    try:
+        segments = provider_id_segments(names)
+    except ValueError:
+        return ()
+    return (
+        ProviderLocationsCheck(inspect),
+        *(ProviderManifestCheck(name, segments[name], inspect) for name in names),
+        *(ProviderEnvironmentCheck(name, segments[name], inspect) for name in names),
+    )
+
+
+def _by_severity(findings: Sequence[Finding]) -> list[Finding]:
+    return sorted(findings, key=lambda finding: _RANK[finding.severity])
+
+
+def _code_facts(findings: Sequence[Finding]) -> list[DoctorFact]:
+    return [DoctorFact(name="code", value=finding.code) for finding in findings]
+
+
+class _Provider:
+    """What every check of one provider shares: its name, its id segment and the inspection to read."""
+
+    id: str
+    title: str
+    owner = OWNER
+    required = True
+    probe: Probe | None = None
+
+    def __init__(self, name: str, segment: str, inspect: InspectionOf) -> None:
+        self._name = name
+        self._inspect = inspect
+        self._segment = segment
+
+    def _entries(self) -> list[ProviderInspection]:
+        return [each for each in self._inspect().providers if each.name == self._name]
+
+    def _check(self, status: CheckStatus, **fields: object) -> DoctorCheck:
+        identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
+        return DoctorCheck.model_validate({**identity, "status": status, **fields})
+
+    def _unlisted(self) -> DoctorCheck:
+        return self._check(
+            CheckStatus.unknown,
+            reason="The provider isn't among the manifests the host discovered.",
+            fix=_AGAIN_FIX,
+        )
+
+
+class ProviderManifestCheck(_Provider):
+    """``provider.manifest.<name>``: the manifest of one provider, validated by discovery, never started."""
+
+    def __init__(self, name: str, segment: str, inspect: InspectionOf) -> None:
+        super().__init__(name, segment, inspect)
+        self.id = f"provider.manifest.{segment}"
+        self.title = f"{name} manifest"
+
+    def run(self) -> Sequence[DoctorCheck]:
+        entries = self._entries()
+        if not entries:
+            return [self._unlisted()]
+        runnable = next((each for each in entries if each.authorization == "runnable"), None)
+        if runnable is not None:
+            return [self._runnable(runnable)]
+        unselected = next((each for each in entries if each.authorization == "unselected"), None)
+        if unselected is not None:
+            return [self._unselected()]
+        return [self._refused(entries)]
+
+    def _runnable(self, entry: ProviderInspection) -> DoctorCheck:
+        findings = _by_severity([each for each in entry.findings if each.severity is not Severity.info])
+        facts = [
+            DoctorFact(name="version", value=entry.version),
+            DoctorFact(name="source", value=entry.source.value),
+            DoctorFact(name="kinds", value=", ".join(entry.kinds)),
+            *_code_facts(findings),
+        ]
+        if not findings:
+            return self._check(CheckStatus.pass_, facts=facts)
+        status = CheckStatus.fail if findings[0].severity is Severity.error else CheckStatus.warn
+        return self._check(status, fix=findings[0].action or _MANIFEST_FIX, facts=facts)
+
+    def _unselected(self) -> DoctorCheck:
+        return self._check(
+            CheckStatus.skip,
+            reason="providers.select doesn't name the provider, so it stays inert.",
+            fix=select_fix(self._name),
+        )
+
+    def _refused(self, entries: list[ProviderInspection]) -> DoctorCheck:
+        findings = _by_severity([each for each in entries[0].findings if each.code == NAME_COLLISION])
+        fix = findings[0].action if findings and findings[0].action else _MANIFEST_FIX
+        return self._check(
+            CheckStatus.fail,
+            reason="A name collision refused the manifest, so the provider isn't used.",
+            fix=fix,
+            facts=_code_facts(findings) or None,
+        )
+
+
+class ProviderLocationsCheck:
+    """``provider.manifests``: what the per-name checks can't show, because it has no provider name: an invalid
+    manifest, an entry point or location outside its root, a selected name that no provider has, and each manifest
+    location the loader didn't authorize. An invalid manifest or one outside its root fails; the others warn."""
+
+    id = MANIFESTS_CHECK_ID
+    title = "Provider manifests"
+    owner = OWNER
+    required = True
+    probe: Probe | None = None
+
+    def __init__(self, inspect: InspectionOf) -> None:
+        self._inspect = inspect
+
+    def run(self) -> Sequence[DoctorCheck]:
+        inspection = self._inspect()
+        findings = _by_severity([each for each in inspection.findings if each.code in _LOCATION_CODES])
+        facts = [fact for finding in findings for fact in _finding_facts(finding)]
+        facts += [
+            DoctorFact(name=name, value=value)
+            for item in inspection.unauthorized
+            for name, value in (("location", item.location.location), ("reason", item.location.reason.value))
+        ]
+        identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
+        if not findings and not inspection.unauthorized:
+            return [DoctorCheck(**identity, status=CheckStatus.pass_)]
+        failed = any(each.severity is Severity.error for each in findings)
+        fix = findings[0].action if findings and findings[0].action else None
+        if fix is None and inspection.unauthorized:
+            fix = inspection.unauthorized[0].fix
+        return [
+            DoctorCheck(
+                **identity,
+                status=CheckStatus.fail if failed else CheckStatus.warn,
+                fix=fix or _LOCATION_FIX,
+                facts=facts,
+            )
+        ]
+
+
+def _finding_facts(finding: Finding) -> list[DoctorFact]:
+    facts = [DoctorFact(name="code", value=finding.code)]
+    if finding.subject:
+        facts.append(DoctorFact(name="subject", value=finding.subject))
+    return facts
+
+
+class ProviderEnvironmentCheck(_Provider):
+    """``provider.environment.<name>``: one provider's environment state, read and never changed. A failure here
+    names the provider's environment and a setup that rebuilds it, a different action from uv's (FR-036)."""
+
+    def __init__(self, name: str, segment: str, inspect: InspectionOf) -> None:
+        super().__init__(name, segment, inspect)
+        self.id = f"provider.environment.{segment}"
+        self.title = f"{name} environment"
+
+    def run(self) -> Sequence[DoctorCheck]:
+        entries = self._entries()
+        entry = next((each for each in entries if each.authorization == "runnable"), None)
+        if entry is None:
+            return [self._inert(entries)]
+        if not entry.builds_environment:
+            reason = f"A {entry.environment_kind} provider has no environment to build."
+            return [self._check(CheckStatus.skip, reason=reason)]
+        return [self._state(entry)]
+
+    def _inert(self, entries: list[ProviderInspection]) -> DoctorCheck:
+        if not entries:
+            return self._unlisted()
+        why = (
+            "providers.select doesn't name it"
+            if entries[0].authorization == "unselected"
+            else "a name collision refused it"
+        )
+        return self._check(
+            CheckStatus.skip, reason=f"The provider isn't used ({why}), so nothing builds its environment."
+        )
+
+    def _state(self, entry: ProviderInspection) -> DoctorCheck:
+        state = entry.environment
+        facts = [
+            DoctorFact(name="warm_up", value=state.warm_up),
+            DoctorFact(name="availability", value=state.availability),
+        ]
+        warm = WarmState(state=WarmUpValue(state.warm_up), progress=state.progress or None)
+        if state.availability in _FINISHED:
+            return self._check(CheckStatus.pass_, facts=facts, warm=warm)
+        if state.warm_up == "running":
+            return self._check(
+                CheckStatus.unknown,
+                reason="The environment is being built.",
+                fix="Run benchhand doctor again once the build has ended.",
+                facts=facts,
+                warm=warm,
+            )
+        if state.failure is not None:
+            facts.append(DoctorFact(name="code", value=state.failure.code))
+            return self._check(
+                CheckStatus.fail,
+                reason="The last build of the environment failed.",
+                fix=_failed_fix(self._name),
+                facts=facts,
+                warm=warm,
+            )
+        if state.warm_up == "missing":
+            return self._check(
+                CheckStatus.unknown,
+                reason="No warm-up has run in this session, so the host can't tell whether the environment is built.",
+                fix=_build_fix(self._name),
+                facts=facts,
+                warm=warm,
+            )
+        return self._check(
+            CheckStatus.fail,
+            reason="The warm-up ended and left no finished environment.",
+            fix=_build_fix(self._name),
+            facts=facts,
+            warm=warm,
+        )
+
+
+def _build_fix(name: str) -> str:
+    return f"Run benchhand setup to build the environment of {name}, then run benchhand doctor again."
+
+
+def _failed_fix(name: str) -> str:
+    return f"Read the finding of the failed build of {name}, correct what it names, then run benchhand setup again."
+
+
+# --- setup ---------------------------------------------------------------------------------------------------
+
+
+def warm_provider(discover: Callable[[], Discovery], warmer: EnvironmentWarmer) -> Callable[[str], WarmStart]:
+    """The warm-up of the one runnable provider ``name``, through ``warmer``: a discovery narrowed to it, so no
+    other provider's environment is built. A warm-up that already runs is reused, as the warmer says."""
+
+    def warm(name: str) -> WarmStart:
+        discovery = discover()
+        only = tuple(each for each in discovery.providers if each.name == name)
+        return warmer.start(replace(discovery, providers=only))
+
+    return warm
+
+
+class ProviderEnvironmentSource:
+    """The provider-environment setup step (FR-035; spec 010, FR-036): one automatic step for each runnable
+    provider that builds an environment and has none finished, ``needs_freecad`` for a ``freecad`` provider's.
+    ``warm`` starts the host's warm-up for the one provider the step is for (``warm_provider``), which builds its
+    environment within the build's own limits, and returns it; the step waits for its end, then reads the
+    provider's state and reports it: done, or failed with a fix that names the provider. A step that is skipped
+    never starts a warm-up, so a declined FreeCAD builds nothing of a ``freecad`` provider's. ``cache`` is the environment cache root, which
+    the plan names as the step's destination. A provider whose warm-up already runs plans no step."""
+
+    name = "provider.environments"
+
+    def __init__(
+        self,
+        inspect: InspectionOf,
+        warm: Callable[[str], WarmStart],
+        cache: Path,
+        *,
+        wait_s: float = WAIT_SECONDS,
+    ) -> None:
+        self._inspect = inspect
+        self._warm = warm
+        self._cache = cache
+        self._wait_s = wait_s
+
+    def plan(self, context: SetupContext) -> Sequence[SetupStep]:
+        inspection = self._inspect()
+        segments = provider_id_segments(provider_names(inspection))
+        steps = []
+        for entry in inspection.providers:
+            state = entry.environment
+            if entry.authorization != "runnable" or not entry.builds_environment:
+                continue
+            if state.availability in _FINISHED or state.warm_up == "running":
+                continue
+            steps.append(self._step(entry, segments[entry.name], context))
+        return steps
+
+    def _step(self, entry: ProviderInspection, segment: str, context: SetupContext) -> SetupStep:
+        return SetupStep.model_validate(
+            {
+                "id": f"{ENVIRONMENT_STEP_PREFIX}{segment}",
+                "title": f"Build the environment of {entry.name}",
+                "reason": f"The {entry.name} provider has no finished environment.",
+                "destination": context.display(environments_folder(self._cache)),
+                "kind": "automatic",
+                "needs_freecad": entry.environment_kind == "freecad",
+                "state": "planned",
+            }
+        )
+
+    def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
+        inspection = self._inspect()
+        segments = provider_id_segments(provider_names(inspection))
+        name = next(
+            name for name, segment in segments.items() if f"{ENVIRONMENT_STEP_PREFIX}{segment}" == step.id
+        )
+        if not self._warm(name).ended.wait(self._wait_s):
+            return StepFailed(_ENVIRONMENT_FAILED, _failed_fix(name))
+        entry = next(
+            each
+            for each in self._inspect().providers
+            if each.name == name and each.authorization == "runnable"
+        )
+        state = entry.environment
+        if state.availability in _FINISHED:
+            built = () if state.key is None else (environments_folder(self._cache) / state.key.digest,)
+            return StepDone(tuple(context.display(path) for path in built))
+        code = state.failure.code if state.failure is not None else _ENVIRONMENT_FAILED
+        return StepFailed(code, _failed_fix(name))
