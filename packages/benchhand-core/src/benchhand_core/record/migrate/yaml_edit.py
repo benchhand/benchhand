@@ -11,13 +11,16 @@ written. A round-trip dump through a YAML library would re-flow the flow mapping
 An edit that would change an anchored node, a node reached through an alias, or a mapping with a merge key
 raises LayoutError instead: the text of a shared node is not the place of one value. So does an edit of a
 node the editor cannot locate by its delimiter tokens: a tagged or anchored key or value, a flow mapping whose
-marks are not its braces, and a key that a mapping holds only through a merge key.
+marks are not its braces, and a key that a mapping holds only through a merge key. So does any edit of a text
+with a line break written as a bare carriage return (\\r): YAML ends a line and a comment there, but the
+splices find lines by \\n, so a splice could run on into the next entry.
 """
 
 from __future__ import annotations
 
 import bisect
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
@@ -46,6 +49,8 @@ SHARED_FIX = "Write the shared node out in full in place of its anchor (&) and i
 PLAIN_FIX = "Remove the YAML tag (!!) or anchor (&) from it, writing the value in full, then migrate again."
 BLOCK_FIX = "Write the mapping in block style, one entry per line, then migrate again."
 EXPLICIT_FIX = "Write the entry as `key: value` on one line, without the ? explicit-key marker, then migrate."
+BARE_CR_FIX = "Write the file's line breaks as \\n or \\r\\n, then migrate again."
+BARE_CR = re.compile(r"\r(?!\n)")
 
 
 @dataclass(frozen=True, order=True)
@@ -68,8 +73,9 @@ class Target:
 
 def _compose(text: str) -> tuple[Node | None, tuple[int, ...]]:
     """The composed root, and where each anchor (&name) starts. An alias (*name) is not an anchor: removing
-    one removes a use, not the shared node."""
-    composed = compose_yaml(text)
+    one removes a use, not the shared node. Each alias is a node marked where the alias is written, so a splice
+    never takes the anchor's marks."""
+    composed = compose_yaml(text, alias_occurrences=True)
     return composed.root, composed.anchor_starts
 
 
@@ -123,12 +129,23 @@ def _after_line(text: str, index: int) -> int:
     return len(text) if newline < 0 else newline + 1
 
 
-def _content_end(node: Node) -> int:
+def _alias(text: str, node: Node) -> bool:
+    """Whether `node` stands for an alias (*name): only an alias starts with `*`, a plain scalar never does."""
+    return text[node.start_mark.index : node.start_mark.index + 1] == "*"
+
+
+def _content_end(text: str, node: Node) -> int:
     """Where `node`'s own text ends. A block collection's end mark sits at the next token, past the line
-    breaks and comments that follow it, so its end is its last child's."""
-    if isinstance(node, MappingNode | SequenceNode) and not node.flow_style and node.value:
+    breaks and comments that follow it, so its end is its last child's. An alias ends where it is written,
+    whatever the node it names holds."""
+    if (
+        isinstance(node, MappingNode | SequenceNode)
+        and not node.flow_style
+        and node.value
+        and not _alias(text, node)
+    ):
         last = node.value[-1]
-        return _content_end(last[1] if isinstance(node, MappingNode) else last)
+        return _content_end(text, last[1] if isinstance(node, MappingNode) else last)
     return node.end_mark.index
 
 
@@ -161,7 +178,8 @@ class Document:
         return cls(text, root, anchored)
 
     def _shared(self, node: Node) -> bool:
-        return self._anchors_in(node.start_mark.index, node.start_mark.index + 1)
+        """Whether `node` is an anchored node or an alias to one."""
+        return _alias(self.text, node) or self._anchors_in(node.start_mark.index, node.start_mark.index + 1)
 
     def _anchors_in(self, start: int, end: int) -> bool:
         index = bisect.bisect_left(self.anchored, start)
@@ -230,7 +248,13 @@ class Document:
             raise LayoutError(target.steps, message, PLAIN_FIX)
 
     def result(self) -> str:
-        """The text with every splice made; the same splice made twice counts once."""
+        """The text with every splice made; the same splice made twice counts once. A text with a bare carriage
+        return line break is refused before any splice is made."""
+        if self.splices:
+            _refuse_bare_cr(self.text)
+        for splice in self.splices:
+            if splice.end < splice.start:
+                raise LayoutError((), "an edit would delete text before its own start", BLOCK_FIX)
         ordered = sorted(set(self.splices), reverse=True)
         for later, earlier in zip(ordered, ordered[1:], strict=False):
             if earlier.end > later.start:
@@ -282,7 +306,7 @@ class Document:
             return
         for index in removed:
             key, value = target.mapping.value[index]
-            if self._anchors_in(key.start_mark.index, _content_end(value)):
+            if self._anchors_in(key.start_mark.index, _content_end(self.text, value)):
                 name = str(key.value)
                 raise LayoutError((*target.steps, name), f"{name} holds a YAML anchor", SHARED_FIX)
         if target.mapping.flow_style:
@@ -292,9 +316,45 @@ class Document:
             self.splices.extend(_block_removal(self.text, target.mapping, removed))
 
 
+def _refuse_bare_cr(text: str) -> None:
+    """Refuse a text with a line break written as a bare carriage return: the splices find lines by \\n."""
+    found = BARE_CR.search(text)
+    if found is not None:
+        line = len(re.findall(r"\r\n?|\n", text[: found.start()])) + 1
+        message = (
+            f"line {line} ends in a bare carriage return (\\r), a line break the edit's splices can't place"
+        )
+        raise LayoutError((), message, BARE_CR_FIX)
+
+
 def _scalar_splice(node: ScalarNode, plain: str) -> Splice:
     quote = node.style if node.style in ("'", '"') else ""
     return Splice(node.start_mark.index, node.end_mark.index, f"{quote}{plain}{quote}")
+
+
+def _flow_entry_splice(text: str, entry: tuple[Node, Node]) -> Splice:
+    """One removed flow entry that a kept entry follows: from its key to its own comma, and the white space and
+    comment on its line after it. A comment line of its own below stays with the entry it precedes. An entry
+    alone on its lines takes its lines with it."""
+    key, value = entry
+    start = key.start_mark.index
+    comma = _next_token(text, _content_end(text, value))
+    if text[comma : comma + 1] != ",":
+        raise LayoutError((), "a flow entry does not end at a comma", BLOCK_FIX)
+    end = comma + 1
+    while text[end : end + 1] in (" ", "\t"):
+        end += 1
+    if text[end : end + 1] == "#":
+        end = _line_end(text, end)
+    if text[end : end + 1] in ("\r", "\n") and not text[_line_start(text, start) : start].strip():
+        return Splice(_line_start(text, start), _after_line(text, end), "")
+    return Splice(start, end, "")
+
+
+def _line_end(text: str, index: int) -> int:
+    """The index of the line break that ends the line `index` is on, or the end of the text."""
+    newline = text.find("\n", index)
+    return len(text) if newline < 0 else newline
 
 
 def _flow_removal(text: str, mapping: MappingNode, removed: set[int]) -> list[Splice]:
@@ -305,15 +365,11 @@ def _flow_removal(text: str, mapping: MappingNode, removed: set[int]) -> list[Sp
     if not kept:
         return [Splice(mapping.start_mark.index + 1, mapping.end_mark.index - 1, "")]
     last_kept = kept[-1]
-    splices = [
-        Splice(entries[index][0].start_mark.index, entries[index + 1][0].start_mark.index, "")
-        for index in sorted(removed)
-        if index < last_kept
-    ]
+    splices = [_flow_entry_splice(text, entries[index]) for index in sorted(removed) if index < last_kept]
     if last_kept + 1 < len(entries):
-        comma = _next_token(text, _content_end(entries[last_kept][1]))
+        comma = _next_token(text, _content_end(text, entries[last_kept][1]))
         tail = entries[last_kept + 1][0].start_mark.index
-        end = _content_end(entries[-1][1])
+        end = _content_end(text, entries[-1][1])
         after = _next_token(text, end)
         if text[after : after + 1] == ",":
             end = after + 1
@@ -334,7 +390,7 @@ def _explicit_key(text: str, key: Node) -> bool:
 def _block_removal(text: str, mapping: MappingNode, removed: set[int]) -> list[Splice]:
     entries = mapping.value
     if len(removed) == len(entries):
-        return [Splice(entries[0][0].start_mark.index, _content_end(entries[-1][1]), "{}")]
+        return [Splice(entries[0][0].start_mark.index, _content_end(text, entries[-1][1]), "{}")]
     splices = []
     covered: set[int] = set()
     for index in sorted(removed):
@@ -343,7 +399,7 @@ def _block_removal(text: str, mapping: MappingNode, removed: set[int]) -> list[S
         start = entries[index][0].start_mark.index
         prefix = text[_line_start(text, start) : start].strip()
         if not prefix:
-            end = _after_line(text, _content_end(entries[index][1]))
+            end = _after_line(text, _content_end(text, entries[index][1]))
             splices.append(Splice(_line_start(text, start), end, ""))
             continue
         if not prefix.endswith("-"):

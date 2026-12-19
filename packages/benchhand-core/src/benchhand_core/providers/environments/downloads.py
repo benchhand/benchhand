@@ -70,6 +70,10 @@ class DownloadFailed(Exception):
     """A pinned file that wasn't kept, and why. The text names the file, never its URL."""
 
 
+class DownloadDigestMismatch(DownloadFailed):
+    """A file whose bytes don't hash to its pinned sha256. Nothing is kept under its name."""
+
+
 class DownloadOverCap(DownloadFailed):
     """A file past the byte cap. The cap is a bound, so the build it ends leaves its warm-up state ``stopped``
     (FR-075)."""
@@ -121,7 +125,7 @@ def download_pinned(  # noqa: PLR0913 - the file, its folder and its bounds, rea
         partial = staging / pinned.name
         digest = _fetch(pinned, partial, stop, max_bytes)
         if digest != pinned.sha256:
-            raise DownloadFailed(f"the file {pinned.name} doesn't hash to its pinned sha256")
+            raise DownloadDigestMismatch(f"the file {pinned.name} doesn't hash to its pinned sha256")
         _publish(partial, folder / pinned.name)
     finally:
         shutil.rmtree(staging, ignore_errors=True)

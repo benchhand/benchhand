@@ -28,10 +28,15 @@ Nothing is written before the last refusal that can be known: the branch is judg
 managed files are restored, so a branch name the contract refuses leaves the project as it was. Everything runs
 under the project lock, so a concurrent record write can't land between the read and the replace.
 
-What this does not do: setup doesn't run the tracking check (`ignores.check_tracking`, FR-071), which only the
-seal runs yet, so it doesn't ask git whether a parent rule hides `.benchhand/`. The product file is rendered again as a whole, so a
-comment in it isn't kept (the record store's writers behave the same). A product record that is missing is
-refused: the storage choice that the managed files follow lives in it.
+Before anything is written, setup also asks git whether it would track the next version's `manifest.json`, its
+`build.json` and every record file its snapshot would hold (`ignores.check_tracking`, FR-071), as the seal plans
+them, under the managed files as restored and the record's own `.gitignore` and `.gitattributes` placed where the
+snapshot puts them. One git ignores refuses the setup with `ignores.shadowed`, one git would convert at checkout
+with `ignores.converted`, as the seal does, and a record link the snapshot walk refuses with `storage.path_refused`.
+Setup judges the version's own two files and its record snapshot: the build outputs and results aren't known
+before a build. The product file is rendered again as a whole, so a comment in it isn't kept (the record store's
+writers behave the same). A product record that is missing is refused: the storage choice that the managed files
+follow lives in it.
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ from enum import Enum
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.record.product_schema import SealedBinaries
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
@@ -52,20 +58,26 @@ from benchhand_core.record.store import (
     record_lock,
     settled_transaction_state,
 )
+from benchhand_core.storage.bundles import MANIFEST
 from benchhand_core.storage.git import (
     GIT_UNAVAILABLE,
     NOT_A_REPOSITORY,
     GitUnavailable,
     current_branch,
 )
+from benchhand_core.storage.hashing import TreeRefusedError, record_paths
 from benchhand_core.storage.ignores import (
     PATH_REFUSED,
     IgnoresRefused,
+    check_tracking,
+    record_rule_files,
     restore_managed_files,
     stale_managed_files,
 )
 from benchhand_core.storage.inside import PathOutsideRootError, inside
+from benchhand_core.storage.labels import next_label
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.seal import BUILD_JSON
 
 __all__ = ["SETUP_CHANGED", "NoBranch", "SetupIntent", "SetupRefused", "SetupResult", "setup"]
 
@@ -156,6 +168,34 @@ def _branch_to_record(layout: ProjectLayout, data: dict[str, object]) -> str | N
     return NoBranch.DETACHED if branch is None else branch
 
 
+def _tracking(layout: ProjectLayout, choice: SealedBinaries | None) -> tuple[Finding, ...]:
+    """FR-071 at setup: the findings of git's judgement of the next version's `manifest.json` and `build.json` and
+    the record files its snapshot would hold, as the seal plans them, with the record's own rule files placed
+    there; a record the snapshot walk refuses is that walk's finding."""
+    version = layout.sealed_version(next_label(layout)).relative_to(layout.root).as_posix()
+    record = f"{version}/record"
+    try:
+        paths = record_paths(layout.root)
+    except TreeRefusedError as refused:
+        return (refused.finding,)
+    planned = [f"{version}/{MANIFEST}", f"{version}/{BUILD_JSON}", *(f"{record}/{path}" for path in paths)]
+    return check_tracking(layout, planned, (), choice, placed=record_rule_files(layout, record, paths))
+
+
+def _blocked(
+    layout: ProjectLayout,
+    intent: SetupIntent | None,
+    now: tuple[str | NoBranch, tuple[str, ...]],
+    choice: SealedBinaries | None,
+) -> tuple[Finding, ...]:
+    """What refuses the setup before it writes: a project no longer matching `intent` (`now` is the branch and the
+    stale managed files found), then git's tracking judgement of the record snapshot (FR-071)."""
+    changed = None if intent is None else _changed(intent, *now)
+    if changed is not None:
+        return (changed,)
+    return _tracking(layout, choice)
+
+
 def _changed(intent: SetupIntent, branch: str | NoBranch, stale: tuple[str, ...]) -> Finding | None:
     """The `storage.setup_changed` finding when the project no longer matches `intent`, naming the one cause."""
     now = branch if isinstance(branch, str) else None
@@ -216,9 +256,9 @@ def _in_transaction(
     stale = stale_managed_files(layout, choice)
     if isinstance(stale, IgnoresRefused):
         return SetupRefused((stale.finding,))
-    changed = None if intent is None else _changed(intent, branch, stale)
-    if changed is not None:
-        return SetupRefused((changed,))
+    blocked = _blocked(layout, intent, (branch, stale), choice)
+    if blocked:
+        return SetupRefused(blocked)
     recorded = branch if isinstance(branch, str) else None
     update = None if recorded is None else _with_main_line(parse_yaml(text), recorded)
     restore = restore_managed_files(layout, choice)

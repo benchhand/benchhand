@@ -34,6 +34,7 @@ from benchhand_contracts.models.record.change_impact_schema import (
 
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.obligations import required_checks, subject_of
+from benchhand_core.record.evidence.service_downgrade import ServiceClassDowngrade, service_class_downgrade
 from benchhand_core.record.evidence.view import RecordView, items, mapping, view
 from benchhand_core.record.finding import Finding, pointer
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
@@ -90,8 +91,9 @@ class Impact:
     removal with every domain the earlier side recorded for it, which reopens stages (FR-058). `access_changed`
     holds the domains that changed in a family projection (`fingerprints.access_fingerprints`): a step's access
     projection (spec 006 FR-053) or the product's export projection, which no shared fingerprint carries: it counts in
-    the status and reopens stages. `since` is the
-    earlier side's sealed version, absent for an in-process comparison of two records."""
+    the status and reopens stages. `since` is the earlier side's sealed version, absent for an in-process comparison
+    of two records. `service_downgrade` is set when the current product's service class is lower than the earlier
+    side's (spec 007 FR-048); it counts in the status."""
 
     status: ImpactStatus
     changed: Mapping[str, tuple[str, ...]]
@@ -106,6 +108,7 @@ class Impact:
     findings: tuple[Finding, ...] = ()
     removed_domains: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     access_changed: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    service_downgrade: ServiceClassDowngrade | None = None
 
 
 def _evidence(
@@ -238,8 +241,9 @@ def _compared(before: Side, after: Side) -> Impact:
     selection = (
         SelectionComparison(compared=False) if selection_unread else _selection(before.record, after.record)
     )
+    downgrade = service_class_downgrade(view(before.record), record)
     return Impact(
-        _status(bool(changed or access or additions or removals or selection.changed), unread),
+        _status(bool(changed or access or additions or removals or selection.changed or downgrade), unread),
         changed,
         additions,
         removals,
@@ -252,6 +256,7 @@ def _compared(before: Side, after: Side) -> Impact:
         (*unread, *_unresolved_references(before, after)),
         {key: differ.get(key, ()) for key in removals},
         access,
+        downgrade,
     )
 
 
@@ -404,6 +409,13 @@ def payload(impact: Impact, reopened: Reopened) -> ChangeImpact:
         ],
         "truncated": truncated,
     }
+    if impact.service_downgrade is not None:
+        waived = _cut("service_class_downgrade", impact.service_downgrade.waived_obligations, truncated)
+        data["service_class_downgrade"] = {
+            "before": impact.service_downgrade.before,
+            "after": impact.service_downgrade.after,
+            "waived_obligations": waived,
+        }
     if reopened.proposed_recheck_from is not None:
         data["proposed_recheck_from"] = reopened.proposed_recheck_from
     return ChangeImpact.model_validate(data)
