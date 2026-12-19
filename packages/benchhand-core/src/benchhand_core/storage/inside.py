@@ -26,6 +26,8 @@ import stat
 from collections.abc import Sequence
 from pathlib import Path
 
+from benchhand_core.storage.observed import note_bytes, note_digest
+
 _READ = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC  # a FIFO opens at once instead of waiting for a writer
 # A folder is only searched, never listed. With O_PATH (Linux) opening the folder needs no read permission, and the
 # walk needs only search permission on each folder it looks a child up through, so a folder that can be traversed
@@ -111,7 +113,9 @@ def _read_open(fd: int, path: Path, cap: int) -> bytes:
         os.close(fd)
     if size > cap:
         raise FileOverCapError(path, cap, size)
-    return b"".join(chunks)
+    data = b"".join(chunks)
+    note_bytes(path, data)
+    return data
 
 
 def read_regular(path: Path, cap: int) -> bytes:
@@ -177,6 +181,8 @@ def sha256_regular(path: Path) -> str:
     try:
         _refuse_special(os.fstat(fd).st_mode, path)
         with os.fdopen(fd, "rb", closefd=False) as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        note_digest(path, digest)
+        return digest
     finally:
         os.close(fd)
