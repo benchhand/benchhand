@@ -170,7 +170,14 @@ jobs:
   # set and CI=true the map's coverage and the inventory against the prototype are required, not skipped.
   tests:
     name: tests (${{ matrix.group }}/${{ matrix.splits }})
-    needs: [tests-plan, select-runner-tests-1, select-runner-tests-2, select-runner-tests-3, select-runner-tests-4, select-runner-tests-5, select-runner-tests-6]
+    needs:
+      - tests-plan
+      - select-runner-tests-1
+      - select-runner-tests-2
+      - select-runner-tests-3
+      - select-runner-tests-4
+      - select-runner-tests-5
+      - select-runner-tests-6
     if: ${{ !cancelled() }}
     # Each shard reads the selector call of its group; a group without a call runs on ubuntu-latest.
     runs-on: >-
