@@ -2902,11 +2902,15 @@ def _access_unknowns(op: AssemblyOperation, state: AssemblyState) -> tuple[str, 
     return tuple(unknown)
 
 
-def access_plan(operations: Operations, inventory: Inventory | None = None) -> tuple[AccessRequest, ...]:
-    """One AccessRequest per step, from the declared sequence (assembly_operations.py:589). OperationsError
-    `assembly.too_large` for an inventory past the size budget (FR-055)."""
+def access_plan(
+    operations: Operations, inventory: Inventory | None = None, existing: frozenset[str] = frozenset()
+) -> tuple[AccessRequest, ...]:
+    """One AccessRequest per step, from the declared sequence (assembly_operations.py:589). `existing` names the
+    existing occurrences, as validate gives them to `sequence` (`BuildFacts.existing`): each is in place from the start
+    of every build, a sub-build's included, so it is an obstacle of every step it isn't removed before (FR-007).
+    OperationsError `assembly.too_large` for an inventory past the size budget (FR-055)."""
     _inventory_within_budget(inventory)
-    state = sequence(operations, inventory)
+    state = sequence(operations, inventory, existing)
     requests = []
     for step in state.steps:
         op = step.operation

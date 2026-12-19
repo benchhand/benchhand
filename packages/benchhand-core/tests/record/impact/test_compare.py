@@ -527,6 +527,26 @@ def test_a_colour_change_leaves_every_catch_all_family_current_but_a_geometry_ch
     assert fp.stale_obligations(owed, {key: ("appearance", "geometry")}) == {f"{family}@{key}": ("geometry",)}
 
 
+@pytest.mark.parametrize(
+    ("family", "subject", "key"),
+    [
+        ("assembly.access", {"assembly_operation": "ring_base"}, "op:ring_base"),
+        ("cad.product_exports", {"product": True}, "product"),
+    ],
+    ids=["step access", "product export"],
+)
+def test_a_family_that_reads_its_projection_is_stale_by_the_projection_alone(
+    family: str, subject: dict[str, Any], key: str
+) -> None:
+    """r1 review of #686: the projection holds every input of the subject's own values, so a change only to the
+    subject's own leaves the obligation current, and one to the projection stales it. With no projections given,
+    the subject's own decide."""
+    owed = [fp.SubjectOf(obligation(family, subject, key), subject)]
+    assert fp.stale_obligations(owed, {key: ("geometry",)}, {}) == {}
+    assert fp.stale_obligations(owed, {}, {key: ("geometry",)}) == {f"{family}@{key}": ("geometry",)}
+    assert fp.stale_obligations(owed, {key: ("geometry",)}) == {f"{family}@{key}": ("geometry",)}
+
+
 def second_profile(root: Path) -> None:
     document(
         root,
@@ -1072,8 +1092,10 @@ def read_current(root: Path) -> Side:
 def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stales_access_evidence(
     lamp_arm: Path,
 ) -> None:
-    """Spec 006 FR-053: the bytes of a cited bought part's STEP change and no YAML does. Only the access
-    projection moves, and the verdict, the recheck domains and the stale access evidence all say so."""
+    """Spec 006 FR-053: the bytes of a cited bought part's STEP change and no YAML does. Only the family projections
+    move: the access projection of the step that cites it and of every step that places the ring or has it in place
+    (the access check places a bought part by its STEP), and the product's export projection (an export writes it
+    as its STEP). The verdict, the recheck domains and the stale access evidence all say so."""
     step = lamp_arm / "design" / STEP_ARTIFACT
     step.parent.mkdir(parents=True, exist_ok=True)
     step.write_bytes(b"ISO-10303-21; ring v1")
@@ -1111,9 +1133,14 @@ def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stal
     result = compared(lamp_arm, before, after)
     assert result.status == "impact"
     assert result.changed == {}
-    assert result.access_changed == {"op:press_head_pin": ("geometry",)}
+    placing = ("press_elbow_pin", "press_head_pin", "ring_base", "ring_elbow", "ring_head")
+    assert result.access_changed == {
+        **{f"op:{ident}": ("geometry",) for ident in placing},
+        "product": ("geometry",),
+    }
     assert result.stale_evidence == {"EV-001": ("geometry",)}
     assert result.stale_obligations["assembly.access@op:press_head_pin"] == ("geometry",)
+    assert result.stale_obligations["cad.product_exports@product"] == ("geometry",)
     assert "assembly.order@op:press_head_pin" not in result.stale_obligations
     reopened = reopen(result, before, after, shipped_table())
     assert reopened.recheck_stages == (Stage.layout,)

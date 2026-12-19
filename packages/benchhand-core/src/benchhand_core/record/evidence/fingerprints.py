@@ -24,14 +24,17 @@ from functools import cached_property
 from typing import Any
 
 from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind
+from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.common_schema import Obligation
+from pydantic import ValidationError
 
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.guidelines import digests_for
 from benchhand_core.record.evidence.view import JsonMap, RecordView, is_fact, items, mapping
 from benchhand_core.record.finding import pointer
-from benchhand_core.record.rules import assembly_steps
+from benchhand_core.record.model import Assembly, Part
+from benchhand_core.record.rules import assembly_steps, roles
 from benchhand_core.record.rules.assembly import (
     AssemblyTooLargeError,
     Inventory,
@@ -135,11 +138,14 @@ JOINT = "joint:"
 # the step's members (FR-053), with the composed poses and geometry of the occurrences the access check reads.
 # Installation order and closure (assembly.order) read none of them.
 ACCESS = "assembly.access"
-# The family whose evidence reads the export projection of the product: each part's grouping, labels and frame.
+# The family whose evidence reads the export projection of the product: each shipped occurrence's group, label and frame.
 EXPORT = "cad.product_exports"
 PRODUCT = "product"
-# The part fields a product export groups, labels and places a part by (roles.py `_resolve`, the part's model frame).
+# The part fields a product export groups, labels and places a part by (roles.py `_resolve`, the part's model frame),
+# fingerprinted as the record states them only when its occurrences don't resolve (fail closed).
 EXPORT_FIELDS = ("make_buy", "purchased_class", "title", "rev", "model_frame")
+# The roles whose occurrences a product export ships: context and tooling stay in the scene (FR-041).
+SHIPPED = frozenset({Role.product, Role.kit})
 
 
 def family_domains(family: str) -> frozenset[str]:
@@ -486,7 +492,7 @@ class _Values:
         """The occurrences domain of a part (impact.py:357): a bought part's explicit occurrences, the
         operations naming them and its model_frame (impact.py:240-267); a made part, all of assembly.yaml with
         its model frame."""
-        frame = (self.record.parts.get(pn) or {}).get("model_frame") or DEFAULT_FRAME
+        frame = self._frame(pn)
         if any(op.get("kind") == "purchased" for op in self.route(pn)):
             if self.inventory is None:
                 return {"inventory": "unresolved", "model_frame": frame}
@@ -514,10 +520,10 @@ class _Values:
             return {"model_frame": frame, "occurrences": occurrences}
         if not self.record.made(pn):
             return None
-        return {
-            "assembly": self.assembly,
-            "model_frame": (self.record.parts.get(pn) or {}).get("model_frame"),
-        }
+        # assembly_zero, stated or omitted, is one frame: it hashes as the omitted default did, so stating the default
+        # changes no digest
+        stated = None if frame == DEFAULT_FRAME else frame
+        return {"assembly": self.assembly, "model_frame": stated}
 
     def heat_set_inputs(self, if_id: str) -> Any:
         """impact.py:376."""
@@ -628,7 +634,7 @@ class _Values:
     def values(self, key: str, *, access: bool = False) -> dict[str, Any]:
         """impact.py:427. With `access`, the values of the subject as its family projection reads them
         (`reads_projection`): for a step, its access projection, where the parts its tool access cites as envelope
-        join its members, each with its geometry through `_envelope_geometry` (a bought part's STEP with it), and the
+        join its members, each member's geometry through `_envelope_geometry` (a bought part's STEP with it), and the
         occurrences the access check reads join its geometry (`_access_inputs`); for the product, its export
         projection (`_export_inputs`). No other family reads them (FR-053)."""
         if key in self.record.parts:
@@ -637,7 +643,8 @@ class _Values:
         envelope = self.envelope_parts(key) if access else set()
         members = {pn: self.part_values(pn) for pn in sorted({*self.members(key), *envelope})}
         combined: dict[str, Any] = {d: {pn: v.get(d) for pn, v in members.items()} for d in DOMAINS}
-        combined["geometry"].update({pn: self._envelope_geometry(pn) for pn in envelope})
+        if access:
+            combined["geometry"] = {pn: self._envelope_geometry(pn) for pn in members}
         combined["use_case"] = _without(self.use_case, "status", "decision")
         own = self._subject_view(key, combined)
         # the subject's own criterion and operation cite files directly, not only through its member parts
@@ -665,31 +672,94 @@ class _Values:
 
     def projection(self, key: str) -> dict[str, Any]:
         """The family projection of subject `key`: a step's access projection, or the product's export projection,
-        whose occurrences add each part's grouping, labels and frame (`EXPORT_FIELDS`) to the product's."""
+        where each part's geometry holds its bought STEP as read (`_envelope_geometry`), since an export writes a
+        bought part as its STEP, and the occurrences add what the export groups, labels and places each shipped
+        occurrence by (`_export_inputs`)."""
         if key != PRODUCT:
             return self.values(key, access=True)
         combined = self.values(key)
+        combined["geometry"] = {pn: self._envelope_geometry(pn) for pn in sorted(self.record.parts)}
         combined["occurrences"] = {**combined["occurrences"], "export": self._export_inputs()}
         return combined
 
-    def _export_inputs(self) -> dict[str, Any]:
-        """What a product export reads of each part besides its geometry and placement: its sourcing and purchased
-        class (its group in the product tree, roles.py `_resolve`), its title and revision (its label) and its
-        model frame."""
+    def _export_inputs(self) -> Any:
+        """What a product export reads of each occurrence it ships (a product or kit one, `SHIPPED`) besides its
+        geometry and placement, as `roles.resolve_occurrences` resolves it: its `PN@occurrence` identity and its
+        group path in the product tree (its sourcing and purchased class, `other` when it states none), its part's
+        title and revision (its label) and the frame the part is modelled in (`_frame`). A context or tooling
+        occurrence ships in no product export, so its part's labels are not read. A record whose occurrences don't
+        resolve gives every part's export fields as stated, so any edit to one stales the evidence (fail closed)."""
+        resolved = self._resolved
+        if resolved is None:
+            return {
+                "unresolved": {
+                    pn: {field: mapping(part).get(field) for field in EXPORT_FIELDS}
+                    for pn, part in sorted(self.record.parts.items())
+                }
+            }
         return {
-            pn: {field: mapping(part).get(field) for field in EXPORT_FIELDS}
-            for pn, part in sorted(self.record.parts.items())
+            ident: self._shipped(found) for ident, found in sorted(resolved.items()) if found.role in SHIPPED
         }
+
+    def _shipped(self, found: roles.ResolvedOccurrence) -> dict[str, Any]:
+        part = mapping(self.record.parts.get(found.pn))
+        return {
+            "identity": found.identity,
+            "role": found.role.value,
+            "stowed": found.stowed,
+            "product_path": None if found.product_path is None else list(found.product_path),
+            "title": part.get("title"),
+            "rev": part.get("rev"),
+            "model_frame": self._frame(found.pn),
+        }
+
+    def _frame(self, pn: str) -> str:
+        """The frame `pn` is modelled in: its model_frame, or assembly_zero when it states none (`DEFAULT_FRAME`)."""
+        frame = mapping(self.record.parts.get(pn)).get("model_frame")
+        return frame if isinstance(frame, str) else DEFAULT_FRAME
+
+    @cached_property
+    def _typed(self) -> tuple[Assembly, dict[str, Part]] | None:
+        """The assembly and part records as the rules read them, validated back from the view. None when they don't
+        validate: nothing the rules resolve from them is then known, and each input that needs it fails closed."""
+        try:
+            assembly = Assembly.model_validate(self.record.assembly)
+            parts = {pn: Part.model_validate(part) for pn, part in self.record.parts.items()}
+        except ValidationError:
+            return None
+        return assembly, parts
+
+    @cached_property
+    def _resolved(self) -> Mapping[str, roles.ResolvedOccurrence] | None:
+        """Each occurrence's role, sourcing and product-tree path (`roles.resolve_occurrences`); None with no
+        inventory, a refused one or records that don't validate."""
+        placed, typed = self.inventory, self._typed
+        if placed is None or placed.refused or typed is None:
+            return None
+        return roles.resolve_occurrences(typed[0], typed[1], placed)
+
+    @cached_property
+    def _facts(self) -> assembly_steps.BuildFacts | None:
+        """What the build rules read of the rest of the record, formed as validate forms it
+        (`assembly_steps.build_facts`): the existing occurrences, in place from the start of every build (FR-007),
+        among them. None with no inventory, a refused one or records that don't validate."""
+        placed, typed = self.inventory, self._typed
+        if placed is None or placed.refused or typed is None:
+            return None
+        return assembly_steps.build_facts(typed[0], typed[1], placed)
 
     @cached_property
     def _state(self) -> assembly_steps.AssemblyState | None:
-        """The build state the order and access rules read, or None when it can't be formed: no inventory, a
-        refused one, or steps that don't normalize."""
-        placed = self.inventory
-        if placed is None or placed.refused:
+        """The build state the order and access rules read, with the existing occurrences validate gives them
+        (`_facts`), or None when it can't be formed: no inventory, a refused one, records that don't validate, or
+        steps that don't normalize."""
+        placed, facts = self.inventory, self._facts
+        if placed is None or facts is None:
             return None
         try:
-            return assembly_steps.sequence(assembly_steps.normalize(self.record.assembly), placed)
+            return assembly_steps.sequence(
+                assembly_steps.normalize(self.record.assembly), placed, facts.existing
+            )
         except assembly_steps.OperationsError:
             return None
 
@@ -723,18 +793,18 @@ class _Values:
         pn = occurrence.pn
         return {
             "PN": pn,
-            "model_frame": mapping(self.record.parts.get(pn)).get("model_frame"),
+            "model_frame": self._frame(pn),
             "geometry": self._part_geometry(pn),
             "placement": None if chain is None else [p.model_dump(mode="json") for p in chain],
             "incomplete_ancestry": ident in placed.incomplete_ancestry,
         }
 
     def _part_geometry(self, pn: str) -> Any:
-        """The geometry domain of `pn`, read once per part; a PN with no part record is named as missing. Stated
-        limit: a bought part's STEP bytes are not among it, as in the part's own geometry domain."""
+        """The geometry domain of `pn` with its bought STEP as read (`_envelope_geometry`), since the access check
+        places a bought part by its STEP; read once per part. A PN with no part record is named as missing."""
         if pn not in self._geometries:
             known = pn in self.record.parts
-            self._geometries[pn] = self.part_values(pn).get("geometry") if known else {"missing": pn}
+            self._geometries[pn] = self._envelope_geometry(pn) if known else {"missing": pn}
         return self._geometries[pn]
 
     @cached_property
@@ -760,10 +830,17 @@ class _Values:
         """What the access check of step `ident` reads of the build (`assembly_steps.access_plan`): the operated
         occurrence (a unit's members), the receiving one and every other occurrence present once the step is done,
         the obstacles, each through `_occurrence`. A step the build state doesn't hold gives the whole assembly
-        without its steps, so any change to it stales the step's access evidence (fail closed)."""
+        without its steps, and every part's frame and geometry, so any change to them stales the step's access
+        evidence (fail closed)."""
         step = self._steps.get(ident)
         if step is None:
-            return {"unresolved": _without(self.assembly, "operations")}
+            return {
+                "unresolved": _without(self.assembly, "operations"),
+                "parts": {
+                    pn: {"model_frame": self._frame(pn), "geometry": self._part_geometry(pn)}
+                    for pn in sorted(self.record.parts)
+                },
+            }
         return {
             "operated": self._operated(step),
             "receiving": None if step.into is None else self._occurrence(step.into),
@@ -787,9 +864,12 @@ class _Values:
 
     @cached_property
     def _placements(self) -> Mapping[str, assembly_steps.Placement] | None:
-        if self.inventory is None:
+        """Each place step's retention as validate and the assessor resolve it, with the same build facts
+        (`_facts`); None when they can't be formed."""
+        placed, facts = self.inventory, self._facts
+        if placed is None or facts is None:
             return None
-        return assembly_steps.placements(self.record.assembly, self.inventory)
+        return assembly_steps.placements(self.record.assembly, placed, facts)
 
     def _retention(self, ident: str) -> Any:
         """FR-018 on place step `ident`: the ids its `retained_by` names that the order rule accepts, which record
@@ -1110,17 +1190,18 @@ def stale_obligations(
 ) -> dict[str, tuple[str, ...]]:
     """The obligations whose subject changed in a domain their family depends on; record-derived
     obligations are recomputed, never stale (impact.py:535). `access` holds the domains that changed in a step's
-    access and export projections (`access_fingerprints`), which an assembly.access obligation on a step and a
-    cad.product_exports obligation on the product read besides the subject's own (`reads_projection`)."""
+    access and the product's export projection (`access_fingerprints`), which an assembly.access obligation on a step
+    and a cad.product_exports obligation on the product read instead of the subject's own (`reads_projection`): each
+    projection holds every input of the subject's own values, so an edit that changes none of what the projection
+    resolves leaves the obligation as it was. Without `access`, those obligations read the subject's own."""
     stale = {}
     for item in obligations:
         family = item.obligation.family
         if family.startswith(RECORD_FAMILIES):
             continue
         key = subject_key(item.subject)
-        hit = set(changed.get(key, ()))
-        if reads_projection(family, key):
-            hit |= set((access or {}).get(key, ()))
+        read = access if access is not None and reads_projection(family, key) else changed
+        hit = set(read.get(key, ()))
         domains = tuple(d for d in DOMAINS if d in hit and d in family_domains(family))
         if domains:
             stale[item.obligation.id] = domains

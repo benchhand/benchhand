@@ -727,8 +727,11 @@ def _staleness(
         fp.access_fingerprints(current_view, placed_now, sides.geometry),
     )
     for key in affected:
-        shown = {*changed.get(key, ()), "source"}
-        changed[key] = tuple(domain for domain in fp.DOMAINS if domain in shown)
+        # a subject a guideline set may reach, whose sets aren't read now: its `source` is unproved, in its family
+        # projection too
+        for found in (changed, access):
+            shown = {*found.get(key, ()), "source"}
+            found[key] = tuple(domain for domain in fp.DOMAINS if domain in shown)
     return ChangedSinceBuild(changed, access), affected
 
 

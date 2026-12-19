@@ -15,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.reader import read_built_version
@@ -22,9 +23,10 @@ from benchhand_core.record.evidence.view import view
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 
-from ..test_existing_parts import edit
+from ..test_existing_parts import MOUNT, edit, with_mount
 from .test_assembly_evidence import ACCESS, ORDER, PLACE, _add_steps, _assessed, _entries, _grow, _step
 from .test_evidence import ledger_entry, write_ledger
+from .test_item_subjects import _write_bytes
 
 
 def _subassembly(data: Any, ident: str) -> dict[str, Any]:
@@ -148,3 +150,150 @@ def test_a_title_or_model_frame_only_edit_stales_the_product_exports(built: tupl
     assert _assessed(root)[ident] == ("pass", ["EV-001 cad_valid pass"])
     edit(root, "parts/LMP-0004/part.yaml", lambda data: data.update(model_frame="part_local"))
     assert _assessed(root)[ident] == ("stale", ["EV-001 relied on occurrences that changed"])
+
+
+# r1 review of #686 (bhn-mol-592.8): a bought part's STEP, existing equipment outside a sub-build's subassembly and
+# the effective value of a defaulted field.
+
+RING_BASE = "op:ring_base"
+RING_ACCESS = f"{ACCESS}@{RING_BASE}"
+
+
+def _step_file(root: Path, pn: str, data: bytes) -> None:
+    """`pn` gets a bought STEP: a committed artifact whose declared sha256 is that of `data`, written now."""
+    rel = f"parts/{pn}/sources/model.step"
+    step = {"origin": "supplier", "sha256": _write_bytes(root, rel, data), "artifact": rel}
+    edit(root, f"parts/{pn}/part.yaml", lambda part: part.update(bought_geometry={"step": step}))
+
+
+def _rewrite_step(root: Path, pn: str, data: bytes) -> None:
+    """The STEP of `pn` gets new bytes; the record still declares the old sha256."""
+    _write_bytes(root, f"parts/{pn}/sources/model.step", data)
+
+
+@pytest.mark.parametrize(
+    "pn",
+    [
+        "LMP-0010",  # an obstacle: the heat-set insert is in place when the ring goes on
+        "LMP-0011",  # the operated occurrence's part: the ring itself
+    ],
+)
+def test_a_bought_parts_step_bytes_stale_the_access_evidence_of_a_step_that_places_it(
+    built: tuple[Path, str], pn: str
+) -> None:
+    """The access check places a bought part by its STEP, so the STEP's bytes are in the access projection of every
+    step that places it, as read: no record edit, only the file changes."""
+    root, sha = built
+    _step_file(root, pn, b"ISO-10303-21; A\n")
+    _entries(root, sha, (ORDER, RING_BASE), (ACCESS, RING_BASE))
+    assert _assessed(root)[RING_ACCESS] == ("pass", ["EV-002 geometrically_manufacturable pass"])
+    _rewrite_step(root, pn, b"ISO-10303-21; B\n")
+    found = _assessed(root)
+    assert found[f"{ORDER}@{RING_BASE}"] == ("pass", ["EV-001 process_planned pass"])
+    assert found[RING_ACCESS] == ("stale", ["EV-002 relied on geometry that changed"])
+
+
+def test_a_bought_parts_step_bytes_stale_the_product_exports(built: tuple[Path, str]) -> None:
+    """A product export writes each bought part as its STEP."""
+    root, sha = built
+    _step_file(root, "LMP-0010", b"ISO-10303-21; A\n")
+    write_ledger(root, _export_entry(root, sha))
+    ident = f"{EXPORTS}@product"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 cad_valid pass"])
+    _rewrite_step(root, "LMP-0010", b"ISO-10303-21; B\n")
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on geometry that changed"])
+
+
+def _bench_arm_with_pin(data: Any) -> None:
+    """arm_sub becomes a bench sub-build on LMP-0002 whose first own step presses the base pin; place_arm installs
+    the unit. MOUNT, existing equipment in base_sub, is outside the sub-build's subassembly."""
+    data["operations"].insert(0, BENCH_ARM)
+    _step(data, "press_base_pin")["sub_build"] = "arm_sub"
+    data["operations"].append(PLACE_ARM)
+
+
+def _mount_depth(upper: int) -> Any:
+    def change(part: Any) -> None:
+        part["existing"]["dimensions"]["value"]["upper"] = upper
+
+    return change
+
+
+def test_existing_equipment_outside_the_bench_subassembly_is_an_obstacle_of_the_sub_builds_access_evidence(
+    built: tuple[Path, str],
+) -> None:
+    """FR-007: existing equipment is in place from the start of every build, a sub-build's included, as validate
+    walks it. A step of arm_sub's sub-build has MOUNT as an obstacle, so a change to MOUNT's geometry stales its
+    access evidence."""
+    root, sha = built
+    with_mount(root)
+    edit(root, "assembly.yaml", _bench_arm_with_pin)
+    _entries(root, sha, (ACCESS, "op:press_base_pin"))
+    ident = f"{ACCESS}@op:press_base_pin"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 geometrically_manufacturable pass"])
+    edit(root, f"parts/{MOUNT}/part.yaml", _mount_depth(45))
+    assert _assessed(root)[ident] == ("stale", ["EV-001 relied on geometry that changed"])
+
+
+def _frame(value: str) -> Any:
+    return lambda part: part.update(model_frame=value)
+
+
+def test_an_explicit_default_model_frame_leaves_the_access_evidence_fresh_and_another_frame_stales_it(
+    built: tuple[Path, str],
+) -> None:
+    """LMP-0004, in place when the ring goes on, states no model_frame: it is modelled in assembly_zero, so stating
+    that frame changes nothing the access check places; part_local does."""
+    root, sha = built
+    _entries(root, sha, (ACCESS, RING_BASE))
+    edit(root, "parts/LMP-0004/part.yaml", _frame("assembly_zero"))
+    assert _assessed(root)[RING_ACCESS] == ("pass", ["EV-001 geometrically_manufacturable pass"])
+    edit(root, "parts/LMP-0004/part.yaml", _frame("part_local"))
+    assert _assessed(root)[RING_ACCESS] == ("stale", ["EV-001 relied on geometry that changed"])
+
+
+@pytest.mark.parametrize(
+    ("pn", "change"),
+    [
+        ("LMP-0004", _frame("assembly_zero")),  # a part with no model_frame is modelled in assembly_zero
+        ("LMP-0005", _purchased("other")),  # a bought part with no purchased_class is grouped under other
+    ],
+)
+def test_an_explicit_default_leaves_the_product_exports_fresh(
+    built: tuple[Path, str], pn: str, change: Any
+) -> None:
+    root, sha = built
+    write_ledger(root, _export_entry(root, sha))
+    edit(root, f"parts/{pn}/part.yaml", change)
+    assert _assessed(root)[f"{EXPORTS}@product"] == ("pass", ["EV-001 cad_valid pass"])
+
+
+def test_a_context_parts_title_leaves_the_product_exports_fresh(built: tuple[Path, str]) -> None:
+    """MOUNT is existing equipment, a context occurrence: no product export ships it, so its label is no input of
+    the export. A shipped part's title is (`test_a_title_or_model_frame_only_edit_stales_the_product_exports`)."""
+    root, sha = built
+    with_mount(root)
+    write_ledger(root, _export_entry(root, sha))
+    ident = f"{EXPORTS}@product"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 cad_valid pass"])
+    edit(root, f"parts/{MOUNT}/part.yaml", lambda part: part.update(title="Desk clamp, renamed"))
+    assert _assessed(root)[ident] == ("pass", ["EV-001 cad_valid pass"])
+
+
+def _occurrences_of(root: Path, pn: str) -> str:
+    record = load_record(root)
+    placed, _ = inventory(record.assembly, record.parts)
+    return fp.subject_fingerprints(view(record), placed, {})[pn]["occurrences"]
+
+
+def test_an_explicit_default_model_frame_leaves_a_made_parts_occurrences_fingerprint_as_it_was(
+    built: tuple[Path, str],
+) -> None:
+    """LMP-0004 is made and states no model_frame: stating assembly_zero changes nothing a cad.* check of the part
+    reads of its occurrences, and part_local does."""
+    root, _ = built
+    before = _occurrences_of(root, "LMP-0004")
+    edit(root, "parts/LMP-0004/part.yaml", _frame("assembly_zero"))
+    assert _occurrences_of(root, "LMP-0004") == before
+    edit(root, "parts/LMP-0004/part.yaml", _frame("part_local"))
+    assert _occurrences_of(root, "LMP-0004") != before
