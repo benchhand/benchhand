@@ -32,16 +32,21 @@ one is refused with a finding that names it. Without them the edit keeps the gen
 A refused edit raises :class:`SafeEditError`, a ``ValueError``, and accepts no result. A Boolean OCCT can't carry out
 is one too, chained from the kernel's :class:`GeometryError`; any other exception passes through as it is. Too few
 arguments, or a guard that is not well formed, is a plain ``ValueError``, raised before anything else.
+
+The kernel's warnings from the edit's Booleans (FR-046) are kept by :mod:`benchhand_sdk.warnings` and, when the edit
+is refused, added to its error text as ``; kernel warnings: ...``. They are for diagnosis only and never decide the
+outcome.
 """
 
 from __future__ import annotations
 
 import importlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from . import _occ
+from . import _occ, warnings
 from ._occ import GeometryError, volume_slack
 from .guards import Guard
 from .guards import mm3 as _mm3
@@ -54,6 +59,20 @@ REFUSED = "no result was accepted"
 
 class SafeEditError(ValueError):
     """A safe edit refused an input or its result, and accepted no result."""
+
+
+@contextmanager
+def _diagnosed() -> Iterator[None]:
+    """Add the kernel warnings kept while the block ran to the text of the refusal it raises. The refusal is
+    otherwise as it was, with its chain."""
+    position = warnings.mark()
+    try:
+        yield
+    except SafeEditError as error:
+        kept = warnings.since(position)
+        if kept:
+            error.args = (f"{error}; kernel warnings: {'; '.join(kept)}",)
+        raise
 
 
 @dataclass(frozen=True)
@@ -166,13 +185,14 @@ def safe_cut(
     if not tools:
         raise ValueError("safe_cut needs at least one tool")
     guard = Guard(False, require_change, expected_net_mm3, tolerance_mm3)
-    checked = _inputs("safe_cut", [source, *tools], "tool")
-    kept, removed = checked[0].volume, sum(tool.volume for tool in checked[1:])
-    result = _run("safe_cut", "cut", checked[0].shape, [tool.shape for tool in checked[1:]])
-    volumes = tuple(each.volume for each in checked)
-    bounds = _Bounds("remaining", max(0.0, kept - removed), kept, volumes)
-    occupied = _checked_result("safe_cut", result, bounds)
-    _guarded("safe_cut", guard, result, source=kept, occupied=occupied)
+    with _diagnosed():
+        checked = _inputs("safe_cut", [source, *tools], "tool")
+        kept, removed = checked[0].volume, sum(tool.volume for tool in checked[1:])
+        result = _run("safe_cut", "cut", checked[0].shape, [tool.shape for tool in checked[1:]])
+        volumes = tuple(each.volume for each in checked)
+        bounds = _Bounds("remaining", max(0.0, kept - removed), kept, volumes)
+        occupied = _checked_result("safe_cut", result, bounds)
+        _guarded("safe_cut", guard, result, source=kept, occupied=occupied)
     return _wrapped(source, result)
 
 
@@ -189,12 +209,13 @@ def safe_fuse(
     if not others:
         raise ValueError("safe_fuse needs at least two shapes")
     guard = Guard(single_solid, require_change, expected_net_mm3, tolerance_mm3)
-    checked = _inputs("safe_fuse", [source, *others], "input")
-    volumes = tuple(each.volume for each in checked)
-    result = _run("safe_fuse", "fuse", checked[0].shape, [other.shape for other in checked[1:]])
-    bounds = _Bounds("union", max(volumes), sum(volumes), volumes)
-    occupied = _checked_result("safe_fuse", result, bounds)
-    _guarded("safe_fuse", guard, result, source=volumes[0], occupied=occupied)
+    with _diagnosed():
+        checked = _inputs("safe_fuse", [source, *others], "input")
+        volumes = tuple(each.volume for each in checked)
+        result = _run("safe_fuse", "fuse", checked[0].shape, [other.shape for other in checked[1:]])
+        bounds = _Bounds("union", max(volumes), sum(volumes), volumes)
+        occupied = _checked_result("safe_fuse", result, bounds)
+        _guarded("safe_fuse", guard, result, source=volumes[0], occupied=occupied)
     return _wrapped(source, result)
 
 
@@ -202,16 +223,17 @@ def safe_intersect(source: Any, *others: Any) -> Any:
     """The space ``source`` and every one of ``others`` share: one Boolean per other input, each step checked."""
     if not others:
         raise ValueError("safe_intersect needs at least two shapes")
-    checked = _inputs("safe_intersect", [source, *others], "input")
-    result, held = checked[0].shape, checked[0].volume
-    for other in checked[1:]:
-        result = _run("safe_intersect", "common", result, [other.shape])
-        compared = (held, other.volume)
-        held = _checked_result(
-            "safe_intersect", result, _Bounds("intersection", 0.0, min(compared), compared)
-        )
-        if held <= volume_slack(min(compared)):
-            raise SafeEditError(
-                f"safe_intersect rejected an empty result: the inputs do not overlap; {REFUSED}"
+    with _diagnosed():
+        checked = _inputs("safe_intersect", [source, *others], "input")
+        result, held = checked[0].shape, checked[0].volume
+        for other in checked[1:]:
+            result = _run("safe_intersect", "common", result, [other.shape])
+            compared = (held, other.volume)
+            held = _checked_result(
+                "safe_intersect", result, _Bounds("intersection", 0.0, min(compared), compared)
             )
+            if held <= volume_slack(min(compared)):
+                raise SafeEditError(
+                    f"safe_intersect rejected an empty result: the inputs do not overlap; {REFUSED}"
+                )
     return _wrapped(source, result)
