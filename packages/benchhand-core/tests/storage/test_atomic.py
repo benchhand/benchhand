@@ -237,12 +237,14 @@ def test_a_failed_folder_sync_after_the_rename_raises_the_published_sync_error(
     assert target.read_bytes() == b"new\n"
 
 
-def test_sync_files_syncs_each_file_and_raises_the_first_failure(tmp_path: Path) -> None:
-    """bhn-ze7o9: the assembly syncs its files several at once; a file that can't be synced still fails it."""
+def test_create_synced_files_writes_each_file_and_raises_the_first_failure(tmp_path: Path) -> None:
+    """bhn-ze7o9: the assembly writes and syncs its files several at once; a file that can't be made still fails
+    it, and no file after it is started."""
     present = [tmp_path / f"f{index}" for index in range(20)]
-    for path in present:
-        path.write_bytes(b"x")
-    atomic.sync_files(present)
+    atomic.create_synced_files((path, path.name.encode()) for path in present)
+    assert [path.read_bytes() for path in present] == [path.name.encode() for path in present]
 
-    with pytest.raises(FileNotFoundError):
-        atomic.sync_files([*present, tmp_path / "gone"])
+    later = [tmp_path / f"later{index}" for index in range(20)]
+    with pytest.raises(FileExistsError):
+        atomic.create_synced_files((path, b"x") for path in [present[0], *later])
+    assert sum(path.exists() for path in later) < len(later)

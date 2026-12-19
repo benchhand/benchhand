@@ -80,7 +80,8 @@ verification grow with the record's files and bytes, so the estimates name both:
 
 Hashing is linear in the bytes sealed (research R3). The seal reads and hashes each record byte once, writes it
 once into the assembly, syncs it, and hashes the record once more after the assembly (step 7). The syncs
-dominate: the files are synced several at once, then each folder once, before the manifest is written.
+dominate: the files are written and synced several at once, each synced on the descriptor that wrote it, then
+each folder once, before the manifest is written.
 
 Measured for bhn-ze7o9 on a Linux host (xfs on NVMe, shared with other jobs, warm file cache), with synthetic
 records shaped like the 1.1 GB test-project record of the Phase 2 gate. "Before" is a sync of each file and its

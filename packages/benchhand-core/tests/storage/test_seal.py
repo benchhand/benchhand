@@ -802,6 +802,109 @@ def test_a_record_gitattributes_that_converts_snapshot_files_refuses_the_seal(la
     assert _versions(layout) == []
 
 
+def test_a_record_gitignore_that_excludes_a_folder_refuses_the_seal_naming_each_file_below_it(
+    layout: ProjectLayout,
+) -> None:
+    """A directory rule in the record's `.gitignore` hides every snapshot file below that folder."""
+    _git_project(layout)
+    (layout.design / ".gitignore").write_text("parts/\n")
+    _build(layout)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            "Git ignores files the version would track, despite the managed exceptions: "
+            ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml. Nothing was written.",
+        )
+    ]
+    assert _versions(layout) == []
+
+
+@pytest.mark.parametrize(
+    ("rules", "shadowed"),
+    [
+        ("*.yaml\n!product.yaml\n", ["parts/LMP-0001/part.yaml"]),  # the later negation reopens product.yaml
+        ("!product.yaml\n*.yaml\n", ["parts/LMP-0001/part.yaml", "product.yaml"]),  # the later rule wins
+    ],
+)
+def test_a_record_gitignore_s_negation_reopens_a_file_only_after_the_rule_it_undoes(
+    layout: ProjectLayout, rules: str, shadowed: list[str]
+) -> None:
+    """Git reads the record's rules in their order, the last match winning: a `!` line reopens only what an earlier
+    line ignored."""
+    _git_project(layout)
+    (layout.design / ".gitignore").write_text(rules)
+    _build(layout)
+
+    refused = _refused(seal.seal(layout))
+
+    named = ", ".join(f".benchhand/sealed/versions/v1/record/{path}" for path in shadowed)
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            f"Git ignores files the version would track, despite the managed exceptions: {named}. Nothing was written.",
+        )
+    ]
+
+
+def _case_insensitive(folder: Path) -> bool:
+    """Whether the file system of `folder` finds a name whatever its case: a probe file, looked up in capitals."""
+    probe = folder / "case-probe"
+    probe.write_bytes(b"")
+    try:
+        return (folder / "CASE-PROBE").exists()
+    finally:
+        probe.unlink()
+
+
+def _case_variant_gitignore(layout: ProjectLayout) -> None:
+    """A record with a STEP source and, beside it, a `.GitIgnore` that ignores `*.step`."""
+    _git_project(layout)
+    (layout.design / "sources/bracket.step").write_text("ISO-10303-21;\n")
+    (layout.design / "sources/.GitIgnore").write_text("*.step\n")
+    _build(layout)
+
+
+def test_a_case_variant_gitignore_on_a_case_insensitive_volume_refuses_the_seal(
+    layout: ProjectLayout,
+) -> None:
+    """P1 (hbkqab r1): on a case-insensitive volume git finds `sources/.GitIgnore` as `sources/.gitignore`, so its
+    rule hides the snapshot's STEP. The check looks the canonical name up on the project's file system and places
+    the file under that name, whatever the case rules of the scratch folder's file system."""
+    if not _case_insensitive(layout.root):
+        pytest.skip("the project's file system is case-sensitive")
+    _case_variant_gitignore(layout)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            "Git ignores files the version would track, despite the managed exceptions: "
+            ".benchhand/sealed/versions/v1/record/sources/bracket.step. Nothing was written.",
+        )
+    ]
+    assert _versions(layout) == []
+
+
+def test_a_case_variant_gitignore_on_a_case_sensitive_volume_is_no_rule_file_and_the_seal_goes_on(
+    layout: ProjectLayout,
+) -> None:
+    """On a case-sensitive volume git never reads `sources/.GitIgnore` as rules: it is a record file like any
+    other, so the seal neither refuses nor takes its `*.step` rule."""
+    if _case_insensitive(layout.root):
+        pytest.skip("the project's file system is case-insensitive")
+    _case_variant_gitignore(layout)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.version == "v1"
+    assert (layout.sealed_root / "versions/v1/record/sources/.GitIgnore").read_text() == "*.step\n"
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+
+
 def test_a_record_gitignore_that_ignores_no_snapshot_file_seals(layout: ProjectLayout) -> None:
     _git_project(layout)
     (layout.design / "sources/.gitignore").write_text("*.FCBak\n")

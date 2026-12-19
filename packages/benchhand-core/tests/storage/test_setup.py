@@ -364,3 +364,24 @@ def test_a_record_gitignore_that_ignores_no_record_file_lets_setup_run(tmp_path:
     outcome = _result(storage.setup(ProjectLayout(project)))
 
     assert outcome.main_line == "trunk"
+
+
+def test_a_rule_that_ignores_the_next_version_s_manifest_refuses_setup(tmp_path: Path) -> None:
+    """P2 (hbkqab r1): setup plans the next version's `manifest.json` and `build.json` as the seal does, so a rule
+    in `sealed/versions/` that hides every version's manifest refuses it before it writes."""
+    project = _project(tmp_path / "project", branch="trunk")
+    (project / ".benchhand/sealed/versions").mkdir(parents=True)
+    (project / ".benchhand/sealed/versions/.gitignore").write_text("*/manifest.json\n")
+    product_before = (project / "design/product.yaml").read_bytes()
+
+    refused = _refusal(storage.setup(ProjectLayout(project)))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            "Git ignores files the version would track, despite the managed exceptions: "
+            ".benchhand/sealed/versions/v1/manifest.json. Nothing was written.",
+        )
+    ]
+    assert (project / "design/product.yaml").read_bytes() == product_before
+    assert not (project / ".benchhand/.gitignore").exists()

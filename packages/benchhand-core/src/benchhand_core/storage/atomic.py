@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import itertools
 import os
 import secrets
 import stat
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
@@ -30,6 +31,9 @@ _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 _NEW_FILE_MODE = 0o666  # narrowed by the umask, as any file the user's tools create
 # Syncs at once; measured on NVMe, 1,290 files of 1.1 GB: 9.2 s one by one, 3.7 s eight at once (bhn-ze7o9).
 _SYNC_WORKERS = 8
+# Files written before their descriptors are synced, which bounds the descriptors open at once. Writing each file
+# and syncing it at once, eight at a time, took twice as long: a file's flush starts only at its sync.
+_HELD_FILES = 64
 
 
 def _sync(fd: int) -> None:
@@ -63,14 +67,6 @@ def sync_file(path: Path) -> None:
         _sync(fd)
     finally:
         os.close(fd)
-
-
-def sync_files(paths: Iterable[Path]) -> None:
-    """Flush the data of each file of `paths` to the disk, `_SYNC_WORKERS` at a time: a drive flushes several
-    files at once faster than one after another. The first failure raises, once every started sync has ended."""
-    with ThreadPoolExecutor(max_workers=_SYNC_WORKERS) as pool:
-        for _ in pool.map(sync_file, paths):
-            pass
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -139,8 +135,8 @@ def write_new(path: Path, data: bytes) -> None:
     """Create `path` holding `data` whole, never replacing anything there: a temporary file in the same folder,
     synced, hard-linked to `path`, then removed, and the folder synced. A name that anything holds already,
     a link included, raises `FileExistsError` and leaves it as it was; the temporary file is removed either
-    way. A failure of the folder sync after the link raises `PublishedSyncError`. `create_unsynced` creates a
-    file in a folder nobody reads yet, leaving the syncs to its caller."""
+    way. A failure of the folder sync after the link raises `PublishedSyncError`. `create_synced_files`
+    creates files in a folder nobody reads yet, leaving the folder's sync to its caller."""
     temporary = _synced_temporary(path, data, keep_mode=False)
     try:
         os.link(temporary, path)
@@ -149,16 +145,40 @@ def write_new(path: Path, data: bytes) -> None:
     _sync_published(path.parent)
 
 
-def create_unsynced(path: Path, data: bytes) -> None:
-    """Create `path` holding `data`, never replacing anything there, and don't sync it: for a file in a folder that
-    nothing reads before its writer syncs the file and the folder, such as a bundle assembly under staging. A name
-    that anything holds already raises `FileExistsError`. A failure leaves what was written; the caller removes
-    the folder."""
-    fd = os.open(path, _TEMPORARY, _NEW_FILE_MODE)
+def create_synced_files(files: Iterable[tuple[Path, bytes]]) -> None:
+    """Create each `(path, data)` of `files`, never replacing anything there, each synced on the descriptor that
+    wrote it before that is closed: a write-back error is reported to a descriptor open when it happened, and one
+    opened later may never see it, so no file is opened again to be synced. For files in a folder that nothing reads
+    before its writer syncs the folder, such as a bundle assembly under staging.
+
+    The files are taken `_HELD_FILES` at a time: each is written, then their descriptors are synced `_SYNC_WORKERS`
+    at a time, then closed. A drive flushes several files at once faster than one after another, and a file written
+    before the syncs start is already being flushed. `files` is read a batch at a time, so a caller's check between
+    files still runs. A name that anything holds already raises `FileExistsError`. The failure of the earliest file
+    of a batch raises once every sync of the batch has ended, and no later batch is started; a failure leaves what
+    was written, for the caller to remove."""
+    iterator = iter(files)
+    with ThreadPoolExecutor(max_workers=_SYNC_WORKERS) as pool:
+        while batch := list(itertools.islice(iterator, _HELD_FILES)):
+            _create_batch(pool, batch)
+
+
+def _create_batch(pool: ThreadPoolExecutor, batch: list[tuple[Path, bytes]]) -> None:
+    """Write each file of `batch`, sync each descriptor in `pool`, and close each once every sync has ended."""
+    fds: list[int] = []
+    syncs: list[Future[None]] = []
     try:
-        _write_all(fd, data)
+        for path, data in batch:
+            fds.append(os.open(path, _TEMPORARY, _NEW_FILE_MODE))
+            _write_all(fds[-1], data)
+        for fd in fds:
+            syncs.append(pool.submit(_sync, fd))
     finally:
-        os.close(fd)
+        wait(syncs)  # no descriptor is closed while a sync still holds it
+        for fd in fds:
+            os.close(fd)
+    for sync in syncs:
+        sync.result()
 
 
 def make_dirs(path: Path) -> None:

@@ -40,7 +40,10 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
   git would convert at checkout (FR-071).
   A `.gitignore` or `.gitattributes` inside a snapshot outranks the managed rules too: the record's own, at any
   depth in `design/`, lands in `sealed/versions/<V>/record/` with the snapshot, so the check places each where the
-  snapshot will put it (`record_rule_files`). A rule file in a build output or a carried result isn't placed.
+  snapshot will put it (`record_rule_files`), under its canonical name: the project's file system looks each name
+  up, so on a case-insensitive volume a `.GitIgnore` counts, as it does for git there. The rule files above the
+  version are read by the same lookup; git reads `$GIT_DIR/info/exclude` itself. A rule file in a build output or
+  a carried result isn't placed.
 - The storage choice is the caller's: this module doesn't read `design/product.yaml`. `None` is the spec
   default for a record with no choice (data-model.md, FR-028); callers must propagate read and validation
   failures and never pass `None` for them.
@@ -346,13 +349,19 @@ def _rule_file(path: Path) -> bytes | None:
 
 
 def record_rule_files(layout: ProjectLayout, record: str, paths: Iterable[str]) -> dict[str, Path]:
-    """Each `.gitignore` and `.gitattributes` among the record files `paths`, POSIX paths below `design/`, keyed by
-    the project-relative path the snapshot folder `record` will hold it at, with the file it is copied from."""
-    return {
-        f"{record}/{path}": layout.design / path
-        for path in paths
-        if PurePosixPath(path).name in (GITIGNORE, GITATTRIBUTES)
-    }
+    """The record's own `.gitignore` and `.gitattributes`: for each folder of `design/` that holds one of the record
+    files `paths`, POSIX paths below `design/`, each rule file that the project's file system finds there under its
+    canonical name, keyed by the project-relative path below the snapshot folder `record` that git will read it at,
+    with the file it is copied from. On a case-insensitive volume `.GitIgnore` is found as `.gitignore`, as git
+    finds it there, and is keyed by the canonical name; on a case-sensitive one it is no rule file."""
+    folders = sorted({PurePosixPath(path).parent for path in paths})
+    found: dict[str, Path] = {}
+    for folder in folders:
+        for name in (GITIGNORE, GITATTRIBUTES):
+            source = layout.design / folder / name
+            if source.is_file():
+                found[(PurePosixPath(record) / folder / name).as_posix()] = source
+    return found
 
 
 def _rule_folders(layout: ProjectLayout, root: Path, top: Path) -> tuple[Path, list[Path]]:

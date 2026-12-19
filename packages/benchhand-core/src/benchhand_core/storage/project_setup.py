@@ -28,14 +28,15 @@ Nothing is written before the last refusal that can be known: the branch is judg
 managed files are restored, so a branch name the contract refuses leaves the project as it was. Everything runs
 under the project lock, so a concurrent record write can't land between the read and the replace.
 
-Before anything is written, setup also asks git whether it would track every record file the next version's
-snapshot would hold (`ignores.check_tracking`, FR-071), under the managed files as restored and the record's own
-`.gitignore` and `.gitattributes` placed where the snapshot puts them. One git ignores refuses the setup with
-`ignores.shadowed`, one git would convert at checkout with `ignores.converted`, as the seal does, and a record link
-the snapshot walk refuses with `storage.path_refused`. Setup judges only the record snapshot: the build outputs and
-results aren't known before a build. The product file is rendered again as a whole, so a
-comment in it isn't kept (the record store's writers behave the same). A product record that is missing is
-refused: the storage choice that the managed files follow lives in it.
+Before anything is written, setup also asks git whether it would track the next version's `manifest.json`, its
+`build.json` and every record file its snapshot would hold (`ignores.check_tracking`, FR-071), as the seal plans
+them, under the managed files as restored and the record's own `.gitignore` and `.gitattributes` placed where the
+snapshot puts them. One git ignores refuses the setup with `ignores.shadowed`, one git would convert at checkout
+with `ignores.converted`, as the seal does, and a record link the snapshot walk refuses with `storage.path_refused`.
+Setup judges the version's own two files and its record snapshot: the build outputs and results aren't known
+before a build. The product file is rendered again as a whole, so a comment in it isn't kept (the record store's
+writers behave the same). A product record that is missing is refused: the storage choice that the managed files
+follow lives in it.
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ from benchhand_core.record.store import (
     record_lock,
     settled_transaction_state,
 )
+from benchhand_core.storage.bundles import MANIFEST
 from benchhand_core.storage.git import (
     GIT_UNAVAILABLE,
     NOT_A_REPOSITORY,
@@ -75,6 +77,7 @@ from benchhand_core.storage.ignores import (
 from benchhand_core.storage.inside import PathOutsideRootError, inside
 from benchhand_core.storage.labels import next_label
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.seal import BUILD_JSON
 
 __all__ = ["SETUP_CHANGED", "NoBranch", "SetupIntent", "SetupRefused", "SetupResult", "setup"]
 
@@ -166,14 +169,16 @@ def _branch_to_record(layout: ProjectLayout, data: dict[str, object]) -> str | N
 
 
 def _tracking(layout: ProjectLayout, choice: SealedBinaries | None) -> tuple[Finding, ...]:
-    """FR-071 at setup: the findings of git's judgement of the record files the next version's snapshot would hold,
-    with the record's own rule files placed there; a record the snapshot walk refuses is that walk's finding."""
-    record = f"{layout.sealed_version(next_label(layout)).relative_to(layout.root).as_posix()}/record"
+    """FR-071 at setup: the findings of git's judgement of the next version's `manifest.json` and `build.json` and
+    the record files its snapshot would hold, as the seal plans them, with the record's own rule files placed
+    there; a record the snapshot walk refuses is that walk's finding."""
+    version = layout.sealed_version(next_label(layout)).relative_to(layout.root).as_posix()
+    record = f"{version}/record"
     try:
         paths = record_paths(layout.root)
     except TreeRefusedError as refused:
         return (refused.finding,)
-    planned = [f"{record}/{path}" for path in paths]
+    planned = [f"{version}/{MANIFEST}", f"{version}/{BUILD_JSON}", *(f"{record}/{path}" for path in paths)]
     return check_tracking(layout, planned, (), choice, placed=record_rule_files(layout, record, paths))
 
 
