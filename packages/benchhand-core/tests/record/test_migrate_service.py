@@ -563,7 +563,7 @@ def test_a_symbolic_link_to_a_directory_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "target", ["../absent.md", "removed/../../README.md"], ids=["absent", "missing-folder"]
+    "target", ["../absent.md", "removed/../product.yaml"], ids=["absent", "missing-folder"]
 )
 def test_a_symbolic_link_to_no_file_is_refused(tmp_path: Path, target: str) -> None:
     """The validation copy holds a linked file as a regular file with its target's bytes, so a link to nothing
