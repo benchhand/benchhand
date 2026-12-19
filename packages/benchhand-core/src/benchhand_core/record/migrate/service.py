@@ -240,6 +240,19 @@ def _frozen_anchor(product: Any) -> Finding | None:
     )
 
 
+_ASSEMBLY = documents.legacy(documents.ASSEMBLY.path)
+_LAYOUT = "migrate.unsupported_layout"
+
+
+def _hand_edit(finding: Finding, inventory: Inventory) -> bool:
+    """Whether `finding` leaves the file's text as it was and names a hand edit, so the copy is still validated: a
+    hand-edit rule's, or the bench row's refusal of an assembly layout it can't edit (the validator judges the
+    assembly the probe copy holds, as the hand edits would leave it). A link's refusal is not one."""
+    if finding.code in HAND_EDIT_CODES:
+        return True
+    return finding.code == _LAYOUT and finding.path == _ASSEMBLY and finding.path not in inventory.links
+
+
 @dataclass(frozen=True)
 class _Plan:
     migration: Migration
@@ -270,7 +283,7 @@ def _plan(root: Path, from_version: int, product: Any) -> _Plan:
             changes.append(change)
     findings.extend(_layout_findings(inventory, changes))
     status = MigrationStatus.refused if _blocking(findings) else MigrationStatus.ready
-    hand_edits_only = all(f.code in HAND_EDIT_CODES for f in findings if f.severity == Severity.error)
+    hand_edits_only = all(_hand_edit(f, inventory) for f in findings if f.severity == Severity.error)
     return _Plan(Migration(status, from_version, tuple(changes), tuple(findings)), inventory, hand_edits_only)
 
 
@@ -421,9 +434,6 @@ def _unjudged(root: Path, plan: _Plan, remaining: tuple[Finding, ...]) -> tuple[
     )
 
 
-_ASSEMBLY = documents.legacy(documents.ASSEMBLY.path)
-
-
 def _unchecked(reason: str) -> Finding:
     """The note that the placement probe (`_hidden`) was skipped, and why."""
     return info(
@@ -439,7 +449,7 @@ def _assembly_edit(root: Path, plan: _Plan) -> tuple[FileChange | None, str | No
     """The assembly of `plan` with its refused forms edited as the hand edits would, as a change that only the
     probe copy takes, or why it can't be made; neither when no refusal is one of those forms."""
     codes = {finding.code for finding in plan.migration.findings if finding.path == _ASSEMBLY}
-    if not codes & {BENCH_SUB_BUILD, RETAINED_BY_SCALAR}:
+    if not codes & {BENCH_SUB_BUILD, RETAINED_BY_SCALAR, _LAYOUT}:
         return None, None
     before = _copy_text(root, plan, _ASSEMBLY)
     edited = None if before is None else legacy_assembly.as_edited(before)
