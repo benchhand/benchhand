@@ -45,7 +45,7 @@ from benchhand_core.middleware.finaliser import ChainResultFinaliser
 from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES, Placement, holds_findings, place_owned
 from benchhand_core.middleware.parse import DEFAULT_BOUNDS, ArgumentBounds
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
-from benchhand_core.middleware.provenance import ProvenanceStep
+from benchhand_core.middleware.provenance import ProvenanceStep, ProviderHost
 from benchhand_core.middleware.step import (
     CacheOutcome,
     CallContext,
@@ -116,6 +116,9 @@ class ChainSlots:
     result_bound: int = field(default=RESULT_BOUND_BYTES, kw_only=True)
     """The bound in bytes on a result the MCP surface sends, the effective ``envelope.result_bound_bytes`` of the run
     (spec 008 FR-037; spec 009 FR-072). The cut leaves the chain's reserve of it to the steps after the cut."""
+    providers: ProviderHost | None = field(default=None, kw_only=True)
+    """The provider host the provenance step asks for each provider a body reported (spec 010, FR-066). None
+    registers no provider, so the stamp's provider list stays empty."""
 
 
 class ChainSteps(NamedTuple):
@@ -144,12 +147,12 @@ class PassThroughStep:
 
 def _steps_for(slots: ChainSlots, schemas: Mapping[str, ToolSchemas]) -> ChainSteps:
     # An empty cache or telemetry slot passes through.
-    # The provenance step's provider host is NoProviderHost, STUB(bhn-funs), so the Phase 2 provider list is empty.
+    # Without a ``slots.providers`` the provenance step's host is NoProviderHost, so the provider list is empty.
     return ChainSteps(
         validation=ContractValidation(schemas),
         policy=PolicyStep(slots.stage_check),
         audit=AuditStep(slots.audit),
-        provenance=ProvenanceStep(schemas),
+        provenance=ProvenanceStep(schemas, slots.providers),
         cache=PassThroughStep() if slots.cache is None else CacheStep(slots.cache),
         telemetry=PassThroughStep() if slots.telemetry is None else TelemetryStep(slots.telemetry),
     )

@@ -42,3 +42,11 @@ description = "A part build record keys each build by its part key, a sha256 con
 targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = ['''part_key"?: "[0-9a-f]{64}"''']
+
+[[allowlists]]
+description = "A profile-recorder test plants a fake live-key literal to show recorded values never reach a finding."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/benchhand-core/tests/record/profile/test_record\.py$''']
+regexTarget = "match"
+regexes = ['''sk-live-4eC39HqLyjWDarjtT1zdp7dc''']

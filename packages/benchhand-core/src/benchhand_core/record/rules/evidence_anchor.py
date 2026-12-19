@@ -41,8 +41,8 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
 from benchhand_core.record.finding import Finding, error, info, pointer
-from benchhand_core.record.model import Record
-from benchhand_core.record.rules.assembly import AssemblyTooLargeError
+from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.rules.assembly import AssemblyTooLargeError, refuse_too_large
 from benchhand_core.record.rules.frozen_folder import FrozenFolder
 from benchhand_core.record.store import RecordRead
 
@@ -163,6 +163,8 @@ def check(
     except RecordError:
         return [_unassessed()]
     try:
+        # FR-055: the size bound comes first, so an oversized assembly is unassessed whatever the folder read gives
+        refuse_too_large(as_json(record.assembly))
         result = _digest(
             root,
             record,
