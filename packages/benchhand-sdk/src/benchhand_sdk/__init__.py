@@ -6,7 +6,8 @@
 
 - :mod:`benchhand_sdk.safe`: the safe Booleans, ``safe_cut``, ``safe_fuse`` and ``safe_intersect``.
 - :mod:`benchhand_sdk.fillets`: ``fillet_edge``, the fillet rule (FR-047).
-- :mod:`benchhand_sdk.holes`: ``holes`` and ``bore_walls``, the bores of a shape, read as ``holes.holes(shape)``.
+- :mod:`benchhand_sdk.holes`: ``holes`` and ``bore_walls``, the bores of a shape, read as ``holes.holes(shape)``,
+  and ``HoleError``, a bore it refuses to measure.
 - :mod:`benchhand_sdk.components`: ``bind``, a part's solids bound to its declared components.
 - :mod:`benchhand_sdk.fonts`: ``font_path``, the pinned font of a part's text (FR-027).
 - :mod:`benchhand_sdk.warnings`: ``carry_warnings``, the SDK's warnings in a part's result (FR-046).
@@ -20,12 +21,14 @@ from . import components, fillets, fonts, holes, safe, warnings
 from .components import BindingError, bind
 from .fillets import fillet_edge
 from .fonts import FontError, font_path
+from .holes import HoleError
 from .safe import SafeEditError, safe_cut, safe_fuse, safe_intersect
 from .warnings import carry_warnings
 
 __all__ = [
     "BindingError",
     "FontError",
+    "HoleError",
     "SafeEditError",
     "bind",
     "carry_warnings",

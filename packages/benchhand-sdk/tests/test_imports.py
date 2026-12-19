@@ -61,6 +61,7 @@ def test_the_public_names_import_from_the_package_without_a_kernel() -> None:
     assert names.split(",") == [
         "BindingError",
         "FontError",
+        "HoleError",
         "SafeEditError",
         "bind",
         "carry_warnings",

@@ -5,7 +5,10 @@
 """The hole helper (spec 016, FR-043): ``holes`` reads the bores of a shape the same way in both kernels.
 
 The cases are the prototype's ``test_holes.py`` geometry (opposed blind bores, a clevis bore across its slot, a
-through bore, a counterbore, a boss that is no hole) built on raw OCCT shapes, each with its exact expected holes.
+through bore, a counterbore, a split channel and a seam-split bore, lead-ins and a rounded mouth, a drill point, a ball
+end and a corner radius, a boss that is no hole) built on raw OCCT shapes, each with its exact expected holes, as its
+``tests/fixtures/<kernel>/hole_case.py`` builds them. A bore whose rim is no full circle perpendicular to its axis is
+refused.
 They need OCP, so they run in a kernel environment: ``just kernel-test cadquery|build123d --
 packages/benchhand-sdk/tests/test_holes.py``. The workspace environment, which holds no kernel, skips this module.
 
@@ -17,6 +20,7 @@ The base is a block of 40 x 30 x 20 mm with a corner at the origin.
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any
 
@@ -26,9 +30,17 @@ SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in ("cadquery", "build123d"):
     pytest.skip("needs a kernel: run it with just kernel-test cadquery|build123d", allow_module_level=True)
 
-from benchhand_sdk import holes  # noqa: E402
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse  # noqa: E402
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder  # noqa: E402
+from benchhand_sdk import HoleError, _occ, holes  # noqa: E402
+from OCP.BRepAdaptor import BRepAdaptor_Curve  # noqa: E402
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse  # noqa: E402
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet  # noqa: E402
+from OCP.BRepPrimAPI import (  # noqa: E402
+    BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCone,
+    BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakeSphere,
+)
+from OCP.GeomAbs import GeomAbs_Circle  # noqa: E402
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # noqa: E402
 
 DOWN = [0.0, 0.0, -1.0]
@@ -56,6 +68,45 @@ def hole(n: int, **fields: Any) -> dict[str, Any]:
 
 
 BLOCK = box((0, 0, 0), (40, 30, 20))
+X, Y = 20.0, 15.0  # the prototype fixture's bores run along z on (X, Y)
+
+
+def drill(diameter: float, z0: float, z1: float) -> Any:
+    return cylinder((X, Y, z0), (0, 0, 1), diameter / 2, z1 - z0)
+
+
+def along_x(diameter: float, x0: float, x1: float, z: float) -> Any:
+    return cylinder((x0, Y, z), (1, 0, 0), diameter / 2, x1 - x0)
+
+
+def cone(r0: float, r1: float, z0: float, z1: float) -> Any:
+    return BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(X, Y, z0), gp_Dir(0, 0, 1)), r0, r1, z1 - z0).Shape()
+
+
+def lead_in(degrees: float, length: float) -> Any:
+    """A 4 mm through bore whose top ``length`` mm widens at ``degrees`` half-angle."""
+    z0 = 20 - length
+    return cut(BLOCK, drill(4, -1, 21), cone(2, 2 + (21 - z0) * math.tan(math.radians(degrees)), z0, 21))
+
+
+def round_rim(shape: Any, z: float, r: float, radius: float) -> Any:
+    """``shape`` with every circular edge of radius ``r`` at height ``z`` filleted by ``radius``."""
+    fillet = BRepFilletAPI_MakeFillet(shape)
+    for item in _occ.subshapes(shape, "EDGE"):
+        edge = _occ.downcast(item, "EDGE")
+        curve = BRepAdaptor_Curve(edge)
+        if (
+            curve.GetType() == GeomAbs_Circle
+            and abs(curve.Circle().Radius() - r) < 1e-6
+            and abs(curve.Value(curve.FirstParameter()).Z() - z) < 1e-6
+        ):
+            fillet.Add(radius, edge)
+    return fillet.Shape()
+
+
+def half_bore(diameter: float, x0: float) -> Any:
+    """The half of a through bore of ``diameter`` on x0 <= x <= x0 + 20, as its own cutting tool."""
+    return BRepAlgoAPI_Common(drill(diameter, -1, 21), box((x0, 0, -2), (x0 + 20, 30, 22))).Shape()
 
 
 def test_a_through_bore_is_entered_from_the_end_its_canonical_axis_leaves() -> None:
@@ -120,6 +171,78 @@ def test_a_cross_bore_leaves_both_bores_through() -> None:
             through=True,
         ),
     ]
+
+
+def test_a_split_channel_is_no_hole_while_a_seam_split_bore_is_one() -> None:
+    # A 6 mm half-round channel along the top edge, cut as two 20 mm pieces end to end; a 1.6 mm through bore cut as
+    # two half-bores side by side.
+    channel = cut(cut(BLOCK, along_x(6, -1, 20, 20)), along_x(6, 20, 41, 20))
+    seam_split = cut(cut(BLOCK, half_bore(1.6, 0)), half_bore(1.6, 20))
+    assert holes.holes(channel) == []
+    assert holes.holes(seam_split) == [
+        hole(1, diameter_mm=1.6, axis=DOWN, position=[20.0, 15.0, 20.0], depth_mm=20.0, through=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mouth", "entry"),
+    [
+        (lambda: lead_in(15, 3), 17.0),  # 3 mm at 15 degrees
+        (lambda: lead_in(3, 2), 18.0),  # 2 mm at 3 degrees
+        (lambda: round_rim(cut(BLOCK, drill(4, -1, 21)), 20, 2, 1), 19.0),  # an r1 round
+    ],
+    ids=["lead_in_15", "lead_in_3", "rounded_mouth"],
+)
+def test_a_lead_in_of_any_angle_or_a_round_opens_the_end(mouth: Any, entry: float) -> None:
+    assert holes.holes(mouth()) == [
+        hole(1, diameter_mm=4.0, axis=DOWN, position=[20.0, 15.0, entry], depth_mm=entry, through=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("end", "diameter", "depth"),
+    [
+        (lambda: cut(BLOCK, drill(4, 12, 21), cone(0, 2, 12 - 2 / math.tan(math.radians(59)), 12)), 4.0, 8.0),
+        (lambda: cut(BLOCK, drill(4, 12, 21), BRepPrimAPI_MakeSphere(gp_Pnt(X, Y, 12), 2).Shape()), 4.0, 8.0),
+        (lambda: round_rim(cut(BLOCK, drill(6, 12, 21)), 12, 3, 1), 6.0, 7.0),
+    ],
+    ids=["drill_point", "ball_end", "corner_radius"],
+)
+def test_a_drill_point_ball_end_or_corner_radius_closes_the_end(
+    end: Any, diameter: float, depth: float
+) -> None:
+    # A 118 degree drill point, a ball and an r1 corner at the floor of a bore 8 mm deep.
+    assert holes.holes(end()) == [
+        hole(1, diameter_mm=diameter, axis=DOWN, position=[20.0, 15.0, 20.0], depth_mm=depth, through=False)
+    ]
+
+
+def test_a_bore_at_an_angle_to_its_face_is_refused_and_a_square_one_is_measured() -> None:
+    # A 4 mm bore at 45 degrees through the top and the bottom, its axis entering the top at (10, 15, 20): its rims
+    # are ellipses, reaching 2 mm along the axis past where the axis enters.
+    slant = (math.sqrt(0.5), 0.0, -math.sqrt(0.5))
+    start = (10 - 5 * slant[0], 15.0, 20 - 5 * slant[2])
+    angled = cut(BLOCK, cylinder(start, slant, 2, 40))
+    square = cut(BLOCK, cylinder((10, 15, -1), (0, 0, 1), 2, 22))
+    with pytest.raises(
+        HoleError,
+        match=r"the 4 mm bore along \(0\.707, 0, -0\.707\) through .*: the rim of its end toward \(-0\.707, 0, "
+        r"0\.707\) is no full circle in a plane perpendicular to its axis",
+    ):
+        holes.holes(angled)
+    assert holes.holes(square) == [
+        hole(1, diameter_mm=4.0, axis=DOWN, position=[10.0, 15.0, 20.0], depth_mm=20.0, through=True)
+    ]
+
+
+def test_a_bore_whose_rim_is_partly_on_a_step_is_refused() -> None:
+    # The top of the block steps down 5 mm at x = 20, across the middle of a 4 mm through bore.
+    stepped = cut(BLOCK, box((20, -1, 15), (41, 31, 21)), drill(4, -1, 21))
+    with pytest.raises(
+        HoleError,
+        match=r"the 4 mm bore along \(0, 0, 1\) through \(20, 15, 10\): the rim of its end toward \(0, 0, 1\)",
+    ):
+        holes.holes(stepped)
 
 
 def test_a_boss_is_not_a_hole() -> None:

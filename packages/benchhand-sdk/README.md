@@ -29,8 +29,8 @@ A functional fillet has its one radius: when the kernel refuses it the kernel's 
 
 ## Holes, components and fonts
 
-- `holes.holes(shape)` lists the bores of a shape, and `holes.bore_walls(shape)` the faces it measured.
-- `bind(shape, declared, features)` binds each disconnected solid of a manufacturing state to one declared component, by witness point, feature locator or multiplicity, and raises `BindingError` when it would have to guess.
+- `holes.holes(shape)` lists the bores of a shape, and `holes.bore_walls(shape)` the faces it measured. A bore whose rim at an end is no full circle perpendicular to its axis, such as one drilled at an angle to its face, raises `HoleError` naming the bore, since its entry and depth can't be measured exactly.
+- `bind(shape, declared, features)` binds each disconnected solid of a manufacturing state to one declared component, by witness point, feature locator or multiplicity, and raises `BindingError` when it would have to guess. The members of a multiplicity are shortlisted by their volume, area and principal moments, then each is moved onto the bound one and must leave no symmetric difference.
 - `font_path(path, sha256=None)` gives the path of the font a part's text uses, to pass to the kernel's text call. A standalone model passes its own font path. A missing path or a file the kernel can't load raises `FontError`, with a message that names the path. No system font is ever used (FR-027).
 
 ## Printed threads (build123d only)

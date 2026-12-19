@@ -72,7 +72,17 @@ def _radii(radius: float, min_radius: float | None, retries: int) -> list[float]
     return radii
 
 
+def _refuse_non_number(name: str, value: object) -> None:
+    """Refuse ``value`` unless it is an ``int`` or a ``float``: a ``bool``, a string or any other type, named by the
+    argument it came in."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"fillet {name} must be an int or a float, got {type(value).__name__}")
+
+
 def _refuse_bad_arguments(radius: float, min_radius: float | None, retries: int, functional: bool) -> None:
+    _refuse_non_number("radius", radius)
+    if min_radius is not None:
+        _refuse_non_number("min_radius", min_radius)
     if not math.isfinite(radius) or radius <= 0:
         raise ValueError("fillet radius must be finite and positive")
     if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
@@ -97,8 +107,8 @@ def fillet_edge(  # noqa: PLR0913 - the shape, the edge, the radius and the rule
 
     A functional edge that the kernel refuses re-raises the kernel failure. A cosmetic one is retried at smaller
     radii (see the module) and, when every attempt fails, is logged as skipped and ``shape`` is returned itself.
-    ``name`` names the edge in the warnings. A bad radius, ``retries`` or ``min_radius`` is a ``ValueError`` before
-    the kernel is called."""
+    ``name`` names the edge in the warnings. A bad radius, ``retries`` or ``min_radius`` is a ``ValueError`` that names
+    it, before the kernel is called: its type first (an ``int`` or a ``float``, never a ``bool``), then its value."""
     _refuse_bad_arguments(radius, min_radius, retries, functional)
     candidates = [radius] if functional else _radii(radius, min_radius, retries)
     last_error: Exception | None = None

@@ -132,6 +132,25 @@ def test_a_bad_radius_retries_or_range_is_refused_before_the_kernel(
     shape.fillet.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"radius": "2"}, "fillet radius must be an int or a float, got str"),
+        ({"radius": True}, "fillet radius must be an int or a float, got bool"),
+        ({"radius": None}, "fillet radius must be an int or a float, got NoneType"),
+        ({"radius": 2.0, "min_radius": "1"}, "fillet min_radius must be an int or a float, got str"),
+        ({"radius": 2.0, "min_radius": True}, "fillet min_radius must be an int or a float, got bool"),
+    ],
+)
+def test_a_radius_or_range_that_is_no_number_is_refused_by_name(
+    arguments: dict[str, Any], message: str
+) -> None:
+    shape = mock.Mock()
+    with pytest.raises(ValueError, match=message):
+        fillet_edge(shape, "edge", **arguments)
+    shape.fillet.assert_not_called()
+
+
 def _cube() -> tuple[Any, Any]:
     """A 10 mm cube, and one of its edges, in the suite's kernel."""
     if SUITE == "build123d":

@@ -9,9 +9,17 @@ A part made of one solid is its own implicit component ``main``. A part made of 
 one solid by an interior ``witness`` point or by a ``locator`` naming a feature whose final-surface patch points lie on
 that solid, both in the native frame of the manufacturing state (the model frame for a part made as installed). A
 component with ``multiplicity`` n also takes the n - 1 other unbound solids congruent to its bound one, so the members
-of a deliberate loose kit are enumerated, never assumed. Identity is never guessed: a witness on a surface or in two
-solids, a feature on several solids, two components on one solid, overlapping solids, a solid no component binds, and
-a group without exactly its count of congruent members are all refused with a :class:`BindingError`.
+of a deliberate loose kit are enumerated, never assumed. A solid's volume, area and principal moments only shortlist it:
+it is congruent once a rigid motion lays it onto the bound solid with no symmetric difference beyond the tolerance, by
+a Boolean in the kernel. The motions tried are the translation between their centres of volume and the four that take
+its principal frame onto the bound solid's; a solid that none of them lays on it, such as a mirror image, a plate with
+other hole spacings, or one whose equal principal moments leave its frame open and which is turned, is not confirmed.
+
+Identity is never guessed: a component ID declared twice, a witness on a surface or in two solids, a feature on several
+solids, two components on one solid, overlapping solids, a solid no component binds, and a group without exactly its
+count of confirmed congruent members are all refused with a :class:`BindingError`. Every two solids whose boxes meet are
+checked for overlap, with a tolerance scaled to the smaller of the two, so a large solid can't hide a small one's
+overlap.
 
 Solid indices are the exploration order of this one shape and name nothing outside it: no binding is stored by index,
 and a check binds again from the witness and locator points on the sealed files.
@@ -42,7 +50,10 @@ IMPLICIT = "main"
 BIND_TOLERANCE_MM = 1e-3
 """A witness this close to a boundary is ambiguous; a feature point this close lies on it."""
 CONGRUENT_REL = 1e-6
-"""The relative agreement of the volume, area and principal moments of two group members."""
+"""The relative agreement of the volume, area and principal moments that shortlists a group member, and the largest
+symmetric difference, relative to the bound solid's volume, that confirms it."""
+OVERLAP_SLACKS = 10
+"""Two solids overlap when they share more than this many volume slacks of the smaller one."""
 
 Vec = tuple[float, float, float]
 
@@ -148,27 +159,36 @@ def _boxes_meet(a: Solid, b: Solid) -> bool:
 
 
 def overlaps(found: Sequence[Solid]) -> list[tuple[int, int, float]]:
-    """The ``(i, j, shared volume)`` of every two solids whose interiors overlap."""
-    if len(found) < 2:
-        return []
-    total = sum(s.volume_mm3 for s in found)
-    _, occupied = occ.occupied(occ.compound(s.shape for s in found))
-    if occupied >= total - occ.volume_slack(total) * 10:
-        return []
+    """The ``(i, j, shared volume)`` of every two solids whose interiors overlap: each two whose boxes meet, sharing
+    more than ``OVERLAP_SLACKS`` volume slacks of the smaller one."""
     shared = []
     for i, a in enumerate(found):
         for b in found[i + 1 :]:
             if not _boxes_meet(a, b):
                 continue
             common = occ.volume(occ.boolean("common", a.shape, [b.shape]))
-            if common > occ.volume_slack(a.volume_mm3, b.volume_mm3) * 10:
+            if common > occ.volume_slack(min(a.volume_mm3, b.volume_mm3)) * OVERLAP_SLACKS:
                 shared.append((a.index, b.index, common))
     return shared
 
 
-def _congruent(a: Solid, b: Solid) -> bool:
+def _shortlisted(a: Solid, b: Solid) -> bool:
+    """Whether ``a`` and ``b`` agree in volume, area and principal moments: needed for congruence, not enough."""
     pairs = [(a.volume_mm3, b.volume_mm3), (a.area_mm2, b.area_mm2), *zip(a.moments, b.moments, strict=True)]
     return all(abs(x - y) <= CONGRUENT_REL * max(abs(x), abs(y), 1e-12) for x, y in pairs)
+
+
+def _laid_on(candidate: Solid, representative: Solid) -> bool:
+    """Whether a rigid motion tried lays ``candidate`` onto ``representative`` with a symmetric difference within
+    ``CONGRUENT_REL`` of its volume. A Boolean OCCT can't carry out confirms nothing."""
+    tolerance = max(CONGRUENT_REL * representative.volume_mm3, occ.SLACK_FLOOR_MM3)
+    for image in occ.rigid_images(candidate.shape, representative.shape):
+        try:
+            if occ.symmetric_difference(image, representative.shape) <= tolerance:
+                return True
+        except occ.GeometryError:
+            continue
+    return False
 
 
 def _by_witness(found: Sequence[Solid], ident: str, witness: Vec) -> Solid:
@@ -247,14 +267,24 @@ def _chosen(
 def _group(
     found: Sequence[Solid], spec: ComponentSpec, representative: Solid, taken: set[int]
 ) -> list[Solid]:
-    """The other solids of a component with a multiplicity: the unbound ones congruent to its representative."""
-    pool = [s for s in found if s.index not in taken and _congruent(s, representative)]
+    """The other solids of a component with a multiplicity: the unbound ones shortlisted by their measures and then
+    laid onto its representative."""
+    shortlist = [s for s in found if s.index not in taken and _shortlisted(s, representative)]
+    pool = [s for s in shortlist if _laid_on(s, representative)]
     needed = spec.multiplicity - 1
     if len(pool) != needed:
         kind = "non-equivalent grouping" if len(pool) < needed else "ambiguous grouping"
+        confirmed = {s.index for s in pool}
+        unconfirmed = [s for s in shortlist if s.index not in confirmed]
         raise BindingError(
             f"component {spec.id}: {kind}: multiplicity {spec.multiplicity} needs {needed} other solids "
             f"congruent to {_describe(representative)}, found {len(pool)}"
+            + (
+                f"; {', '.join(_describe(s) for s in unconfirmed)} share its volume, area and principal moments, "
+                "but no rigid motion tried lays them onto it"
+                if unconfirmed
+                else ""
+            )
         )
     return pool
 
@@ -285,13 +315,25 @@ def _implicit(found: Sequence[Solid]) -> tuple[Bound, ...]:
     )
 
 
+def _refuse_repeated_ids(declared: Sequence[ComponentSpec]) -> None:
+    seen: set[str] = set()
+    for spec in declared:
+        if spec.id in seen:
+            raise BindingError(
+                f"component {spec.id} is declared more than once; each component ID names one component"
+            )
+        seen.add(spec.id)
+
+
 def bind(
     shape: Any, declared: Sequence[ComponentSpec], features: Mapping[str, Any] | None
 ) -> tuple[Bound, ...]:
     """The components of the manufacturing state ``shape``, bound from ``declared`` (in record order; empty for the
     implicit sole component) and ``features`` (the state's feature locators by semantic ID, or None).
 
-    Raises :class:`BindingError` when any solid's identity is ambiguous, overlapping, claimed twice or unclaimed."""
+    Raises :class:`BindingError` when a component ID is declared twice, or when any solid's identity is ambiguous,
+    overlapping, claimed twice or unclaimed."""
+    _refuse_repeated_ids(declared)
     found = _checked_solids(shape)
     if not declared:
         return _implicit(found)

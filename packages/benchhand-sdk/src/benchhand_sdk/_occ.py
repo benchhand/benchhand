@@ -211,6 +211,51 @@ def principal_moments(shape: Any) -> tuple[float, float, float]:
     return moments[0], moments[1], moments[2]
 
 
+def _principal_frames(shape: Any) -> list[Any]:
+    """The four right-handed frames (``gp_Ax3``) at the centre of volume of ``shape`` whose main direction runs along
+    its principal axis of the smallest moment and whose X direction along that of the middle one, one per choice of
+    the two axes' senses."""
+    from OCP.gp import gp_Ax3, gp_Dir
+
+    properties = _volume_properties(shape)
+    principal = properties.PrincipalProperties()
+    moments = list(principal.Moments())
+    axes = [principal.FirstAxisOfInertia(), principal.SecondAxisOfInertia(), principal.ThirdAxisOfInertia()]
+    smallest, middle, _ = sorted(range(3), key=lambda i: moments[i])
+    main, x = axes[smallest], axes[middle]
+    centre = properties.CentreOfMass()
+    return [
+        gp_Ax3(centre, gp_Dir(main.Multiplied(a)), gp_Dir(x.Multiplied(b)))
+        for a in (1.0, -1.0)
+        for b in (1.0, -1.0)
+    ]
+
+
+def rigid_images(shape: Any, onto: Any) -> list[Any]:
+    """``shape`` moved by each rigid motion tried to lay it onto ``onto``: the translation that takes its centre of
+    volume onto that of ``onto``, then the four motions that take its principal frame onto that of ``onto``, one per
+    choice of the senses of its axes. No motion mirrors it."""
+    from OCP.gp import gp_Trsf, gp_Vec
+    from OCP.TopLoc import TopLoc_Location
+
+    target = _principal_frames(onto)[0]
+    source = _principal_frames(shape)
+    shift = gp_Trsf()
+    shift.SetTranslation(gp_Vec(source[0].Location(), target.Location()))
+    motions = [shift]
+    for frame in source:
+        motion = gp_Trsf()
+        motion.SetDisplacement(frame, target)
+        motions.append(motion)
+    return [shape.Moved(TopLoc_Location(motion)) for motion in motions]
+
+
+def symmetric_difference(a: Any, b: Any) -> float:
+    """The volume in mm³ that lies in exactly one of ``a`` and ``b``: the volumes of ``a`` cut by ``b`` and of ``b``
+    cut by ``a``. Raises :class:`GeometryError` when OCCT can't carry out either Boolean."""
+    return volume(run_boolean("cut", a, [b])) + volume(run_boolean("cut", b, [a]))
+
+
 def bbox(shape: Any) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
     """The tight axis-aligned box of ``shape`` from its exact geometry, without tolerance enlargement. Raises
     :class:`GeometryError` for a shape with no extent."""
