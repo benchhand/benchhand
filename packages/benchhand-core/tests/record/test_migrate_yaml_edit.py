@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 from benchhand_core.record.migrate import yaml_edit
 from benchhand_core.record.migrate.renames import yaml_keys
+from benchhand_core.record.migrate.rule import Rewrite
 from benchhand_core.record.migrate.rules import RULES
 
 A = ("a",)
@@ -85,3 +86,105 @@ def test_an_unshared_anchor_elsewhere_does_not_refuse_a_rename() -> None:
         "hw/interfaces.yaml", text
     )
     assert rewrite.text == text.replace("hole_d", "hole_diameter_mm")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Bhn-mol-592.12: a standalone comment on a kept key stays when the entry above it goes.
+        (
+            "a: {\n  gone: 1,\n  # about kept\n  kept: 2\n}\n",
+            "a: {\n  # about kept\n  kept: 2\n}\n",
+        ),
+        (
+            "a: {gone: 1,\n  # about kept\n  kept: 2}\n",
+            "a: {\n  # about kept\n  kept: 2}\n",
+        ),
+        # An entry that shares its line with the next one takes only its own text and comma.
+        ("a: {gone: 1, kept: 2}\n", "a: {kept: 2}\n"),
+        # The comment on the removed entry's own line goes with it.
+        ("a: {\n  gone: 1, # about gone\n  kept: 2\n}\n", "a: {\n  kept: 2\n}\n"),
+    ],
+)
+def test_a_flow_removal_stops_at_its_own_comma_and_keeps_a_comment_on_a_kept_key(
+    text: str, expected: str
+) -> None:
+    assert _removed(text, A) == expected
+
+
+def test_a_flow_removal_of_two_entries_keeps_the_comments_between_and_after_them() -> None:
+    text = "a: {\n  c: 1,\n  # about kept\n  kept: 2,\n  # about i\n  i: 3\n}\n"
+    assert _removed(text, A, ("c", "i")) == "a: {\n  # about kept\n  kept: 2\n  # about i\n  \n}\n"
+
+
+def test_removing_an_alias_valued_block_entry_leaves_the_anchor_and_its_neighbours() -> None:
+    """Bhn-mol-592.12: the entry's end is the alias's own, not the end mark of the anchored node written above it,
+    which a splice would have run backwards to."""
+    text = "base: &b\n  x: 1\n  y: 2\na:\n  gone: *b\n  # about kept\n  kept: 3\n"
+    assert _removed(text, A) == "base: &b\n  x: 1\n  y: 2\na:\n  # about kept\n  kept: 3\n"
+
+
+def test_removing_an_alias_valued_block_entry_that_ends_the_mapping() -> None:
+    text = "base: &b {x: 1}\na:\n  kept: 3\n  gone: *b\nz: 4\n"
+    assert _removed(text, A) == "base: &b {x: 1}\na:\n  kept: 3\nz: 4\n"
+
+
+def test_removing_an_alias_valued_flow_entry_at_the_end_of_a_mapping() -> None:
+    text = "base: &b 1\na: {kept: 2, gone: *b}\n"
+    assert _removed(text, A) == "base: &b 1\na: {kept: 2}\n"
+
+
+def test_removing_the_only_alias_valued_entry_gives_an_empty_mapping() -> None:
+    text = "base: &b [1, 2]\na:\n  gone: *b\nz: 4\n"
+    assert _removed(text, A) == "base: &b [1, 2]\na:\n  {}\nz: 4\n"
+
+
+def test_a_removed_entry_that_holds_an_anchor_is_still_refused() -> None:
+    text = "a:\n  gone: &b 1\n  kept: *b\n"
+    document = yaml_edit.Document.parse(text)
+    [target] = list(document.mappings_at(A))
+    with pytest.raises(yaml_edit.LayoutError):
+        document.remove_entries(target, ("gone",))
+
+
+def test_a_mapping_reached_through_an_alias_is_still_shared() -> None:
+    text = "base: &b {gone: 1, kept: 2}\na: *b\n"
+    document = yaml_edit.Document.parse(text)
+    [target] = list(document.mappings_at(A))
+    assert target.shared
+    with pytest.raises(yaml_edit.LayoutError):
+        document.remove_entries(target, ("gone",))
+
+
+def test_a_splice_that_runs_backwards_is_refused() -> None:
+    document = yaml_edit.Document.parse("a: 1\n")
+    document.splices.append(yaml_edit.Splice(4, 2, ""))
+    with pytest.raises(yaml_edit.LayoutError):
+        document.result()
+
+
+BARE_CR_PROFILE = (
+    "record_version: 2\r\n"
+    "flow:\r\n"
+    "  profile: {human_approval: all, # old\r"
+    "    storage_results_in_git: true,\r\n"
+    "    fea: {enabled: false}, critique: full}\r\n"
+)
+
+
+def test_a_bare_carriage_return_refuses_the_edit_and_leaves_the_text_as_it_was() -> None:
+    """Bhn-mol-592.12: YAML ends the comment at the bare \\r, so storage_results_in_git is a kept entry; a splice
+    that looked for the comment's end at \\n would have removed it with human_approval."""
+    rule = next(rule for rule in RULES if rule.id == "human-approval")
+    rewrite = rule.run("hw/product.yaml", BARE_CR_PROFILE)
+    assert rewrite.text.encode() == BARE_CR_PROFILE.encode()
+    [refusal] = rewrite.findings
+    assert (refusal.code, refusal.path) == ("migrate.unsupported_layout", "hw/product.yaml")
+    assert "line 3" in refusal.message
+    assert refusal.action == yaml_edit.BARE_CR_FIX
+
+
+def test_a_bare_carriage_return_refuses_nothing_when_no_edit_is_needed() -> None:
+    text = "record_version: 3\r  # a note\r"
+    rule = next(rule for rule in RULES if rule.id == "record-version")
+    assert rule.run("hw/product.yaml", text) == Rewrite(text)
