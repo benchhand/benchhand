@@ -1640,9 +1640,13 @@ capabilities:
     note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md:54);
       not on main.
     owner:
+      - packages/benchhand-core
       - providers/freecad
     contracts:
       - provider/manifest.schema.json
+      - env/freecad-versions.schema.json
+      - env/freecad-install.schema.json
+      - env/freecad-probe.schema.json
     prototype:
       - skills/cad-drawings/scripts/freecad_runtime.py
       - skills/cad-analysis/scripts/freecad_lookup.py
