@@ -13,8 +13,9 @@ runs inside a worker, in the part's scratch folder, and for one request:
    back: the product name must read back as the request names it, and the shape's validity and measurements are
    the record's;
 4. writes the part's ``PartBuildRecord`` to the request's ``record`` path: its STEP output with the file's sha256 and
-   its data-section sha256, its metrics and read-back, and the kernel warnings. The
-   record holds nothing that changes from run to run, so the same inputs give the same bytes whatever the worker count.
+   its data-section sha256, its metrics and read-back, the SDK report hook's values and the kernel warnings. The
+   record holds nothing that changes from run to run, so the same inputs give the same bytes whatever the worker
+   count.
 
 It returns a JSON value, ``{"ok", "record" or "error", "warnings", "logs"}``. A failure is a value, not an exception,
 so the pool's own error, which names the innermost frame of any file, stays for a worker's own faults: the error
@@ -33,7 +34,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from benchhand_sdk import warnings
+from benchhand_sdk import report, warnings
 
 from benchhand_kernel import adapters, quiet, step
 
@@ -109,6 +110,9 @@ def _record(request: dict[str, Any], read: step.ReadBack, step_path: Path) -> di
         },
         "warnings": _kept_warnings(),
     }
+    reported = report.collected()
+    if reported:
+        record["report"] = reported
     return record
 
 
@@ -148,6 +152,7 @@ def build_part(request: dict[str, Any]) -> dict[str, Any]:
     ``kernel`` and ``kernel_version``, ``step`` and ``record`` (the output paths), ``expected_solids`` and
     ``project_root``."""
     warnings.clear()
+    report.reset()
     logs: list[dict[str, str]] = []
     try:
         record = _build(request, logs)

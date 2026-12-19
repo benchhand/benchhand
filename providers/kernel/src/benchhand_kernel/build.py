@@ -14,7 +14,7 @@
   ``kernel.kernel_mismatch`` and runs nothing (FR-008); a worker that dies fails the part it was running with
   ``kernel.worker_died`` (FR-068).
 
-Each part's OCCT messages go to the job log under its part number as the part finishes
+Each part's printed output and OCCT messages go to the job log under its part number as the part finishes
 (``benchhand_kernel.capture``). The provider writes only under the request's ``outDir`` (FR-055): the pool's scratch
 folders and each part's files. Cancelling the request ends every worker's group and raises ``request-cancelled``.
 
