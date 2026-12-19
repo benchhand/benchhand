@@ -42,6 +42,10 @@ Each call returns a `LeasedCall`, a `PendingCall` whose `uses` holds the `Provid
 and version from the manifest that was registered, never from the `initialize` reply, its code digest when the
 provider reported one, and `started`, true on the first call of the lease that started the process (FR-066). A call
 that reached no running provider, because it failed to start or is unavailable, reports no use.
+
+The environment key a launch ran the process in is recorded with the process when the starter gives it
+(`Launched`), and `ManagedProvider.environment_keys()` reports the keys of the processes up, so an `admin`
+subcommand is never sent to a process whose environment isn't known (FR-039).
 """
 
 from __future__ import annotations
@@ -72,6 +76,7 @@ from benchhand_core.providers.diagnostics import (
     host_failure,
     provider_failure,
 )
+from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_core.providers.process import Cancellation
 
 CLOSE_JOIN_SECONDS = (
@@ -79,15 +84,25 @@ CLOSE_JOIN_SECONDS = (
 )
 
 
+@dataclass(frozen=True)
+class Launched:
+    """A ready connection and the environment key its launch ran the process in, None for a launch that built
+    none. A starter gives it so that the key is recorded with the process."""
+
+    connection: Connection
+    environment_key: EnvironmentKey | None
+
+
 class Starter(Protocol):
-    """Starts the provider's process and negotiates, with the host's deadline scheduler: the ready connection, or
-    the start failure as a value. It tells `on_spawn` how to kill the process's group as soon as the supervisor runs,
+    """Starts the provider's process and negotiates, with the host's deadline scheduler: the ready connection, as
+    it is or with its environment key (`Launched`), or the start failure as a value. It tells `on_spawn` how to kill
+    the process's group as soon as the supervisor runs,
     before the provider has reported that it started and before the handshake (`start_provider` is one, with the
     manifest, the command and the project root bound)."""
 
     def __call__(
         self, *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
-    ) -> Connection | ProviderFailure: ...
+    ) -> Connection | Launched | ProviderFailure: ...
 
 
 @dataclass(frozen=True)
@@ -126,6 +141,7 @@ class _Process:
     leases: int = 0
     in_flight: int = 0
     current: bool = True  # still the provider's process, not retired or closing
+    environment_key: EnvironmentKey | None = None  # recorded at its launch; None when the launch gave none
 
 
 @dataclass(eq=False)
@@ -371,14 +387,19 @@ class ManagedProvider:
         if isinstance(started, ProviderFailure):
             self._turn_ends()
             return ProviderLease(None, None, started)
+        connection, key = (
+            (started.connection, started.environment_key)
+            if isinstance(started, Launched)
+            else (started, None)
+        )
         with self._lock:
             if not self._closed:
-                self._process = _Process(started, leases=1)
+                self._process = _Process(connection, leases=1, environment_key=key)
                 self._starting, self._spawned = False, None
                 self._changed.notify_all()
                 return ProviderLease(self, self._process, None, _started=True)
         try:
-            started.close()
+            connection.close()
         finally:
             self._turn_ends()
         return ProviderLease(None, None, closed_failure(self.name))
@@ -405,6 +426,17 @@ class ManagedProvider:
                 self._spawned = process  # for the close to claim
         if cancelled:
             _kill(process, CLOSE_JOIN_SECONDS)
+
+    def environment_keys(self) -> frozenset[EnvironmentKey | None]:
+        """The environment key recorded at the launch of each of the provider's processes that is up or still being
+        stopped: None for one whose launch recorded none, and None too while a start is under way, whose key isn't
+        known yet. Empty when no process is up. Starts nothing."""
+        with self._lock:
+            processes = [*([] if self._process is None else [self._process]), *self._stopping]
+            keys: set[EnvironmentKey | None] = {each.environment_key for each in processes}
+            if self._starting:
+                keys.add(None)
+        return frozenset(keys)
 
     # ---- what a lease and its calls tell back
 

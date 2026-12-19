@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -254,6 +255,19 @@ def entry_present(path: Path) -> bool | None:
     return True
 
 
+def file_present(path: Path) -> bool | None:
+    """Whether ``path`` leads to a regular file, by ``stat``, as ``is_file`` chooses a manifest: False when nothing
+    is there or what is there isn't a regular file, None when the system won't say, such as a folder it refuses to
+    search."""
+    try:
+        found = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        return None
+    return stat.S_ISREG(found.st_mode)
+
+
 Look = tuple[Path, bool, str, bool]
 """A path discovery looked at: the path, whether it was present, what a failure calls it, and whether presence is
 ``is_file`` (a candidate discovery selects by that predicate) rather than the entry's presence by ``lstat``."""
@@ -262,11 +276,11 @@ Look = tuple[Path, bool, str, bool]
 def presence_changed(looked: Iterable[Look]) -> ProviderFailure | None:
     """The refusal of a call when a settings or manifest path discovery looked at, given as a ``Look``, now has a
     file where it had none, or has none where it had one: ``infra.provider.manifest_changed``. Presence is judged as
-    discovery judged it: ``is_file`` for a candidate it selects by that, else the entry by ``lstat``, never a link's
-    target. A path whose entry the system won't tell now is refused too, since the call can't show it is unchanged
+    discovery judged it: a regular file by ``stat`` for a candidate it selects by ``is_file`` (``file_present``), else
+    the entry by ``lstat``, never a link's target. A path whose file or entry the system won't tell now is refused too, since the call can't show it is unchanged
     (fail closed). None when nothing appeared or went."""
     for path, present, subject, by_file in looked:
-        now = path.is_file() if by_file else entry_present(path)
+        now = file_present(path) if by_file else entry_present(path)
         if now != present:
             why = "can't be checked" if now is None else "is gone" if present else "appeared"
             return host_failure(

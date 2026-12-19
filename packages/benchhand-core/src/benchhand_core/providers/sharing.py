@@ -4,25 +4,31 @@
 
 """Whether an ``admin`` subcommand may run on a provider's environment (spec 010, FR-039; security review S4).
 
-A shared or prebuilt environment takes no ``admin`` subcommand: the subcommand would change an environment that
-another provider, or the image, depends on, and the host never runs it on a private copy instead. An environment is
+An ``admin`` subcommand can change the environment it runs in, so it runs only on an environment the host knows is
+private to its provider. Anything the host can't know refuses it with ``provider.cli_admin_shared_env`` (fail
+closed), and the host never runs it on a private copy instead. The environment is private when all of these hold:
 
-- *shared* when another runnable provider's environment has the same key, and
-- *prebuilt* when ``BENCHHAND_PREBUILT_ENVS`` holds a folder of that key.
+- its key is known without a write or a build: the provider is a ``uv`` one with a lock, or a ``freecad`` one that
+  lists pinned files, and ``ProviderHost.launch_key`` resolves the key its launch builds from the lock bytes the call
+  opened, writing nothing. A resolution that fails, such as an interpreter lookup, keeps its own
+  ``infra.provider.*`` failure (FR-065);
+- no ``BENCHHAND_PREBUILT_ENVS`` folder holds that key, since the image depends on one;
+- no process of the provider is up, or each process up has the key recorded at its launch and it is that key: the
+  subcommand runs in the process the lease finds, and a process launched before a change, such as a newer Python,
+  may run in another environment;
+- no other installed provider, selected in this project or not, since another project may select it and the cache
+  is the user's (A-3), has that key: as its lock resolves it, as its warm-up reported it, or as the launch of a
+  process of it that is up recorded it. A provider whose kind builds no environment has none to share. One whose key
+  can't be known without a write or a build, a ``uv`` provider with no lock, a lock or a resolution that fails, or a
+  process up with no key recorded, refuses the subcommand, since the two can't be shown not to share one.
 
-A ``system`` provider builds no environment, so it has none to share. For any other kind the key must be the one its
-launch uses: ``ProviderHost.launch_key`` resolves it from the lock bytes the call opened, through the host's builder,
-as the start does. Each runnable peer's key is resolved the same way, from the call's opened bytes, so a peer whose
-environment was never warmed is compared too; the key a warm-up reported, for the provider or a peer, is compared as
-well, since a process started earlier may run in it. When a key can't be known before a build, a provider with no
-lock or a kind that builds no environment, sharing can't be ruled out and the subcommand isn't run (fail closed;
-``provider.cli_admin_shared_env``). A peer whose kind builds no environment has none to share. A resolution that
-fails, such as an interpreter lookup, isn't a refusal: its own ``infra.provider.*`` failure is raised (FR-065).
+A ``system`` provider builds no environment, so its ``admin`` subcommands change none and aren't refused here.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Literal
 
 from benchhand_core.providers.diagnostics import CLI_ADMIN_SHARED_ENV, ProviderFailure, provider_failure
 from benchhand_core.providers.environments.key import EnvironmentKey, pinned_files
@@ -33,46 +39,90 @@ if TYPE_CHECKING:
     from benchhand_core.providers.host import ProviderHost
     from benchhand_core.providers.inputs import OpenedInputs
 
+PeerState = Literal["private", "shared", "unknown"]
+
 
 def admin_refusal(
     host: ProviderHost, provider: DiscoveredProvider, inputs: OpenedInputs
 ) -> ProviderFailure | None:
-    """``provider.cli_admin_shared_env`` when ``provider``'s environment is shared or prebuilt, or its key, or a
-    peer's that could equal it, isn't known before a build, else None. ``inputs`` are the bytes the call opened, the
-    locks of every runnable provider among them. Starts, builds and downloads nothing. Raises the ``ProviderFailure``
-    of a key resolution that fails."""
+    """``provider.cli_admin_shared_env`` when ``provider``'s environment isn't known to be private to it, else None.
+    ``inputs`` are the bytes the call opened, the locks of every installed provider among them. Starts, builds,
+    downloads and writes nothing. Raises the ``ProviderFailure`` of a resolution of ``provider``'s key that fails."""
     if provider.manifest.environment.kind == "system":
         return None
     name = provider.name
-    warm = {each.name: each.environment.key for each in host.inspect().providers if each.environment.key}
-    if _unknowable(provider) is not None:
+    if _keyless(provider) is not None:
         return _refusal(
             name, "its environment key isn't known before its build, so it can't be shown to be private"
         )
-    ours = _keys(host, provider, inputs, warm)
-    if any(_prebuilt(key) for key in ours):
+    ours = host.launch_key(name, inputs)
+    if _prebuilt(ours):
         return _refusal(name, "its environment is prebuilt, and an admin subcommand never changes one")
+    if any(key != ours for key in host.running_keys(name)):
+        return _refusal(
+            name,
+            "a process of it is up whose environment key wasn't recorded at its launch or isn't the one it "
+            "resolves now, so the subcommand could change another environment",
+        )
+    return _peer_refusal(host, provider, ours, inputs)
+
+
+def _peer_refusal(
+    host: ProviderHost, provider: DiscoveredProvider, ours: EnvironmentKey, inputs: OpenedInputs
+) -> ProviderFailure | None:
+    """The refusal when another installed provider shares ``ours``, or may, else None."""
+    warm = {each.name: each.environment.key for each in host.inspect().providers if each.environment.key}
     sharing: list[str] = []
-    for peer in (each for each in host.discover().providers if each.name != name):
-        why = _unknowable(peer)
-        if why == "unlocked":
+    for peer in _installed_peers(host, provider):
+        state = _peer_state(host, peer, ours, inputs, warm.get(peer.name))
+        if state == "unknown":
             return _refusal(
-                name,
-                f"the environment key of {peer.name} isn't known before its build, "
+                provider.name,
+                f"the environment key of {peer.name} can't be known without a build, "
                 "so it can't be shown that the two don't share one",
             )
-        if why is None and ours & _keys(host, peer, inputs, warm):
+        if state == "shared":
             sharing.append(peer.name)
     if sharing:
         return _refusal(
-            name,
+            provider.name,
             f"its environment is shared with {', '.join(sorted(sharing))}, "
             "and an admin subcommand never changes a shared one",
         )
     return None
 
 
-def _unknowable(provider: DiscoveredProvider) -> str | None:
+def _installed_peers(host: ProviderHost, provider: DiscoveredProvider) -> Iterator[DiscoveredProvider]:
+    """Every installed provider but ``provider``: the runnable ones and the unselected ones."""
+    discovery = host.discover()
+    for peer in (*discovery.providers, *discovery.unselected):
+        if peer.name != provider.name:
+            yield peer
+
+
+def _peer_state(
+    host: ProviderHost,
+    peer: DiscoveredProvider,
+    ours: EnvironmentKey,
+    inputs: OpenedInputs,
+    warm: EnvironmentKey | None,
+) -> PeerState:
+    """Whether ``peer`` has the key ``ours``: ``shared`` when its lock, its warm-up or a process of it that is up
+    gives it, ``unknown`` when its key can't be known without a write or a build, else ``private``."""
+    why = _keyless(peer)
+    if why == "none":
+        return "private"
+    running = host.running_keys(peer.name)
+    if why == "unlocked" or None in running:
+        return "unknown"
+    try:
+        locked = host.launch_key(peer.name, inputs)
+    except ProviderFailure:
+        return "unknown"
+    return "shared" if ours in {locked, warm, *running} else "private"
+
+
+def _keyless(provider: DiscoveredProvider) -> str | None:
     """Why ``provider``'s environment key can't be resolved before its build: ``"none"`` for a kind that builds no
     keyed environment, ``"unlocked"`` for a ``uv`` provider with no lock, whose key only its build resolves; None
     when the lock or the pinned files give it."""
@@ -82,16 +132,6 @@ def _unknowable(provider: DiscoveredProvider) -> str | None:
     if environment.kind == "freecad" and pinned_files(provider.manifest):
         return None
     return "none"
-
-
-def _keys(
-    host: ProviderHost, provider: DiscoveredProvider, inputs: OpenedInputs, warm: dict[str, EnvironmentKey]
-) -> set[EnvironmentKey]:
-    """The key ``provider``'s launch resolves now, with the one its warm-up reported when that differs."""
-    keys = {host.launch_key(provider.name, inputs)}
-    if (reported := warm.get(provider.name)) is not None:
-        keys.add(reported)
-    return keys
 
 
 def _prebuilt(key: EnvironmentKey) -> bool:

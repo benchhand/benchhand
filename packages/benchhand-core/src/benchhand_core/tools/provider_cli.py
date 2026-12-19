@@ -13,9 +13,10 @@ The caller gives ``{provider, command, args}`` and nothing of the host. The body
 2. finds the runnable provider and the ``cli`` entry, and refuses an entry whose declared access differs from the
    descriptor the call runs under (``provider.cli_access_mismatch``), and an ``admin`` entry of a provider whose
    environment is shared or prebuilt, or can't be shown not to be (``provider.cli_admin_shared_env``, which starts
-   no process). An ``admin`` call opens the files of every runnable provider, so each peer's key is resolved from
-   the locks it reported (``sharing.py``);
-3. checks ``<cache>/cli``: a folder of its own inside the cache, links resolved, and not inside the project, or the
+   no process). An ``admin`` call opens the files of every installed provider, selected or not, so each peer's key
+   is resolved from the locks it reported (``sharing.py``);
+3. checks ``<cache>/cli``: a folder of its own inside the cache, links resolved, made from the cache's resolved path
+   and never its spelling, and not inside the project, judged by the identity of each folder above it, or the
    call ends with ``infra.provider.out_dir_refused`` before any provider starts;
 4. takes a lease, which starts the provider, and calls ``cli/run`` with the host's ``projectRoot`` and a fresh
    ``outDir`` under ``<cache>/cli``, with ``input: {command, args}``. The folder is removed afterwards, and what
@@ -91,7 +92,9 @@ def _run(host: ProviderHost, cache: Path | None, call: CallState) -> Envelope:
     assert call.descriptor is not None  # a body runs only for a tool the chain dispatched
     access = call.descriptor.access.value
     try:
-        opened = host.open_inputs(call.report, _providers_read(host, name, access))
+        opened = host.open_inputs(
+            call.report, _providers_read(host, name, access), unselected=access == "admin"
+        )
         provider = _runnable(host, name)
         _check_entry(host, provider, _Entry(command, access, opened))
         parent = _out_parent(cache, host.project_root)
@@ -126,11 +129,12 @@ class _Entry:
 
 
 def _providers_read(host: ProviderHost, name: str, access: str) -> list[str]:
-    """The providers whose files the call opens: ``name``, and for an ``admin`` call every runnable provider, whose
-    locks give the keys the sharing check compares (FR-039)."""
+    """The providers whose files the call opens: ``name``, and for an ``admin`` call every installed provider,
+    runnable or unselected, whose locks give the keys the sharing check compares (FR-039)."""
     if access != "admin":
         return [name]
-    return [name, *(each.name for each in host.discover().providers if each.name != name)]
+    discovery = host.discover()
+    return [name, *(each.name for each in (*discovery.providers, *discovery.unselected) if each.name != name)]
 
 
 def _runnable(host: ProviderHost, name: str) -> DiscoveredProvider:
@@ -163,28 +167,45 @@ def _mismatch(name: str, entry: CliItem, access: str) -> ProviderFailure:
 
 
 def _out_parent(cache: Path | None, project: Path) -> Path:
-    """The folder ``<cache>/cli`` that holds each call's ``outDir``, made when missing, with its links resolved.
-    Raises ``CacheDirRefused`` for a cache folder the environment can't name, and ``infra.provider.out_dir_refused``
-    for one inside the project, a ``cli`` entry that isn't a folder of its own inside the cache, a link out of it
-    included, or one that can't be made or checked. Nothing is made inside the project."""
-    root = cache or cache_root()
+    """The folder ``<cache>/cli`` that holds each call's ``outDir``, made when missing from the cache's resolved path,
+    never its spelling, and with its links resolved. Raises ``CacheDirRefused`` for a cache folder the environment
+    can't name, and ``infra.provider.out_dir_refused`` for one inside the project, a ``cli`` entry that isn't a
+    folder of its own inside the cache, a link out of it included, or one that can't be made or checked. Inside the
+    project is judged by identity: a folder above the cache's that is the project's folder, by device and inode, so
+    that a spelling the file system takes as the same folder, such as another case, is caught too. Nothing is made
+    inside the project."""
     try:
-        inside_project = Path(os.path.realpath(root)).is_relative_to(os.path.realpath(project))
-        if inside_project:
-            raise _out_refused("the cache folder lies inside the project")
-        parent = root / _OUT_FOLDER
-        parent.mkdir(parents=True, exist_ok=True)
-        entry, real = os.lstat(parent), Path(os.path.realpath(parent))
-        expected = Path(os.path.realpath(root)) / _OUT_FOLDER
+        root = Path(os.path.realpath(cache or cache_root()))
+        _refuse_inside(root, os.stat(project))
+        expected = root / _OUT_FOLDER
+        expected.mkdir(parents=True, exist_ok=True)
+        entry, real = os.lstat(expected), Path(os.path.realpath(expected))
     except (OSError, ValueError) as error:
         raise _out_refused(
             f"the cache's {_OUT_FOLDER} folder can't be made or checked ({_errno(error)})"
         ) from None
     if stat.S_ISLNK(entry.st_mode) or not stat.S_ISDIR(entry.st_mode) or real != expected:
         raise _out_refused(f"the cache's {_OUT_FOLDER} folder isn't a folder of its own inside the cache")
-    if real.is_relative_to(os.path.realpath(project)):
-        raise _out_refused(f"the cache's {_OUT_FOLDER} folder lies inside the project")
+    try:
+        _refuse_inside(real, os.stat(project), made=True)
+    except OSError as error:
+        raise _out_refused(f"the cache's {_OUT_FOLDER} folder can't be checked ({_errno(error)})") from None
     return real
+
+
+def _refuse_inside(folder: Path, project: os.stat_result, *, made: bool = False) -> None:
+    """Raise ``infra.provider.out_dir_refused`` when ``folder``, or a folder above it, is the project's folder by
+    its device and inode. A folder that isn't there yet is passed over unless ``made``, since the cache's folder is
+    made later; any other ``OSError`` is raised, so the caller refuses."""
+    for each in (folder, *folder.parents):
+        try:
+            found = os.stat(each)
+        except FileNotFoundError:
+            if made:
+                raise
+            continue
+        if (found.st_dev, found.st_ino) == (project.st_dev, project.st_ino):
+            raise _out_refused("the cache folder lies inside the project")
 
 
 def _out_refused(why: str) -> ProviderFailure:

@@ -38,6 +38,7 @@ from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.environments.builder import (
     BuildRequest,
+    BuiltEnvironment,
     EnvironmentBuilder,
     EnvironmentBuildFailure,
 )
@@ -63,24 +64,27 @@ def private_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def manifest_text(
+def manifest_text(  # noqa: PLR0913 - each part of the manifest a test varies, keyword-only
     name: str,
     *,
     access: str = "read",
     config: dict[str, Any] | None = None,
     command: list[str] | None = None,
     environment: str = 'kind = "system"',
+    resident: bool = False,
+    interpreter: str = sys.executable,
 ) -> str:
-    """A manifest of one ``cli`` entry, ``probe``, whose provider is the synthetic one run with ``config``."""
+    """A manifest of one ``cli`` entry, ``probe``, whose provider is the synthetic one run with ``config`` under
+    ``interpreter``."""
     given = {"log": "/dev/null", "reply": CLI_RUN, **(config or {})}
-    program = command or [sys.executable, str(SYNTHETIC), json.dumps(given)]
+    program = command or [interpreter, str(SYNTHETIC), json.dumps(given)]
     return "\n".join(
         [
             f'name = "{name}"',
             'version = "1.2.3"',
             'kinds = ["cli"]',
             f"command = {json.dumps(program)}",
-            "resident = false",
+            f"resident = {json.dumps(resident)}",
             "",
             "[protocol]",
             "min = 1",
@@ -322,14 +326,15 @@ def locked(lock: str = LOCK) -> str:
     return f'{UV}\n[environment.lock]\npath = "requirements.txt"\nsha256 = "{hashlib.sha256(lock.encode()).hexdigest()}"\n'
 
 
-def uv_world(root: Path, locks: dict[str, str | None], admin: str = "probe-prov") -> World:
+def uv_world(root: Path, locks: dict[str, str | None], admin: str = "probe-prov", **options: Any) -> World:
     """The ``uv`` providers ``locks`` (by name; None for one with no lock), each with its lock in its package
-    folder, and ``admin`` the one whose ``probe`` entry is ``admin``."""
+    folder, and ``admin`` the one whose ``probe`` entry is ``admin``; ``options`` go to each ``manifest_text``."""
     manifests = {
         name: manifest_text(
             name,
             access="admin" if name == admin else "read",
             environment=UV if lock is None else locked(lock),
+            **options,
         )
         for name, lock in locks.items()
     }
@@ -475,6 +480,78 @@ def test_body_an_admin_entry_whose_environment_key_is_not_known_is_refused_too(
     result = run(where, host, tool="provider.cli_admin")
     assert finding_codes(result) == ["provider.cli_admin_shared_env"]
     assert attempts == []
+
+
+def fake_environment(root: Path) -> Path:
+    """A folder that passes for a built environment: its ``bin/python`` runs the tests' own interpreter."""
+    folder = root / "fake-env"
+    (folder / "bin").mkdir(parents=True)
+    python = folder / "bin" / "python"
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
+    return folder
+
+
+def test_body_an_admin_entry_whose_resident_process_runs_in_an_older_environment_is_refused(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The resident process was launched in the environment of an older key, as one is before a newer Python is
+    # installed; its launch resolves another key now. The subcommand would run in the process the lease finds, so
+    # it would change an environment the check never compared.
+    log = tmp_path / "requests.log"
+    where = uv_world(
+        tmp_path, {"probe-prov": LOCK}, resident=True, interpreter="python", config={"log": str(log)}
+    )
+    older = EnvironmentKey("d" * 64)
+    folder = fake_environment(tmp_path)
+    monkeypatch.setattr(
+        EnvironmentBuilder, "build", lambda _self, _request, **_kwargs: BuiltEnvironment(older, folder, True)
+    )
+    host = where.host(builder=real_builder(tmp_path / "cache"))
+    hosts.append(host)
+    first = run(where, host, tool="provider.cli_admin")
+    assert first.status is EnvelopeStatus.ok, [(f.code, f.message) for f in first.findings]
+    second = run(where, host, tool="provider.cli_admin")
+    assert second.status is EnvelopeStatus.error
+    assert finding_codes(second) == ["provider.cli_admin_shared_env"]
+    assert "a process of it is up" in second.findings[0].message
+    assert host.running_keys("probe-prov") == {older}  # the key recorded at the launch
+    hooks = [line for line in log.read_text().splitlines() if json.loads(line).get("method") == "cli/run"]
+    assert len(hooks) == 1  # the second call sent nothing
+
+
+def test_body_an_admin_entry_is_refused_when_an_unselected_installed_provider_has_the_same_key(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # This project doesn't select other-prov, but another project may, and the cache is the user's.
+    where = uv_world(tmp_path, {"probe-prov": LOCK, "other-prov": LOCK})
+    (where.project / "benchhand.toml").write_text('[providers]\nselect = ["probe-prov"]\n')
+    host = where.host(builder=real_builder(tmp_path / "cache"))
+    hosts.append(host)
+    assert [each.name for each in host.discover().unselected] == ["other-prov"]
+    attempts = starts(monkeypatch)
+    result = run(where, host, tool="provider.cli_admin")
+    assert result.status is EnvelopeStatus.error
+    assert finding_codes(result) == ["provider.cli_admin_shared_env"]
+    assert "shared with other-prov" in result.findings[0].message
+    assert attempts == []
+    assert ("user-config", "other-prov/requirements.txt") in reported(result)
+
+
+def test_body_an_admin_entry_writes_nothing_in_the_builders_cache_before_its_cache_is_refused(
+    tmp_path: Path, hosts: list[ProviderHost]
+) -> None:
+    # The builder and the body use one cache, inside the project: the key is resolved without a write.
+    where = uv_world(tmp_path, {"probe-prov": LOCK})
+    cache = where.project / ".cache"
+    host = where.host(builder=real_builder(cache))
+    hosts.append(host)
+    arguments = {"provider": "probe-prov", "command": "probe", "args": []}
+    result = tool_chain(host, cache).call(
+        "provider.cli_admin", json.dumps(arguments).encode(), where.context()
+    )
+    assert finding_codes(result) == ["infra.provider.out_dir_refused"]
+    assert not cache.exists()
 
 
 # ----------------------------------------------------------------------------------- start and transport failures
@@ -719,6 +796,29 @@ def test_body_a_settings_link_switched_to_another_file_after_discovery_is_refuse
     assert attempts == []
 
 
+def test_body_a_passed_over_candidate_whose_folder_cannot_be_searched_refuses_the_call_with_a_typed_finding(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A built-in folder with no manifest is a candidate discovery passed over; once its folder can't be searched,
+    # the call can't show no manifest appeared there.
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    candidate = tmp_path / "builtin" / "empty"
+    candidate.mkdir()
+    host = where.host()
+    hosts.append(host)
+    host.discover()
+    attempts = spawns(monkeypatch)
+    candidate.chmod(0)
+    try:
+        result = run(where, host)
+    finally:
+        candidate.chmod(0o700)
+    assert result.status is EnvelopeStatus.error
+    assert finding_codes(result) == ["infra.provider.manifest_changed"]
+    assert "can't be checked" in result.findings[0].message
+    assert attempts == []
+
+
 # ------------------------------------------------------------------------------------------------ the out folder
 
 
@@ -757,6 +857,50 @@ def test_body_a_cache_folder_inside_the_project_is_refused_before_the_provider_s
     assert finding_codes(result) == ["infra.provider.out_dir_refused"]
     assert attempts == []
     assert not (where.project / ".cache" / "cli").exists()
+
+
+def call_with_cache(where: World, host: ProviderHost, cache: Path) -> Any:
+    arguments = {"provider": "probe-prov", "command": "probe", "args": []}
+    return tool_chain(host, cache).call("provider.cli", json.dumps(arguments).encode(), where.context())
+
+
+def test_body_a_cache_spelled_through_a_missing_project_folder_is_made_where_it_resolves_and_nothing_in_the_project(
+    tmp_path: Path, hosts: list[ProviderHost]
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    host = where.host()
+    hosts.append(host)
+    result = call_with_cache(where, host, where.project / "build" / ".." / ".." / "bench-cache")
+    assert result.status is EnvelopeStatus.ok, [(f.code, f.message) for f in result.findings]
+    assert (tmp_path / "bench-cache" / "cli").is_dir()
+    assert not (where.project / "build").exists()
+
+
+def test_body_a_cache_whose_folder_is_the_project_by_identity_is_refused_whatever_its_spelling(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On a case-insensitive volume, Project and project are one folder: the stat of the variant gives the project's
+    # device and inode, which is what this test makes it give on any file system.
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    variant = tmp_path / "Project"
+    variant.mkdir()
+    host = where.host()
+    hosts.append(host)
+    host.discover()
+    real_stat, same = os.stat, os.stat(where.project)
+
+    def stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(path, (str, os.PathLike)) and os.fspath(path) == str(variant):
+            return same
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    attempts = spawns(monkeypatch)
+    result = call_with_cache(where, host, variant / ".cache")
+    assert result.status is EnvelopeStatus.error
+    assert finding_codes(result) == ["infra.provider.out_dir_refused"]
+    assert attempts == []
+    assert not (variant / ".cache").exists()
 
 
 @pytest.mark.parametrize("ending", ["result", "hook-error"])
