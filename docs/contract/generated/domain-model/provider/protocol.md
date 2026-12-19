@@ -37,7 +37,6 @@ Relationships in diagram 2:
 | KernelPartRequest | composition via `manufacture` | KernelPartRequest.manufacture | 0..1 |
 | KernelBuildPartsInput | composition via `parts` | KernelPartRequest | 1..5000 |
 | KernelBuildPartsInput | composition via `font` | KernelFileRef | 0..1 |
-| KernelBuildInput | inheritance (the source is the parent) | KernelBuildPartsInput | — |
 | ExportTreeChild | inheritance (the source is the parent) | ExportTreeNode | — |
 | ExportTreeChild | inheritance (the source is the parent) | ExportTreeLeaf | — |
 | ExportTreeNode | composition via `children` | ExportTreeChild | 0..20000 |
@@ -46,6 +45,7 @@ Relationships in diagram 2:
 | KernelBuildAssembleInput | composition via `trees` | ExportTree | 1..8000 |
 | KernelBuildAssembleInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelBuildAssembleInput | composition via `outputs` | KernelBuildAssembleInput.outputs | 1..8000 |
+| KernelBuildInput | inheritance (the source is the parent) | KernelBuildPartsInput | — |
 | KernelBuildInput | inheritance (the source is the parent) | KernelBuildAssembleInput | — |
 
 ### 3. `KernelInspectOutput`
@@ -323,16 +323,6 @@ In diagram 1.
 | `min` | `ProtocolVersion` | yes |  |
 | `max` | `ProtocolVersion` | yes |  |
 
-### `KernelBuildInput` «abstract»
-
-In diagram 2.
-
-What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `stage` | `discriminator` | yes |  |
-
 ### `KernelBuildPartsInput`
 
 In diagram 2.
@@ -449,6 +439,16 @@ In diagram 2.
 | `sceneStep` | `KernelAbsPath` | yes |  |
 | `productGlb` | `KernelAbsPath` | yes |  |
 | `sceneGlb` | `KernelAbsPath` | yes |  |
+
+### `KernelBuildInput` «abstract»
+
+In diagram 2.
+
+What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `discriminator` | yes |  |
 
 ### `KernelFileRef`
 
