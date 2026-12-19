@@ -10,6 +10,7 @@ record with its arm built apart on the bench, as the lamp-arm record of `test_re
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -42,19 +43,14 @@ FASTEN = {
 RETAINED = ["press_base_pin"]
 
 
-class _NoAliases(yaml.SafeDumper):
-    """Writes a value used twice out in full: the conversion refuses a file with a YAML alias."""
-
-    def ignore_aliases(self, data: Any) -> bool:
-        return True
-
-
 def _edit(root: Path, name: str, change: Callable[[Any], None]) -> None:
     file = root / "hw" / name
     document = yaml.safe_load(file.read_text(encoding="utf-8"))
     change(document)
+    # a value used twice is written out in full: the conversion refuses a file with a YAML alias
     file.write_text(
-        yaml.dump(document, Dumper=_NoAliases, sort_keys=False, allow_unicode=True), encoding="utf-8"
+        yaml.safe_dump(json.loads(json.dumps(document)), sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
     )
 
 
@@ -92,10 +88,6 @@ def _unit_project(tmp_path: Path, install: dict[str, Any]) -> Path:
 def _interface(ident: str, from_: str, to: str) -> Callable[[Any], None]:
     entry = {"id": ident, "from": from_, "to": to, "type": "mounting", "description": "Synthetic"}
     return lambda document: document["interfaces"].append(entry)
-
-
-def _place_citing(root: Path, interface: str) -> None:
-    _edit(root, "assembly.yaml", lambda a: a["operations"][10].update(interface=interface))
 
 
 def _refusals(root: Path) -> list[tuple[str, str | None, str | None]]:
