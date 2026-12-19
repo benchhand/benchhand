@@ -20,8 +20,9 @@ How the resolver's values become the contract's:
 - A leaf's ``occurrence`` is the occurrence's id. An implicit occurrence's id is its part number, which the slug
   pattern refuses, so its leaf carries the part number in lower case. The provider reads the identity of FR-052
   from the leaf: a leaf whose ``occurrence`` is its ``pn`` in lower case is an implicit occurrence with the
-  identity ``PN``, and any other leaf has ``PN@occurrence``. An explicit occurrence whose id equals the lower case
-  part number of an implicit one is refused, so the two readings never meet.
+  identity ``PN``, and any other leaf has ``PN@occurrence``. An explicit occurrence whose id is its own part number
+  in lower case would read as the implicit one, and one whose id equals the lower case part number of an implicit
+  occurrence would share its leaf's ``occurrence``, so both are refused and the two readings never meet.
 - A leaf's ``placement`` is the composed placement of FR-012 as a 4×4 row-major matrix in mm.
 - The kit, ``[Tooling]``, ``[Reference]`` and ``[Neighbours]`` are hidden (spec 006 FR-045), and every other node
   is visible. ``[Joints]``, ``[Poses]``, ``[Envelopes]``, ``[Findings]`` and ``[Construction]`` come from later
@@ -126,6 +127,11 @@ def _placement(placed: Inventory, ident: str) -> list[float]:
 
 def _leaf(placed: Inventory, found: ResolvedOccurrence) -> Node:
     explicit = placed.occurrences[found.id].explicit
+    if explicit and found.id == found.pn.lower():
+        raise TreeRefusedError(
+            f"the explicit occurrence {found.id} reads as the implicit occurrence of {found.pn}, so its identity "
+            f"{found.pn}@{found.id} would be lost"
+        )
     return {
         "occurrence": found.id if explicit else found.pn.lower(),
         "pn": found.pn,

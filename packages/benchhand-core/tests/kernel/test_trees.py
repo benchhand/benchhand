@@ -335,6 +335,19 @@ def test_an_explicit_id_equal_to_an_implicit_occurrence_s_lower_case_part_number
         assembly_tree("lamp", record, PARTS)
 
 
+def test_a_single_explicit_occurrence_whose_id_is_its_part_number_in_lower_case_is_refused() -> None:
+    """The leaf of an explicit ``lmp-0001`` occurrence of ``LMP-0001`` would read as the implicit occurrence, so its
+    ``@lmp-0001`` identity would be lost. It is refused, even as the tree's only leaf."""
+    record = assembly(
+        [{"id": "lmp-0001", "PN": MADE}], [{"id": "base", "title": "Base", "occurrences": ["@lmp-0001"]}]
+    )
+
+    with pytest.raises(TreeRefusedError, match="reads as the implicit occurrence of LMP-0001") as raised:
+        assembly_tree("lamp", record, PARTS)
+
+    assert raised.value.code == KERNEL_TREE_REFUSED
+
+
 def test_an_occurrence_id_the_contract_refuses_is_refused() -> None:
     record = assembly(
         [{"id": "a" * 65, "PN": BOUGHT}], [{"id": "base", "title": "Base", "occurrences": ["@" + "a" * 65]}]
