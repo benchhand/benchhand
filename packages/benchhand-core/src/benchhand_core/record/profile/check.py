@@ -4,7 +4,8 @@
 
 """The profile check (spec 005, FR-008, FR-009, FR-047, FR-082 and FR-087; research R12).
 
-`check_profile(root)` reads the record once and returns findings only, each at the location of the offending value:
+`check_profile(root)` reads the record once, and its authored cases in the same pass, so all of one committed state
+(FR-081), and returns findings only, each at the location of the offending value:
 
 - the read errors of every file it reads: product.yaml, requirements.yaml, interfaces.yaml, design/policy.yaml,
   the parts folder and each part file, the cited decision and, while the profile turns FEA off, the listing of
@@ -36,14 +37,20 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordMissingError, RecordWorkLimitError
+from benchhand_core.record.errors import RecordMissingError, RecordTransactionError, RecordWorkLimitError
 from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import as_json
 from benchhand_core.record.profile.cases import authored_cases
 from benchhand_core.record.profile.conflicts import PROFILE, Record, at, conflicts
 from benchhand_core.record.profile.questions import Field, applicable
 from benchhand_core.record.rules.decisions import profile_citation
-from benchhand_core.record.store import PROFILE_PART_FILES, RecordRead, part_file_count, read_record
+from benchhand_core.record.store import (
+    PROFILE_PART_FILES,
+    RecordRead,
+    part_file_count,
+    read_consistent,
+    read_pass,
+)
 
 TOO_LARGE = "record.too_large"
 WORK_LIMIT = "record.work_limit"
@@ -56,6 +63,10 @@ ACCEPTED = "asked-accepted-default"
 SEALED_BINARIES = ("storage", "sealed_binaries")
 LEGACY_STORAGE = (("storage", "results_in_git"), (*PROFILE, "storage_results_in_git"))
 INPUTS = frozenset({documents.PRODUCT.path, documents.REQUIREMENTS.path, documents.INTERFACES.path})
+
+
+Cases = tuple[tuple[str | None, ...], list[Finding]]
+"""The authored FEA cases the check read, and the findings of their listing and reads (`cases.authored_cases`)."""
 
 
 def check_profile(root: Path) -> list[Finding]:
@@ -72,8 +83,23 @@ def _work_limit(finding: Finding) -> Finding:
     return finding.model_copy(update={"code": WORK_LIMIT}) if finding.code == TOO_LARGE else finding
 
 
+def _read(root: Path) -> tuple[RecordRead, Cases]:
+    """The record and, while the profile turns FEA off, its authored cases, all of one committed state (FR-081):
+    the cases are read in the same pass as the documents, and the pass is checked against the transaction state as
+    a whole, so a commit between them reads both again."""
+
+    def once() -> tuple[RecordRead, Cases]:
+        read = read_pass(root)
+        product = None if read.product is None else as_json(read.product)
+        fea_off = at(product, *PROFILE, "fea", "enabled") is False
+        return read, authored_cases(root) if fea_off else ((), [])
+
+    found = read_consistent(root, once)
+    return (RecordRead(errors=[found]), ((), [])) if isinstance(found, RecordTransactionError) else found
+
+
 def _check(root: Path) -> list[Finding]:
-    read = read_record(root)
+    read, (cases, listing) = _read(root)
     product = None if read.product is None else as_json(read.product)
     cited = at(product, *PROFILE, "decision")
     findings = _read_errors(read, cited if isinstance(cited, str) else None)
@@ -87,7 +113,6 @@ def _check(root: Path) -> list[Finding]:
     parts = {pn: as_json(part) for pn, part in read.parts.items()}
     findings += _citation(cited, read)
     findings += _asked(product, parts)
-    cases, listing = authored_cases(root) if at(profile, "fea", "enabled") is False else ((), [])
     findings += listing
     findings += conflicts(_record(read, product, parts, cases))
     return findings

@@ -26,8 +26,8 @@ The kinds and their names, as the prototype's `flow_profile_gate.conflicts` gave
   regulated rigor of design/policy.yaml.
 
 The prototype read an authored case's `case.yaml` to tell an FEA case from a stack-up case, and so does the check
-(`cases.authored_cases`, a bounded read): a case that names `contributors` and neither `step` nor `loads` is a stack-up
-case and conflicts with nothing. A case that can't be told apart, or whose `case.yaml` doesn't read, stays a conflict.
+(`cases.authored_cases`, a bounded read): a case whose `contributors` is a list and that names no key of the FEA format
+is a stack-up case and conflicts with nothing. A case that can't be told apart, or whose `case.yaml` doesn't read, stays a conflict.
 An interface that cites a case as its stack-up case doesn't exempt it, since a stale or mistaken citation would hide an
 FEA case.
 

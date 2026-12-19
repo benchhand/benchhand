@@ -871,15 +871,25 @@ def read_record(root: Path, *, from_legacy: bool = False) -> RecordRead:
     state that can't be read gives one `RecordTransactionError` and no document. It takes no lock and writes
     nothing. With `from_legacy`, the documents are read where a prototype record lies, under `root/hw`, with the
     same caps, and each document and error keeps its design/ path (spec 003, FR-002)."""
+    read = read_consistent(root, lambda: read_pass(root, from_legacy=from_legacy))
+    return RecordRead(errors=[read]) if isinstance(read, RecordTransactionError) else read
+
+
+def read_consistent[T](root: Path, once: Callable[[], T]) -> T | RecordTransactionError:
+    """What `once` reads of the project at `root`, all of one committed state (FR-081): `once` runs again when the
+    transaction state changed from before it to after it, and the read is given up on the second change. A
+    transaction open when a pass starts, a second change, or a transaction state that can't be read is the
+    `RecordTransactionError` returned in place of a value. A caller that reads more than the record's documents
+    reads all of it inside `once`, so no part of it is of another state."""
     try:
         for _ in range(READ_PASSES):
             before = settled_transaction_state(root)
-            read = _read_once(root, from_legacy=from_legacy)
+            value = once()
             if transaction_state(root) == before:
-                return read
+                return value
     except RecordTransactionError as refusal:
-        return RecordRead(errors=[refusal])
-    return RecordRead(errors=[read_inconsistent()])
+        return refusal
+    return read_inconsistent()
 
 
 def read_inconsistent() -> RecordTransactionError:
@@ -898,7 +908,9 @@ def read_decisions(root: Path) -> dict[str, Decision]:
     return reader.read.decisions
 
 
-def _read_once(root: Path, *, from_legacy: bool) -> RecordRead:
+def read_pass(root: Path, *, from_legacy: bool = False) -> RecordRead:
+    """One pass of the record reader over every document, with no check of the transaction state: only for a
+    `read_consistent` pass, which checks it around the pass."""
     reader = _Reader(root, from_legacy=from_legacy)
     read = reader.read
     read.product = reader.attempt(documents.PRODUCT)

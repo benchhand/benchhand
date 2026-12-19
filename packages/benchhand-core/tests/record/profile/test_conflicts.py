@@ -11,9 +11,9 @@ differs from the oracle, and why:
 - The oracle's gate took the parsed documents and FEA case ids; here the check reads the record from disk, and an
   authored case is an entry of `design/analysis/cases/`. The oracle's
   `test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case` told the case types apart by `case.yaml`'s
-  contents, and so does the check, by a bounded read of each case folder's `case.yaml`: a case that names
-  `contributors` and neither `step` nor `loads` is a stack-up case and conflicts with nothing, and whether or not an
-  interface cites it is of no weight. A case that is ambiguous, or whose `case.yaml` doesn't read, stays a conflict
+  contents, and so does the check, by a bounded read of each case folder's `case.yaml`: a case whose `contributors`
+  is a list, empty as the oracle's is or not, and that names no key of the FEA format is a stack-up case and
+  conflicts with nothing, and whether or not an interface cites it is of no weight. A case that is ambiguous, or whose `case.yaml` doesn't read, stays a conflict
   and a read that fails is a named finding (bead bhn-48zhx).
 - A conflict is one `profile.conflict` per pair: it sits at the record value the profile conflicts with, by file and
   pointer, and its message names the profile field, so no two findings of the code share a location (FR-083). The
@@ -36,8 +36,9 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_core.record import documents
+from benchhand_core.record import documents, store
 from benchhand_core.record.finding import Finding
+from benchhand_core.record.profile import cases
 from benchhand_core.record.profile.cases import CASES_DIR as CASES
 from benchhand_core.record.profile.cases import PROFILE_CASE_LIMIT
 from benchhand_core.record.profile.check import check_profile
@@ -210,6 +211,92 @@ def test_a_case_that_is_not_plainly_a_stack_up_case_conflicts(printing: Path, te
     author_case(printing, "arm_stack", text)
     answer(printing, fea={"enabled": False})
     assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "contributors:\n",  # null
+        "contributors: {H: {tol: 0.08}}\n",  # a mapping
+        "contributors: H\n",
+        "contributors: 3\n",
+        "contributors:\nfixed_faces: {indices: [1]}\nmesh_size: 5\n",  # the review's unfinished FEA draft
+    ],
+)
+def test_a_case_whose_contributors_are_no_list_conflicts(printing: Path, text: str) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+
+
+@pytest.mark.parametrize(
+    "fea",
+    [
+        "fixed_faces: {indices: [1]}\n",
+        "mesh_size: 5\n",
+        "material: {E: 69000, nu: 0.33, density: 2700, yield: 276}\n",
+        "part: LMP-0001\n",
+        'occurrence: "@arm"\n',
+        "solid_index: 2\n",
+        "pose: {J-001: 17}\n",
+        "timeout_seconds: 60\n",
+    ],
+)
+@pytest.mark.parametrize("contributors", ["contributors: []\n", "contributors: [{id: H, tol: 0.08}]\n"])
+def test_a_draft_that_mixes_stack_up_contributors_with_an_fea_field_conflicts(
+    printing: Path, contributors: str, fea: str
+) -> None:
+    author_case(printing, "arm_stack", contributors + fea)
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+
+
+STACK_UP_FIXTURE = Path(__file__).parents[5] / "reference/skills/cad-fits/tests/fixtures/closing_gap.yaml"
+"""The oracle's stack-up file, with every top-level field of the stack-up format."""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        STACK_CASE,
+        "intent_version: 2\nid: STK-001\ntitle: draft\nunits: mm\nrequirements: [REQ-001]\ncontributors: []\n",
+        STACK_UP_FIXTURE.read_text(encoding="utf-8"),
+    ],
+    ids=["oracle draft", "empty-list draft", "oracle stack"],
+)
+def test_a_stack_up_case_with_a_contributor_list_empty_or_not_is_no_fea_case(
+    printing: Path, text: str
+) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert check_profile(printing) == []
+
+
+def test_a_commit_between_the_requirements_read_and_the_case_read_is_read_again(
+    printing: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before: an FEA case and no requirement FEA verifies. One transaction replaces the case with a stack-up case
+    and makes a requirement FEA-verified, and lands after the requirements are read and before the case is: the
+    check reads both again, so the requirement conflicts, as it does in the committed state."""
+    author_case(printing, "arm_stack", FEA_CASE)
+    answer(printing, fea={"enabled": False})
+    requirements = yaml.safe_load((printing / REQUIREMENTS).read_text(encoding="utf-8"))
+    verified_by_fea(requirements)
+    committed: list[bool] = []
+
+    def commit_then_read(root: Path, path: str) -> Any:
+        if not committed:
+            committed.append(True)
+            with store.RecordTransaction(root) as transaction:
+                transaction.write(f"{CASES}/arm_stack/case.yaml", STACK_CASE)
+                transaction.write(REQUIREMENTS, yaml.safe_dump(requirements, sort_keys=False))
+        return store.read_yaml(root, path)
+
+    monkeypatch.setattr(cases, "read_yaml", commit_then_read)
+    assert found(printing) == [
+        ("fea_off", REQUIREMENTS, "/requirements/0/verification/step", "REQ-001", f"{PRODUCT} at {FEA}")
+    ]
+    assert committed == [True]
 
 
 @pytest.mark.parametrize(

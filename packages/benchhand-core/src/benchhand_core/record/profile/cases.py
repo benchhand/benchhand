@@ -12,10 +12,11 @@ counts as an FEA case without being read.
 
 A case folder holds an FEA case or a stack-up case, and its `case.yaml` tells them apart, as the prototype did
 (`reference/skills/cad-record/tests/test_validate.py`, `test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case`):
-a mapping that names `contributors` and neither `step` nor `loads` is a stack-up case and isn't returned, so it
-conflicts with nothing. Anything else is returned as an FEA case, so a case that can't be told apart stays a conflict
-(fail closed): one that names `step` or `loads`, one that names both kinds of key or neither, and a `case.yaml` that
-isn't a mapping. A `case.yaml` that is absent, can't be read, isn't YAML, or is past a byte, depth or alias bound of
+a mapping whose `contributors` is a list, empty as the oracle's draft is or not, and that names no key of the FEA
+format (`FEA_KEYS`) is a stack-up case and isn't returned, so it conflicts with nothing. Anything else is returned as
+an FEA case, so a case that can't be told apart stays a conflict (fail closed): one with no `contributors`, or one
+that is null, a mapping or any other value but a list; one that names an FEA key beside its contributors, a mixed or
+unfinished draft; and a `case.yaml` that isn't a mapping. A `case.yaml` that is absent, can't be read, isn't YAML, or is past a byte, depth or alias bound of
 the record reader (`store.read_yaml`) is returned too, and gives its named finding at `case.yaml`, beside the conflict
 at the folder. Only a case folder is read, once, and only while FEA is off.
 
@@ -43,8 +44,26 @@ CASE_ID = re.compile(r"[a-z][a-z0-9_-]*")
 """The pattern of an analysis case id (`contracts/record/interfaces.tsp`, `stack_case`), so a safe label (FR-082)."""
 STACK_UP_KEY = "contributors"
 """The key of a stack-up case's `case.yaml`, the tolerance stack's contributors."""
-FEA_KEYS = frozenset({"step", "loads"})
-"""The keys of an FEA case's `case.yaml`: its geometry and its loads."""
+FEA_KEYS = frozenset(
+    {
+        "step",
+        "part",
+        "occurrence",
+        "solid_index",
+        "pose",
+        "evidence",
+        "mode",
+        "material",
+        "fixed_faces",
+        "loads",
+        "mesh_size",
+        "timeout_seconds",
+    }
+)
+"""The top-level keys of the FEA format's `case.yaml` (`reference/skills/cad-analysis/tests`: `test_fea_static.py`,
+`CASE_TAIL` and its cases, `test_fea_conditions.py` and `test_fea_part_fixtures.py`): its geometry and the part or
+occurrence in it, its pose and evidence, its mode, its material, fixtures, loads and mesh, and its solve timeout.
+No key of the stack-up format (`reference/skills/cad-fits/tests/fixtures`) is one."""
 PROFILE_CASE_LIMIT = WorkLimit("record.profile_case_entries", 2_000, "entries")
 """The most entries of `design/analysis/cases/` that the profile check visits, junk included (FR-083)."""
 
@@ -81,14 +100,14 @@ def _fea_cases(root: Path, listed: tuple[str | None, ...]) -> tuple[tuple[str | 
 
 def _is_stack_up(root: Path, path: str) -> tuple[bool, list[Finding]]:
     """Whether the `case.yaml` at `path` is a stack-up case, and the finding of a read that failed. Only a mapping
-    that names the stack-up key and no FEA key is one."""
+    whose stack-up key holds a list and that names no FEA key is one."""
     try:
         case = read_yaml(root, path)
     except RecordError as failure:
         return False, failure.findings()
     if not isinstance(case, Mapping):
         return False, []
-    return STACK_UP_KEY in case and FEA_KEYS.isdisjoint(case), []
+    return isinstance(case.get(STACK_UP_KEY), list) and FEA_KEYS.isdisjoint(case), []
 
 
 def _absent(root: Path) -> bool:
