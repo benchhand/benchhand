@@ -686,7 +686,7 @@ class _FakeChild:
 class _FailingOs:
     """``os`` as the probe module sees it: the second pipe read raises, and the fake child's group is already gone."""
 
-    def __init__(self, fail: Exception) -> None:
+    def __init__(self, fail: BaseException) -> None:
         self._fail = fail
         self._reads = 0
 
@@ -703,19 +703,30 @@ class _FailingOs:
         return getattr(os, name)
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # the SystemExit case
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (OSError(errno.EIO, "input/output error"), "The check could not run (EIO)."),
+        (SystemExit(), "The check could not run (RuntimeError)."),
+    ],
+    ids=["oserror", "systemexit"],
+)
 def test_a_reader_failure_after_a_valid_version_line_is_unknown_never_pass(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException, reason: str
 ) -> None:
-    """The child exited 0 and its first line parses, but the read of the rest of its output failed: the output isn't
-    known, so the check is ``unknown`` with the errno name, not ``pass`` on partial output."""
+    """The child exited 0 and its first line parses, but the read of the rest of its output stopped: the output isn't
+    known, so the check is ``unknown`` (with the errno name for an OS error), not ``pass`` on partial output. A
+    ``SystemExit`` isn't an ``Exception``, so the reader records no error for it; only a reader that ran to its end
+    counts (bhn-emw8q)."""
     child = _FakeChild()
     monkeypatch.setattr(probe_module.subprocess, "Popen", lambda *_args, **_kwargs: child)
-    monkeypatch.setattr(probe_module, "os", _FailingOs(OSError(errno.EIO, "input/output error")))
+    monkeypatch.setattr(probe_module, "os", _FailingOs(failure))
     try:
         check = only(UvCheck(machine(tmp_path, UV_OK)))
     finally:
         child.close()
-    assert (check.status, check.reason) == (U, "The check could not run (EIO).")
+    assert (check.status, check.reason) == (U, reason)
 
 
 @pytest.mark.parametrize(("timeout", "cap"), [(0, 1), (-1, 1), (1, 0), (float("nan"), 1)])

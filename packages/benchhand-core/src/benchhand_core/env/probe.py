@@ -164,6 +164,8 @@ def run_probe(
             return ProbeResult(ProbeOutcome.timeout)
         if output.error is not None:
             raise output.error  # a read that failed is no output: the service reports the check unknown
+        if not output.completed:
+            raise RuntimeError("the probe's output reader stopped before it finished")  # SystemExit, say
         if output.total > limits.max_output_bytes or output.entries_full:
             return ProbeResult(ProbeOutcome.output)
         try:
@@ -187,6 +189,9 @@ class _Output:
     entries_full: bool = False
     error: Exception | None = None
     """The exception that ended the reader, which ``run_probe`` raises to its caller."""
+    completed: bool = False
+    """Set as the reader's last statement: a reader that stopped without it didn't read to its end, so its output
+    is partial, whatever stopped it, even an exception that isn't an ``Exception``."""
 
 
 def _read_guarded(stdout: int, stderr: int, cap: int, into: _Output) -> None:
@@ -195,6 +200,8 @@ def _read_guarded(stdout: int, stderr: int, cap: int, into: _Output) -> None:
         _read_capped(stdout, stderr, cap, into)
     except Exception as error:  # noqa: BLE001 - any failure of the reader, from select, read or decode.
         into.error = error
+    else:
+        into.completed = True
 
 
 def _read_capped(stdout: int, stderr: int, cap: int, into: _Output) -> None:
