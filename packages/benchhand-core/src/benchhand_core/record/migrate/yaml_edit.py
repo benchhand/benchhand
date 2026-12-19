@@ -11,13 +11,16 @@ written. A round-trip dump through a YAML library would re-flow the flow mapping
 An edit that would change an anchored node, a node reached through an alias, or a mapping with a merge key
 raises LayoutError instead: the text of a shared node is not the place of one value. So does an edit of a
 node the editor cannot locate by its delimiter tokens: a tagged or anchored key or value, a flow mapping whose
-marks are not its braces, and a key that a mapping holds only through a merge key.
+marks are not its braces, and a key that a mapping holds only through a merge key. So does any edit of a text
+with a line break written as a bare carriage return (\\r): YAML ends a line and a comment there, but the
+splices find lines by \\n, so a splice could run on into the next entry.
 """
 
 from __future__ import annotations
 
 import bisect
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
@@ -46,6 +49,8 @@ SHARED_FIX = "Write the shared node out in full in place of its anchor (&) and i
 PLAIN_FIX = "Remove the YAML tag (!!) or anchor (&) from it, writing the value in full, then migrate again."
 BLOCK_FIX = "Write the mapping in block style, one entry per line, then migrate again."
 EXPLICIT_FIX = "Write the entry as `key: value` on one line, without the ? explicit-key marker, then migrate."
+BARE_CR_FIX = "Write the file's line breaks as \\n or \\r\\n, then migrate again."
+BARE_CR = re.compile(r"\r(?!\n)")
 
 
 @dataclass(frozen=True, order=True)
@@ -243,7 +248,10 @@ class Document:
             raise LayoutError(target.steps, message, PLAIN_FIX)
 
     def result(self) -> str:
-        """The text with every splice made; the same splice made twice counts once."""
+        """The text with every splice made; the same splice made twice counts once. A text with a bare carriage
+        return line break is refused before any splice is made."""
+        if self.splices:
+            _refuse_bare_cr(self.text)
         for splice in self.splices:
             if splice.end < splice.start:
                 raise LayoutError((), "an edit would delete text before its own start", BLOCK_FIX)
@@ -306,6 +314,17 @@ class Document:
             self.splices.extend(_flow_removal(self.text, target.mapping, removed))
         else:
             self.splices.extend(_block_removal(self.text, target.mapping, removed))
+
+
+def _refuse_bare_cr(text: str) -> None:
+    """Refuse a text with a line break written as a bare carriage return: the splices find lines by \\n."""
+    found = BARE_CR.search(text)
+    if found is not None:
+        line = len(re.findall(r"\r\n?|\n", text[: found.start()])) + 1
+        message = (
+            f"line {line} ends in a bare carriage return (\\r), a line break the edit's splices can't place"
+        )
+        raise LayoutError((), message, BARE_CR_FIX)
 
 
 def _scalar_splice(node: ScalarNode, plain: str) -> Splice:

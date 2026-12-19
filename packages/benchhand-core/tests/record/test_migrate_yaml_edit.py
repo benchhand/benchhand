@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 from benchhand_core.record.migrate import yaml_edit
 from benchhand_core.record.migrate.renames import yaml_keys
+from benchhand_core.record.migrate.rule import Rewrite
 from benchhand_core.record.migrate.rules import RULES
 
 A = ("a",)
@@ -160,3 +161,30 @@ def test_a_splice_that_runs_backwards_is_refused() -> None:
     document.splices.append(yaml_edit.Splice(4, 2, ""))
     with pytest.raises(yaml_edit.LayoutError):
         document.result()
+
+
+BARE_CR_PROFILE = (
+    "record_version: 2\r\n"
+    "flow:\r\n"
+    "  profile: {human_approval: all, # old\r"
+    "    storage_results_in_git: true,\r\n"
+    "    fea: {enabled: false}, critique: full}\r\n"
+)
+
+
+def test_a_bare_carriage_return_refuses_the_edit_and_leaves_the_text_as_it_was() -> None:
+    """Bhn-mol-592.12: YAML ends the comment at the bare \\r, so storage_results_in_git is a kept entry; a splice
+    that looked for the comment's end at \\n would have removed it with human_approval."""
+    rule = next(rule for rule in RULES if rule.id == "human-approval")
+    rewrite = rule.run("hw/product.yaml", BARE_CR_PROFILE)
+    assert rewrite.text.encode() == BARE_CR_PROFILE.encode()
+    [refusal] = rewrite.findings
+    assert (refusal.code, refusal.path) == ("migrate.unsupported_layout", "hw/product.yaml")
+    assert "line 3" in refusal.message
+    assert refusal.action == yaml_edit.BARE_CR_FIX
+
+
+def test_a_bare_carriage_return_refuses_nothing_when_no_edit_is_needed() -> None:
+    text = "record_version: 3\r  # a note\r"
+    rule = next(rule for rule in RULES if rule.id == "record-version")
+    assert rule.run("hw/product.yaml", text) == Rewrite(text)
