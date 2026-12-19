@@ -6,7 +6,7 @@ Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the pay
 
 ## Diagrams
 
-8 types in 1 diagrams.
+10 types in 2 diagrams.
 
 ### 1. `diff`
 
@@ -16,6 +16,8 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| diff | composition via `a` | DiffStagedBuildRef | 0..1 |
+| diff | composition via `b` | DiffStagedBuildRef | 0..1 |
 | DiffRow | inheritance (the source is the parent) | DiffUnchangedRow | — |
 | DiffRow | inheritance (the source is the parent) | DiffExactRow | — |
 | DiffRow | inheritance (the source is the parent) | DiffApproximateRow | — |
@@ -24,25 +26,42 @@ Relationships in diagram 1:
 | DiffRow | inheritance (the source is the parent) | DiffErrorRow | — |
 | diff | composition via `parts` | DiffRow | 0..10000 |
 
+### 2. `DiffInput`
+
+![Diagram 2 of model/diff, DiffInput: the table below lists its relationships](diff/02-diffinput.svg)
+
+Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| DiffInput | composition via `a` | DiffStagedBuildRef | 0..1 |
+| DiffInput | composition via `b` | DiffStagedBuildRef | 0..1 |
+
 ## Types
 
 ### `diff`
 
+In diagram 1.
+
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `a` | `DiffVersion` | yes | The earlier version |
-| `b` | `DiffVersion` | yes | The later version |
+| `a` | `DiffVersionSelector` | yes | The earlier version, as the call named it |
+| `b` | `DiffVersionSelector` | yes | The later version, as the call named it |
 | `parts` | `DiffRow[0..10000]` | yes | One row per part in either version, ordered by part number: at most 10,000, twice spec 006's budget of 5,000 occurrences |
 | `budget_s` | `number` | yes | The budget in force for the exact partition, in seconds, at most kernel.diff_time_budget_s's ceiling of 480 |
 | `complete` | `boolean` | yes | false when any row is approximate, unknown or an error, and true otherwise |
 
 ### `DiffRow` «union»
 
+In diagram 1.
+
 One part's row: one of the combinations data-model.md's table lists, and no other (FR-041). unchanged by hash or exact, with no field; changed by exact, with the three volumes; changed by approximate, with the three volumes and the pitch; added or removed, with no method and no field; unknown by unknown, with its reason; error by the method that failed, with its message
 
 No fields of its own.
 
 ### `DiffUnchangedRow`
+
+In diagram 1.
 
 A part that didn't change: by hash when its STEP data sections hash equal, or by exact when the partition found no A-only and no B-only volume
 
@@ -53,6 +72,8 @@ A part that didn't change: by hash when its STEP data sections hash equal, or by
 | `method` | `DiffUnchangedMethod = hash\|exact` | yes |  |
 
 ### `DiffExactRow`
+
+In diagram 1.
 
 A changed part, compared by the exact partition, a common and two cuts
 
@@ -66,6 +87,8 @@ A changed part, compared by the exact partition, a common and two cuts
 | `b_only_mm3` | `number` | yes | The volume only version b holds, in mm³ |
 
 ### `DiffApproximateRow`
+
+In diagram 1.
 
 A changed part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
 
@@ -81,6 +104,8 @@ A changed part the exact partition's budget didn't reach, compared by a voxel co
 
 ### `DiffPresenceRow`
 
+In diagram 1.
+
 A part only one version has: added when only version b has it, removed when only version a has it. No comparison runs, so the row has no method
 
 | Field | Type | Required | Description |
@@ -89,6 +114,8 @@ A part only one version has: added when only version b has it, removed when only
 | `state` | `DiffPresenceState = added\|removed` | yes |  |
 
 ### `DiffUnknownRow`
+
+In diagram 1.
 
 A part with no comparison: budget when the budget ran out before or during its exact operation or its fallback didn't fit, provider_failed when the provider died or missed its deadline
 
@@ -101,6 +128,8 @@ A part with no comparison: budget when the budget ran out before or during its e
 
 ### `DiffErrorRow`
 
+In diagram 1.
+
 A part whose comparison failed; the diff went on
 
 | Field | Type | Required | Description |
@@ -109,6 +138,27 @@ A part whose comparison failed; the diff went on
 | `state` | `const error` | yes |  |
 | `method` | `DiffErrorMethod = hash\|exact\|approximate` | yes |  |
 | `message` | `string` | yes | The failure, as text, of 1 to 4,000 characters |
+
+### `DiffStagedBuildRef`
+
+In diagram 1.
+
+A staged build, by the job id that names its folder under .benchhand/staging/. It is model/export's StagedBuildRef, written out because model/diff can't refer to model/export or jobs/job: each reaches model/diff through provider/protocol, and a cycle of contracts breaks the generated models. tests/test_kernel_contracts.py checks that the two accept the same values
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `staged` | `DiffJobId` | yes |  |
+
+### `DiffInput`
+
+In diagram 2.
+
+The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `a` | `DiffVersionSelector` | yes |  |
+| `b` | `DiffVersionSelector` | yes |  |
 
 ## Enums
 

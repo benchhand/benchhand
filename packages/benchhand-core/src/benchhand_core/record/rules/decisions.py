@@ -17,7 +17,12 @@ from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_contracts.models.record.decision_schema import AcceptanceScope, Channel, GateDecision
+from benchhand_contracts.models.record.decision_schema import (
+    AcceptanceScope,
+    Channel,
+    GateDecision,
+    IntervalAcceptance,
+)
 
 from benchhand_core.flow.decision_writer import DeclaredEdges, edge_of, on_no_edge
 from benchhand_core.flow.policy import GateMode, effective_gate_mode, undeclared_gates
@@ -111,13 +116,17 @@ def _cited(read: RecordRead) -> Iterator[tuple[str, Any]]:
         yield documents.decision_path(decision.file_name), as_json(decision.front)
 
 
+def no_record(ref: str) -> str:
+    """The message of a reference to `ref` when the record holds no readable decision of that id."""
+    return f"{ref} has no readable record {documents.DECISIONS_DIR}/{ref}-<slug>.md"
+
+
 def _reference(path: str, where: Where, ref: str, read: RecordRead) -> Finding | None:
     at = pointer(*where)
     if ref in read.refused_decisions:
         return None  # its record exists; its one finding is its record.too_large (FR-026)
     if ref not in read.decisions:
-        message = f"{ref} has no readable record {documents.DECISIONS_DIR}/{ref}-<slug>.md"
-        return error("decision.reference", path, message, pointer=at, subject=ref)
+        return error("decision.reference", path, no_record(ref), pointer=at, subject=ref)
     if documents.decision_path(read.decisions[ref].file_name) == path:
         return error("decision.reference", path, f"{ref} names itself", pointer=at, subject=ref)
     return None
@@ -134,10 +143,13 @@ def unknown_decision(
     contract, so it is safe to name."""
     if result not in DECIDED_RESULTS or not isinstance(decision, str) or decision in decisions:
         return None
-    message = f"{decision} has no readable record {documents.DECISIONS_DIR}/{decision}-<slug>.md"
     at = pointer(row, "decision")
     return error(
-        "verification.unknown_decision", documents.VERIFICATION.path, message, pointer=at, subject=decision
+        "verification.unknown_decision",
+        documents.VERIFICATION.path,
+        no_record(decision),
+        pointer=at,
+        subject=decision,
     )
 
 
@@ -195,6 +207,16 @@ def _cited_approvals(product: Product) -> Iterator[tuple[Where, str, object]]:
         yield ("flow", "commitments", index), COMMITMENT_RULE, commitment.decision
 
 
+def profile_citation(ref: str, read: RecordRead) -> Finding | None:
+    """The finding for `ref`, the decision `flow.profile` cites, by the rules validate judges it with: no readable
+    record is `decision.reference`, and one that doesn't approve is `decision.not_approving`, with the approvals
+    reason. A decision past a work bound gives none here: its one finding is its `record.too_large`."""
+    where = ("flow", "profile")
+    if ref not in read.decisions:
+        return _reference(documents.PRODUCT.path, (*where, "decision"), ref, read)
+    return _anchor_finding(where, APPROVALS["profile"], ref, read.decisions)
+
+
 def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Finding]:
     """A citation of a decision that exists must approve; one of no decision is `decision.reference`, found with
     every other reference."""
@@ -229,12 +251,16 @@ NOT_A_SCOPE = object()  # the version of a design decision whose `accepts` is no
 
 
 def _version_of(decision: Decision) -> object:
-    """The version a decision is on, as stored: a gate decision's `version`, a design decision's `accepts.version`.
-    A record read through the schema holds a version string or None; a value built around it may hold anything, and
-    an `accepts` that is not the generated acceptance scope names no version, whatever it holds."""
+    """The version a decision is on, as stored: a gate decision's `version`, a design decision's
+    `accepts_unproved_intervals.version` (FR-011), else its `accepts.version`. A record read through the schema holds
+    a version string or None; a value built around it may hold anything, and an `accepts` that is not the generated
+    acceptance scope names no version, whatever it holds."""
     front = decision.front
     if isinstance(front, GateDecision):
         return front.version
+    intervals = getattr(front, "accepts_unproved_intervals", None)
+    if isinstance(intervals, IntervalAcceptance):
+        return intervals.version
     accepts = front.accepts
     if accepts is None:
         return None

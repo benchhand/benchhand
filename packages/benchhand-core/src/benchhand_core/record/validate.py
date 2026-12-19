@@ -116,6 +116,8 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     findings.extend(completeness_check(read, placed, resolved))
     findings.extend(print_settings.check(read.parts))
     findings.extend(parameters.check(read.parts))
+    if read.annotations is not None:
+        findings.extend(annotations.check(read.annotations, read, resolved, placed))
     if read.bom is not None:
         findings.extend(bom.check(read.bom, read.parts, placed, read.refused_parts, resolved))
     elif documents.BOM.path in read.refused_paths:
@@ -220,7 +222,5 @@ def _validated(
         # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
         known = read.decisions.keys() | read.refused_decisions
         findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, known))
-    if read.annotations is not None:
-        findings.extend(annotations.check(read.annotations))
     findings.extend(check_label_collisions(ProjectLayout(root, legacy_record=legacy_record)))
     return findings

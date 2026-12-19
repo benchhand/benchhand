@@ -19,9 +19,12 @@ The download has one deadline, the earlier of its own time limit and the enclosi
 the connect (to the proxy, when there is one), the CONNECT exchange, the TLS handshake and each read, waits at most ``STEP_SECONDS``, and the deadline and the cancel flag are
 checked between them, so a stalled server or a cancel is seen within about a second. A read that times out while
 time remains is tried again. Redirects are followed by hand, at most ``MAX_REDIRECTS`` of them, each to an ``https``
-URL and under the same deadline; a redirect's body is never read. The cap counts the bytes of the final body as they
+URL and under the same deadline; a redirect's body is never read, and a malformed redirect fails the download. The cap counts the bytes of the final body as they
 arrive, so a server without a ``Content-Length`` is bounded as well, and a body must have exactly the length it
 declares.
+
+``open_https`` gives the same bounded stream, redirects and all, to a caller that keeps its own byte cap and digest:
+the managed FreeCAD download (spec 015, FR-017).
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ import tempfile
 import threading
 import time
 import urllib.request
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -53,6 +56,8 @@ from benchhand_contracts.models.provider.manifest_schema import PinnedFile
 from benchhand_core.providers.environments.runner import ToolStopped
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from _typeshed import WriteableBuffer
 
 READ_BYTES = 65536
@@ -153,19 +158,76 @@ def _fetch(pinned: PinnedFile, partial: Path, stop: _Stop, max_bytes: int) -> st
 
 
 def _follow(url: str, partial: Path, stop: _Stop, max_bytes: int) -> str:
+    with _final_response(url, stop) as response:
+        return _copy(response, partial, stop, max_bytes)
+
+
+@contextmanager
+def open_https(url: str, *, name: str, due: float) -> Iterator[http.client.HTTPResponse]:
+    """The final answer to a GET of the ``https`` ``url``, by the rules of ``download_pinned``: every socket
+    operation waits at most ``STEP_SECONDS`` and ends at ``due``, a ``time.monotonic()`` value, redirects are
+    followed by hand without reading their bodies, and the answer's reads stay bounded the same way. ``name`` names
+    the file in the messages, never its URL.
+
+    For a caller with a byte cap and a digest of its own, such as the managed FreeCAD download. Raises
+    ``DownloadFailed`` for a refused or failed answer, ``ToolStopped`` once ``due`` passes, and ``OSError`` or
+    ``http.client.HTTPException`` for a transfer that breaks."""
+    _check_https(url, name, "has")
+    stop = _Stop(name, due, threading.Event())
+    stop.check()
+    with _final_response(url, stop) as response:
+        yield response
+
+
+@contextmanager
+def _final_response(url: str, stop: _Stop) -> Iterator[http.client.HTTPResponse]:
+    """The 2xx answer to a GET of ``url``, after at most ``MAX_REDIRECTS`` redirects, each to a well-formed
+    ``https`` URL. A redirect's body is never read: its answer and connection are closed as soon as its headers are
+    in."""
     for _ in range(MAX_REDIRECTS + 1):
         connection, response = _get(urlsplit(url), stop)
         try:
             location = _redirect_to(response, stop.name)
             if location is None:
-                return _copy(response, partial, stop, max_bytes)
+                yield response
+                return
         finally:
+            # Closing a redirect without draining it reads zero of its body's bytes, which keeps within FR-017's
+            # bound on the bytes a download reads: a redirect's body is neither counted nor waited for.
             response.close()
             connection.close()
-        url = urljoin(url, location)
-        if urlsplit(url).scheme != "https" or not urlsplit(url).hostname:
-            raise DownloadFailed(f"the download of {stop.name} was redirected to a URL that isn't https")
+        url = _check_https(_joined(url, location), stop.name, "was redirected to")
     raise DownloadFailed(f"the download of {stop.name} was redirected more than {MAX_REDIRECTS} times")
+
+
+def _joined(url: str, location: str) -> str:
+    """``location`` taken relative to ``url``, or "" when the parser refuses it."""
+    try:
+        return urljoin(url, location)
+    except ValueError:
+        return ""
+
+
+def _check_https(url: str, name: str, how: str) -> str:
+    """``url``, once it is an ``https`` URL with a host and a valid port. Any other fails the download with a
+    message that never quotes it, not with the parser's ``ValueError``, whose text does: ``how`` says how the
+    download came to it."""
+    parts = _parts(url)
+    if parts is None:
+        raise DownloadFailed(f"the download of {name} {how} a malformed URL")
+    if parts.scheme != "https" or not parts.hostname:
+        raise DownloadFailed(f"the download of {name} {how} a URL that isn't https")
+    return url
+
+
+def _parts(url: str) -> SplitResult | None:
+    """``url``'s parts, or None when it is empty or the parser refuses its host or its port."""
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # raises for a port that isn't a number from 0 to 65535
+    except ValueError:
+        return None
+    return parts if url else None
 
 
 def _get(parts: SplitResult, stop: _Stop) -> tuple[http.client.HTTPSConnection, http.client.HTTPResponse]:

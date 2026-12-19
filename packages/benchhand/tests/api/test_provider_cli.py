@@ -14,6 +14,7 @@ a test must prove were never reached (a spawn, a file open)."""
 from __future__ import annotations
 
 import builtins
+import dataclasses
 import hashlib
 import io
 import json
@@ -26,17 +27,34 @@ from pathlib import Path
 from typing import Any
 
 import benchhand
+import benchhand.cli.edge as edge_module
 import benchhand_core.providers.process as process_module
 import pytest
+import typer
+from benchhand.cli import _mounted, main
+from benchhand.cli.app import CORE_COMMANDS
+from benchhand.cli.app import app as cli_app
+from benchhand.cli.edge import Host, build_edge
+from benchhand.cli.readonly import READ_ONLY_COMMANDS
 from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.config import ConfigPaths, load_config
-from benchhand_core.middleware import CallContext, ChainSlots, PlaceholderBody, Surface, ToolRegistry
+from benchhand_core.middleware import CallContext, Chain, ChainSlots, PlaceholderBody, Surface, ToolRegistry
+from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost
-from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers import discovery as discovery_module
+from benchhand_core.providers.environments.builder import (
+    BuildRequest,
+    BuiltEnvironment,
+    EnvironmentBuilder,
+    ResolvedBuild,
+)
+from benchhand_core.providers.environments.key import EnvironmentKey
+from benchhand_core.providers.findings import STDERR_LABEL
 from benchhand_core.tools.provider_cli import provider_cli_body
+from typer.testing import CliRunner
 
 SYNTHETIC = (
     Path(__file__).resolve().parents[3] / "benchhand-core" / "tests" / "fixtures" / "synthetic_provider.py"
@@ -56,13 +74,14 @@ def private_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def manifest_text(
+def manifest_text(  # noqa: PLR0913  (each keyword is one line of the manifest)
     name: str,
     *,
     access: str = "read",
     config: dict[str, Any] | None = None,
     command: list[str] | None = None,
     environment: str = 'kind = "system"',
+    resident: bool = False,
 ) -> str:
     """A manifest of one ``cli`` entry, ``probe``, whose provider is the synthetic one run with ``config``."""
     given = {"log": "/dev/null", "reply": CLI_RUN, **(config or {})}
@@ -73,7 +92,7 @@ def manifest_text(
             'version = "1.2.3"',
             'kinds = ["cli"]',
             f"command = {json.dumps(program)}",
-            "resident = false",
+            f"resident = {str(resident).lower()}",
             "",
             "[protocol]",
             "min = 1",
@@ -344,6 +363,125 @@ def test_body_an_admin_entry_of_an_environment_the_host_builds_is_refused_and_no
     assert attempts == []
     assert not (tmp_path / "cache").exists()
     assert stamped_providers(result) == []
+
+
+OLDER_KEY = EnvironmentKey("d" * 64)
+"""The key a resident process was launched in, as before a newer Python was installed."""
+NEWER_KEY = EnvironmentKey("e" * 64)
+"""The key a lookup of the same lock gives now, after the newer Python was installed."""
+
+
+def resident_uv_world(root: Path, log: Path, lock: str = LOCK) -> World:
+    """A resident, locked ``uv`` provider ``probe-prov`` run as ``python`` from its environment, whose ``probe`` entry
+    is ``admin`` and whose ``status`` entry is ``read``, logging its requests to ``log``."""
+    given = {"log": str(log), "reply": CLI_RUN}
+    text = manifest_text(
+        "probe-prov",
+        access="admin",
+        command=["python", str(SYNTHETIC), json.dumps(given)],
+        environment=locked(lock),
+    ).replace("resident = false", "resident = true")
+    text += '\n[[cli]]\nname = "status"\nsummary = "Reads the provider"\naccess = "read"\n'
+    root.mkdir(exist_ok=True)
+    where = world(root, {"probe-prov": text})
+    (where.user / "probe-prov" / "requirements.txt").write_text(lock)
+    return where
+
+
+def fake_environment(root: Path) -> Path:
+    """A folder that passes for a built environment: its ``bin/python`` runs the tests' own interpreter."""
+    folder = root / "fake-env"
+    (folder / "bin").mkdir(parents=True)
+    python = folder / "bin" / "python"
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
+    return folder
+
+
+def launched_in_older_key(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """From now on, every launch builds ``OLDER_KEY``'s environment and every lookup gives ``NEWER_KEY``, as after a
+    newer Python is installed under a process launched before it; returns each build and lookup by provider."""
+    folder = fake_environment(root)
+    calls: list[str] = []
+
+    def build(_self: Any, request: BuildRequest, **_kwargs: Any) -> BuiltEnvironment:
+        calls.append(f"build {request.provider}")
+        return BuiltEnvironment(OLDER_KEY, folder, True)
+
+    def resolve(_self: Any, request: BuildRequest, **_kwargs: Any) -> ResolvedBuild:
+        calls.append(f"resolve {request.provider}")
+        return ResolvedBuild(request, NEWER_KEY, request.lock or "", "python", ())
+
+    monkeypatch.setattr(EnvironmentBuilder, "build", build)
+    monkeypatch.setattr(EnvironmentBuilder, "resolve", resolve)
+    return calls
+
+
+def cli_runs(log: Path) -> list[str]:
+    """The ``command`` of each ``cli/run`` the provider logging to ``log`` received."""
+    requests = [json.loads(line) for line in log.read_text().splitlines()]
+    return [each["params"]["input"]["command"] for each in requests if each.get("method") == "cli/run"]
+
+
+def run_entry(
+    chain: Any, where: World, command: str, *, tool: str = "provider.cli", call_id: str = "call-1"
+) -> Any:
+    """One call of ``probe-prov``'s entry ``command`` under ``tool`` through ``chain``."""
+    arguments = {"provider": "probe-prov", "command": command, "args": []}
+    return chain.call(tool, json.dumps(arguments).encode(), where.context(call_id))
+
+
+@pytest.mark.parametrize("resident", [False, True], ids=["cold-launch", "resident-process"])
+def test_body_an_admin_entry_is_refused_when_the_launch_builds_another_key_than_a_lookup_gives_now(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch, resident: bool
+) -> None:
+    # Delta2 P1 1: a check approved the key a lookup gave, then the lease launched the provider, or found it up, in
+    # the older key's environment, and the subcommand ran there. The admin call looks no key up and leases nothing,
+    # so no approved key can differ from the leased one and no cli/run is sent (FR-039; bhn-oc3v9).
+    log = tmp_path / "requests.log"
+    where = resident_uv_world(tmp_path, log)
+    calls = launched_in_older_key(tmp_path, monkeypatch)
+    host = where.host(builder=EnvironmentBuilder("uv", tmp_path / "cache"))
+    hosts.append(host)
+    chain = tool_chain(host, tmp_path / "cache")
+    launched = []
+    if resident:
+        read = run_entry(chain, where, "status", call_id="call-read")
+        assert read.status is EnvelopeStatus.ok, [(each.code, each.message) for each in read.findings]
+        launched = ["build probe-prov"]  # the resident process runs in the older key's environment
+    for attempt in ("call-admin-1", "call-admin-2"):
+        refused = run_entry(chain, where, "probe", tool="provider.cli_admin", call_id=attempt)
+        assert refused.status is EnvelopeStatus.error
+        assert finding_codes(refused) == ["provider.cli_admin_shared_env"]
+        assert stamped_providers(refused) == []
+    assert calls == launched  # neither admin call looked a key up or launched anything
+    assert (cli_runs(log) if resident else log.exists()) == (["status"] if resident else False)
+
+
+def test_body_an_admin_entry_is_refused_while_a_host_of_another_project_keeps_the_environment_resident(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Delta2 P1 2: project B's host keeps probe-prov resident in the older key's environment, and B's lock now
+    # resolves to the newer key. A check comparing B's current lookup with A's key found them different and admitted
+    # A's subcommand into the environment B still uses. The cache is the user's, shared by both projects (A-3), and
+    # the admin call is refused whatever B's lock resolves to now (FR-039; bhn-oc3v9).
+    cache = tmp_path / "cache"
+    peer_log, own_log = tmp_path / "peer.log", tmp_path / "own.log"
+    peer = resident_uv_world(tmp_path / "b", peer_log, lock=LOCK.replace("1.0.0", "2.0.0"))
+    own = resident_uv_world(tmp_path / "a", own_log)
+    calls = launched_in_older_key(tmp_path, monkeypatch)
+    peer_host = peer.host(builder=EnvironmentBuilder("uv", cache))
+    own_host = own.host(builder=EnvironmentBuilder("uv", cache))
+    hosts.extend([peer_host, own_host])
+    assert run_entry(tool_chain(peer_host, cache), peer, "status").status is EnvelopeStatus.ok
+    assert calls == ["build probe-prov"]  # B's resident process, in the older key's environment
+    refused = run_entry(tool_chain(own_host, cache), own, "probe", tool="provider.cli_admin")
+    assert refused.status is EnvelopeStatus.error
+    assert finding_codes(refused) == ["provider.cli_admin_shared_env"]
+    assert "another provider, session or project" in refused.findings[0].message
+    assert calls == ["build probe-prov"]  # A looked no key up and launched nothing
+    assert not own_log.exists()
+    assert cli_runs(peer_log) == ["status"]
 
 
 # ----------------------------------------------------------------------------------- start and transport failures
@@ -730,3 +868,488 @@ def test_body_an_out_folder_the_host_cannot_remove_is_reported_after_the_calls_o
         )
     assert result.findings[-1].severity.value == "warning"
     assert len(left) == 1
+
+
+# ---------------------------------------------------------------------------------------- the CLI mount (B11)
+# ``benchhand <provider> <command>`` over the real ``main()``: the edge builds the host from the user's and the
+# project's ``benchhand.toml``, the mount reads its inspection, and a command runs the tool through ``Chain.call``.
+
+SEEDED = "SEEDED-SECRET-MARKER-7f3a"
+"""A marker the synthetic provider writes to its standard error."""
+
+
+@pytest.fixture
+def at(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Make ``where`` the run's host: its project the working directory, its user folder the user configuration."""
+
+    def place(where: World) -> None:
+        (where.project / "design").mkdir(exist_ok=True)
+        monkeypatch.chdir(where.project)
+        real = Host.current
+        monkeypatch.setattr(Host, "current", lambda: dataclasses.replace(real(), user_config_dir=where.user))
+
+    return place
+
+
+def cli(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    """The exit code, stdout and stderr of ``main(args)``."""
+    code = 0
+    try:
+        main(args)
+    except SystemExit as leave:
+        code = leave.code if isinstance(leave.code, int) else 1
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+@pytest.fixture
+def chain_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Surface]]:
+    """Every ``Chain.call`` from now on, as its tool and the surface of its context, and then the real call."""
+    seen: list[tuple[str, Surface]] = []
+    real = Chain.call
+
+    def recording(self: Chain, tool: str, raw: bytes, context: CallContext) -> Any:
+        seen.append((tool, context.surface))
+        return real(self, tool, raw, context)
+
+    monkeypatch.setattr(Chain, "call", recording)
+    return seen
+
+
+def audit_entries(where: World) -> int:
+    """How many audit entries the project holds."""
+    folder = where.project / AUDIT_PATH
+    return (
+        sum(len(path.read_text().splitlines()) for path in folder.glob("*.jsonl")) if folder.exists() else 0
+    )
+
+
+def test_mount_a_read_entry_is_in_help_with_its_summary_and_runs_through_chain_call_on_the_cli_surface(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], chain_calls: list[tuple[str, Surface]]
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    code, out, _ = cli(["--help"], capsys)
+    assert code == 0
+    assert "probe-prov" in out
+    assert "probe: Checks the provider" in out
+    code, out, _ = cli(["probe-prov", "--help"], capsys)
+    assert code == 0
+    assert "Checks the provider" in out
+    assert chain_calls == []
+    code, out, err = cli(["probe-prov", "probe", "--json"], capsys)
+    assert (code, err) == (0, "probe-prov probe: pass\n")
+    assert json.loads(out)["verdict"] == "pass"
+    assert chain_calls == [("provider.cli", Surface.cli)]
+
+
+def test_mount_an_admin_entry_runs_under_provider_cli_admin_and_is_absent_from_the_mcp_surface(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], chain_calls: list[tuple[str, Surface]]
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", access="admin")})
+    at(where)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    assert code == 0, out
+    assert chain_calls == [("provider.cli_admin", Surface.cli)]
+    edge = build_edge(where.project, Host.current())
+    try:
+        assert "provider.cli_admin" in edge.registry.view(Surface.cli)
+        assert "provider.cli_admin" not in edge.registry.view(Surface.mcp)
+        assert "provider.cli" in edge.registry.view(Surface.mcp)
+    finally:
+        edge.providers.close()  # type: ignore[union-attr]
+
+
+def test_mount_the_descriptors_cli_command_of_provider_cli_admin_names_a_command_the_mount_registers(
+    tmp_path: Path, at: Any
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", access="admin")})
+    at(where)
+    edge = build_edge(where.project, Host.current())
+    try:
+        form = edge.registry.view(Surface.cli)["provider.cli_admin"].cli_command
+        assert form == "benchhand <provider> <admin-cmd>"
+        words = form.replace("<provider>", "probe-prov").replace("<admin-cmd>", "probe").split()
+        group = typer.main.get_group(_mounted(edge))
+        provider = group.commands[words[1]]
+        assert words[0] == "benchhand"
+        assert provider.commands[words[2]].help == "Checks the provider"  # type: ignore[attr-defined]
+    finally:
+        edge.providers.close()  # type: ignore[union-attr]
+
+
+def test_mount_a_provider_named_like_a_core_command_does_not_shadow_it(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], chain_calls: list[tuple[str, Surface]]
+) -> None:
+    where = world(tmp_path, {"config": manifest_text("config")})
+    at(where)
+    code, _, _ = cli(["config", "probe"], capsys)
+    assert code == 2
+    code, out, _ = cli(["config", "list"], capsys)
+    assert code == 0
+    assert "chain.max_arguments_bytes" in out
+    assert chain_calls == [("config.list", Surface.cli)]
+
+
+def test_mount_arguments_over_the_chains_budget_are_refused_before_the_provider_starts(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    attempts = spawns(monkeypatch)
+    before = audit_entries(where)
+    code, out, _ = cli(
+        ["probe-prov", "probe", "--limit", "chain.max_arguments_bytes=100", "--json", "--", "x" * 200], capsys
+    )
+    envelope = json.loads(out)
+    assert code == 1
+    assert envelope["status"] == "error"
+    assert envelope["findings"][0]["code"].startswith("chain.")
+    assert attempts == []
+    assert audit_entries(where) == before + 1
+    assert envelope["provenance"]["tool"] == "provider.cli"
+
+
+def test_mount_a_refused_call_with_the_provider_resident_takes_no_lease_and_dispatches_nothing(
+    tmp_path: Path, at: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "requests.log"
+    manifest = manifest_text("probe-prov", config={"log": str(log)}, resident=True)
+    where = world(tmp_path, {"probe-prov": manifest})
+    at(where)
+    leases: list[str] = []
+    real = ProviderHost.lease
+
+    def counting(self: ProviderHost, name: str, **options: Any) -> Any:
+        leases.append(name)
+        return real(self, name, **options)
+
+    monkeypatch.setattr(ProviderHost, "lease", counting)
+    edge = build_edge(None, Host.current(), {"chain.max_arguments_bytes": 100})
+    app = _mounted(edge)
+    try:
+        first = CliRunner().invoke(app, ["probe-prov", "probe", "--json"], obj=edge)
+        assert first.exit_code == 0, first.output
+        assert leases == ["probe-prov"]
+        requests = log.read_text()
+        entries = audit_entries(where)
+        attempts = spawns(monkeypatch)
+        second = CliRunner().invoke(app, ["probe-prov", "probe", "--json", "--", "x" * 200], obj=edge)
+        assert second.exit_code == 1
+        assert json.loads(second.stdout)["status"] == "error"
+        assert leases == ["probe-prov"]
+        assert log.read_text() == requests
+        assert attempts == []
+        assert audit_entries(where) == entries + 1
+    finally:
+        edge.providers.close()  # type: ignore[union-attr]
+
+
+def test_mount_each_run_gets_one_audit_entry_and_one_stamp(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    before = audit_entries(where)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    assert code == 0
+    assert audit_entries(where) == before + 1
+    envelope = json.loads(out)
+    assert envelope["provenance"]["tool"] == "provider.cli"
+    assert [each["name"] for each in envelope["provenance"]["providers"]] == ["probe-prov"]
+
+
+EXITS = [
+    pytest.param(({"result": {"coverage": {"status": "pass"}}}, "", 0, None), id="pass"),
+    pytest.param(({"result": {"coverage": {"status": "fail", "reason": "no"}}}, "", 1, None), id="fail"),
+    pytest.param(
+        ({"result": {"coverage": {"status": "unknown", "reason": "no"}}}, "", 1, None), id="unknown"
+    ),
+    pytest.param(({"fault": "hang"}, "initialize_timeout_s = 1", 2, "infra.provider.timeout"), id="timeout"),
+    pytest.param(({"fault": "stray"}, "", 2, "infra.provider.protocol_violation"), id="protocol-error"),
+]
+
+
+@pytest.mark.parametrize("case", EXITS)
+def test_mount_the_exit_code_comes_from_the_shared_table(
+    tmp_path: Path,
+    at: Any,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[dict[str, Any], str, int, str | None],
+) -> None:
+    config, settings, expected, first = case
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", config=config)}, settings=settings)
+    at(where)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    assert code == expected
+    envelope = json.loads(out)
+    assert envelope["status"] == ("ok" if expected < 2 else "error")
+    assert [each["code"] for each in envelope["findings"]][:1] == ([first] if first else [])
+
+
+def test_mount_a_provider_that_cannot_start_exits_2(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = manifest_text("probe-prov", command=[str(tmp_path / "no-such-program")])
+    where = world(tmp_path, {"probe-prov": missing})
+    at(where)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    assert code == 2
+    assert json.loads(out)["findings"][0]["code"] == "infra.provider.spawn_failed"
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_mount_a_seeded_stderr_marker_never_reaches_the_terminal(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], as_json: bool
+) -> None:
+    where = world(
+        tmp_path, {"probe-prov": manifest_text("probe-prov", config={"stderr_text": SEEDED + "\n"})}
+    )
+    at(where)
+    code, out, err = cli(["probe-prov", "probe", *(["--json"] if as_json else [])], capsys)
+    assert code == 0
+    assert SEEDED not in out
+    assert SEEDED not in err
+
+
+def test_mount_a_failures_stderr_tail_reaches_the_terminal_as_written_cut_at_the_4_kib_tail_limit(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # T031 (FR-073): the provider exits on the hook after writing its standard error, about 11 KB that end with the
+    # marker; the failure's finding carries the last 4 KiB of it, as written, and the CLI prints that finding.
+    written = "".join(f"stderr line {number:05d}\n" for number in range(600)) + SEEDED + "\n"
+    config = {"fault": "exit-on-hook", "stderr_text": written}
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", config=config)})
+    at(where)
+    tail = written.encode()[-4096:].decode()
+    assert len(tail.encode()) == 4096 and tail.endswith(SEEDED + "\n")
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    assert code == 2
+    first = json.loads(out)["findings"][0]
+    assert first["code"].startswith("infra.provider.")
+    assert first["message"].endswith(f"\n{STDERR_LABEL}:\n{tail}")
+    assert written.encode()[-4097:].decode() not in first["message"]
+    code, out, _ = cli(["probe-prov", "probe"], capsys)
+    assert code == 2
+    assert f"\n{STDERR_LABEL}:\n{tail}" in out
+    assert written.encode()[-4097:].decode() not in out
+
+
+# ------------------------------------------------------------------------------- the names of the core commands
+
+
+def test_mount_every_registered_and_read_only_command_name_is_reserved() -> None:
+    registered = set(typer.main.get_group(cli_app).commands)
+    assert registered | {words[0] for words in READ_ONLY_COMMANDS} <= CORE_COMMANDS
+    assert {"doctor", "setup", "mcp", "serve", "install", "policy", "rules", "debug"} <= CORE_COMMANDS
+
+
+@pytest.mark.parametrize("name", sorted(CORE_COMMANDS))
+def test_mount_a_provider_named_like_any_core_command_is_never_mounted(
+    tmp_path: Path, at: Any, name: str
+) -> None:
+    where = world(tmp_path, {name: manifest_text(name)})
+    at(where)
+    edge = build_edge(None, Host.current())
+    try:
+        group = typer.main.get_group(_mounted(edge))
+        command = group.commands.get(name)
+        assert command is None or "probe" not in getattr(command, "commands", {})
+    finally:
+        edge.providers.close()  # type: ignore[union-attr]
+
+
+def test_mount_a_provider_named_doctor_gets_no_settings_exemption_and_is_refused_before_dispatch(
+    tmp_path: Path,
+    at: Any,
+    capsys: pytest.CaptureFixture[str],
+    chain_calls: list[tuple[str, Surface]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # spec 009 reserves doctor (FR-001) before it is registered; doctor's exemption from the settings checks must
+    # never go to a provider of that name, so the refused limit stops the run before any call or start.
+    where = world(tmp_path, {"doctor": manifest_text("doctor")})
+    at(where)
+    (where.project / "benchhand.toml").write_text("[chain]\nmax_arguments_bytes = 987654321\n")
+    attempts = spawns(monkeypatch)
+    code, out, err = cli(["doctor", "probe", "--json"], capsys)
+    assert code == 2
+    assert err.startswith("error a benchhand.toml sets a limit to a value benchhand refuses"), err
+    assert "chain.max_arguments_bytes" in err
+    assert attempts == []
+    assert chain_calls == []
+
+
+# ------------------------------------------------------------------------------ the host the edge builds
+
+
+def test_mount_a_listed_provider_runs_beside_an_installed_one_whose_manifest_is_under_the_provider_root(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An installed provider's manifest lies in the server environment's site-packages. The edge gives the host and
+    # the call's context that folder as the provider root, so every call opens it, a listed provider's included.
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    site = tmp_path / "site"
+    info = site / "inst_dist-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: inst-dist\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text("[benchhand.providers]\ninst-prov = inst_pkg:main\n")
+    (site / "inst_pkg").mkdir()
+    (site / "inst_pkg" / "benchhand-provider.toml").write_text(manifest_text("inst-prov"))
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(discovery_module, "provider_roots", lambda: (site.resolve(),))
+    at(where)
+    for provider in ("probe-prov", "inst-prov"):
+        code, out, _ = cli([provider, "probe", "--json"], capsys)
+        envelope = json.loads(out)
+        assert code == 0, envelope["findings"]
+        assert envelope["verdict"] == "pass"
+        inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
+        assert ("provider", "inst_pkg/benchhand-provider.toml") in inputs
+        assert ("user-config", "probe-prov/benchhand-provider.toml") in inputs
+
+
+BUILT_PROVIDER = SYNTHETIC.parent / "built_provider.py"
+"""A provider that runs under a built environment's Python on the standard library alone."""
+NO_DEPENDENCIES = 'kind = "uv"\nrequires-python = ">=3.12"\ndependencies = []'
+
+
+def test_mount_a_uv_providers_read_entry_builds_its_environment_and_runs_while_its_admin_entry_stays_refused(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The edge's host has the environment builder, with the uv on PATH and the user cache, so a uv provider's read
+    # entry builds its environment, offline, and runs under that environment's Python. An admin entry of a uv
+    # provider is still refused before anything is built (FR-039, bead bhn-oc3v9).
+    for name in [name for name in os.environ if name.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    for name, value in {"UV_OFFLINE": "1", "UV_NO_CONFIG": "1", "UV_PYTHON_DOWNLOADS": "never"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    monkeypatch.setenv("BENCHHAND_CACHE_DIR", str(tmp_path / "cache"))
+    command = ["python", str(BUILT_PROVIDER), "json", "cli/run"]
+    manifests = {
+        "uv-prov": manifest_text("uv-prov", command=command, environment=NO_DEPENDENCIES),
+        "uv-admin": manifest_text("uv-admin", access="admin", command=command, environment=NO_DEPENDENCIES),
+    }
+    where = world(tmp_path, manifests)
+    at(where)
+    code, out, _ = cli(["uv-prov", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 0, envelope["findings"]
+    assert envelope["verdict"] == "pass"
+    output = envelope["payload"]["output"]
+    prefix = Path(output["prefix"])
+    assert prefix.parent == (tmp_path / "cache" / "envs").resolve()
+    assert output["env_key"] == prefix.name
+    built = sorted((tmp_path / "cache" / "envs").iterdir())
+    code, out, _ = cli(["uv-admin", "probe", "--json"], capsys)
+    assert code == 1
+    assert [each["code"] for each in json.loads(out)["findings"]] == ["provider.cli_admin_shared_env"]
+    assert sorted((tmp_path / "cache" / "envs").iterdir()) == built
+
+
+# ---------------------------------------------------------------------------------------- the host's cleanup
+
+REFUSED_BEFORE_DISPATCH = [
+    pytest.param(("[chain]\nmax_arguments_bytes = 987654321\n", []), id="refused-limit-setting"),
+    pytest.param(("[chain\n", []), id="unreadable-settings"),
+    pytest.param(("", ["--limit", "chain.no_such_limit=1"]), id="unknown-limit-option"),
+]
+
+
+@pytest.mark.parametrize("case", REFUSED_BEFORE_DISPATCH)
+def test_mount_a_run_the_edge_refuses_before_dispatch_still_closes_the_host(
+    tmp_path: Path,
+    at: Any,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[str, list[str]],
+) -> None:
+    settings, options = case
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    (where.project / "benchhand.toml").write_text(settings)
+    closed: list[ProviderHost] = []
+    real = ProviderHost.close
+
+    def recording(self: ProviderHost) -> None:
+        closed.append(self)
+        real(self)
+
+    monkeypatch.setattr(ProviderHost, "close", recording)
+    code, _, err = cli(["probe-prov", "probe", *options], capsys)
+    assert code == 2, err
+    assert err.startswith("error "), err
+    assert len(closed) == 1
+
+
+# ------------------------------------------------------------------------------ the cache the builder writes in
+
+
+@pytest.mark.parametrize("target", ["project", "elsewhere"])
+def test_mount_an_envs_folder_linked_into_the_project_or_out_of_the_cache_is_refused_before_any_build_or_start(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    # spec 010 A-3: environments live outside every project. A <cache>/envs that is a link into the project, or out
+    # of the cache, gets no build lock and no environment, and no uv command or provider runs (delta1 P1).
+    monkeypatch.setenv("BENCHHAND_CACHE_DIR", str(tmp_path / "cache"))
+    command = ["python", str(BUILT_PROVIDER), "json", "cli/run"]
+    where = world(
+        tmp_path, {"uv-prov": manifest_text("uv-prov", command=command, environment=NO_DEPENDENCIES)}
+    )
+    at(where)
+    placed = Host.current
+    monkeypatch.setattr(
+        Host, "current", lambda: dataclasses.replace(placed(), uv=str(tmp_path / "bin" / "uv"))
+    )
+    linked = where.project / "envs" if target == "project" else tmp_path / "elsewhere"
+    linked.mkdir()
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "envs").symlink_to(linked)
+    attempts = spawns(monkeypatch)
+    code, out, _ = cli(["uv-prov", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 2, envelope["findings"]
+    assert [each["code"] for each in envelope["findings"]] == ["infra.provider.out_dir_refused"]
+    assert "envs folder" in envelope["findings"][0]["message"]
+    assert attempts == []
+    assert list(linked.iterdir()) == []
+
+
+def test_edge_the_builder_gets_the_cache_with_its_links_resolved(
+    tmp_path: Path, at: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The tool body checks <cache>/envs under the cache's resolved path, so the builder must write under that path.
+    real = tmp_path / "real-cache"
+    real.mkdir()
+    (tmp_path / "cache-link").symlink_to(real)
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    caches: list[Path] = []
+
+    def recording(uv: str, cache: Path, **options: Any) -> EnvironmentBuilder:
+        caches.append(cache)
+        return EnvironmentBuilder(uv, cache, **options)
+
+    monkeypatch.setattr(edge_module, "EnvironmentBuilder", recording)
+    environ = {"BENCHHAND_CACHE_DIR": str(tmp_path / "cache-link")}
+    host = dataclasses.replace(Host.current(), uv=str(tmp_path / "bin" / "uv"), environ=environ)
+    edge = build_edge(None, host)
+    edge.providers.close()  # type: ignore[union-attr]
+    assert caches == [real.resolve()]
+
+
+def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The builder runs uv in the cache's envs folder, where a relative PATH entry names nothing (delta1 P2).
+    program = tmp_path / "bin" / "uv"
+    program.parent.mkdir()
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+    found = Host.current().uv
+    assert found is not None
+    assert Path(found).is_absolute()
+    assert Path(found) == program

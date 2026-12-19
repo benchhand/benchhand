@@ -58,3 +58,11 @@ condition = "AND"
 paths = ['''^packages/benchhand-core/tests/cel/test_check\.py$''']
 regexTarget = "match"
 regexes = ['''secret = "sk-live-[0-9a-f]{16}"''']
+
+[[allowlists]]
+description = "A test's own sentinel secret, checked to never reach a finding (tests/record/profile/test_conflicts.py)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/benchhand-core/tests/record/profile/test_conflicts\.py$''']
+regexTarget = "match"
+regexes = ['''SECRET = "sk-live-[0-9A-Za-z]{24}"''']

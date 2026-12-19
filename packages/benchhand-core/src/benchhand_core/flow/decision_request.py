@@ -225,8 +225,7 @@ class RequestContext:
     the gate view shows the version's items by fingerprint only. `pending` holds the ids of the VOIDs among
     `decisions` that the caller judges on but hasn't written: a refusal never cites one as a record (FR-017).
 
-    STUB(bhn-bdbzh): the transition service fills `intervals` from the decision records' `accepts_unproved_intervals`
-    fact once a decision field says it, as `activation._decision_facts` does for the activation."""
+    STUB(bhn-2pbd): `intervals` is None while the full check's sweep isn't assessed (`activation.interval_facts`)."""
 
     flow: Flow
     policy: EffectivePolicy | None
@@ -487,15 +486,19 @@ def _relaxation(context: RequestContext, gate: str) -> str | None:
     return found.decision
 
 
-def _accepts_intervals(context: RequestContext, request: TransitionRequest) -> str | None:
-    """The highest-numbered acceptance of the unproved intervals on the request's own version, when the full check
-    left some; None when none is left, when the request names no version and when no acceptance is on it (FR-011).
-    An acceptance on an earlier version never qualifies."""
-    facts = context.intervals
-    if facts is None or not facts.left or request.version is None:
+def accepting_decision(facts: IntervalFacts | None, version: str | None) -> str | None:
+    """The highest-numbered acceptance of the unproved intervals on `version`, when the full check left some; None
+    when none is left, when there is no version and when no acceptance is on it (FR-011). An acceptance on an earlier
+    version never qualifies."""
+    if facts is None or not facts.left or version is None:
         return None
-    same = [found for found in facts.acceptances if found.version == request.version]
+    same = [found for found in facts.acceptances if found.version == version]
     return max(same, key=lambda found: int(found.id.removeprefix("DR-"))).id if same else None
+
+
+def _accepts_intervals(context: RequestContext, request: TransitionRequest) -> str | None:
+    """The citation of the decision that accepts the unproved intervals on the request's own version (FR-011)."""
+    return accepting_decision(context.intervals, request.version)
 
 
 def _complete(context: RequestContext) -> ItemScope:
@@ -550,9 +553,9 @@ def _unsealed_item(kind: ApprovedItemKind, ident: str) -> Finding:
 
 
 def _sealed_agrees(context: RequestContext) -> None:
-    """Refuse a person's approval while its scope records an item whose value the sealed snapshot of its version
-    holds otherwise or not at all (`context.unsealed`): the decision would be a baseline whose version never held
-    the approved values (FR-066). A finding names each such item."""
+    """Refuse an approval, a person's or an auto one, while its scope records an item whose value the sealed
+    snapshot of its version holds otherwise or not at all (`context.unsealed`): the decision would be a baseline
+    whose version never held the approved values (FR-066). A finding names each such item."""
     if not context.unsealed:
         return
     finding = error(
@@ -645,8 +648,10 @@ def _approved(context: RequestContext, request: TransitionRequest, step: _Step) 
     }
     supplied = _human(request)  # a supplied approval is checked even on a step that needs none (fail closed)
     if not _needs_approval(context, gate):
+        found = _complete(context)
+        _sealed_agrees(context)
         approval, cited = _auto(context, gate)
-        return _front(context, **common, scope=_scope(_complete(context)), approval=approval, body=cited)
+        return _front(context, **common, scope=_scope(found), approval=approval, body=cited)
     view = _view(context, request, gate, step.transition)
     if supplied is None:
         raise _approval_missing(request, step, _APPROVAL_MISSING, view)
@@ -907,7 +912,10 @@ __all__ = [
     "CHECKS_TOOL",
     "GUIDE_TOOL",
     "TRANSITION_TOOL",
+    "IntervalAcceptance",
+    "IntervalFacts",
     "RequestContext",
+    "accepting_decision",
     "decision_for_request",
     "engine_void",
     "provisional_for_request",

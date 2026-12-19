@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import errno
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.record.formats import FormatError
 from benchhand_core.record.profile import recorder
@@ -610,6 +612,55 @@ def test_a_second_recording_of_a_machining_only_product_after_a_printing_one_dro
     assert profile(lamp_arm)["processes"] == {}
 
 
+def test_a_recording_reports_the_decision_of_the_profile_it_replaced(template: Path) -> None:
+    first = record(template, accept=COMMON)
+    second = record(template, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+    assert [(result.decision, result.replaced) for result in (first, second)] == [
+        ("DR-001", None),
+        ("DR-002", "DR-001"),
+    ]
+
+
+def test_of_two_overlapping_recordings_the_later_reports_that_it_replaced_the_earlier(
+    template: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first recording holds the project lock, paused before it stages its decision, while the second starts
+    from the same state, the product with no profile, and waits for the lock. The second then reads the first's
+    committed profile, replaces it and says so: the two never both report a first recording (bhn-0x8nz)."""
+    inside, resume = threading.Event(), threading.Event()
+
+    class Paused(FlowDecisionWriter):
+        def render(self, decision: Any) -> tuple[str, str]:
+            if threading.current_thread().name == "first":
+                inside.set()
+                assert resume.wait(30)
+            return super().render(decision)
+
+    monkeypatch.setattr(recorder, "FlowDecisionWriter", Paused)
+    results: dict[str, Recorded] = {}
+    answers = {"first": {}, "second": {"/flow/profile/stack_up": "off"}}
+
+    def run(name: str) -> None:
+        results[name] = record(template, answers[name], accept=COMMON)
+
+    first = threading.Thread(target=run, args=("first",), name="first")
+    second = threading.Thread(target=run, args=("second",), name="second")
+    first.start()
+    assert inside.wait(30)
+    second.start()
+    second.join(0.5)
+    assert second.is_alive(), "the second recording waits for the lock the first holds"
+    resume.set()
+    first.join(30)
+    second.join(30)
+    assert [(results[name].decision, results[name].replaced) for name in ("first", "second")] == [
+        ("DR-001", None),
+        ("DR-002", "DR-001"),
+    ]
+    assert (results["first"].findings, results["second"].findings) == ([], [])
+    assert (profile(template)["decision"], profile(template)["stack_up"]) == ("DR-002", "off")
+
+
 # --- a recording that is refused changes nothing ------------------------------------------------------------------
 
 
@@ -667,6 +718,33 @@ def test_a_failure_on_the_product_write_leaves_no_decision(
     result = record(lamp_arm, accept=[*COMMON, *PRINTING])
     assert result.decision is None
     assert design(lamp_arm) == before
+
+
+def test_a_failure_after_the_decision_write_and_before_the_product_write_removes_the_decision(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = design(lamp_arm)
+    product = (lamp_arm / PRODUCT).read_bytes()
+    decision = lamp_arm / documents.DESIGN / "decisions"
+    seen: list[list[str]] = []
+    real = store.write_atomic
+
+    def refuse(target: Path, data: bytes) -> None:
+        if target.name == "product.yaml":
+            seen.append(sorted(file.name for file in decision.glob("DR-011*")))
+            raise OSError(errno.EIO, "the product write failed")
+        real(target, data)
+
+    monkeypatch.setattr(store, "write_atomic", refuse)
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING])
+    assert len(seen) == 1
+    assert len(seen[0]) == 1  # AP-1's decision file was on disk when the product write failed
+    assert result.decision is None
+    assert "EIO" in result.findings[0].message
+    assert list(decision.glob("DR-011*")) == []
+    assert (lamp_arm / PRODUCT).read_bytes() == product
+    assert design(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 
 def test_a_flow_mapping_shared_through_an_anchor_is_refused_as_text_it_cannot_edit(template: Path) -> None:

@@ -40,13 +40,25 @@ from benchhand_core.record.errors import (
     SOURCE_VERSIONS,
     RecordError,
     RecordMissingError,
+    RecordTooLargeError,
 )
 from benchhand_core.record.finding import Finding, Severity, error, info
 from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.migrate import inventory as scanning
+from benchhand_core.record.migrate import legacy_assembly
+from benchhand_core.record.migrate.hand_edits import (
+    BENCH_SUB_BUILD,
+    FIT_LIMITS,
+    HAND_EDIT_CODES,
+    PLACEMENT_UNCHECKED,
+    RETAINED_BY_SCALAR,
+    explains,
+)
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
+from benchhand_core.record.migrate.unit_install import unit_install_refusals
 from benchhand_core.record.rules import run_limits
+from benchhand_core.record.rules.assembly_steps import PLACE_UNRETAINED
 from benchhand_core.record.rules.stage_documents import (
     FlowUnreadableError,
     StageOutputs,
@@ -228,10 +240,26 @@ def _frozen_anchor(product: Any) -> Finding | None:
     )
 
 
+_ASSEMBLY = documents.legacy(documents.ASSEMBLY.path)
+_LAYOUT = "migrate.unsupported_layout"
+
+
+def _hand_edit(finding: Finding, inventory: Inventory) -> bool:
+    """Whether `finding` leaves the file's text as it was and names a hand edit, so the copy is still validated: a
+    hand-edit rule's, or the bench row's refusal of an assembly layout it can't edit (the validator judges the
+    assembly the probe copy holds, as the hand edits would leave it). A link's refusal is not one."""
+    if finding.code in HAND_EDIT_CODES:
+        return True
+    return finding.code == _LAYOUT and finding.path == _ASSEMBLY and finding.path not in inventory.links
+
+
 @dataclass(frozen=True)
 class _Plan:
     migration: Migration
     inventory: Inventory
+    validate: bool = (
+        False  # the migrated copy can be validated: a plan that is ready, or refused by hand edits only
+    )
 
 
 def _plan(root: Path, from_version: int, product: Any) -> _Plan:
@@ -255,7 +283,8 @@ def _plan(root: Path, from_version: int, product: Any) -> _Plan:
             changes.append(change)
     findings.extend(_layout_findings(inventory, changes))
     status = MigrationStatus.refused if _blocking(findings) else MigrationStatus.ready
-    return _Plan(Migration(status, from_version, tuple(changes), tuple(findings)), inventory)
+    hand_edits_only = all(_hand_edit(f, inventory) for f in findings if f.severity == Severity.error)
+    return _Plan(Migration(status, from_version, tuple(changes), tuple(findings)), inventory, hand_edits_only)
 
 
 @dataclass(frozen=True)
@@ -294,23 +323,34 @@ def _validate_copy(
 ) -> tuple[tuple[Finding, ...], list[Finding]]:
     """The validation findings of a real copy of the migrated record, its files under design/ as a future
     apply copies them, against `profile`'s stage outputs and declared edges, and any refusal or cleanup warning about
-    the copy itself."""
+    the copy itself. A copy that can't be made (no room, no permission) is the finding `migrate.copy_failed`. The
+    temporary directory is removed whatever happens, an error that escapes included."""
+    notes: list[Finding] = []
+    directory: Path | None = None
     try:
         directory = Path(tempfile.mkdtemp(prefix="benchhand-migrate-"))
-    except OSError as failure:
-        return (), [_copy_failed(failure)]
-    notes: list[Finding] = []
-    try:
         copy = directory / "project"
         refusals = _copy(root, inventory, changes, copy)
-        if refusals:
-            return (), refusals
-        return tuple(validate(copy, stage_outputs=profile.outputs, edges=profile.edges)), notes
+        found = (
+            ((), refusals)
+            if refusals
+            else (tuple(validate(copy, stage_outputs=profile.outputs, edges=profile.edges)), [])
+        )
+    except OSError as failure:
+        found = (), [_copy_failed(failure)]
     finally:
-        try:
-            shutil.rmtree(directory)
-        except OSError as failure:
-            notes.append(_cleanup_failed(failure, f"Delete {directory} by hand."))
+        if directory is not None:
+            notes.extend(_removed(directory))
+    return found[0], [*found[1], *notes]
+
+
+def _removed(directory: Path) -> list[Finding]:
+    """Remove the temporary `directory`; a warning when it can't be."""
+    try:
+        shutil.rmtree(directory)
+    except OSError as failure:
+        return [_cleanup_failed(failure, f"Delete {directory} by hand.")]
+    return []
 
 
 def _copy(root: Path, inventory: Inventory, changes: tuple[FileChange, ...], copy: Path) -> list[Finding]:
@@ -352,14 +392,126 @@ def _cleanup_failed(failure: OSError, fix: str) -> Finding:
     )
 
 
+def _copy_text(root: Path, plan: _Plan, path: str) -> str | None:
+    """The text of `path`, a file under hw/, as the copy holds it: its change's, or the file's own; None when it
+    doesn't read."""
+    own = next((change for change in plan.migration.changes if change.path == path), None)
+    if own is not None:
+        return own.after
+    try:
+        return read_bounded(root / path, path).decode("utf-8")
+    except (OSError, UnicodeDecodeError, RecordTooLargeError):
+        return None
+
+
+def _fit_documents(root: Path, plan: _Plan) -> dict[str, Any]:
+    """The parsed copy of each file that a fit refusal names, None for one that doesn't read: `explains` checks
+    that the fit holds no other undeclared key."""
+    found: dict[str, Any] = {}
+    for path in {f.path for f in plan.migration.findings if f.code == FIT_LIMITS and f.path is not None}:
+        text = _copy_text(root, plan, path)
+        try:
+            found[path] = None if text is None else parse_yaml(text)
+        except FormatError:
+            found[path] = None
+    return found
+
+
+def _unjudged(root: Path, plan: _Plan, remaining: tuple[Finding, ...]) -> tuple[Finding, ...]:
+    """`remaining` without the findings that a hand-edit finding explains (`explains`): the finding names the item
+    and its fix, and the same violation as a schema error names none. Every other finding stays, a schema error of
+    the same file included."""
+    documents_of = _fit_documents(root, plan)
+    refusals = [
+        (scanning.copied(finding.path), finding, documents_of.get(finding.path))
+        for finding in plan.migration.findings
+        if finding.code in HAND_EDIT_CODES and finding.path is not None
+    ]
+    return tuple(
+        found
+        for found in remaining
+        if not any(explains(refusal, path, found, document) for path, refusal, document in refusals)
+    )
+
+
+def _unchecked(reason: str) -> Finding:
+    """The note that the placement probe (`_hidden`) was skipped, and why."""
+    return info(
+        PLACEMENT_UNCHECKED,
+        _ASSEMBLY,
+        f"the place steps of the assembly were not checked: {reason}, so the dry run reports no "
+        "assembly.place_unretained for it",
+        action="Fix the refusals of this file, then migrate again: its place steps are checked once it reads.",
+    )
+
+
+def _assembly_edit(root: Path, plan: _Plan) -> tuple[FileChange | None, str | None]:
+    """The assembly of `plan` with its refused forms edited as the hand edits would, as a change that only the
+    probe copy takes, or why it can't be made; neither when no refusal is one of those forms."""
+    codes = {finding.code for finding in plan.migration.findings if finding.path == _ASSEMBLY}
+    if not codes & {BENCH_SUB_BUILD, RETAINED_BY_SCALAR, _LAYOUT}:
+        return None, None
+    before = _copy_text(root, plan, _ASSEMBLY)
+    edited = None if before is None else legacy_assembly.as_edited(before)
+    if before is None or edited is None:
+        return None, "its text can't be edited as the hand edits would leave it"
+    try:
+        edited.encode("utf-8")
+    except UnicodeEncodeError:
+        return None, "it holds a character that UTF-8 can't write, such as an escaped lone surrogate"
+    return FileChange(_ASSEMBLY, (), before, edited), None
+
+
+# The findings of a document that the reader refused whole, so that the validator judged nothing in it.
+_UNREAD = frozenset({"record.schema", "record.unreadable", "record.too_large", "record.missing"})
+
+
+def _unread(found: tuple[Finding, ...]) -> Finding | None:
+    """The first finding that refuses the probe's assembly itself, so that the validator read none of its steps."""
+    path = scanning.copied(_ASSEMBLY)
+    return next((f for f in found if f.path == path and f.code in _UNREAD), None)
+
+
+def _hidden(
+    root: Path, plan: _Plan, judged: tuple[Finding, ...], profile: _ProfileFlow
+) -> tuple[tuple[Finding, ...], tuple[Finding, ...]]:
+    """What the refusals of the assembly's hand edits hide from the validation of the copy, and the notes about
+    the probe. The validator never reads an assembly with a bench step with no `sub_build` or a scalar
+    `retained_by`, so it judges no step of it. A second copy holds the assembly as the hand edits would leave it,
+    and what that copy's validation finds about the steps (the place steps with no `retained_by`, and the schema
+    errors that the refused form masked) is added to `judged`, the findings of the first copy. Nothing else of it
+    is kept: its sub-builds are the dry run's placeholders. A probe that can't be written, or whose assembly still
+    doesn't read, checks no place step: the note `migrate.placement_unchecked` says so and why."""
+    edit, skipped = _assembly_edit(root, plan)
+    if edit is None:
+        return (), () if skipped is None else (_unchecked(skipped),)
+    others = tuple(change for change in plan.migration.changes if change.path != edit.path)
+    found, notes = _validate_copy(root, plan.inventory, (*others, edit), profile)
+    kept = tuple(
+        f
+        for f in _unjudged(root, plan, found)
+        if f.code in (PLACE_UNRETAINED, "record.schema") and f not in judged
+    )
+    errors = tuple(note for note in notes if note.severity == Severity.error)
+    unread = _unread(found)
+    if unread is None:
+        return (*kept, *errors), ()
+    where = f" at {unread.pointer}" if unread.pointer else ""
+    reason = f"the assembly as the hand edits would leave it still doesn't read ({unread.code}{where})"
+    return (*kept, *errors), (_unchecked(reason),)
+
+
 def _checked(root: Path, from_version: int, product: Any, profile: _ProfileFlow) -> _Plan:
     """The plan, with the validation of its migrated copy in `remaining`."""
     plan = _plan(root, from_version, product)
-    if plan.migration.status == MigrationStatus.refused:
+    if not plan.validate:
         return plan
     remaining, notes = _validate_copy(root, plan.inventory, plan.migration.changes, profile)
-    findings = (*plan.migration.findings, *notes)
-    refused = _blocking(remaining) or _blocking(notes)
+    remaining = _unjudged(root, plan, remaining)
+    hidden, probe_notes = _hidden(root, plan, remaining, profile)
+    remaining = (*remaining, *hidden)
+    findings = (*plan.migration.findings, *notes, *probe_notes, *unit_install_refusals(remaining))
+    refused = plan.migration.status == MigrationStatus.refused or _blocking(remaining) or _blocking(notes)
     status = MigrationStatus.refused if refused else MigrationStatus.ready
     return _Plan(
         replace(plan.migration, status=status, findings=findings, remaining=remaining), plan.inventory

@@ -1,0 +1,650 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json",
+  "title": "Inspect tools' arguments and payloads, provisional",
+  "description": "Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-038). The root is InspectPayload, the payload any of the five tools gives, one member per tool; each tool's input is a $defs entry that carries its descriptor and names its own member as its payload. Each version is a Models.Export VersionSelector, which the host resolves once per call (FR-065)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/MeasurePayload"
+    },
+    {
+      "$ref": "#/$defs/SectionPayload"
+    },
+    {
+      "$ref": "#/$defs/MassPropsPayload"
+    },
+    {
+      "$ref": "#/$defs/InterferencePayload"
+    },
+    {
+      "$ref": "#/$defs/InspectPartsPayload"
+    }
+  ],
+  "examples": [
+    {
+      "operation": "measure",
+      "distance_mm": 12.5,
+      "method": "exact"
+    },
+    {
+      "operation": "inspect",
+      "step": {
+        "faces": 18
+      }
+    }
+  ],
+  "$defs": {
+    "MeasureInput": {
+      "description": "The arguments of model.measure: a version and two references, each a part, a face of a part or a point",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "export.schema.json#/$defs/VersionSelector"
+        },
+        "from": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelMeasureRef"
+        },
+        "to": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelMeasureRef"
+        }
+      },
+      "examples": [
+        {
+          "version": "v4",
+          "from": {
+            "pn": "LMP-0003",
+            "face": 12
+          },
+          "to": {
+            "point": [
+              0,
+              0,
+              25
+            ]
+          }
+        }
+      ]
+    },
+    "SectionInput": {
+      "description": "The arguments of model.section: a version, the cutting plane, and the parts to cut; absent cuts every part",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "plane"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "export.schema.json#/$defs/VersionSelector"
+        },
+        "plane": {
+          "$ref": "#/$defs/SectionPlane"
+        },
+        "parts": {
+          "description": "At most 5,000 part numbers, each once",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5000,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "../record/common.schema.json#/$defs/pn"
+          }
+        }
+      },
+      "examples": [
+        {
+          "version": {
+            "staged": "build-01JDQ4"
+          },
+          "plane": {
+            "origin": [
+              0,
+              0,
+              6
+            ],
+            "normal": [
+              0,
+              0,
+              1
+            ]
+          },
+          "parts": [
+            "LMP-0003"
+          ]
+        }
+      ]
+    },
+    "SectionPlane": {
+      "description": "A plane through origin with its normal, in mm",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "normal"
+      ],
+      "properties": {
+        "origin": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          }
+        },
+        "normal": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "MassPropsInput": {
+      "description": "The arguments of model.mass_props: a version and the parts to measure; absent measures every part",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "export.schema.json#/$defs/VersionSelector"
+        },
+        "parts": {
+          "description": "At most 5,000 part numbers, each once",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5000,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "../record/common.schema.json#/$defs/pn"
+          }
+        }
+      },
+      "examples": [
+        {
+          "version": "v4"
+        }
+      ]
+    },
+    "InterferenceInput": {
+      "description": "The arguments of model.interference: a version and the pairs of occurrences to check; absent checks every pair",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "export.schema.json#/$defs/VersionSelector"
+        },
+        "pairs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/OccurrencePair"
+          }
+        }
+      },
+      "examples": [
+        {
+          "version": "v4",
+          "pairs": [
+            {
+              "a": "arm",
+              "b": "base"
+            }
+          ]
+        }
+      ]
+    },
+    "OccurrencePair": {
+      "description": "Two placed occurrences, by their occurrence ids",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "a",
+        "b"
+      ],
+      "properties": {
+        "a": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelSlug"
+        },
+        "b": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelSlug"
+        }
+      }
+    },
+    "InspectInput": {
+      "description": "The arguments of model.inspect: a version and the parts to inspect (absent inspects every part), or a STEP file in the project with its select (FR-035). Exactly one of version and step: step needs select, select needs step, and parts needs version",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "$ref": "export.schema.json#/$defs/VersionSelector"
+        },
+        "parts": {
+          "description": "At most 5,000 part numbers, each once",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5000,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "../record/common.schema.json#/$defs/pn"
+          }
+        },
+        "step": {
+          "description": "A STEP file inside the project, project-relative, that the host opens through spec 011's containment (011 FR-065)",
+          "$ref": "../common/finding.schema.json#/$defs/ProjectPath"
+        },
+        "select": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelStepSelect"
+        }
+      },
+      "dependentRequired": {
+        "step": [
+          "select"
+        ],
+        "select": [
+          "step"
+        ],
+        "parts": [
+          "version"
+        ]
+      },
+      "oneOf": [
+        {
+          "required": [
+            "version"
+          ]
+        },
+        {
+          "required": [
+            "step"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "version": "v4",
+          "parts": [
+            "LMP-0003"
+          ]
+        },
+        {
+          "step": "design/studies/bracket.step",
+          "select": {
+            "kind": "faces"
+          }
+        },
+        {
+          "step": "design/studies/bracket.step",
+          "select": {
+            "kind": "distance",
+            "from": {
+              "face": 3
+            },
+            "to": {
+              "point": [
+                10,
+                0,
+                0
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "MeasurePayload": {
+      "description": "model.measure's payload: the exact distance, in mm",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "distance_mm",
+        "method"
+      ],
+      "properties": {
+        "operation": {
+          "const": "measure"
+        },
+        "distance_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "method": {
+          "const": "exact"
+        }
+      },
+      "examples": [
+        {
+          "operation": "measure",
+          "distance_mm": 12.5,
+          "method": "exact"
+        }
+      ]
+    },
+    "SectionPayload": {
+      "description": "model.section's payload: the section's area and perimeter, and its drawing, project-relative, which is also an artifact",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "area_mm2",
+        "perimeter_mm"
+      ],
+      "properties": {
+        "operation": {
+          "const": "section"
+        },
+        "area_mm2": {
+          "type": "number",
+          "minimum": 0
+        },
+        "perimeter_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "svg": {
+          "$ref": "../common/finding.schema.json#/$defs/ProjectPath"
+        }
+      },
+      "examples": [
+        {
+          "operation": "section",
+          "area_mm2": 314.159265,
+          "perimeter_mm": 62.831853,
+          "svg": ".benchhand/exports/v4/section.svg"
+        }
+      ]
+    },
+    "MassPropsPayload": {
+      "description": "model.mass_props's payload: per part its volume, its mass when its record names a material, and its centre of mass",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "parts"
+      ],
+      "properties": {
+        "operation": {
+          "const": "mass_props"
+        },
+        "parts": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pn",
+              "volume_mm3",
+              "centre_mm"
+            ],
+            "properties": {
+              "pn": {
+                "$ref": "../record/common.schema.json#/$defs/pn"
+              },
+              "volume_mm3": {
+                "type": "number",
+                "minimum": 0
+              },
+              "mass_g": {
+                "description": "Absent when the part's record names no material",
+                "type": "number",
+                "minimum": 0
+              },
+              "centre_mm": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "examples": [
+        {
+          "operation": "mass_props",
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "volume_mm3": 41250.5,
+              "mass_g": 51.15,
+              "centre_mm": [
+                0,
+                12.5,
+                3
+              ]
+            },
+            {
+              "pn": "LMP-0004",
+              "volume_mm3": 1820.25,
+              "centre_mm": [
+                5,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "InterferencePayload": {
+      "description": "model.interference's payload: per pair its overlap volume, in mm³",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "pairs"
+      ],
+      "properties": {
+        "operation": {
+          "const": "interference"
+        },
+        "pairs": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "a",
+              "b",
+              "overlap_mm3"
+            ],
+            "properties": {
+              "a": {
+                "$ref": "../provider/protocol.schema.json#/$defs/KernelSlug"
+              },
+              "b": {
+                "$ref": "../provider/protocol.schema.json#/$defs/KernelSlug"
+              },
+              "overlap_mm3": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "examples": [
+        {
+          "operation": "interference",
+          "pairs": [
+            {
+              "a": "arm",
+              "b": "base",
+              "overlap_mm3": 0
+            }
+          ]
+        }
+      ]
+    },
+    "InspectPartsPayload": {
+      "description": "model.inspect's payload: per part its static inspection, or, for a STEP query, the answer to its select. strict_boolean is a report, never a gate (FR-036)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation"
+      ],
+      "properties": {
+        "operation": {
+          "const": "inspect"
+        },
+        "parts": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pn",
+              "valid",
+              "solids",
+              "strict_boolean",
+              "faces",
+              "bounds_mm"
+            ],
+            "properties": {
+              "pn": {
+                "$ref": "../record/common.schema.json#/$defs/pn"
+              },
+              "valid": {
+                "type": "boolean"
+              },
+              "solids": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "strict_boolean": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "failures"
+                ],
+                "properties": {
+                  "status": {
+                    "$ref": "../provider/protocol.schema.json#/$defs/KernelStrictBooleanStatus"
+                  },
+                  "failures": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "$ref": "../provider/protocol.schema.json#/$defs/KernelText"
+                    }
+                  }
+                }
+              },
+              "faces": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bounds_mm": {
+                "$ref": "#/$defs/InspectBounds"
+              }
+            }
+          }
+        },
+        "step": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelStepQueryValues"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "parts"
+          ]
+        },
+        {
+          "required": [
+            "step"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "operation": "inspect",
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "valid": true,
+              "solids": 1,
+              "strict_boolean": {
+                "status": "pass",
+                "failures": []
+              },
+              "faces": 42,
+              "bounds_mm": {
+                "min": [
+                  0,
+                  0,
+                  0
+                ],
+                "max": [
+                  120,
+                  25,
+                  6
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "operation": "inspect",
+          "step": {
+            "faces": 18
+          }
+        },
+        {
+          "operation": "inspect",
+          "step": {
+            "distance_mm": 7.5
+          }
+        }
+      ]
+    },
+    "InspectBounds": {
+      "description": "Axis-aligned bounds, in mm",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          }
+        },
+        "max": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  }
+}

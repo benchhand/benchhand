@@ -48,6 +48,9 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | jobs.max_running_jobs | 004 | 8 | 1 | 128 | entries |
 | jobs.writer_hold_ms | 004 | 2,000 | 1 | 32,000 | milliseconds |
 | jobs.writer_wait_ms | 004 | 5,000 | 1 | 80,000 | milliseconds |
+| kernel.build_workers | 016 | 4 | 1 | 64 | entries |
+| kernel.diff_reply_headroom_s | 016 | 5 | 1 | 80 | seconds |
+| kernel.diff_time_budget_s | 016 | 30 | 1 | 480 | seconds |
 | providers.build_lock_wait_s | 010 | 900 | 1 | 14,400 | seconds |
 | providers.build_queue_keys | 010 | 16 | 1 | 256 | entries |
 | providers.build_timeout_s | 010 | 900 | 1 | 14,400 | seconds |

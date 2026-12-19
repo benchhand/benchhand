@@ -94,7 +94,6 @@ from benchhand_core.providers.environments.freecad import (
     FreeCADInterpreter,
     FreeCADNotFound,
     FreeCADPython,
-    NoFreeCAD,
 )
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution, pinned_files
 from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE, provider_files_variables
@@ -181,8 +180,10 @@ class ProviderHost:
         builder: EnvironmentBuilder | None = None,
         input_roots: InputRoots | None = None,
     ) -> None:
+        from benchhand_core.freecad.locator import FreeCADLocator  # noqa: PLC0415 - it imports this package
+
         self._input_roots = input_roots or InputRoots(project=project_root)
-        self._freecad: FreeCADPython = freecad or NoFreeCAD()
+        self._freecad: FreeCADPython = freecad or FreeCADLocator()
         self._builder = builder
         self._loaded = loaded
         self._project_root = project_root
@@ -224,6 +225,12 @@ class ProviderHost:
     def project_root(self) -> Path:
         """The folder a provider runs in, which a tool puts in a request's ``projectRoot``."""
         return self._project_root
+
+    @property
+    def environment_cache(self) -> Path | None:
+        """The cache folder the host's environment builder writes its locks and environments under, or None when
+        the host has no builder and so builds nothing."""
+        return None if self._builder is None else self._builder.cache
 
     def provider(self, name: str) -> DiscoveredProvider | ProviderFailure:
         """The runnable provider ``name``, or why it isn't: ``provider.unselected`` or ``provider.hook_missing``."""

@@ -78,7 +78,7 @@ With `--allow-unsupported`, an unlisted, unreadable or `candidate` version is `S
 
 ## Download step (*in-process*)
 
-`DownloadStep` takes the platform's offer, the consent, the fixed bounds and a transport. Tests pass a local transport. Its outcome is `installed` with the record, `already_installed` with the existing record, or `failed` with a finding. The compatibility suite calls its install path with a `candidate` entry directly (FR-054). The step is in one of these states:
+`DownloadStep` takes the platform's offer, the consent, the fixed bounds and a transport. Tests pass a local transport. Its outcome is `installed` with the record, `already_installed` with the existing record, `unconfirmed` with the record and a finding when the folder fsync after the rename fails, or `failed` with a finding. A staging folder that can't be removed adds a `freecad.staging_left` note to any outcome. The compatibility suite calls its install path with a `candidate` entry directly (FR-054). The step is in one of these states:
 
 ```text
 offered → locked → staging → verified → extracted → recorded → published
@@ -86,7 +86,7 @@ offered → locked → staging → verified → extracted → recorded → publi
    └─────────┴─────────┴──────────┴───────────┴──────────→ failed (staging cleaned, any earlier install untouched)
 ```
 
-`locked` holds the exclusive lock on `freecad/.<version>.lock`. Staging lies inside the managed root. `recorded` writes `install.json` by ADR-0026's atomic write. `published` is one rename of staging to `freecad/<version>` and a folder fsync. A `freecad/<version>` folder without a valid record fails with `freecad.install_conflict` and stays (FR-065). Each state past `offered` checks its bounds, and extraction checks them while it writes (FR-064).
+`locked` holds the exclusive lock on `freecad/.<version>.lock`. Staging lies inside the managed root. `extracted` ends with an fsync of every file and folder of the tree, and its `freecadcmd` must pass the lookup's runnable check. `recorded` writes `install.json` by ADR-0026's atomic write. `published` is one no-replace rename of staging to `freecad/<version>` and a folder fsync. A `freecad/<version>` folder without a valid record fails with `freecad.install_conflict` and stays (FR-065). Each state past `offered` checks its bounds, and extraction checks them while it writes (FR-064).
 
 ## FreeCAD environment (*in-process*)
 
@@ -175,7 +175,8 @@ All under `freecad.`, with severity and a fix:
 - `freecad.unusable_override` (FR-006);
 - `freecad.cache_unsafe` and `freecad.cache_untrusted` (FR-012, from the prior branch). Superseded by ADR-0026: FR-012 is removed and these two codes are not raised;
 - `freecad.download_digest_mismatch`, `freecad.download_limit` and `freecad.extract_refused` (FR-015 to FR-017, FR-064);
-- `freecad.install_conflict`, a version folder without a valid record (FR-065);
+- `freecad.install_conflict`, a version folder without a valid record, or a version lock that is a link or not a regular file (FR-065);
+- `freecad.install_unconfirmed`, an install published whose folder fsync failed, and `freecad.staging_left`, a staging folder left behind (FR-065);
 - `freecad.addon_digest_mismatch`, `freecad.addon_fetch_failed` and `freecad.addon_extract_refused` (FR-020, FR-021);
 - `freecad.lock_abi_mismatch`, naming the lock's ABI and FreeCAD's (FR-046);
 - `freecad.job_result_invalid` (FR-029, FR-068);

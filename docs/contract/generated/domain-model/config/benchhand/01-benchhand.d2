@@ -18,6 +18,7 @@ direction: right
     "envelope": "EnvelopeSettings"
     "server": "ServerSettings"
     "freecad": "FreecadSettings"
+    "kernel": "settings"
   }
   "config_benchhand__FlowSettings": {
     class: owned
@@ -77,6 +78,11 @@ direction: right
   label: "JobSettings\n(jobs/job)"
   link: "../../jobs/job/02-jobsettings.svg"
 }
+"stub__kernel_settings": {
+  class: stub
+  label: "settings\n(kernel/settings)"
+  link: "../../kernel/settings/01-settings.svg"
+}
 "stub__provider_settings": {
   class: stub
   label: "settings\n(provider/settings)"
@@ -98,3 +104,4 @@ direction: right
 "aggregate__config_benchhand"."config_benchhand"."envelope" -> "stub__envelope_envelope__EnvelopeSettings": "envelope [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."server" -> "aggregate__config_benchhand"."config_benchhand__ServerSettings": "server [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."freecad" -> "aggregate__config_benchhand"."config_benchhand__FreecadSettings": "freecad [0..1]" { class: composition }
+"aggregate__config_benchhand"."config_benchhand"."kernel" -> "stub__kernel_settings": "kernel [0..1]" { class: association }

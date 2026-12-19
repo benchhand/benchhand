@@ -1,0 +1,26 @@
+...@../../classes
+direction: right
+
+"aggregate__sdk_describe__SdkDescription": {
+  class: aggregate
+  label: "SdkDescription"
+  "sdk_describe__SdkDescription": {
+    class: owned
+    label: "SdkDescription  «type»"
+    shape: sql_table
+    "sdk_version": "string" { constraint: "req" }
+    "functions": "SdkFunction[0..1000]" { constraint: "req" }
+  }
+  "sdk_describe__SdkFunction": {
+    class: owned
+    label: "SdkFunction  «type»"
+    shape: sql_table
+    "module": "string" { constraint: "req" }
+    "name": "string" { constraint: "req" }
+    "signature": "string" { constraint: "req" }
+    "summary": "string" { constraint: "req" }
+    "kernels": "KernelName = cadquery|build123d[1..2]" { constraint: "req" }
+  }
+}
+
+"aggregate__sdk_describe__SdkDescription"."sdk_describe__SdkDescription"."functions" -> "aggregate__sdk_describe__SdkDescription"."sdk_describe__SdkFunction": "functions [0..1000]" { class: composition }

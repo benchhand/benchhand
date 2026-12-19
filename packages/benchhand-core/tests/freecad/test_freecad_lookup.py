@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -577,6 +578,38 @@ def test_a_bare_freecadcmd_is_found_on_path_once_by_the_lookup(
     assert refused.findings[0].message == (
         "FREECADCMD points to freecadcmd, which names no executable file on PATH. No other FreeCAD is tried."
     )
+
+
+@pytest.mark.parametrize("override", [True, False], ids=["freecadcmd-variable", "path-search"])
+@pytest.mark.parametrize("current", [".", ""], ids=["dot-entry", "empty-entry"])
+def test_the_version_read_runs_the_checked_absolute_path_not_its_basename(
+    tmp_path: Path,
+    listed: VersionList,
+    probe_folder: Path,
+    current: str,
+    override: bool,
+) -> None:
+    """The child's ``PATH`` holds an entry for its working folder, which the lookup's own search ignores, and a
+    decoy ``freecadcmd`` lies in that folder. The read must run the absolute path the lookup checked: a read that
+    passed the basename would run the decoy, which the child's ``PATH`` finds first."""
+    checked = script(
+        tmp_path / "bin" / "freecadcmd",
+        f"import pathlib, sys\npathlib.Path({str(tmp_path / 'ran')!r}).write_text(sys.argv[0])\n"
+        "print('FreeCAD 1.2.0')\n",
+    )
+    decoy = script(
+        probe_folder / "freecadcmd",
+        f"import pathlib\npathlib.Path({str(tmp_path / 'decoy-ran')!r}).write_text('ran')\nprint('FreeCAD 0.19.4')\n",
+    )
+    host = machine(tmp_path, **({"FREECADCMD": "freecadcmd"} if override else {}))
+    host = replace(host, environ={**host.environ, "PATH": f"{current}{os.pathsep}{tmp_path / 'bin'}"})
+    result = lookup(host, versions=listed)
+
+    assert decoy.is_file()
+    assert not (tmp_path / "decoy-ran").exists()
+    assert (tmp_path / "ran").read_text(encoding="utf-8") == str(checked)
+    source = SOURCE.environment if override else SOURCE.path
+    assert result == Selected(checked, source, "1.2.0", FreecadListedStatus.supported)
 
 
 def test_a_relative_freecad_root_is_taken_in_the_callers_folder(

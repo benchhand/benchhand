@@ -355,6 +355,25 @@ provider-conformance:
 provider-sheet-flatmat:
     uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4
 
+# The kernel providers' locks (spec 016, FR-006; providers/kernel/README.md, Locks): `uv lock` each lock project
+# under providers/kernel/locks/, export its lock and test lock, and set each manifest's lock sha256. With `--check`
+# it writes nothing and exits 1 on any drift.
+[positional-arguments]
+kernel-lock *args:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env lock "$@"
+
+# Build kernel-cadquery's or kernel-build123d's environment from its manifest's lock through spec 010's environment
+# builder, with the workspace packages as wheels built from this checkout, and print its folder.
+kernel-env provider:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env env {{provider}}
+
+# Run a kernel suite (`cadquery`, `build123d` or `standalone`) in its environment, built from its test lock:
+# `just kernel-test build123d -- providers/kernel/tests/kernel`. Without paths it runs the suite's own tests. These
+# need a real kernel, so the pull request job never runs them; CI's `provider-conformance` job does (docs/testing.md).
+[positional-arguments]
+kernel-test suite *args:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env test "$@"
+
 # The release gate's command items, as CI runs them (docs/release/readiness-gate.md): every pinned command is
 # configured as trusted, the tag names a configured candidate, and each candidate's acceptance passes. `tag` is
 # optional: without it every configured candidate is checked. Exit 1 when an item fails, 2 when one can't run.

@@ -48,6 +48,7 @@ import pytest
 from benchhand_contracts import ProviderManifest
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
 from benchhand_core.config import ConfigPaths, load_config
+from benchhand_core.freecad.host import Host as FreeCADHost
 from benchhand_core.providers import (
     Connection,
     HookOutcome,
@@ -820,6 +821,53 @@ def test_build_a_deleted_locked_environment_rebuilds_to_the_same_resolved_set_an
     assert second.changed_from is None
     assert answer(second, tmp_path, "after") == before
     assert before["version"] == "1.0"
+
+
+def test_resolve_the_interpreter_probe_runs_no_site_hook_of_the_interpreter_it_probes(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An ordinary virtual environment whose site-packages holds a .pth startup hook: a probe that ran site would run
+    # the hook, which here writes a file outside the cache (FR-039; bead bhn-oc3v9).
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    python = venv / "bin" / "python"
+    purelib = subprocess.run(
+        [str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    ran = tmp_path / "hook-ran"
+    Path(purelib, "startup-hook.pth").write_text(f"import pathlib; pathlib.Path({str(ran)!r}).touch()\n")
+    subprocess.run([str(python), "-c", "pass"], check=True)
+    assert ran.exists()  # the hook runs at an ordinary start of this interpreter
+    ran.unlink()
+    builder = builder_in(tmp_path)
+    monkeypatch.setattr(builder, "_interpreter", lambda *_: str(python))
+    resolved = builder.resolve(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert len(resolved.key.digest) == 64  # the probe answered
+    assert not ran.exists()
+
+
+def test_resolve_the_interpreter_probe_runs_no_startup_import_from_pythonpath_and_writes_no_bytecode(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A project-local PYTHONPATH with an ordinary sitecustomize: a probe that imported it would run it and give it a
+    # __pycache__ outside the cache before any later check (FR-039; bead bhn-oc3v9).
+    startup = tmp_path / "project-site"
+    startup.mkdir()
+    ran = tmp_path / "sitecustomize-ran"
+    (startup / "sitecustomize.py").write_text(
+        f"import pathlib, startup_helper\npathlib.Path({str(ran)!r}).touch()\n"
+    )
+    (startup / "startup_helper.py").write_text("VALUE = 1\n")
+    monkeypatch.setenv("PYTHONPATH", str(startup))
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    builder = builder_in(tmp_path)
+    resolved = builder.resolve(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert len(resolved.key.digest) == 64  # the probe answered
+    assert not ran.exists()
+    assert sorted(path.name for path in startup.iterdir()) == ["sitecustomize.py", "startup_helper.py"]
 
 
 def test_build_an_unlocked_provider_whose_find_links_gain_a_newer_wheel_rebuilds_to_a_new_key_the_host_reports(
@@ -3464,9 +3512,19 @@ def test_freecad_provider_that_lists_pinned_files_on_a_host_with_no_builder_is_r
     assert files_server.requests == []
 
 
-def test_freecad_provider_with_the_stub_locator_gives_unknown_hooks_naming_freecad_and_a_fix(
-    tmp_path: Path, files_server: PinnedServer
+def test_freecad_provider_under_the_default_locator_on_a_machine_without_freecad_gives_unknown_hooks_with_the_lookups_reason(
+    tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    home = tmp_path / "home"
+    (tmp_path / "bin").mkdir()
+    bare = FreeCADHost(
+        system="linux",
+        machine="x86_64",
+        home=home,
+        environ={"PATH": str(tmp_path / "bin"), "HOME": str(home)},
+        data_dir=home / ".local" / "share" / "benchhand",
+    )
+    monkeypatch.setattr(FreeCADHost, "current", classmethod(lambda cls: bare))
     host = kind_host(tmp_path, "freecad", BUILT_COMMAND, files=(files_server.pin("ccx.bin", UPSTREAM),))
     outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
     assert outcome.coverage == "unknown"
@@ -3477,10 +3535,11 @@ def test_freecad_provider_with_the_stub_locator_gives_unknown_hooks_naming_freec
         "provider.external_missing",
         False,
     )
-    assert failure.message == "FreeCAD can't be located: this build has no FreeCAD runtime yet"
-    assert failure.fix == (
-        "use a provider of kind 'uv' or 'system', or install a build of benchhand with the FreeCAD runtime"
+    assert failure.message == (
+        "No FreeCAD was found: FREECADCMD is not set, and neither benchhand's managed install, PATH nor "
+        "the usual install places have one."
     )
+    assert failure.fix == "run `benchhand setup` to install FreeCAD, or set FREECADCMD to a supported FreeCAD"
     assert outcome.reason == failure.message
     assert files_server.requests == []  # nothing is downloaded for a provider that can't run
 

@@ -14,11 +14,16 @@ The caller gives ``{provider, command, args}`` and nothing of the host. The body
    descriptor the call runs under (``provider.cli_access_mismatch``). An ``admin`` entry of a provider whose
    environment the host builds, any kind but ``system``, is always refused with ``provider.cli_admin_shared_env``
    and starts no process: the host can't yet show that such an environment is private to the provider, across its
-   processes, sessions and projects, so it never lets a subcommand change one (FR-039; bead bhn-oc3v9). A
+   processes, sessions and projects, so it never lets a subcommand change one (FR-039; bead bhn-oc3v9). A lock or
+   lease on the key can't show it either. The cache keys a folder by its build inputs, not by what the folder holds now, and shares it across projects
+   (A-3), so a changed folder keeps its key, and a later host in another project reuses it as built. Admitting
+   such a command needs a private copy under a key of its own, for example one derived from the project. A
    ``system`` provider runs in no environment the host builds, so its ``admin`` entries run;
 3. checks ``<cache>/cli``: a folder of its own inside the cache, links resolved, made from the cache's resolved path
    and never its spelling, and not inside the project, judged by the identity of each folder above it, or the
-   call ends with ``infra.provider.out_dir_refused`` before any provider starts;
+   call ends with ``infra.provider.out_dir_refused`` before any provider starts. So does ``<cache>/envs``, where the
+   host's environment builder writes, when it resolves outside the builder's resolved cache or inside the project
+   (spec 010 A-3);
 4. takes a lease, which starts the provider, and calls ``cli/run`` with the host's ``projectRoot`` and a fresh
    ``outDir`` under ``<cache>/cli``, with ``input: {command, args}``. The folder is removed afterwards, and what
    can't be removed is a warning, ``provider.cli_out_dir_kept``, after the call's own findings. No artifact of the
@@ -60,7 +65,7 @@ from benchhand_core.providers.diagnostics import (
     provider_failure,
 )
 from benchhand_core.providers.discovery import DiscoveredProvider
-from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
+from benchhand_core.providers.environments.store import CacheDirRefused, cache_root, environments_folder
 from benchhand_core.providers.findings import failure_finding
 from benchhand_core.record.finding import Finding, Severity
 
@@ -72,6 +77,8 @@ _OUT_FOLDER = "cli"
 _VERDICTS = {"pass": Verdict.pass_, "fail": Verdict.fail, "unknown": Verdict.unknown}
 _ERROR_REFUSALS = frozenset({CLI_ACCESS_MISMATCH, CLI_ADMIN_SHARED_ENV})
 """The diagnostics of the body's own refusals that end the call as ``error``, with an exit status of 1."""
+_NO_OUT_DIR = "so no provider is given an outDir there and none is started"
+_NO_BUILD = "so no environment is built there and no provider is started"
 
 
 def provider_cli_body(host: ProviderHost, *, cache: Path | None = None) -> ToolBody:
@@ -94,6 +101,7 @@ def _run(host: ProviderHost, cache: Path | None, call: CallState) -> Envelope:
         opened = host.open_inputs(call.report, [name])
         _check_entry(_runnable(host, name), command, access)
         parent = _out_parent(cache, host.project_root)
+        _check_envs(host.environment_cache, host.project_root)
     except ProviderFailure as failure:
         return _ended(failure, name)
     except CacheDirRefused as refused:
@@ -176,10 +184,36 @@ def _out_parent(cache: Path | None, project: Path) -> Path:
     return real
 
 
-def _refuse_inside(folder: Path, project: os.stat_result, *, made: bool = False) -> None:
+def _check_envs(cache: Path | None, project: Path) -> None:
+    """Raise ``infra.provider.out_dir_refused`` when ``<cache>/envs``, where the host's environment builder writes
+    its locks and environments, resolves outside the resolved ``cache`` or inside the project, judged by identity as
+    ``_out_parent`` judges it, or can't be checked. A folder that isn't there yet is made by the builder under the
+    resolved cache, so it passes. Nothing is made. A host with no builder (``cache`` None) builds nothing, so it is
+    not checked (spec 010 A-3)."""
+    if cache is None:
+        return
+    try:
+        root = Path(os.path.realpath(cache))
+        real = Path(os.path.realpath(environments_folder(root)))
+        _refuse_inside(real, os.stat(project), what="the cache's envs folder", ending=_NO_BUILD)
+    except (OSError, ValueError) as error:
+        raise _out_refused(f"the cache's envs folder can't be checked ({_errno(error)})", _NO_BUILD) from None
+    if not real.is_relative_to(root):
+        raise _out_refused("the cache's envs folder resolves outside the cache", _NO_BUILD)
+
+
+def _refuse_inside(
+    folder: Path,
+    project: os.stat_result,
+    *,
+    made: bool = False,
+    what: str = "the cache folder",
+    ending: str = _NO_OUT_DIR,
+) -> None:
     """Raise ``infra.provider.out_dir_refused`` when ``folder``, or a folder above it, is the project's folder by
     its device and inode. A folder that isn't there yet is passed over unless ``made``, since the cache's folder is
-    made later; any other ``OSError`` is raised, so the caller refuses."""
+    made later; any other ``OSError`` is raised, so the caller refuses. ``what`` names the folder in the message, and
+    ``ending`` says what isn't done."""
     for each in (folder, *folder.parents):
         try:
             found = os.stat(each)
@@ -188,13 +222,11 @@ def _refuse_inside(folder: Path, project: os.stat_result, *, made: bool = False)
                 raise
             continue
         if (found.st_dev, found.st_ino) == (project.st_dev, project.st_ino):
-            raise _out_refused("the cache folder lies inside the project")
+            raise _out_refused(f"{what} lies inside the project", ending)
 
 
-def _out_refused(why: str) -> ProviderFailure:
-    return host_failure(
-        OUT_DIR_REFUSED, f"{why}, so no provider is given an outDir there and none is started"
-    )
+def _out_refused(why: str, ending: str = _NO_OUT_DIR) -> ProviderFailure:
+    return host_failure(OUT_DIR_REFUSED, f"{why}, {ending}")
 
 
 def _errno(error: OSError | ValueError) -> str:

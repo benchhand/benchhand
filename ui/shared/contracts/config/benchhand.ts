@@ -15,6 +15,7 @@ export interface BenchhandConfig {
   envelope?: EnvelopeSettings;
   server?: ServerSettings;
   freecad?: FreecadSettings;
+  kernel?: KernelSettings;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
@@ -282,6 +283,23 @@ export interface FreecadSettings {
    * How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021)
    */
   addon_fetch_timeout_s?: number;
+}
+/**
+ * The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026)
+ */
+export interface KernelSettings {
+  /**
+   * The part builds that run at once in one kernel provider; the pool caps it at use by the CPU count and the number of parts (FR-018)
+   */
+  build_workers?: number;
+  /**
+   * The most time a diff's exact partition may take, in seconds; the budget in force is also capped by the host's remaining deadline less diff_reply_headroom_s (FR-040)
+   */
+  diff_time_budget_s?: number;
+  /**
+   * The time kept between the diff budget's end and the host's deadline for the reply, in seconds (FR-040)
+   */
+  diff_reply_headroom_s?: number;
 }
 /**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
