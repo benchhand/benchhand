@@ -450,7 +450,8 @@ def test_a_move_out_of_a_final_assembly_subassembly_is_refused_unchanged() -> No
 
 
 def test_a_member_listed_in_an_unmarked_and_a_final_assembly_subassembly_is_refused_unchanged() -> None:
-    final = "- id: final\n  title: Final\n  parent: kit\n  final_assembly: true\n  occurrences:\n  - '@nut'\n"
+    # final keeps a second member (@lug), so the old code's move would not be stopped by the empty-subassembly guard
+    final = "- id: final\n  title: Final\n  parent: kit\n  final_assembly: true\n  occurrences:\n  - '@nut'\n  - '@lug'\n"
     text = (
         steps(*BODY)
         .replace("  - PN-0003\n", "", 1)
