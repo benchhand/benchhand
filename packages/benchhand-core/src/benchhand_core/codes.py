@@ -296,6 +296,12 @@ _OWN: Mapping[str, str] = {
     "cache.dir_not_absolute": "BENCHHAND_CACHE_DIR isn't an absolute path, so it names no cache folder",
     # annotations, calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
     "annotations.duplicate_id": "an annotation edit repeats the id of an earlier edit in its set",
+    "annotations.callout_kind": "a callout names a feature kind the record doesn't give that feature",
+    "annotations.dangling_reference": "an annotation edit names a part, occurrence, feature, interface, joint or step the record doesn't hold",
+    "annotations.group_member": "an annotation group holds a part or occurrence whose sourcing or role belongs in another group",
+    "annotations.material_mismatch": "an annotation states a material that differs from the part record's",
+    "annotations.orphan_edit": "an annotation replace or remove names a key that no derived entry holds (warning)",
+    "annotations.torque_mismatch": "an annotation restates a torque that differs from its assembly step's",
     "calibration.ambiguous": "calibrations of one tier and one date tie, so none is selected",
     "calibration.not_measured": "a calibration is estimated or calculated, so it is not a measured figure and isn't selected",
     "drawing.datum": "a drawing refers to a datum that drawing/datum_features doesn't declare",

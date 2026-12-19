@@ -1,0 +1,361 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The annotation rules in validate() (spec 005, B10; FR-035 to FR-037, FR-039, FR-040, FR-084; SC-008; critique
+C7; task review T11): every reference an edit names resolves in the record, materials and torques are the record's,
+groups and callouts match what the record states, and check_set reports an orphan edit. The fixture is the
+lamp-arm record's edits, SC-008's fixture assembly."""
+
+from __future__ import annotations
+
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from benchhand_core.record.finding import Finding
+from benchhand_core.record.model import AnnotationEdits, AnnotationSet
+from benchhand_core.record.rules.annotations import check_set
+from benchhand_core.record.validate import validate
+
+FIXTURE = Path(__file__).parent / "annotation_fixtures" / "annotations.yaml"
+ANNOTATIONS = "design/annotations.yaml"
+DANGLING = "annotations.dangling_reference"
+
+Document = dict[str, Any]
+
+
+def _fixture() -> Document:
+    return yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))
+
+
+def _write(root: Path, document: Document) -> None:
+    (root / ANNOTATIONS).write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+
+def _at_annotations(findings: list[Finding]) -> list[tuple[str, str, str | None, str | None]]:
+    return [(f.code, f.severity.value, f.subject, f.pointer) for f in findings if f.path == ANNOTATIONS]
+
+
+def _messages(findings: list[Finding]) -> list[str]:
+    return [f.message for f in findings if f.path == ANNOTATIONS]
+
+
+def _edit_yaml(path: Path, change: Callable[[Document], None]) -> None:
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(document)
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+
+def test_the_fixture_assembly_validates_with_no_annotation_finding(lamp_arm: Path) -> None:
+    without = validate(lamp_arm)
+    shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
+    findings = validate(lamp_arm)
+    assert _at_annotations(findings) == []
+    assert findings == without
+
+
+def test_a_record_without_annotations_yaml_gives_no_annotation_finding(lamp_arm: Path) -> None:
+    assert not (lamp_arm / ANNOTATIONS).exists()
+    assert _at_annotations(validate(lamp_arm)) == []
+
+
+def test_removing_one_part_gives_one_dangling_reference_per_entry_that_named_it(lamp_arm: Path) -> None:
+    # LMP-0005 is named by the buy group, a callout (target and label) and the press_base_pin step's adds.
+    shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
+    shutil.rmtree(lamp_arm / "design" / "parts" / "LMP-0005")
+    assert _at_annotations(validate(lamp_arm)) == [
+        (DANGLING, "error", "LMP-0005", "/sets/arm_sub/groups/0/entry/members/0"),
+        (DANGLING, "error", "LMP-0005", "/sets/arm_sub/callouts/2/entry/target/PN"),
+        (DANGLING, "error", "LMP-0005", "/sets/arm_sub/assembly_steps/0/entry/adds/0"),
+    ]
+
+
+def _member(document: Document) -> None:
+    document["sets"]["arm_sub"]["groups"][0]["entry"]["members"][1] = "LMP-0999"
+
+
+def _occurrence(document: Document) -> None:
+    document["sets"]["arm_sub"]["assembly_steps"][1]["entry"]["fasteners"][0]["occurrence"] = "@ring-gone"
+
+
+def _feature(document: Document) -> None:
+    document["sets"]["LMP-0001"]["finishes"][0]["entry"]["target"]["feature"]["feature"] = "no_such_face"
+
+
+def _interface(document: Document) -> None:
+    document["sets"]["LMP-0001"]["welds"][1]["key"] = "IF-099"
+
+
+def _joint(document: Document) -> None:
+    document["sets"]["LMP-0001"]["welds"][0]["entry"]["joint"] = "J-099"
+
+
+def _step(document: Document) -> None:
+    document["sets"]["arm_sub"]["assembly_steps"][1]["entry"]["step"] = "no_such_step"
+
+
+@pytest.mark.parametrize(
+    ("change", "subject", "location", "entry"),
+    [
+        pytest.param(
+            _member, "LMP-0999", "/sets/arm_sub/groups/0/entry/members/1", "group edit buy_pins", id="pn"
+        ),
+        pytest.param(
+            _occurrence,
+            "@ring-gone",
+            "/sets/arm_sub/assembly_steps/1/entry/fasteners/0/occurrence",
+            "assembly step edit ring_base_step",
+            id="occurrence_ref",
+        ),
+        pytest.param(
+            _feature,
+            "LMP-0001 feature no_such_face",
+            "/sets/LMP-0001/finishes/0/entry/target/feature/feature",
+            "finish edit bed_face_finish",
+            id="target",
+        ),
+        pytest.param(
+            _interface,
+            "IF-099",
+            "/sets/LMP-0001/welds/1/key",
+            "weld edit no_interface_weld",
+            id="interface_id",
+        ),
+        pytest.param(
+            _joint, "J-099", "/sets/LMP-0001/welds/0/entry/joint", "weld edit base_weld", id="joint"
+        ),
+        pytest.param(
+            _step,
+            "no_such_step",
+            "/sets/arm_sub/assembly_steps/1/entry/step",
+            "assembly step edit ring_base_step",
+            id="step",
+        ),
+    ],
+)
+def test_each_kind_of_dangling_reference_gives_one_finding_naming_the_entry_and_the_id(
+    lamp_arm: Path, change: Callable[[Document], None], subject: str, location: str, entry: str
+) -> None:
+    document = _fixture()
+    change(document)
+    _write(lamp_arm, document)
+    findings = validate(lamp_arm)
+    assert _at_annotations(findings) == [(DANGLING, "error", subject, location)]
+    [message] = _messages(findings)
+    assert entry in message
+    assert subject in message
+
+
+def test_a_fastener_in_the_make_group_gives_one_located_finding(lamp_arm: Path) -> None:
+    document = _fixture()
+    make = {
+        "id": "make",
+        "kind": "sourcing",
+        "sourcing": {"make_buy": "make"},
+        "members": ["LMP-0002", "LMP-0005", "LMP-0003"],
+    }
+    document["sets"]["arm_sub"]["groups"].append({"id": "made_parts", "op": "add", "entry": make})
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == [
+        ("annotations.group_member", "error", "LMP-0005", "/sets/arm_sub/groups/3/entry/members/1")
+    ]
+
+
+def test_a_made_part_in_the_buy_group_gives_one_located_finding(lamp_arm: Path) -> None:
+    document = _fixture()
+    document["sets"]["arm_sub"]["groups"][0]["entry"]["members"].append("LMP-0002")
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == [
+        ("annotations.group_member", "error", "LMP-0002", "/sets/arm_sub/groups/0/entry/members/3")
+    ]
+
+
+def test_a_product_part_in_a_reference_group_gives_one_located_finding(lamp_arm: Path) -> None:
+    document = _fixture()
+    reference = {"id": "reference", "kind": "reference", "members": ["LMP-0002"]}
+    document["sets"]["arm_sub"]["groups"].append({"id": "reference_parts", "op": "add", "entry": reference})
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == [
+        ("annotations.group_member", "error", "LMP-0002", "/sets/arm_sub/groups/3/entry/members/0")
+    ]
+
+
+def test_a_callout_on_a_feature_of_another_kind_gives_one_located_finding(lamp_arm: Path) -> None:
+    # elbow_bore is the hole of IF-002's fits, not a thread
+    document = _fixture()
+    document["sets"]["arm_sub"]["callouts"][0]["entry"]["target"]["feature_kind"] = "thread"
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == [
+        (
+            "annotations.callout_kind",
+            "error",
+            "elbow_bore",
+            "/sets/arm_sub/callouts/0/entry/target/feature_kind",
+        )
+    ]
+
+
+def test_a_callout_on_a_thread_the_record_states_gives_no_finding(lamp_arm: Path) -> None:
+    document = _fixture()
+    thread = {"PN": "LMP-0010", "feature": {"feature": "thread_bore"}, "feature_kind": "thread"}
+    label = {"PN": "LMP-0010", "name": "Heat-set insert", "material": "Brass", "finish": "Cleaned"}
+    callout = {"id": "insert_thread", "op": "add", "entry": {"target": thread, "label": label}}
+    document["sets"]["arm_sub"]["callouts"].append(callout)
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == []
+
+
+def test_a_differing_material_gives_a_material_mismatch(lamp_arm: Path) -> None:
+    document = _fixture()
+    document["sets"]["LMP-0001"]["materials"][0]["entry"]["material"] = "ABS"
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == [
+        ("annotations.material_mismatch", "error", "LMP-0001", "/sets/LMP-0001/materials/0/entry/material")
+    ]
+
+
+def test_a_callout_label_with_a_differing_material_gives_a_material_mismatch(lamp_arm: Path) -> None:
+    document = _fixture()
+    document["sets"]["arm_sub"]["callouts"][0]["entry"]["label"]["material"] = "Steel"
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == [
+        (
+            "annotations.material_mismatch",
+            "error",
+            "LMP-0002",
+            "/sets/arm_sub/callouts/0/entry/label/material",
+        )
+    ]
+
+
+def _ring_base_torque(root: Path) -> None:
+    """The ring_base step of assembly.yaml states a known torque of 0.5 N_m."""
+
+    def change(document: Document) -> None:
+        step = next(op for op in document["operations"] if op["id"] == "ring_base")
+        step["torque"] = {
+            "status": "known",
+            "value": {"value": 0.5, "units": "N_m"},
+            "sources": [{"kind": "decision", "reference": "DR-004", "decision": "DR-004"}],
+            "basis": "user_declared",
+        }
+
+    _edit_yaml(root / "design" / "assembly.yaml", change)
+
+
+@pytest.mark.parametrize(
+    ("restated", "expected"),
+    [
+        pytest.param({"value": 500, "units": "N_mm"}, [], id="equal-in-another-unit"),
+        pytest.param(
+            {"value": 0.8, "units": "N_m"},
+            [
+                (
+                    "annotations.torque_mismatch",
+                    "error",
+                    "ring_base",
+                    "/sets/arm_sub/assembly_steps/1/entry/fasteners/0/torque",
+                )
+            ],
+            id="differing",
+        ),
+    ],
+)
+def test_a_restated_torque_is_the_steps(
+    lamp_arm: Path, restated: dict[str, Any], expected: list[Any]
+) -> None:
+    _ring_base_torque(lamp_arm)
+    document = _fixture()
+    document["sets"]["arm_sub"]["assembly_steps"][1]["entry"]["fasteners"][0]["torque"] = restated
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == expected
+
+
+def test_a_torque_restated_for_a_step_that_states_none_gives_a_torque_mismatch(lamp_arm: Path) -> None:
+    document = _fixture()
+    document["sets"]["arm_sub"]["assembly_steps"][1]["entry"]["fasteners"][0]["torque"] = {
+        "value": 0.5,
+        "units": "N_m",
+    }
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == [
+        (
+            "annotations.torque_mismatch",
+            "error",
+            "ring_base",
+            "/sets/arm_sub/assembly_steps/1/entry/fasteners/0/torque",
+        )
+    ]
+
+
+def test_an_edit_whose_target_is_gone_stays_in_the_file_and_gives_one_located_finding(lamp_arm: Path) -> None:
+    # no_link_callout removes the callout keyed by LMP-0003, which no other edit names
+    shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
+    before = (lamp_arm / ANNOTATIONS).read_bytes()
+    shutil.rmtree(lamp_arm / "design" / "parts" / "LMP-0003")
+    findings = validate(lamp_arm)
+    assert (lamp_arm / ANNOTATIONS).read_bytes() == before
+    assert _at_annotations(findings) == [(DANGLING, "error", "LMP-0003", "/sets/arm_sub/callouts/1/key/PN")]
+
+
+def test_a_set_for_a_subject_the_record_lacks_gives_one_dangling_reference(lamp_arm: Path) -> None:
+    document = _fixture()
+    document["sets"]["gone_sub"] = {
+        "notes": [{"id": "n", "op": "add", "entry": {"scope": "set", "text": "Hi"}}]
+    }
+    _write(lamp_arm, document)
+    assert _at_annotations(validate(lamp_arm)) == [(DANGLING, "error", "gone_sub", "/sets/gone_sub")]
+
+
+def _derived_set(groups: list[dict[str, Any]]) -> AnnotationSet:
+    return AnnotationSet.model_validate(
+        {
+            "subject": "arm_sub",
+            "groups": groups,
+            "callouts": [
+                {"origin": "derived", "entry": {"target": {"PN": "LMP-0003"}, "label": _label("LMP-0003")}}
+            ],
+            "materials": [],
+            "finishes": [],
+            "notes": [],
+            "welds": [],
+            "assembly_steps": [
+                {"origin": "derived", "entry": {"number": 1, "step": step, "adds": [], "fasteners": []}}
+                for step in ("press_base_pin", "ring_head")
+            ],
+        }
+    )
+
+
+def _label(pn: str) -> dict[str, str]:
+    return {"PN": pn, "name": "Upper link", "material": "Aluminum 6061-T6", "finish": "As machined; deburred"}
+
+
+def _group(group_id: str) -> dict[str, Any]:
+    return {"origin": "derived", "entry": {"id": group_id, "kind": "construction", "members": ["LMP-0002"]}}
+
+
+def test_check_set_with_every_key_derived_gives_no_orphan_edit() -> None:
+    edits = AnnotationEdits.model_validate(_fixture())
+    assert check_set(_derived_set([_group("retaining"), _group("construction")]), edits) == []
+
+
+def test_check_set_without_a_replaced_key_gives_one_orphan_edit() -> None:
+    edits = AnnotationEdits.model_validate(_fixture())
+    findings = check_set(_derived_set([_group("construction")]), edits)
+    assert [(f.code, f.severity.value, f.path, f.subject, f.pointer) for f in findings] == [
+        ("annotations.orphan_edit", "warning", ANNOTATIONS, "retaining_rings", "/sets/arm_sub/groups/1/key")
+    ]
+
+
+def test_check_set_counts_an_edited_entry_as_no_derived_one() -> None:
+    edits = AnnotationEdits.model_validate(_fixture())
+    edited = {"origin": "edited", "edit": "retaining_rings", "entry": _group("retaining")["entry"]}
+    findings = check_set(_derived_set([edited, _group("construction")]), edits)
+    assert [(f.code, f.pointer) for f in findings] == [
+        ("annotations.orphan_edit", "/sets/arm_sub/groups/1/key")
+    ]

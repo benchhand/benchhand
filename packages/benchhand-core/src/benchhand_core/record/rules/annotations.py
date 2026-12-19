@@ -2,22 +2,108 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The annotation edits in design/annotations.yaml (spec 005, FR-084): each edit's id appears once in its
-subject's set, across every entry kind, which the contract can't state. A record without the file gives no
-finding (FR-042). The reference, mismatch and orphan-edit rules (FR-040, FR-037) are spec 005's annotation rules
-task, T026 in its tasks.graph.json."""
+"""The annotation rules on design/annotations.yaml (spec 005, FR-035 to FR-037, FR-039, FR-040, FR-084;
+data-model.md, Annotation set and Edit identity), which the contract can't state. A record without the file gives
+no finding (FR-042).
+
+- Each edit's id appears once in its subject's set, across every entry kind: `annotations.duplicate_id`.
+- Every part, occurrence, feature, interface, joint and step an edit names, in its key or its entry, resolves in
+  the record, and so does each set's subject: `annotations.dangling_reference`, one per edit and id, at the first
+  place the edit names it. An edit whose key or target no longer resolves stays in the file: no rule writes it.
+  A group's key is a derived group's id, which only the derived set holds, so `check_set` checks it.
+- A material, and a callout label's material, is the part record's: `annotations.material_mismatch`.
+- A fastener's restated torque is its assembly step's: `annotations.torque_mismatch`. A step that states no known
+  torque can't confirm one.
+- A sourcing group holds only parts of its make_buy, so fasteners and purchased hardware go in buy, and no context
+  or tooling occurrence. A reference or construction group holds only context or tooling occurrences:
+  `annotations.group_member` (FR-035).
+- A callout on a feature names a kind the record gives that feature (annotation_index): `annotations.callout_kind`
+  (FR-036).
+
+`check_set(derived, edits)` is the Phase 4 entry: a replace or remove whose key matches no derived entry of the
+derived set is `annotations.orphan_edit`, a warning.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
+from benchhand_contracts.models.record.assembly_schema import Role
+from pydantic import ValidationError
 
 from benchhand_core.record import documents
-from benchhand_core.record.finding import Finding, error, pointer
-from benchhand_core.record.model import AnnotationEdits
+from benchhand_core.record.finding import Finding, error, pointer, warning
+from benchhand_core.record.model import AnnotationEdits, AnnotationSet, as_json
+from benchhand_core.record.rules import annotation_index
+from benchhand_core.record.rules.annotation_index import JsonMap, RecordIndex
+from benchhand_core.record.rules.roles import ResolvedOccurrence
+from benchhand_core.record.store import RecordRead
+from benchhand_core.record.units import Ordering, compare
 
 ANNOTATIONS = documents.ANNOTATIONS.path
 # The entry kinds of a set, as its keys name them, in the contract's order.
 ENTRY_KINDS = ("groups", "callouts", "materials", "finishes", "notes", "welds", "assembly_steps")
+SINGULAR = {
+    "groups": "group",
+    "callouts": "callout",
+    "materials": "material",
+    "finishes": "finish",
+    "notes": "note",
+    "welds": "weld",
+    "assembly_steps": "assembly step",
+}
+# The field of an entry that a replace or remove names as its key (FR-084); a note has none.
+KEY_FIELDS = {
+    "groups": "id",
+    "callouts": "target",
+    "materials": "body",
+    "finishes": "target",
+    "welds": "joint",
+    "assembly_steps": "step",
+}
+
+DANGLING = "annotations.dangling_reference"
+MATERIAL = "annotations.material_mismatch"
+TORQUE = "annotations.torque_mismatch"
+GROUP_MEMBER = "annotations.group_member"
+CALLOUT_KIND = "annotations.callout_kind"
+ORPHAN = "annotations.orphan_edit"
+
+Where = tuple[str | int, ...]
+
+
+@dataclass(frozen=True)
+class _Edit:
+    """One edit of a set, as its file states it, with its place."""
+
+    subject: str
+    kind: str
+    index: int
+    body: JsonMap
+
+    def at(self, *parts: str | int) -> str:
+        return pointer("sets", self.subject, self.kind, self.index, *parts)
+
+    @property
+    def name(self) -> str:
+        return f"the {SINGULAR[self.kind]} edit {self.body['id']} at sets/{self.subject}/{self.kind}/{self.index}"
+
+    @property
+    def entry(self) -> JsonMap | None:
+        return self.body.get("entry")
+
+
+@dataclass(frozen=True)
+class _Ref:
+    """One id an edit names. `resolves` is None when the record document that holds it didn't read."""
+
+    what: str
+    ident: str
+    where: Where
+    resolves: bool | None
 
 
 def _duplicate_ids(subject: str, edits: AnnotationEdits) -> Iterator[Finding]:
@@ -38,6 +124,299 @@ def _duplicate_ids(subject: str, edits: AnnotationEdits) -> Iterator[Finding]:
             seen.add(edit.id)
 
 
-def check(edits: AnnotationEdits) -> list[Finding]:
-    """The annotation findings on a contract-valid design/annotations.yaml."""
-    return [finding for subject in edits.sets for finding in _duplicate_ids(subject, edits)]
+# --- references ------------------------------------------------------------------------------------------
+
+
+def _part(record: RecordIndex, pn: str, where: Where) -> Iterator[_Ref]:
+    yield _Ref("part", pn, where, record.has_part(pn))
+
+
+def _part_ref(record: RecordIndex, ref: str, where: Where) -> Iterator[_Ref]:
+    """A part number, or an occurrence by `@` and its id."""
+    if not ref.startswith("@"):
+        yield from _part(record, ref, where)
+    else:
+        occurrences = record.occurrences
+        yield _Ref("occurrence", ref, where, None if occurrences is None else ref[1:] in occurrences)
+
+
+def _component(record: RecordIndex, pn: str, component: str, where: Where) -> Iterator[_Ref]:
+    components = (record.parts[pn].get("intent") or {}).get("components") or []
+    held = {item.get("id") for item in components if isinstance(item, Mapping)}
+    yield _Ref("component", f"{pn} component {component}", where, component in held)
+
+
+def _target(record: RecordIndex, target: JsonMap, where: Where) -> Iterator[_Ref]:
+    """A part, and the feature, region and component of it that `target` names. Only a part record that read is
+    checked for what it declares."""
+    pn = target["PN"]
+    yield from _part(record, pn, (*where, "PN"))
+    feature = target.get("feature")
+    if feature is None or pn not in record.parts:
+        return
+    name = feature["feature"]
+    at = (*where, "feature")
+    yield _Ref("feature", f"{pn} feature {name}", (*at, "feature"), (pn, name) in record.features)
+    if "region" in feature:
+        region = feature["region"]
+        ident = f"{pn} feature {name} region {region}"
+        yield _Ref("region", ident, (*at, "region"), (pn, name, region) in record.regions)
+    if "component" in feature:
+        yield from _component(record, pn, feature["component"], (*at, "component"))
+
+
+def _body(record: RecordIndex, body: JsonMap, where: Where) -> Iterator[_Ref]:
+    pn = body["PN"]
+    yield from _part(record, pn, (*where, "PN"))
+    if "component" in body and pn in record.parts:
+        yield from _component(record, pn, body["component"], (*where, "component"))
+
+
+def _joint(record: RecordIndex, joint: str, where: Where) -> Iterator[_Ref]:
+    """An interface by its IF- id, or an assembly joint."""
+    if joint.startswith("IF-"):
+        yield _Ref(
+            "interface", joint, where, None if record.interfaces is None else joint in record.interfaces
+        )
+    else:
+        yield _Ref("joint", joint, where, None if record.joints is None else joint in record.joints)
+
+
+def _step(record: RecordIndex, step: str, where: Where) -> Iterator[_Ref]:
+    yield _Ref("assembly step", step, where, None if record.steps is None else step in record.steps)
+
+
+Refs = Callable[[RecordIndex, Any, Where], Iterator[_Ref]]
+# What a replace or remove key names, per entry kind; the same field of the entry names the same.
+_KEY_REFS: Mapping[str, Refs] = {
+    "callouts": _target,
+    "materials": _body,
+    "finishes": _target,
+    "welds": _joint,
+    "assembly_steps": _step,
+}
+
+
+def _members(refs: Refs, items: list[Any], where: Where) -> Callable[[RecordIndex], Iterator[_Ref]]:
+    def walk(record: RecordIndex) -> Iterator[_Ref]:
+        for position, item in enumerate(items):
+            yield from refs(record, item, (*where, position))
+
+    return walk
+
+
+def _entry_refs(record: RecordIndex, kind: str, entry: JsonMap) -> Iterator[_Ref]:
+    if kind == "groups":
+        yield from _members(_part_ref, entry["members"], ("entry", "members"))(record)
+    elif kind == "callouts":
+        yield from _target(record, entry["target"], ("entry", "target"))
+        yield from _part(record, entry["label"]["PN"], ("entry", "label", "PN"))
+    elif kind == "assembly_steps":
+        yield from _step_refs(record, entry)
+    elif kind in _KEY_REFS:
+        field = KEY_FIELDS[kind]
+        yield from _KEY_REFS[kind](record, entry[field], ("entry", field))
+
+
+def _edit_refs(record: RecordIndex, edit: _Edit) -> Iterator[_Ref]:
+    """Every id `edit` names, its key's first. A group's key is no record id (module docstring)."""
+    key, entry = edit.body.get("key"), edit.entry
+    if key is not None and edit.kind in _KEY_REFS:
+        yield from _KEY_REFS[edit.kind](record, key, ("key",))
+    if entry is not None:
+        yield from _entry_refs(record, edit.kind, entry)
+
+
+def _step_refs(record: RecordIndex, entry: JsonMap) -> Iterator[_Ref]:
+    yield from _step(record, entry["step"], ("entry", "step"))
+    yield from _members(_part_ref, entry["adds"], ("entry", "adds"))(record)
+    for position, fastener in enumerate(entry["fasteners"]):
+        yield from _part_ref(record, fastener["occurrence"], ("entry", "fasteners", position, "occurrence"))
+
+
+def _dangling(record: RecordIndex, edit: _Edit) -> Iterator[Finding]:
+    """One finding per id `edit` names that doesn't resolve, at the first place it names it."""
+    reported: set[str] = set()
+    for ref in _edit_refs(record, edit):
+        if ref.resolves is not False or ref.ident in reported:
+            continue
+        reported.add(ref.ident)
+        message = f"{edit.name} names the {ref.what} {ref.ident}, which the record doesn't hold"
+        yield error(DANGLING, ANNOTATIONS, message, pointer=edit.at(*ref.where), subject=ref.ident)
+
+
+def _subject(record: RecordIndex, subject: str) -> Iterator[Finding]:
+    """The set's subject: a part, or a subassembly while assembly.yaml reads."""
+    if record.has_part(subject) or record.subassemblies is None or subject in record.subassemblies:
+        return
+    message = f"the set sets/{subject} is for {subject}, which is no part or subassembly of the record"
+    yield error(DANGLING, ANNOTATIONS, message, pointer=pointer("sets", subject), subject=subject)
+
+
+# --- the record's values ----------------------------------------------------------------------------------
+
+
+def _material_mismatch(
+    edit: _Edit, pn: str, stated: str, record: RecordIndex, where: Where
+) -> Iterator[Finding]:
+    part = record.parts.get(pn)
+    if part is None or stated == part.get("material"):
+        return
+    message = f"{edit.name} states a material for {pn} that differs from its part record's material"
+    yield error(MATERIAL, ANNOTATIONS, message, pointer=edit.at(*where), subject=pn)
+
+
+def _materials(record: RecordIndex, edit: _Edit) -> Iterator[Finding]:
+    """A material entry's material, and a callout label's, is its part record's (FR-037)."""
+    entry = edit.entry
+    if entry is None:
+        return
+    if edit.kind == "materials":
+        yield from _material_mismatch(
+            edit, entry["body"]["PN"], entry["material"], record, ("entry", "material")
+        )
+    elif edit.kind == "callouts":
+        label = entry["label"]
+        yield from _material_mismatch(
+            edit, label["PN"], label["material"], record, ("entry", "label", "material")
+        )
+
+
+def _quantity(value: Any) -> Quantity | Quantity4 | None:
+    if not isinstance(value, Mapping):
+        return None
+    try:
+        return Quantity4.model_validate(value) if "lower" in value else Quantity.model_validate(value)
+    except ValidationError:
+        return None
+
+
+def _step_torque(step: JsonMap) -> Quantity | Quantity4 | None:
+    """The known torque the assembly step states, or None."""
+    fact = step.get("torque")
+    if not isinstance(fact, Mapping) or fact.get("status") != "known":
+        return None
+    return _quantity(fact.get("value"))
+
+
+def _torques(record: RecordIndex, edit: _Edit) -> Iterator[Finding]:
+    """Each fastener's restated torque is its step's (FR-039; plan M9). A step that doesn't resolve has its
+    dangling reference instead."""
+    entry = edit.entry
+    if (
+        edit.kind != "assembly_steps"
+        or entry is None
+        or record.steps is None
+        or entry["step"] not in record.steps
+    ):
+        return
+    stated = _step_torque(record.steps[entry["step"]])
+    for position, fastener in enumerate(entry["fasteners"]):
+        if "torque" not in fastener:
+            continue
+        restated = _quantity(fastener["torque"])
+        if stated is not None and restated is not None and compare(restated, stated) is Ordering.equal:
+            continue
+        message = (
+            f"{edit.name} restates a torque for {fastener['occurrence']} that differs from the torque of the "
+            f"assembly step {entry['step']}, or that step states no known torque"
+        )
+        where = edit.at("entry", "fasteners", position, "torque")
+        yield error(TORQUE, ANNOTATIONS, message, pointer=where, subject=entry["step"])
+
+
+def _misplaced(record: RecordIndex, group: JsonMap, member: str) -> str | None:
+    """Why `member` doesn't belong in `group` (FR-035), or None."""
+    role = record.role(member)
+    if group["kind"] == "sourcing":
+        if role in (Role.context, Role.tooling):
+            return f"it is a {role.value} occurrence, which goes in a reference or construction group"
+        sourcing = record.sourcing(member)
+        wanted = group["sourcing"]["make_buy"]
+        if sourcing is not None and sourcing != wanted:
+            return f"its part is {sourcing}, so it belongs in the {sourcing} group, not the {wanted} group"
+    elif group["kind"] in ("reference", "construction") and role in (Role.product, Role.kit):
+        return f"it is a {role.value} occurrence, not reference or construction geometry"
+    return None
+
+
+def _group_members(record: RecordIndex, edit: _Edit) -> Iterator[Finding]:
+    entry = edit.entry
+    if edit.kind != "groups" or entry is None:
+        return
+    for position, member in enumerate(entry["members"]):
+        reason = _misplaced(record, entry, member)
+        if reason is not None:
+            message = f"{edit.name} puts {member} in the group {entry['id']}: {reason}"
+            where = edit.at("entry", "members", position)
+            yield error(GROUP_MEMBER, ANNOTATIONS, message, pointer=where, subject=member)
+
+
+def _callout_kind(record: RecordIndex, edit: _Edit) -> Iterator[Finding]:
+    """A callout on a feature names a kind the record gives the feature (FR-036). A feature that doesn't
+    resolve has its dangling reference instead."""
+    entry = edit.entry
+    if edit.kind != "callouts" or entry is None:
+        return
+    target = entry["target"]
+    kind, feature = target.get("feature_kind"), target.get("feature")
+    if kind is None or feature is None or target["PN"] not in record.parts:
+        return
+    declared = (target["PN"], feature["feature"])
+    if declared not in record.features or kind in record.kinds.get(declared, frozenset()):
+        return
+    message = (
+        f"{edit.name} calls out {target['PN']} feature {feature['feature']} as a {kind}, which the record "
+        "doesn't state that feature is"
+    )
+    where = edit.at("entry", "target", "feature_kind")
+    yield error(CALLOUT_KIND, ANNOTATIONS, message, pointer=where, subject=feature["feature"])
+
+
+RULES = (_dangling, _materials, _torques, _group_members, _callout_kind)
+
+
+def _edits(document: JsonMap) -> Iterator[_Edit]:
+    for subject, edit_set in document["sets"].items():
+        for kind in ENTRY_KINDS:
+            for position, body in enumerate(edit_set.get(kind) or ()):
+                yield _Edit(subject, kind, position, body)
+
+
+def check(
+    edits: AnnotationEdits,
+    read: RecordRead,
+    resolved: Mapping[str, ResolvedOccurrence] | None = None,
+) -> list[Finding]:
+    """The annotation findings on a contract-valid design/annotations.yaml, against the record `read`;
+    `resolved` is its occurrences' role resolution, None where that can't run."""
+    findings = [finding for subject in edits.sets for finding in _duplicate_ids(subject, edits)]
+    record = annotation_index.index(read, resolved)
+    document = as_json(edits)
+    for subject in document["sets"]:
+        findings.extend(_subject(record, subject))
+    for edit in _edits(document):
+        for rule in RULES:
+            findings.extend(rule(record, edit))
+    return findings
+
+
+def check_set(derived: AnnotationSet, edits: AnnotationEdits) -> list[Finding]:
+    """The orphan edits of `derived`'s subject (FR-084): each replace or remove whose key matches no entry of
+    `derived` marked derived. `derived` is the set the record derives before the edits apply, since a removed
+    entry is left out once they do."""
+    document = as_json(edits)
+    edit_set = document["sets"].get(derived.subject)
+    if edit_set is None:
+        return []
+    entries = as_json(derived)
+    findings: list[Finding] = []
+    for kind, field in KEY_FIELDS.items():
+        keys = [item["entry"][field] for item in entries[kind] if item["origin"] == "derived"]
+        for position, body in enumerate(edit_set.get(kind) or ()):
+            if body["op"] == "add" or body["key"] in keys:
+                continue
+            edit = _Edit(derived.subject, kind, position, body)
+            message = f"{edit.name} names a key that no derived {SINGULAR[kind]} of the set holds"
+            findings.append(warning(ORPHAN, ANNOTATIONS, message, pointer=edit.at("key"), subject=body["id"]))
+    return findings
