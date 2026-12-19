@@ -23,8 +23,10 @@ from pathlib import Path, PurePosixPath
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding, error
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.ignore import is_junk
 from benchhand_core.record.store import project_file, read_bounded
+from benchhand_core.storage.inside import FileOverCapError, read_regular
 
 # Version snapshots, check bundles and releases are sealed: their bytes are what a digest or a seal states,
 # so no rule rewrites them, even when they hold v2 forms.
@@ -140,15 +142,30 @@ def scan(root: Path, folder: str = documents.LEGACY) -> tuple[Inventory, list[Fi
 MAX_COPY_BYTES = 512 * 1024 * 1024
 """The bytes the dry run's validation copy may hold in all (CWE-400): a large honest record can't fill the temporary
 volume. Past it the copy stops with `migrate.copy_too_large`, before the file that would pass it is copied whole.
-The count is of the bytes the copy holds, each file's rewritten bytes in place of its own where a rule changed it."""
+The count is of the bytes the copy holds, each file's rewritten bytes in place of its own where a rule changed it.
+A large file in a folder no validation rule reads (`UNREAD_FOLDERS`) is held as an empty file of its name, so it
+takes no bytes: see `_stand_in`."""
 _CHUNK = 1024 * 1024
+_STAND_IN_OVER = 1024 * 1024
+"""A file in an `UNREAD_FOLDERS` folder above this many bytes is held empty; one at or below it is copied whole."""
+UNREAD_FOLDERS = frozenset({"motion"})
+"""The closed allow-list of folders, each directly below hw/ (design/ in the copy), whose large files the validation
+copy holds empty (docs/contract/record-migration.md, Dry run). A folder is on it only when no validation rule reads
+a file in it by its bytes: the record reader opens fixed names and the parts/, decisions/ and
+manufacturing/guidelines/ folders only; a fact's source artifact lies under manufacturing/sources/ or a part's
+sources/ (Common.artifact_path, with no `..` part, and the scan refuses a linked folder); the anchor and the
+downgrade rule read sealed history, which the copy doesn't hold, of a frozen record, which the dry run refuses before
+it copies. The one rule that may open a file there is a verification evidence cell, which judges only that the file
+is a regular file it can open (`evidence_cells._probe`): an empty file it can open gives the same verdict. Every
+other file, a record document or a file whose folder is not on this list, is copied whole and counted."""
 
 
 def _over_budget(relative: str) -> RecordError:
     return RecordError(
         relative,
-        f"the validation copy would pass {MAX_COPY_BYTES:,} bytes with this file; the dry run must copy every file "
-        "under hw/ outside sealed history to validate the record, cited by it or not",
+        f"the validation copy would pass {MAX_COPY_BYTES:,} bytes with this file; the dry run copies every file "
+        "under hw/ outside sealed history whole, except a file over 1 MiB in a folder no validation rule reads "
+        f"({', '.join(f'{name}/' for name in sorted(UNREAD_FOLDERS))})",
         code="migrate.copy_too_large",
     )
 
@@ -195,12 +212,31 @@ def _copy_file(source: Path, copy: Path, relative: str, budget: int, rewritten: 
     return _stream(source, copy, relative, budget)
 
 
+def _stand_in(source: Path, copy: Path, relative: str) -> bool:
+    """Hold `source`, the resolved place of `relative`, at `copy` as an empty file of its name, and say so, when it
+    lies in an `UNREAD_FOLDERS` folder and is a regular file above `_STAND_IN_OVER` bytes. It is read first, as
+    the evidence probe reads it (`read_regular`, `MAX_TEXT_BYTES`), so one that can't be read still refuses the copy; the name stays, so the copy still
+    holds every file. Anything else is left to `_copy_file`: it is copied whole, or refused."""
+    below = PurePosixPath(relative).relative_to(documents.LEGACY).parts
+    if len(below) < 2 or below[0] not in UNREAD_FOLDERS:
+        return False
+    status = source.lstat()
+    if not stat.S_ISREG(status.st_mode) or status.st_size <= _STAND_IN_OVER:
+        return False
+    try:  # read as the evidence probe reads it, so a file it would find unreadable still refuses the copy
+        read_regular(source, MAX_TEXT_BYTES)
+    except FileOverCapError:
+        pass  # the probe doesn't read one past its cap either
+    copy.write_bytes(b"")
+    return True
+
+
 def copy_for_validation(
     root: Path, inventory: Inventory, target: Path, rewritten: Mapping[str, bytes] | None = None
 ) -> None:
     """Copy every file of `inventory` outside sealed history to `target`, a fresh project root, each from
-    hw/ to its place under design/ (`copied`). The dry run copies all of them, cited by the record or not: what
-    validation reads is found by validating, not known beforehand, so no file can be left out. Each is resolved
+    hw/ to its place under design/ (`copied`). The dry run copies each whole, except a large file in a folder no
+    validation rule reads (`UNREAD_FOLDERS`), which it holds empty (`_stand_in`). Each is resolved
     inside the project first, as the record reader resolves it (`project_file`): one that resolves outside it now,
     though the scan found it inside, gives `record.path_refused`. A symbolic link becomes a copy of the file it
     resolves to, so the copy holds no link out of itself. Anything that resolves to other than a regular file is
@@ -216,7 +252,10 @@ def copy_for_validation(
             continue
         source, copy = project_file(root, relative), target / copied(relative)
         copy.parent.mkdir(parents=True, exist_ok=True)
-        budget -= _copy_file(source, copy, relative, budget, (rewritten or {}).get(relative))
+        changed = (rewritten or {}).get(relative)
+        if changed is None and _stand_in(source, copy, relative):
+            continue
+        budget -= _copy_file(source, copy, relative, budget, changed)
 
 
 def copy_complete(inventory: Inventory, target: Path) -> Finding | None:

@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/model/build.schema.json",
+  "title": "model.build arguments, provisional",
+  "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "parts": {
+      "description": "The parts to build, at least one and at most 5,000, each once; absent builds every part of the record",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5000,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../record/common.schema.json#/$defs/pn"
+      }
+    },
+    "kernel": {
+      "description": "The kernel every part's model.py must declare; absent takes each part's own (FR-008)",
+      "$ref": "../provider/protocol.schema.json#/$defs/KernelName"
+    },
+    "idempotency_key": {
+      "description": "The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)",
+      "$ref": "../jobs/job.schema.json#/$defs/IdempotencyKey"
+    }
+  },
+  "examples": [
+    {},
+    {
+      "parts": [
+        "LMP-0003",
+        "LMP-0004"
+      ],
+      "kernel": "build123d",
+      "idempotency_key": "build:2026-12-18:01"
+    }
+  ],
+  "$defs": {
+    "BuildPayload": {
+      "description": "The result of a build, the parent job's finalised payload, whether the call waited or not (FR-016, FR-057, FR-064). job_id names the parent job and its staging folder. parts holds one row per requested part, in request order. A failed or cancelled build carries the same payload in its error envelope, and nothing is staged",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "parts",
+        "assembly"
+      ],
+      "properties": {
+        "job_id": {
+          "description": "The parent build job, which names the staged build's folder",
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "parts": {
+          "description": "One row per requested part, at most 5,000",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/BuildPartRow"
+          }
+        },
+        "assembly": {
+          "description": "The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it",
+          "$ref": "#/$defs/BuildAssemblyState"
+        }
+      },
+      "examples": [
+        {
+          "job_id": "build-01JDQ4",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "state": "reused"
+            },
+            {
+              "pn": "LMP-0003",
+              "state": "built"
+            }
+          ],
+          "assembly": "built"
+        },
+        {
+          "job_id": "build-01JDQ5",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "state": "built"
+            },
+            {
+              "pn": "LMP-0003",
+              "state": "failed",
+              "error": {
+                "code": "kernel.model_raised",
+                "message": "ValueError: fillet radius 4.0 is larger than the edge allows",
+                "file": "design/parts/LMP-0003/model.py",
+                "line": 42
+              }
+            },
+            {
+              "pn": "LMP-0004",
+              "state": "cancelled"
+            },
+            {
+              "pn": "LMP-0005",
+              "state": "not_run"
+            }
+          ],
+          "assembly": "not_run"
+        }
+      ]
+    },
+    "BuildPartRow": {
+      "description": "What became of one requested part: built in its kernel provider, reused from its stored build, failed with its error, cancelled when its child job was stopped, or not_run when no child reached it (FR-064). error is present exactly when state is failed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "state"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "state": {
+          "$ref": "#/$defs/BuildPartState"
+        },
+        "error": {
+          "$ref": "#/$defs/BuildPartError"
+        }
+      },
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "const": "failed"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "error"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "error"
+          ]
+        }
+      }
+    },
+    "BuildPartState": {
+      "description": "A part's state at the end of a build",
+      "enum": [
+        "built",
+        "reused",
+        "failed",
+        "cancelled",
+        "not_run"
+      ]
+    },
+    "BuildAssemblyState": {
+      "description": "The state of a build's assembly request",
+      "enum": [
+        "built",
+        "reused",
+        "not_run"
+      ]
+    },
+    "BuildPartError": {
+      "description": "Why a part failed: its code, such as kernel.glb_disagrees or kernel.worker_died, the error text and, for a model error, the project-relative file and line (FR-003). line needs file",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+        },
+        "message": {
+          "description": "The error text, 1 to 4,000 characters",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "file": {
+          "$ref": "../common/finding.schema.json#/$defs/ProjectPath"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "dependentRequired": {
+        "line": [
+          "file"
+        ]
+      }
+    }
+  }
+}

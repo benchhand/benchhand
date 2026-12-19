@@ -4,14 +4,6 @@ direction: right
 "aggregate__provider_protocol__KernelStepQueryOutput": {
   class: aggregate
   label: "KernelStepQueryOutput"
-  "provider_protocol__KernelStepQueryOutput": {
-    class: owned
-    label: "KernelStepQueryOutput  «type»"
-    shape: sql_table
-    "operation": "const step_query" { constraint: "req" }
-    "kernel": "KernelIdentity" { constraint: "req" }
-    "values": "KernelStepQueryValues" { constraint: "req" }
-  }
   "provider_protocol__KernelStepQueryValues": {
     class: union
     label: "KernelStepQueryValues  «union»"
@@ -42,6 +34,14 @@ direction: right
     shape: sql_table
     "distance_mm": "number" { constraint: "req" }
   }
+  "provider_protocol__KernelStepQueryOutput": {
+    class: owned
+    label: "KernelStepQueryOutput  «type»"
+    shape: sql_table
+    "operation": "const step_query" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "KernelStepQueryValues" { constraint: "req" }
+  }
 }
 "stub__provider_protocol__KernelIdentity": {
   class: stub
@@ -58,6 +58,6 @@ direction: right
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepBoundsValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepDistanceValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
-"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepBoundsValue"."bounds_mm" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepBoundsValue__bounds_mm": "bounds_mm [1]" { class: composition }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput"."values" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": "values [1]" { class: composition }

@@ -147,6 +147,16 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.result": _not_built("jobs.result"),  # STUB(bhn-3ca0.1)
         "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
+        # Spec 016's kernel tools: each model.* tool is behind the flag kernel-tools. STUB(bhn-ktmb): each body
+        # lands with its K-block; sdk.describe's with K2.
+        "model.build": _not_built("model.build"),  # STUB(bhn-ktmb)
+        "model.diff": _not_built("model.diff"),  # STUB(bhn-ktmb)
+        "model.export": _not_built("model.export"),  # STUB(bhn-ktmb)
+        "model.inspect": _not_built("model.inspect"),  # STUB(bhn-ktmb)
+        "model.interference": _not_built("model.interference"),  # STUB(bhn-ktmb)
+        "model.mass_props": _not_built("model.mass_props"),  # STUB(bhn-ktmb)
+        "model.measure": _not_built("model.measure"),  # STUB(bhn-ktmb)
+        "model.section": _not_built("model.section"),  # STUB(bhn-ktmb)
         "project.open": _placeholder("project.open"),  # STUB(bhn-mzzfr)
         "provider.cli": _provider_cli("provider.cli"),
         "provider.cli_admin": _provider_cli("provider.cli_admin"),
@@ -157,6 +167,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "record.write_decision": _record_write_decision,
         "result.retrieve": _result_retrieve,
         "rules.compile": _rules_compile,
+        "sdk.describe": _not_built("sdk.describe"),  # STUB(bhn-ktmb)
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
         "version.seal": _placeholder("version.seal"),  # STUB(bhn-mol-9jv.4)

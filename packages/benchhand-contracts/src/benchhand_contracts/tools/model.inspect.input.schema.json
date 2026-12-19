@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/model.inspect.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InspectInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of model.inspect: a version and the parts to inspect (absent inspects every part), or a STEP file in the project with its select (FR-035). Exactly one of version and step: step needs select, select needs step, and parts needs version",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "$ref": "#/$defs/model.export.VersionSelector"
+    },
+    "parts": {
+      "description": "At most 5,000 part numbers, each once",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5000,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/record.common.pn"
+      }
+    },
+    "step": {
+      "description": "A STEP file inside the project, project-relative, that the host opens through spec 011's containment (011 FR-065)",
+      "$ref": "#/$defs/common.finding.ProjectPath"
+    },
+    "select": {
+      "$ref": "#/$defs/provider.protocol.KernelStepSelect"
+    }
+  },
+  "dependentRequired": {
+    "step": [
+      "select"
+    ],
+    "select": [
+      "step"
+    ],
+    "parts": [
+      "version"
+    ]
+  },
+  "oneOf": [
+    {
+      "required": [
+        "version"
+      ]
+    },
+    {
+      "required": [
+        "step"
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "version": "v4",
+      "parts": [
+        "LMP-0003"
+      ]
+    },
+    {
+      "step": "design/studies/bracket.step",
+      "select": {
+        "kind": "faces"
+      }
+    },
+    {
+      "step": "design/studies/bracket.step",
+      "select": {
+        "kind": "distance",
+        "from": {
+          "face": 3
+        },
+        "to": {
+          "point": [
+            10,
+            0,
+            0
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "common.finding.ProjectPath": {
+      "description": "A file path relative to the project root, with / separators, no .. segment and no drive letter",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/\\\\][^\\\\]*$",
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|$)|^[A-Za-z]:"
+      }
+    },
+    "jobs.job.JobId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "model.export.StagedBuildRef": {
+      "description": "A staged build, by the job id that names its folder under .benchhand/staging/",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "staged"
+      ],
+      "properties": {
+        "staged": {
+          "$ref": "#/$defs/jobs.job.JobId"
+        }
+      }
+    },
+    "model.export.VersionSelector": {
+      "description": "The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/record.common.version"
+        },
+        {
+          "$ref": "#/$defs/model.export.StagedBuildRef"
+        }
+      ]
+    },
+    "provider.protocol.KernelPointRef": {
+      "description": "A point, in mm",
+      "type": "object",
+      "properties": {
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "point": [
+            0,
+            0,
+            12.5
+          ]
+        }
+      ]
+    },
+    "provider.protocol.KernelStepBounds": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "bounds"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kind": "bounds"
+        }
+      ]
+    },
+    "provider.protocol.KernelStepDistance": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "distance"
+        },
+        "from": {
+          "$ref": "#/$defs/provider.protocol.KernelStepEndpoint"
+        },
+        "to": {
+          "$ref": "#/$defs/provider.protocol.KernelStepEndpoint"
+        }
+      },
+      "required": [
+        "kind",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kind": "distance",
+          "from": {
+            "face": 3
+          },
+          "to": {
+            "face": 8
+          }
+        }
+      ]
+    },
+    "provider.protocol.KernelStepEndpoint": {
+      "description": "A distance's endpoint: a B-rep face of the file by its index, or a point",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/provider.protocol.KernelStepFace"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.KernelPointRef"
+        }
+      ]
+    },
+    "provider.protocol.KernelStepFace": {
+      "type": "object",
+      "properties": {
+        "face": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "face"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "face": 3
+        }
+      ]
+    },
+    "provider.protocol.KernelStepFaces": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "faces"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kind": "faces"
+        }
+      ]
+    },
+    "provider.protocol.KernelStepSelect": {
+      "description": "What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/provider.protocol.KernelStepFaces"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.KernelStepBounds"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.KernelStepDistance"
+        }
+      ]
+    },
+    "record.common.pn": {
+      "description": "A part number",
+      "type": "string",
+      "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
+    },
+    "record.common.version": {
+      "description": "A built version label",
+      "type": "string",
+      "pattern": "^v[1-9][0-9]*$"
+    }
+  }
+}

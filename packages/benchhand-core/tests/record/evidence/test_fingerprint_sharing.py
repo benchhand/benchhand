@@ -26,8 +26,9 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 
 PARTS, STEPS, INTERFACES = 400, 2000, 300  # parts, and the assembly's step cap (FR-055) and many interfaces
-# sha256 of the fingerprints of every subject of `at_the_caps`, as canonical JSON, on main at 9a74bc4b
-GOLDEN = "0ce06be4f04fa7ab23bca5da634b008106dee3db3728cce46f38b2742c88f01c"
+# sha256 of the fingerprints of every subject of `at_the_caps`, as canonical JSON, on main at 9a74bc4b, retaken when
+# each step's order values came to hold the whole sequence (bhn-mol-592.13): the sharing itself changes no digest.
+GOLDEN = "6b974fd83df0d658c0ae6ed72300a13dd4e4760d00128a9cd141a3a1cf4d26f2"
 
 
 def at_the_caps() -> RecordView:

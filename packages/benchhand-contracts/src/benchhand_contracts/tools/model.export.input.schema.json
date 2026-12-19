@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/model.export.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/model/export.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "model.export arguments, provisional",
+  "description": "Provisional: the arguments of model.export (spec 016, FR-030 to FR-033, FR-065). The root carries the ModelExportTool descriptor, and the payload is ExportPayload. version names a sealed version or a staged build, which the host resolves once per call; parts limits the export to those parts; formats names stl, 3mf or both",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "formats"
+  ],
+  "properties": {
+    "version": {
+      "$ref": "#/$defs/model.export.VersionSelector"
+    },
+    "parts": {
+      "description": "The parts to export, at least one and at most 5,000, each once; absent exports every part of the version",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5000,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/record.common.pn"
+      }
+    },
+    "formats": {
+      "description": "stl, 3mf or both, each once",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/provider.protocol.KernelExportFormat"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "v4",
+      "formats": [
+        "stl",
+        "3mf"
+      ]
+    },
+    {
+      "version": {
+        "staged": "build-01JDQ4"
+      },
+      "parts": [
+        "LMP-0003"
+      ],
+      "formats": [
+        "3mf"
+      ]
+    }
+  ],
+  "$defs": {
+    "jobs.job.JobId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "model.export.StagedBuildRef": {
+      "description": "A staged build, by the job id that names its folder under .benchhand/staging/",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "staged"
+      ],
+      "properties": {
+        "staged": {
+          "$ref": "#/$defs/jobs.job.JobId"
+        }
+      }
+    },
+    "model.export.VersionSelector": {
+      "description": "The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/record.common.version"
+        },
+        {
+          "$ref": "#/$defs/model.export.StagedBuildRef"
+        }
+      ]
+    },
+    "provider.protocol.KernelExportFormat": {
+      "description": "An export format",
+      "enum": [
+        "stl",
+        "3mf"
+      ]
+    },
+    "record.common.pn": {
+      "description": "A part number",
+      "type": "string",
+      "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
+    },
+    "record.common.version": {
+      "description": "A built version label",
+      "type": "string",
+      "pattern": "^v[1-9][0-9]*$"
+    }
+  }
+}

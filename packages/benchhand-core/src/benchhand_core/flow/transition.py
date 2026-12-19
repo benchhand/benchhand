@@ -113,6 +113,7 @@ from benchhand_core.flow.activation import (
     edge_activation,
     gate_activation,
     gate_context,
+    interval_facts,
     read_sealed_version,
     refused_sealed_version,
     routed_versions,
@@ -124,7 +125,9 @@ from benchhand_core.flow.decision_request import (
     CHECKS_TOOL,
     GUIDE_TOOL,
     TRANSITION_TOOL,
+    IntervalFacts,
     RequestContext,
+    accepting_decision,
     decision_for_request,
     engine_void,
     provisional_for_request,
@@ -172,7 +175,7 @@ from benchhand_core.flow.next_actions import (
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
-from benchhand_core.flow.snapshot import Sealed, sealed_record, sealed_snapshot, unsealed_items
+from benchhand_core.flow.snapshot import Sealed, read_sealed, sealed_record, unsealed_items
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.evidence.reader import (
@@ -208,13 +211,25 @@ _NO_EVIDENCE = (
     "an approval needs the evidence digest of a built version, and the call names none that forms one"
 )
 _EVIDENCE_UNAVAILABLE_ACTION = "Name a built version in the step; the approval records its evidence digest."
+_NOT_UPGRADED = (
+    "an approval needs the evidence digest of a built version, and the record snapshot of the version the call "
+    "names doesn't upgrade to the current record version, so it forms none; the findings after this one name each "
+    "upgrade gap"
+)
+_NOT_UPGRADED_ACTION = (
+    "Build a new version of the record as it reads now, and name it in the step: sealed history isn't edited."
+)
 _TARGET_AMBIGUOUS = "more than one step could take this call, one of them a recorded step, so it needs `to`"
 _TARGET_AMBIGUOUS_ACTION = "Repeat the call with `to` naming the stage of one of the candidate edges."
 _REFRESH_FAILED = "the selection refresh stopped after the advance was committed; the advance stands"
 _REFRESH_ACTION = "Run the selection refresh again; the next advance runs it too."
-_UNPROVED = "a staged gate's human step needs the full sweep of its version to leave no between-sample interval unproved"
+_UNPROVED = (
+    "a staged gate's human step needs the full sweep of its version to leave no between-sample interval unproved, "
+    "or an accepted decision on that version that accepts them"
+)
 _UNPROVED_ACTION = (
-    "Run the full sweep on the version until it proves every interval; no decision accepts them yet."
+    "Run the full sweep on the version until it proves every interval, or ask the user whether to accept them "
+    "in a decision on that version."
 )
 _VOID_UNRECORDED = (
     "a pending VOID the engine can't record, as the decision it withdraws holds no evidence digest, holds its "
@@ -294,6 +309,9 @@ class TransitionState:
     # The requested version's folder, re-hashed once in `_load` for the gates, the digest and the snapshot, or why
     # its read refused; None when the request names no version.
     checked: SealedFolder | BuiltVersionError | None = None
+    # The upgrade gaps of the requested version's prototype snapshot, the migrate rules' findings that refused it,
+    # as `_snapshot` last read it; a refusal for want of an evidence digest carries them (px53.3 G3).
+    snapshot_gaps: tuple[Finding, ...] = ()
     edge: FlowEdge | None = None
     edge_index: int = 0
     step: Literal["provisional", "human"] = "human"
@@ -862,6 +880,14 @@ def _request_context(call: TransitionState, digest: str | None, sealed: Sealed |
     )
 
 
+def _intervals(call: TransitionState) -> IntervalFacts | None:
+    """What the full check of the request's version left of the between-sample intervals, with the record's
+    acceptances of them (FR-011); None without a full check whose sweep was assessed."""
+    assert call.record is not None
+    sealed = call.sealed.get(call.request.version or "")
+    return interval_facts(call.record, None if sealed is None else sealed.full_check)
+
+
 def _digest(call: TransitionState) -> str | None:
     """The evidence digest of the built version the call names (FR-032), from the folder `_load` checked; None when
     it names none, its folder's read refused, or none forms."""
@@ -882,7 +908,8 @@ def _snapshot(call: TransitionState) -> Sealed | None:
     if version is None or call.record is None or isinstance(checked, BuiltVersionError):
         return None
     root = root_path(call.boundary.root)
-    found = sealed_snapshot(root, call.record, checked or version, legacy_record=call.legacy_record)
+    found = read_sealed(root, call.record, checked or version, legacy_record=call.legacy_record)
+    call.snapshot_gaps = () if isinstance(found, Sealed) else found.gaps
     return found if isinstance(found, Sealed) else None
 
 
@@ -901,21 +928,25 @@ def _decision_refusal(call: TransitionState, edge: FlowEdge) -> FlowResult:
     return _refused(call, reason, [_step_call(call, edge, "Ask the user, then repeat the step")])
 
 
-def _unavailable() -> Finding:
-    """The refusal of FR-068: no built version forms the evidence digest an approval records."""
+def _unavailable(upgrade_gap: bool) -> Finding:
+    """The refusal of FR-068: no built version forms the evidence digest an approval records. With `upgrade_gap`,
+    the version names a prototype snapshot that migrate's rules can't upgrade (px53.3 G3)."""
     return error(
         "approval.evidence_unavailable",
         documents.DECISIONS_DIR,
-        _NO_EVIDENCE,
+        _NOT_UPGRADED if upgrade_gap else _NO_EVIDENCE,
         pointer="/version",
-        action=_EVIDENCE_UNAVAILABLE_ACTION,
+        action=_NOT_UPGRADED_ACTION if upgrade_gap else _EVIDENCE_UNAVAILABLE_ACTION,
     )
 
 
 def _no_evidence(call: TransitionState, edge: FlowEdge) -> FlowResult:
-    return _refused(
-        call, _NO_EVIDENCE, [_step_call(call, edge, "Name a built version in the step")], [_unavailable()]
-    )
+    """The refusal of a step whose version forms no evidence digest: its finding, then each upgrade gap of the
+    version's snapshot, the migrate rule's own finding."""
+    gaps = call.snapshot_gaps
+    reason = _NOT_UPGRADED if gaps else _NO_EVIDENCE
+    findings = [_unavailable(bool(gaps)), *gaps]
+    return _refused(call, reason, [_step_call(call, edge, "Name a built version in the step")], findings)
 
 
 def _check_approval(call: TransitionState) -> FlowResult | None:
@@ -1062,7 +1093,7 @@ def _human_approval(call: TransitionState, gate: DerivedGate) -> FlowResult | No
     if gate.kind is Kind.provisional_full_human:  # a staged gate's human step cites the packets it decided on
         found = call.sealed.get(call.request.version or "")
         evidence = () if found is None else (*found.evidence, *found.full_evidence)
-        context = dataclasses.replace(context, evidence=evidence)
+        context = dataclasses.replace(context, evidence=evidence, intervals=_intervals(call))
     try:  # without a digest the rules still judge the approval first; no decision built here is ever written
         call.decision = decision_for_request(context, call.request)
     except GateDecisionError as refusal:
@@ -1153,12 +1184,11 @@ def _failed_version(call: TransitionState, gate: DerivedGate) -> FlowResult | No
 
 def _sweep_unproved(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
     """Refuse a staged gate's human step, before any gate view is offered, unless the full check of its version has
-    sweep facts that leave no between-sample interval unproved (FR-016). This holds whatever the flow's sweep
-    requirement says. STUB(bhn-bdbzh): no decision accepts unproved intervals until a decision field says so, so
-    any interval left refuses the step."""
-    sealed = call.sealed.get(call.request.version or "")
-    full = None if sealed is None else sealed.full_check
-    if full is not None and full.sweep is not None and not full.sweep.unproved_intervals:
+    sweep facts that leave no between-sample interval unproved, or the record holds an accepted decision on that
+    same version that accepts the ones left (FR-016, FR-011). One on another version accepts none. This holds
+    whatever the flow's sweep requirement says, and a sweep not assessed is refused even with an acceptance."""
+    facts = _intervals(call)
+    if facts is not None and (not facts.left or accepting_decision(facts, call.request.version) is not None):
         return None
     finding = error(
         "approval.unproved_intervals",
@@ -1168,7 +1198,8 @@ def _sweep_unproved(call: TransitionState, gate: DerivedGate) -> FlowResult | No
         action=_UNPROVED_ACTION,
     )
     reason = (
-        f"the human step of gate {gate.id} needs a full sweep on {gate.version} with no interval unproved"
+        f"the human step of gate {gate.id} needs a full sweep on {gate.version} with no interval unproved, "
+        "or a decision on that version that accepts them"
     )
     return _refused(call, reason, (), [finding])
 

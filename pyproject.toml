@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 package = false
 
 [tool.uv.workspace]
-members = ["packages/*"]
+members = ["packages/*", "providers/kernel"]
 
 [dependency-groups]
 dev = [
@@ -78,6 +78,7 @@ pythonpath = [
   "tools/cel_spec",
   "tools/eval",
   "tools/pins",
+  "tools/kernel_env",
 ]
 # The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`. The freecad_compat
 # checks run only in spec 015's compatibility workflow.
@@ -106,7 +107,7 @@ exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run, tools/jobs_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval and tools/pins are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/jobs_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -126,6 +127,7 @@ extraPaths = [
   "tools/cel_spec",
   "tools/eval",
   "tools/pins",
+  "tools/kernel_env",
 ]
 
 [tool.vulture]

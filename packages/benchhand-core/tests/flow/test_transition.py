@@ -64,7 +64,7 @@ from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.decision_writer import FlowDecisionWriter, declared_edges
-from benchhand_core.flow.decisions import RecordStoreDecisionWriter
+from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
 from benchhand_core.flow.definition import FlowLoad, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.gates import DerivedGate, previous_human_gate
@@ -365,6 +365,37 @@ def test_a_decision_for_one_edge_through_a_gate_does_not_approve_another_edge_th
     assert not _approved_on(context, "layout_freeze", None)
     previous = gate_activation(context, "parts", edge=("parts", "detail")).prev_human_gate
     assert previous is not None and (previous.id, previous.approved) == ("layout_freeze", True)
+
+
+@pytest.mark.parametrize(
+    ("cited", "counts"),
+    [
+        pytest.param(lambda root: _accept_intervals(root, 9, "v1"), True, id="accepted-on-its-version"),
+        pytest.param(lambda root: _accept_intervals(root, 9, "v2"), False, id="another-version"),
+        pytest.param(lambda root: _accept_intervals(root, 9, "v1", "rejected"), False, id="rejected"),
+        pytest.param(lambda root: _decide(root, 9, "intent", "approved"), False, id="a-gate-decision"),
+        pytest.param(lambda root: None, False, id="no-decision"),
+    ],
+)
+def test_a_gate_decision_counts_only_while_its_interval_acceptance_resolves_on_its_version(
+    lamp_arm: Path, flow: LoadedFlow, cited: Callable[[Path], None], counts: bool
+) -> None:
+    # FR-011, FR-051: the replay reads the cited acceptance as the human step does, a design decision that accepts
+    # the intervals of the gate decision's own version; one that doesn't resolve takes the approval's credit away.
+    cited(lamp_arm)
+    _decide(
+        lamp_arm,
+        11,
+        "layout_freeze",
+        "approved",
+        transition={"from": "layout", "to": "parts"},
+        accepts_intervals="DR-009",
+    )
+    context = _derive(lamp_arm, flow, NoLateFacts())
+
+    assert _approved_on(context, "layout_freeze", ("layout", "parts")) is counts
+    previous = gate_activation(context, "parts", edge=("parts", "detail")).prev_human_gate
+    assert previous is not None and previous.approved is counts
 
 
 def test_approving_another_edge_through_a_gate_moves_its_approval_to_that_edge(
@@ -1694,7 +1725,10 @@ def test_the_human_step_is_refused_before_the_full_check_passes(
     assert _project(lamp_arm) == before
 
 
-UNPROVED = "the human step of gate layout_freeze needs a full sweep on v1 with no interval unproved"
+UNPROVED = (
+    "the human step of gate layout_freeze needs a full sweep on v1 with no interval unproved, "
+    "or a decision on that version that accepts them"
+)
 # The prototype's layout_freeze sweep requirement, and one that reads the field but never fails.
 SHIPPED_SWEEP = (
     "          full_check.sweep.unproved_intervals.size() == 0\n"
@@ -1741,6 +1775,134 @@ def test_a_sweep_requirement_that_never_fails_still_leaves_the_human_step_refuse
     _refused_with(result, stage="parts")
     assert result.reason == UNPROVED
     assert [f.code for f in result.findings] == ["approval.unproved_intervals"]
+    assert _project(lamp_arm) == before
+
+
+INTERVAL = "lid/base:10-20"  # an interval the assessed full sweep of v1 leaves unproved
+
+
+def _left_unproved(monkeypatch: pytest.MonkeyPatch, *intervals: str) -> None:
+    """Give each version's full check an assessed sweep that leaves `intervals` unproved, on top of what
+    `_derived_checks` derived; no producer assesses the sweep yet (STUB(bhn-2pbd))."""
+    read = transition_module.read_sealed_version
+
+    def assessed(
+        root: Path, record: Record, label: str, *, legacy_record: bool = False
+    ) -> SealedVersion | None:
+        sealed = read(root, record, label, legacy_record=legacy_record)
+        if sealed is None or sealed.full_check is None:
+            return sealed
+        sweep = SweepFacts(unproved_intervals=list(intervals))
+        return replace(sealed, full_check=sealed.full_check.model_copy(update={"sweep": sweep}))
+
+    monkeypatch.setattr(transition_module, "read_sealed_version", assessed)
+
+
+def _accept_intervals(root: Path, number: int, version: str, status: str = "accepted") -> None:
+    """Write design decision DR-<number>, which accepts the unproved intervals of `version`'s full sweep (FR-011)."""
+    front = DesignDecision.model_validate(
+        {
+            "id": f"DR-{number:03d}",
+            "kind": "design",
+            "title": f"The unproved sweep intervals of {version} accepted",
+            "date": "2026-12-01",
+            "status": status,
+            "decision_makers": ["owner"],
+            "accepts_unproved_intervals": {"version": version},
+        }
+    )
+    path, text = render_new_decision(Decision("intervals-accepted", front, "Body.\n"))
+    (root / path).write_text(text, encoding="utf-8")
+
+
+def test_the_human_step_passes_when_a_decision_on_its_version_accepts_the_unproved_intervals_and_cites_it(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The prototype's requirement reads the acceptance through answer.cites, which the engine fills (FR-011).
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
+    _provisional_on_v1(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _accept_intervals(lamp_arm, 14, "v1")
+    _derived_checks(monkeypatch, ["assembly"])
+    _left_unproved(monkeypatch, INTERVAL)
+    before = _project(lamp_arm)
+
+    result = _approve(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-015")
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-015-layout-freeze-approved-on-v1.md",
+        "design/decisions/index.md",
+    ]
+    front = _decision(lamp_arm, "DR-015")
+    assert (front.status.value, front.version, front.accepts_intervals) == ("approved", "v1", "DR-014")
+    assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].approved
+
+    # A normal update rejects the acceptance DR-015 cites: the approval keeps its file, but the replay no longer
+    # counts it, so the gate reads its provisional step again, the next gate's prerequisite reads it unapproved,
+    # and a repeat of the human step is the human step again, refused (FR-011, FR-051).
+    rejected = update_decision(
+        WriteBoundary(lamp_arm, RecordStoreDecisionWriter()), DecisionUpdate("DR-014", status="rejected")
+    )
+    assert rejected.findings == ()
+    assert _decision(lamp_arm, "DR-015").accepts_intervals == "DR-014"
+    context = _derive(lamp_arm, intent_flow, NoLateFacts(), "v1")
+    gate = {gate.id: gate for gate in context.gates}["layout_freeze"]
+    assert (gate.approved, gate.decision) == (False, "DR-013")
+    assert not _approved_on(context, "layout_freeze", ("layout", "parts"))
+    previous = gate_activation(context, "parts", edge=("parts", "detail")).prev_human_gate
+    assert previous is not None and (previous.id, previous.approved) == ("layout_freeze", False)
+    repeat = _approve(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+    _refused_with(repeat, stage="parts")
+    assert repeat.reason == UNPROVED
+
+
+@pytest.mark.parametrize(
+    ("version", "status"),
+    [pytest.param("v2", "accepted", id="another-version"), pytest.param("v1", "proposed", id="not-accepted")],
+)
+def test_the_human_step_is_refused_when_the_only_acceptance_of_the_unproved_intervals_is_on_another_version(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, version: str, status: str
+) -> None:
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
+    _provisional_on_v1(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _accept_intervals(lamp_arm, 14, version, status)
+    _derived_checks(monkeypatch, ["assembly"])
+    _left_unproved(monkeypatch, INTERVAL)
+    before = _project(lamp_arm)
+
+    result = _approve(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    _refused_with(result, stage="parts")
+    assert result.reason == UNPROVED
+    assert [(f.code, f.pointer) for f in result.findings] == [("approval.unproved_intervals", "/version")]
+    assert result.gate_view is None
+    assert _project(lamp_arm) == before
+
+
+def test_an_acceptance_on_the_version_never_stands_in_for_a_sweep_that_was_not_assessed(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    # No producer assesses the sweep yet (STUB(bhn-2pbd)): an acceptance accepts intervals, not a missing sweep.
+    sha = _staged_record(lamp_arm, carried=("assembly", "full"))
+    _provisional_on_v1(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _accept_intervals(lamp_arm, 14, "v1")
+    before = _project(lamp_arm)
+
+    result = transition(
+        _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
+    )
+
+    _refused_with(result, stage="parts")
+    assert result.reason == UNPROVED
     assert _project(lamp_arm) == before
 
 

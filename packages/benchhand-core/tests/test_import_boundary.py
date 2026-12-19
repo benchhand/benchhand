@@ -53,7 +53,10 @@ CONFORMANCE_KIT = "benchhand_provider.conformance"
 PROBE = """
 import importlib, json, pkgutil, sys
 import benchhand_core
-benchhand_core.__path__.extend(sys.argv[1:])
+import benchhand_core.freecad
+FREECAD = "freecad:"
+benchhand_core.__path__.extend(a for a in sys.argv[1:] if not a.startswith(FREECAD))
+benchhand_core.freecad.__path__.extend(a[len(FREECAD):] for a in sys.argv[1:] if a.startswith(FREECAD))
 def reraise(name):
     raise
 for info in pkgutil.walk_packages(benchhand_core.__path__, "benchhand_core.", onerror=reraise):
@@ -64,23 +67,40 @@ for name, module in list(sys.modules.items()):
     loaded[name] = [str(path) for path in paths if path]
 print(json.dumps(loaded))
 """
-"""Imports every ``benchhand_core`` module, with any folders in ``argv`` added to the package's path, and prints
-each loaded module's name with the files and folders it came from. An import that fails ends the probe."""
+"""Imports every ``benchhand_core`` module, with any folders in ``argv`` added to the package's path (those that
+start with ``freecad:``, to ``benchhand_core.freecad``'s), and prints each loaded module's name with the files and
+folders it came from. An import that fails ends the probe."""
 
 
-def builtin_provider_modules(root: Path) -> set[str]:
-    """The top-level module each built-in manifest under ``root`` starts with ``python -m``."""
+WORKSPACE_PROVIDER_MANIFESTS = Path(__file__).resolve().parents[3] / "providers" / "kernel" / "manifests"
+"""The manifests of the kernel providers, kernel-cadquery and kernel-build123d (spec 016, FR-006). Their package,
+benchhand-kernel, is a workspace member, so the workspace environment has it: the core must never import it."""
+
+
+def manifest_modules(manifests: Iterable[Path]) -> set[str]:
+    """The top-level module each manifest in ``manifests`` starts with ``python -m``."""
     modules: set[str] = set()
-    for manifest in sorted(root.glob(f"*/{MANIFEST_FILE}")):
+    for manifest in manifests:
         command = load_manifest(manifest).command
         if "-m" in command[:-1]:
             modules.add(command[command.index("-m") + 1].partition(".")[0])
     return modules
 
 
+def builtin_provider_modules(root: Path) -> set[str]:
+    """The top-level module each built-in manifest under ``root`` starts with ``python -m``."""
+    return manifest_modules(sorted(root.glob(f"*/{MANIFEST_FILE}")))
+
+
+def workspace_provider_modules() -> set[str]:
+    """The top-level module each kernel provider's manifest starts with ``python -m``."""
+    return manifest_modules(sorted(WORKSPACE_PROVIDER_MANIFESTS.glob("*.toml")))
+
+
 def forbidden_tops(builtin_root: Path) -> dict[str, str]:
     return {
         **dict.fromkeys(builtin_provider_modules(builtin_root), BUILTIN),
+        **dict.fromkeys(workspace_provider_modules(), BUILTIN),
         **dict.fromkeys(KERNELS_AND_FREECAD, KERNEL),
     }
 
@@ -131,7 +151,7 @@ def static_violations(source: str, forbidden: Mapping[str, str]) -> list[str]:
     return [problem for name in names if (problem := name_violation(name, forbidden)) is not None]
 
 
-def import_core(environ: Mapping[str, str], *extra_core_folders: Path) -> dict[str, list[str]]:
+def import_core(environ: Mapping[str, str], *extra_core_folders: Path | str) -> dict[str, list[str]]:
     done = subprocess.run(
         [sys.executable, "-c", PROBE, *map(str, extra_core_folders)],
         env=dict(environ),
@@ -146,6 +166,15 @@ def import_core(environ: Mapping[str, str], *extra_core_folders: Path) -> dict[s
 
 def core_sources() -> list[Path]:
     return sorted(Path(benchhand_core.__file__).parent.rglob("*.py"))
+
+
+def test_benchhand_kernel_is_in_the_forbidden_set_as_the_kernel_manifests_module() -> None:
+    assert workspace_provider_modules() == {"benchhand_kernel"}
+    forbidden = forbidden_tops(Path(builtin.__file__).parent)
+    assert forbidden["benchhand_kernel"] == BUILTIN
+    assert static_violations("from benchhand_kernel import __version__", forbidden) == [
+        "benchhand_kernel: a built-in provider's package"
+    ]
 
 
 def test_importing_every_core_module_loads_no_kernel_freecad_provider_or_environment_module() -> None:
@@ -163,6 +192,28 @@ def test_no_core_source_imports_a_kernel_freecad_or_provider_runtime_module() ->
     }
     assert len(found) > 200
     assert {path: problems for path, problems in found.items() if problems} == {}
+
+
+def test_the_scans_cover_benchhand_core_freecad() -> None:
+    """FR-034: the lookup, host and findings modules of ``benchhand_core.freecad`` are among the scanned sources."""
+    scanned = {path.name for path in core_sources() if path.parent.name == "freecad"}
+    assert {"host.py", "lookup.py", "findings.py", "versions.py"} <= scanned
+
+
+def test_a_freecad_module_that_imports_freecad_fails_the_boundary(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    stand_in(site, "FreeCAD")
+    folder = tmp_path / "freecad-extra"
+    folder.mkdir()
+    (folder / "_boundary_probe.py").write_text("import FreeCAD\n", encoding="utf-8")
+    environ = {**os.environ, "PYTHONPATH": str(site)}
+    loaded = import_core(environ, f"freecad:{folder}")
+    assert "benchhand_core.freecad._boundary_probe" in loaded
+    forbidden = forbidden_tops(Path(builtin.__file__).parent)
+    assert loaded_violations(loaded, forbidden, environment_roots(environ)) == [
+        "FreeCAD: a CAD kernel or FreeCAD"
+    ]
+    assert static_violations("import FreeCAD\n", forbidden) == ["FreeCAD: a CAD kernel or FreeCAD"]
 
 
 def stand_in(folder: Path, name: str) -> None:
@@ -191,6 +242,7 @@ def core_module_importing(tmp_path: Path, statement: str) -> Path:
         ("import env_stand_in", ["env_stand_in: loaded from a provider environment"]),
         ("import prebuilt_stand_in", ["prebuilt_stand_in: loaded from a provider environment"]),
         ("import benchhand_kernel_stand_in", ["benchhand_kernel_stand_in: a built-in provider's package"]),
+        ("import benchhand_kernel", ["benchhand_kernel: a built-in provider's package"]),
         (
             "from benchhand_provider import Provider",
             [

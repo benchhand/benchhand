@@ -32,7 +32,8 @@ from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild
 from benchhand_core.record.evidence.reader import read_built_version, read_snapshot
 from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.evidence.view import view
-from benchhand_core.record.migrate.sealed import upgrade_snapshot_document
+from benchhand_core.record.formats import parse_yaml
+from benchhand_core.record.migrate.sealed import UpgradeError, upgrade_snapshot_document
 from benchhand_core.record.model import Record
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
@@ -46,6 +47,7 @@ from .digest_case import SEALED, build_version, write_case
 
 TODAY = date(2026, 6, 1)
 REPLAY_HW = Path(__file__).resolve().parents[5] / "tests/fixtures/replay/hw"
+FIT_LIMITS_HW = Path(__file__).resolve().parents[1] / "migrate_fixtures/fit-limits-mm/before/hw"
 PACKET = "hw/checks/v1/cad"
 VERSION = "hw/versions/v1"
 SEALED_PACKET = f"{SEALED}/checks/v1/cad"
@@ -161,6 +163,22 @@ def test_a_v2_snapshot_that_cannot_be_upgraded_leaves_staleness_not_computed(mig
     _, built = read(migrated_v2)
     assert isinstance(built.staleness, NotComputed)
     assert "interfaces.yaml" in built.staleness.reason
+
+
+def test_a_v2_snapshot_with_a_bare_carriage_return_after_record_version_leaves_staleness_not_computed(
+    migrated_v2: Path,
+) -> None:
+    """The record-version rule has an edit to make, and an edit of a text with a bare \\r line break is refused
+    (fail-closed): the sealed bytes are not changed, and staleness is not computed."""
+    product = migrated_v2 / VERSION / "record/product.yaml"
+    text = product.read_bytes()
+    assert b"record_version: 2\n" in text
+    product.write_bytes(text.replace(b"record_version: 2\n", b"record_version: 2\r", 1))
+    seal(migrated_v2 / VERSION, version="v1")
+    _, built = read(migrated_v2)
+    assert isinstance(built.staleness, NotComputed)
+    assert "product.yaml" in built.staleness.reason
+    assert "bare carriage return" in built.staleness.reason
 
 
 def test_a_v2_packet_that_cannot_be_upgraded_is_a_finding_and_counts_as_nothing(
@@ -529,3 +547,78 @@ def test_the_upgrade_opens_no_path_however_the_text_names_one(monkeypatch: pytes
         upgraded = upgrade_snapshot_document("product.yaml", text)
     assert "record_version: 3" in upgraded
     assert "../outside.yaml" in upgraded
+
+
+def test_a_sealed_fits_limits_mm_is_read_in_its_note_as_the_hand_edit_writes_it() -> None:
+    """The test project's fit shape (px53.3 G3): sealed history can't be given the hand edit, so the read makes it."""
+    text = (FIT_LIMITS_HW / "interfaces.yaml").read_text(encoding="utf-8")
+    interfaces = parse_yaml(upgrade_snapshot_document("interfaces.yaml", text))["interfaces"]
+
+    limits = [entry.get("limits") for entry in interfaces]
+
+    assert limits[0]["running_fit"] == {
+        "fit": "pin journal in the bushing bore",
+        "hole": {"PN": "LMP-0008", "feature": "bore"},
+        "shaft": {"PN": "LMP-0005", "feature": "journal"},
+        "note": "limits_mm hole 5.05/5.15, shaft 4.97/4.99 (DR-004)",
+    }
+    assert limits[1]["locating_fit"] == {
+        "fit": "locating",
+        "pair": ["LMP-0003", "LMP-0006"],
+        "note": "limits_mm hole 5.0/5.012, shaft 4.978/4.99 (DR-003)",
+    }
+    assert limits[2] is None
+    assert interfaces[2]["description"] == "limits_mm stays in this text"
+    assert "limits_mm" in text  # the bytes read are left as they are
+
+
+def test_a_sealed_limits_mm_its_note_cant_carry_stays_an_upgrade_gap() -> None:
+    text = (FIT_LIMITS_HW / "interfaces.yaml").read_text(encoding="utf-8")
+    text = text.replace("decision: DR-004}", "decision: DR-004, gauge: go-no-go}", 1)
+
+    with pytest.raises(UpgradeError) as refused:
+        upgrade_snapshot_document("interfaces.yaml", text)
+
+    assert [(gap.code, gap.path, gap.pointer) for gap in refused.value.gaps] == [
+        ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/0/limits/running_fit/limits_mm")
+    ]
+
+
+def test_a_sealed_extension_field_that_holds_limits_mm_is_read_as_it_is() -> None:
+    """An extension field of limits is no fit (contracts/record/interfaces.tsp): it keeps its limits_mm, and no note
+    is made from it."""
+    text = (FIT_LIMITS_HW / "interfaces.yaml").read_text(encoding="utf-8")
+    fit = "      running_fit:\n"
+    text = text.replace(fit, f"      inspection: {{limits_mm: {{hole: [5.05, 5.15]}}}}\n{fit}", 1)
+
+    interfaces = parse_yaml(upgrade_snapshot_document("interfaces.yaml", text))["interfaces"]
+
+    assert interfaces[0]["limits"]["inspection"] == {"limits_mm": {"hole": [5.05, 5.15]}}
+    assert (
+        interfaces[0]["limits"]["running_fit"]["note"] == "limits_mm hole 5.05/5.15, shaft 4.97/4.99 (DR-004)"
+    )
+
+
+def test_a_sealed_extension_field_that_aliases_a_fit_keeps_what_it_held() -> None:
+    """A YAML alias makes the extension field and the fit one mapping: the fit is read with its note, and the
+    extension keeps its limits_mm and gets no note it never held."""
+    text = (FIT_LIMITS_HW / "interfaces.yaml").read_text(encoding="utf-8")
+    fit = "      running_fit:\n"
+    assert text.count(fit) == 1
+    text = text.replace(fit, "      running_fit: &fit\n", 1)
+    text = text.replace("  - id: IF-002\n", "      inspection: *fit\n  - id: IF-002\n", 1)
+
+    limits = parse_yaml(upgrade_snapshot_document("interfaces.yaml", text))["interfaces"][0]["limits"]
+
+    assert limits["inspection"] == {
+        "fit": "pin journal in the bushing bore",
+        "limits_mm": {"hole": [5.05, 5.15], "shaft": [4.97, 4.99], "decision": "DR-004"},
+        "hole": {"PN": "LMP-0008", "feature": "bore"},
+        "shaft": {"PN": "LMP-0005", "feature": "journal"},
+    }
+    assert limits["running_fit"] == {
+        "fit": "pin journal in the bushing bore",
+        "hole": {"PN": "LMP-0008", "feature": "bore"},
+        "shaft": {"PN": "LMP-0005", "feature": "journal"},
+        "note": "limits_mm hole 5.05/5.15, shaft 4.97/4.99 (DR-004)",
+    }

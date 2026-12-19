@@ -12,7 +12,9 @@ passes its own root and cap. Neither makes a link, owner, mode or identity check
 resolves inside the root is followed (ADR-0026). `read_regular_below` reads a path already resolved below a real
 folder, opening each component from the one before it with no link followed, so a component swapped for a link
 after the resolution is refused rather than followed. Each folder is opened search-only where the OS has
-O_PATH (Linux), so a folder with search but no read permission still gives a readable leaf.
+O_PATH (Linux), so a folder with search but no read permission still gives a readable leaf. `refuse_links_below`
+refuses a link at any folder of a path below a real folder, for the machine zone's own folders, which are never
+links (FR-063).
 """
 
 from __future__ import annotations
@@ -143,6 +145,27 @@ def read_regular_below(folder: Path, parts: Sequence[str], cap: int) -> bytes:
     finally:
         os.close(fd)
     return _read_open(opened, folder.joinpath(*parts), cap)
+
+
+def refuse_links_below(folder: Path, parts: Sequence[str]) -> None:
+    """Refuse a link at any folder of `parts` below the real folder `folder`: each one there is checked with
+    `lstat` and opened from the one before it with `O_NOFOLLOW`, so a link gives `LinkedFolderError`, and one
+    swapped for a link since its `lstat` an OSError (ELOOP). A missing folder ends the walk: whatever creates it
+    there creates a real one. Something else than a folder at a name gives an OSError (ENOTDIR)."""
+    fd = os.open(folder, _FOLDER)
+    try:
+        for name in parts:
+            try:
+                mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(mode):
+                raise LinkedFolderError(f"{name}: a link, not a folder")
+            child = os.open(name, _FOLDER, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    finally:
+        os.close(fd)
 
 
 def sha256_regular(path: Path) -> str:

@@ -133,3 +133,14 @@ def test_spec_015_is_listed_with_its_three_waits() -> None:
         "freecad.probe_timeout_s",
         "freecad.addon_fetch_timeout_s",
     ]
+
+
+def test_spec_016_is_listed_with_its_three_kernel_limits() -> None:
+    assert "benchhand_core.kernel.limits" in LIMIT_OWNERS
+    limits = importlib.import_module("benchhand_core.kernel.limits").LIMITS
+
+    assert [entry.name for entry in limits] == [
+        "kernel.build_workers",
+        "kernel.diff_time_budget_s",
+        "kernel.diff_reply_headroom_s",
+    ]

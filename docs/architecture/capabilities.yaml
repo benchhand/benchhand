@@ -1674,8 +1674,7 @@ capabilities:
       kind: plan
       ref: docs/design-plan.md:583
     owner:
-      - providers/kernel-cadquery
-      - providers/kernel-build123d
+      - providers/kernel
     contracts:
       - provider/protocol.schema.json#/$defs/KernelBuildParams
       - provider/protocol.schema.json#/$defs/KernelBuildResult
@@ -1714,8 +1713,7 @@ capabilities:
       kind: plan
       ref: docs/design-plan.md:583
     owner:
-      - providers/kernel-cadquery
-      - providers/kernel-build123d
+      - providers/kernel
     contracts:
       - provider/protocol.schema.json#/$defs/KernelExportParams
       - provider/protocol.schema.json#/$defs/KernelExportResult
@@ -1740,8 +1738,7 @@ capabilities:
       kind: plan
       ref: docs/design-plan.md:583
     owner:
-      - providers/kernel-cadquery
-      - providers/kernel-build123d
+      - providers/kernel
     contracts:
       - provider/protocol.schema.json#/$defs/KernelInspectParams
       - provider/protocol.schema.json#/$defs/KernelInspectResult
@@ -1773,8 +1770,7 @@ capabilities:
       kind: architecture
       ref: docs/architecture/reference-map.yaml:473
     owner:
-      - providers/kernel-cadquery
-      - providers/kernel-build123d
+      - providers/kernel
     contracts_planned:
       - a version-diff result contract (spec 016)
     prototype:
@@ -1810,9 +1806,8 @@ capabilities:
       sources:
         - kind: plan
           ref: docs/design-plan.md:366
-      baseline: []
-      baseline_missing: no tool returns the SDK signatures that sdk://describe
-        lists.
+      baseline:
+        - sdk.describe
     prototype:
       - skills/cad-model/scripts/cadmodel/safe.py
       - skills/cad-model/scripts/cadmodel/holes.py
@@ -4012,29 +4007,31 @@ tools:
   - name: model.build
     capability: model-build
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: model/build.schema.json
+    output: model/build.schema.json#/$defs/BuildPayload
     envelope: sync-or-job
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:363
+      kind: contract
+      ref: contracts/model/build.tsp:22
     replaces:
       - cad_model.py run
   - name: model.export
     capability: model-export
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: model/export.schema.json
+    output: model/export.schema.json#/$defs/ExportPayload
     envelope: sync-or-job
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:364
+      kind: contract
+      ref: contracts/model/export.tsp:21
   - name: model.check
     capability: check-orchestration
     access: write
@@ -4052,79 +4049,99 @@ tools:
   - name: model.measure
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
-    envelope: sync-or-job
+    input: model/inspect.schema.json#/$defs/MeasureInput
+    output: model/inspect.schema.json#/$defs/MeasurePayload
+    envelope: sync
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:373
+      kind: contract
+      ref: contracts/model/inspect.tsp:25
   - name: model.section
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: model/inspect.schema.json#/$defs/SectionInput
+    output: model/inspect.schema.json#/$defs/SectionPayload
     envelope: sync-or-job
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:373
+      kind: contract
+      ref: contracts/model/inspect.tsp:42
   - name: model.mass_props
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
-    envelope: sync-or-job
+    input: model/inspect.schema.json#/$defs/MassPropsInput
+    output: model/inspect.schema.json#/$defs/MassPropsPayload
+    envelope: sync
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:373
+      kind: contract
+      ref: contracts/model/inspect.tsp:59
   - name: model.interference
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: model/inspect.schema.json#/$defs/InterferenceInput
+    output: model/inspect.schema.json#/$defs/InterferencePayload
     envelope: sync-or-job
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:373
+      kind: contract
+      ref: contracts/model/inspect.tsp:76
   - name: model.inspect
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: model/inspect.schema.json#/$defs/InspectInput
+    output: model/inspect.schema.json#/$defs/InspectPartsPayload
     envelope: sync-or-job
     gate: none
     phase: 4
-    status: proposed
+    flag: kernel-tools
+    status: planned
     source:
-      kind: study
-      ref: lane8-agentcad.md section 6, item 3
+      kind: contract
+      ref: contracts/model/inspect.tsp:93
     note: The study extends model.measure to any STEP and adds layered
       validity under a time budget.
   - name: model.diff
     capability: model-diff
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: model/diff.schema.json#/$defs/DiffInput
+    output: model/diff.schema.json
     envelope: sync-or-job
     gate: none
     phase: 4
-    status: proposed
+    flag: kernel-tools
+    status: planned
     source:
-      kind: study
-      ref: lane8-agentcad.md section 6, item 4
+      kind: contract
+      ref: contracts/model/diff.tsp:16
     replaces:
       - cad_model.py diff
+  - name: sdk.describe
+    capability: part-sdk
+    access: read
+    input: sdk/describe.schema.json
+    output: sdk/describe.schema.json#/$defs/SdkDescription
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/sdk/describe.tsp:19
+    note: The baseline tool of sdk://describe (spec 016, FR-049). It reads the
+      SDK's generated signature listing and starts no kernel.
   - name: model.edit_loop
     capability: edit-loop
     access: write

@@ -26,8 +26,9 @@ Relationships in diagram 1:
 | benchhand | association via `envelope` | EnvelopeSettings (envelope/envelope) | 0..1 |
 | benchhand | composition via `server` | ServerSettings | 0..1 |
 | benchhand | composition via `freecad` | FreecadSettings | 0..1 |
+| benchhand | association via `kernel` | settings (kernel/settings) | 0..1 |
 
-Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
+Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`kernel/settings`](../kernel/settings.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
 
 ## Types
 
@@ -45,6 +46,7 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 | `envelope` | `EnvelopeSettings` | no | The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) |
 | `server` | `ServerSettings` | no | The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040) |
 | `freecad` | `FreecadSettings` | no | The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) |
+| `kernel` | `settings` | no | The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026) |
 
 ### `FlowSettings`
 

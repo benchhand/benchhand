@@ -107,6 +107,21 @@ class Status1(Enum):
     superseded = "superseded"
 
 
+class IntervalAcceptance(ContractModel):
+    """
+    The version whose unproved between-sample intervals a decision accepts
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+
+
 class CarryForward(ContractModel):
     """
     The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once
@@ -279,6 +294,10 @@ class DesignDecision(ContractModel):
     policy: PolicyScope | None = None
     """
     The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052)
+    """
+    accepts_unproved_intervals: IntervalAcceptance | None = None
+    """
+    The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051)
     """
     recheck: RecheckScope | None = None
     """
@@ -533,6 +552,15 @@ class DecisionFrontMatter(RootModel[DecisionFrontMatter1 | DecisionFrontMatter2]
                     "status": "accepted",
                     "decision_makers": ["A. Owner"],
                     "confirms": ["DR-002"],
+                },
+                {
+                    "id": "DR-022",
+                    "kind": "design",
+                    "title": "The unproved sweep intervals of v4 accepted",
+                    "date": "2026-11-27",
+                    "status": "accepted",
+                    "decision_makers": ["A. Owner"],
+                    "accepts_unproved_intervals": {"version": "v4"},
                 },
                 {
                     "id": "DR-024",

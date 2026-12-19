@@ -26,7 +26,8 @@ from .conftest import write_yaml
 Fingerprints = dict[str, dict[str, str]]
 
 # Each existing subject's per-domain fingerprints on the lamp-arm record, as `digest` of the {domain: sha256} map
-# that `subject_fingerprints` gives, computed on main at 120aea6b before the item subjects were added.
+# that `subject_fingerprints` gives, computed on main at 120aea6b before the item subjects were added. Each step's
+# own (op:) changed once since, by design: its order values hold the whole sequence (bhn-mol-592.13).
 GOLDEN = {
     "product": "5e50875825c3b644cf762f021f780c481c255a54290dda3b4abaf9e11fa29cd9",
     "LMP-0001": "d826b93e29b67a43ab24b64d841fcf6bbfb56ee1255492d792c8e993f29b8b49",
@@ -45,15 +46,15 @@ GOLDEN = {
     "IF-003": "10fdc7fec556d57503416d95f7d7bb120110f8484b781529a8411f7dded11bc3",
     "IF-004": "ce26bdf220b04e8664c1755c534f73c88b8a6b8d3f223c7dba2e81ab87262326",
     "IF-005": "8254ae2b1db9e3b21932428a21282e05d7d012a177a43f1db18aad8b3e648248",
-    "op:heat_set_base_bushing": "3715302c81719e0bf90114d132068ac1b1f892f8bb9e0c51c81e96e905f59060",
-    "op:heat_set_head_bushing": "04e6248bca9c8b358a9b80464868c09ab3389a2a930607e9dee76aee98d27e8d",
-    "op:heat_set_socket_insert": "c0067695a477b724a184981a70df2d16ea19ededa6cc27bb6d9a8c78a0ffbdaa",
-    "op:press_base_pin": "6804c4e6212df738ad00b1c70a9840dc91f784f7333f2a9fe835ebd55f81814b",
-    "op:ring_base": "97e030e57f1aedeae214e91929da3bb803037aea96246ce838bd8d1ddc01d2b7",
-    "op:press_elbow_pin": "9809babe8c8ccdc4e53a46b7158e5a6cd2e16e5329f8e3aee92a33ea4f31b9e8",
-    "op:ring_elbow": "28a1a5c47a6ab8aa682f09be8c7255f10ac2bbc7d05636fb432349f989af39ad",
-    "op:press_head_pin": "f764db4141c5d031b72004c7c5411def853afb2cbe12bd7b18711176efcf9e8f",
-    "op:ring_head": "8615b971bc8b0e2740e6213601fc18269737c080cf96831ae4dfeade5baaaacc",
+    "op:heat_set_base_bushing": "14073d926473f96a0c9f8bec9401135f56cf34b66286768acf239edb6c4f75ce",
+    "op:heat_set_head_bushing": "edae66d1672680ffb6e2787fb6a3e23f29933df2ec8f4d759d836af09d15cb60",
+    "op:heat_set_socket_insert": "e207b880542d48d2cfd9c9d39dbf3a72d938217c308316bcd2b33606d1d58b95",
+    "op:press_base_pin": "2eed33586127206724b055aaad6127d869e035e0fa18478a6ffc80ae16be38f7",
+    "op:ring_base": "e4fd5f56f9b879900a7c59001b5834125f46e30f8f8ca096db828f8a108bd6c9",
+    "op:press_elbow_pin": "6e8198ea892e9575b76fb3e60cbda74db9b37a9cbd03e5c3d60ad10dd2c62e98",
+    "op:ring_elbow": "9221e29547c46b5fa760d07e3ba3ebbc0fbf27f8585c5e2b73099612a55eb264",
+    "op:press_head_pin": "76969ae23dcd1f812ee2a8029204d832f54235c4ac9d265cf67aa16fab1792d6",
+    "op:ring_head": "fcfeee02a5dcae5589a0878e4933055ebd97c0e08bb3b5b196c8665e7cbab393",
     "REQ-001": "949fa6129e276d707488fe2a1ccfacfcc159ee1a782a8cd9530324c1abaca153",
     "REQ-002": "dc75a0336afae2aa8d1ef378dd758c97a2c527dc1df797251970917c567c9d73",
     "REQ-003": "73055a1e73d4e7e7dc5edcd892f58dbbb2a5d9c4b049124748f7e8b9aa8cb551",
