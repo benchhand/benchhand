@@ -17,3 +17,4 @@ export declare const validatedesign_decision: ValidateFunction;
 export declare const validatecarry_forward: ValidateFunction;
 export declare const validatepolicy_scope: ValidateFunction;
 export declare const validatemigrated_gate: ValidateFunction;
+export declare const validaterecheck_scope: ValidateFunction;

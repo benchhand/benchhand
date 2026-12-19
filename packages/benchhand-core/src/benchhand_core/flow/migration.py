@@ -31,6 +31,10 @@ The migration backfills no consent:
   straight from the decision records: each accepted design decision with no `accepts` that no effective, accepted
   decision of the project owner confirms. No heuristic picks them out, and none grants a scope.
 - A failed version stays failed: the migration writes nothing about versions or results.
+- A commitment the record already holds counts as current only when its decision approves it (`cites_approval`,
+  the check record validation reports `decision.not_approving` through). One that cites a recheck record, or any
+  decision that approves nothing, is never current, so a commitment state that calls it current leaves the states
+  not available.
 
 The write is one commit of the write boundary (FR-061): a design decision that records the move, and the
 `product.yaml` effect, which names the hybrid profile and appends the migrated commitments. A record that
@@ -122,7 +126,14 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError, RecordReadError, RecordTooLargeError
 from benchhand_core.record.finding import error, warning
 from benchhand_core.record.formats import ordered_like, render_yaml
-from benchhand_core.record.model import Decision, Product, Record, as_json
+from benchhand_core.record.model import (
+    Decision,
+    Product,
+    Record,
+    as_json,
+    cites_approval,
+    is_recheck_record,
+)
 from benchhand_core.record.rules import commitments as commitment_rules
 from benchhand_core.record.store import (
     READ_PASSES,
@@ -353,7 +364,7 @@ def _gate_decisions(decisions: Mapping[str, Decision], flow: Flow) -> list[_Lega
     """The effective gate decisions, in id order (FR-061: every reader ignores the rest): each kind: gate
     decision, and each design decision that carries record migrate's migrated_gate trace of a prototype gate on
     an edge the target profile gates. A trace on an edge with no gate there names no gate, so it stays a design
-    decision as it is, and gives nothing."""
+    decision as it is, and gives nothing. A recheck decision is audit only and is no gate, whatever it traces."""
     edges = {(edge.from_, edge.to): edge.gate for edge in flow.edges}
     found = []
     for decision in _effective(decisions):
@@ -364,7 +375,7 @@ def _gate_decisions(decisions: Mapping[str, Decision], flow: Flow) -> list[_Lega
             found.append(
                 _LegacyGate(front.id, front.gate, approved, front.version, withdraws, scope=front.scope)
             )
-        elif front.migrated_gate is not None:
+        elif front.migrated_gate is not None and not is_recheck_record(front):
             gate = edges.get((front.migrated_gate.from_, front.migrated_gate.to))
             if gate is not None:
                 accepted = front.status is Status1.accepted
@@ -380,13 +391,15 @@ def migrated_gate_approvals(decisions: Mapping[str, Decision]) -> list[DesignDec
     """The design decisions that are a migrated record's former gate approvals, in id order: each accepted one
     that carries record migrate's migrated_gate trace (FR-039, FR-053). The trace is the only way to find one, from
     the record alone; a proposed, rejected or superseded decision is no approval. A decision's trace may name an edge
-    the target profile doesn't gate: this lists it anyway, since nothing here reads the profile."""
+    the target profile doesn't gate: this lists it anyway, since nothing here reads the profile. A recheck decision
+    is audit only and is no approval, whatever it traces."""
     return [
         decision.front
         for decision in _effective(decisions)
         if isinstance(decision.front, DesignDecision)
         and decision.front.status is Status1.accepted
         and decision.front.migrated_gate is not None
+        and not is_recheck_record(decision)
     ]
 
 
@@ -417,8 +430,13 @@ def owner_confirms(front: DesignDecision, owner: str | None) -> bool:
 def unscoped_acceptances(decisions: Mapping[str, Decision], owner: str | None) -> tuple[str, ...]:
     """Each effective accepted design decision with no `accepts` scope that no effective owner confirmation
     confirms, in id order: an acceptance that counts for no result until the owner confirms or scopes it (FR-071,
-    ruling G4). A proposed, rejected or superseded decision, or one the owner didn't make, confirms nothing."""
-    designs = [d.front for d in _effective(decisions) if isinstance(d.front, DesignDecision)]
+    ruling G4). A proposed, rejected or superseded decision, or one the owner didn't make, confirms nothing. A
+    recheck decision is audit only: it is no acceptance and confirms nothing, so it is left out on both sides."""
+    designs = [
+        d.front
+        for d in _effective(decisions)
+        if isinstance(d.front, DesignDecision) and not is_recheck_record(d)
+    ]
     confirmed = {key for front in designs if owner_confirms(front, owner) for key in front.confirms or ()}
     return tuple(
         front.id
@@ -505,7 +523,7 @@ def _migrated(
     return tuple(commitments)
 
 
-def _state_matches(commitment: Commitment, state: CommitmentFacts) -> bool:
+def _state_matches(commitment: Commitment, state: CommitmentFacts, decisions: Mapping[str, Decision]) -> bool:
     same = (state.kind, state.version, state.decision) == (
         commitment.kind,
         commitment.version,
@@ -513,14 +531,19 @@ def _state_matches(commitment: Commitment, state: CommitmentFacts) -> bool:
     )
     # A migrated commitment is unconfirmed, so it is never current (FR-069): a state that says otherwise is wrong.
     migrated = commitment.migrated_from is not None
-    return same and (not migrated or (state.unconfirmed and not state.current))
+    # A commitment whose decision approves nothing, such as a recheck record, is never current either: record
+    # validation refuses it (decision.not_approving) through the same check, `cites_approval`.
+    unbacked = state.current and not cites_approval(commitment.decision, decisions)
+    return same and not unbacked and (not migrated or (state.unconfirmed and not state.current))
 
 
-def _states(every: Sequence[Commitment], facts: MigrationFacts) -> JudgedCommitments | Unavailable:
+def _states(
+    every: Sequence[Commitment], facts: MigrationFacts, decisions: Mapping[str, Decision]
+) -> JudgedCommitments | Unavailable:
     judged = facts.commitment_states(tuple(c.model_copy(deep=True) for c in every))
     if judged is None or len(judged.states) != len(every):
         return NOT_AVAILABLE
-    if not all(_state_matches(c, s) for c, s in zip(every, judged.states, strict=True)):
+    if not all(_state_matches(c, s, decisions) for c, s in zip(every, judged.states, strict=True)):
         return NOT_AVAILABLE
     return JudgedCommitments(judged.version, tuple(s.model_copy(deep=True) for s in judged.states))
 
@@ -580,7 +603,9 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     approvals, kept = _sort_gates(_gate_decisions(decisions, flow), kinds, held)
     commitments = _migrated(approvals, kinds, facts)
     states = (
-        NOT_AVAILABLE if isinstance(commitments, Unavailable) else _states((*existing, *commitments), facts)
+        NOT_AVAILABLE
+        if isinstance(commitments, Unavailable)
+        else _states((*existing, *commitments), facts, decisions)
     )
     shown = MigrationPreview(
         PreviewStatus.ready,

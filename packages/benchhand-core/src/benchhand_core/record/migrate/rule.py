@@ -37,6 +37,9 @@ class Rule:
     source: str  # the prototype commit or PR the old form comes from
     fixture: str  # the before/ and after/ trees, relative to packages/benchhand-core/tests/record
     transform: Transform
+    # the id of an earlier row whose refusal of a file speaks for this row: when that row refuses the file,
+    # this row does not run on it (`rules.rewrite`)
+    yields_to: str | None = None
 
     def run(self, path: str, text: str) -> Rewrite:
         """The rule's rewrite of one file; a YAML layout it cannot edit safely refuses the file."""

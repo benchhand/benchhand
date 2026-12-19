@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Targeted edits of YAML text: rename a key, replace a scalar value, insert or remove mapping entries, and bring
-a mapping to a new value entry by entry (`merge_entry`).
+"""Targeted edits of YAML text: rename a key, replace a scalar value, insert or remove mapping entries, add a key
+after another, remove block-sequence items, append block-sequence entries, and bring a mapping to a new value
+entry by entry (`merge_entry`).
 
 Each edit is a splice at the character positions PyYAML's composer reports for the nodes it touches, so every
 other byte of the file (comments, key order, quoting, flow or block style, indentation, line endings) stays as
@@ -62,6 +63,9 @@ EXPLICIT_FIX = "Write the entry as `key: value` on one line, without the ? expli
 BLOCK_SCALAR_FIX = (
     "Write the value on the line of its key, quoted, in place of the | or > block, then try again."
 )
+BLOCK_SEQUENCE_FIX = "Write the sequence in block style, one `- item` per line, then migrate again."
+STR_TAG = "tag:yaml.org,2002:str"
+PLAIN_TEXT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")  # a plain scalar safe in flow and block context
 BARE_CR_FIX = "Write the file's line breaks as \\n or \\r\\n, then migrate again."
 BARE_CR = re.compile(r"\r(?!\n)")
 
@@ -303,6 +307,17 @@ class Document:
         self._check_plain(target, key, value)
         self.splices.append(_scalar_splice(value, plain))
 
+    def replace_text(self, target: Target, key: str, text: str) -> None:
+        """Write `text` as `key`'s value, a YAML string however it reads: in the quotes the old value had, else
+        plain when it reads back as that string, else single-quoted (`on` stays a string, not a boolean)."""
+        index = self._locate(target, key)
+        value = None if index is None else target.mapping.value[index][1]
+        if not isinstance(value, ScalarNode) or (value.value == text and value.tag == STR_TAG):
+            return
+        self._check_plain(target, key, value)
+        written = yaml_string(text, value.style if value.style in ("'", '"') else None)
+        self.splices.append(Splice(value.start_mark.index, value.end_mark.index, written))
+
     def rename_key(self, target: Target, old: str, new: str) -> None:
         index = self._locate(target, old)
         if index is not None:
@@ -423,6 +438,76 @@ class Document:
             raise LayoutError((*target.steps, key), f"{key} holds a YAML anchor", SHARED_FIX)
         self.splices.append(Splice(start, end, rendered))
         return True
+
+    def insert_after(self, target: Target, after: str, key: str, plain: str, newline: str = "\n") -> None:
+        """Add the entry `key: plain` (written as given: a number, or text through `yaml_string`) right after
+        `after`'s, in a block mapping on its own line at `after`'s indentation, or in a flow mapping after its
+        value."""
+        index = self._locate(target, after)
+        if index is None:
+            message = f"{after} is missing, so there is no place to add {key}"
+            raise LayoutError((*target.steps, after), message, BLOCK_FIX)
+        self._refuse_shared(target, key)
+        name, value = target.mapping.value[index]
+        self._check_plain(target, after, value)
+        end = _content_end(self.text, value)
+        if target.mapping.flow_style:
+            self._check_braces(target)
+            self.splices.append(Splice(end, end, f", {key}: {plain}"))
+            return
+        entry_text = f"{' ' * name.start_mark.column}{key}: {plain}"
+        self.splices.append(_line_splice(self.text, _after_line(self.text, end), entry_text, newline))
+
+    def _refuse_shared_sequence(self, target: Target, key: str, sequence: SequenceNode) -> None:
+        """Refuse an edit of a sequence written with an anchor or reached through an alias: every alias of it
+        would change too (a `closes: *inside` loses what `parts: &inside` loses)."""
+        if self._shared(sequence):
+            message = f"{key} is a sequence shared through a YAML anchor (&) or alias (*)"
+            raise LayoutError((*target.steps, key), message, SHARED_FIX)
+
+    def remove_items(self, target: Target, key: str, values: frozenset[str]) -> None:
+        """Remove the items of `values` (plain scalars) from the block sequence at `key`, each with its own line.
+        The caller keeps one item at least: a sequence left empty is removed with `remove_entries`."""
+        index = self._locate(target, key)
+        sequence = None if index is None else target.mapping.value[index][1]
+        if not isinstance(sequence, SequenceNode):
+            return
+        self._refuse_shared_sequence(target, key, sequence)
+        if sequence.flow_style:
+            raise LayoutError((*target.steps, key), f"{key} is a flow sequence", BLOCK_SEQUENCE_FIX)
+        for item in sequence.value:
+            if isinstance(item, ScalarNode) and item.value in values:
+                self._check_plain(target, key, item)
+                self.splices.append(self._item_line(target, key, item))
+
+    def _item_line(self, target: Target, key: str, item: ScalarNode) -> Splice:
+        """The splice that removes `item`'s own line of a block sequence."""
+        start = item.start_mark.index
+        before = self.text[_line_start(self.text, start) : start].strip()
+        if before != "-":
+            raise LayoutError((*target.steps, key), f"an item of {key} shares its line", BLOCK_SEQUENCE_FIX)
+        return Splice(_line_start(self.text, start), _after_line(self.text, item.end_mark.index), "")
+
+    def append_items(
+        self, target: Target, key: str, items: list[dict[str, object]], newline: str = "\n"
+    ) -> None:
+        """Add `items` (mappings), in order, after the last entry of the block sequence at `key`, dashed at the
+        column the sequence's own dashes use. One splice holds them all, so their order stays as given."""
+        index = self._locate(target, key)
+        sequence = None if index is None else target.mapping.value[index][1]
+        if not isinstance(sequence, SequenceNode) or not sequence.value:
+            raise LayoutError((*target.steps, key), f"{key} is not a list with an entry", BLOCK_SEQUENCE_FIX)
+        self._refuse_shared_sequence(target, key, sequence)
+        if sequence.flow_style:
+            raise LayoutError((*target.steps, key), f"{key} is a flow sequence", BLOCK_SEQUENCE_FIX)
+        dumped = yaml.safe_dump(items, sort_keys=False, allow_unicode=True, width=1 << 30)
+        pad = " " * sequence.start_mark.column
+        text = "".join(f"{pad}{line}{newline}" for line in dumped.splitlines())
+        self.splices.append(
+            _line_splice(
+                self.text, _after_line(self.text, _content_end(self.text, sequence.value[-1])), text, newline
+            )
+        )
 
     def remove_entries(self, target: Target, keys: tuple[str, ...]) -> None:
         """Remove the entries of `keys` from `target`; a mapping left empty becomes {}. An anchor inside a
@@ -547,6 +632,15 @@ def _block_append(text: str, mapping: MappingNode, key: str, value: Any) -> Spli
     return Splice(at, at, lead + entry_text)
 
 
+def _line_splice(text: str, at: int, lines: str, newline: str) -> Splice:
+    """Insert `lines` (each ending in a line break, or a single line without one) as whole lines at `at`, a line
+    start or the end of a text with no final line break, which then gets one first."""
+    body = lines if lines.endswith(newline) else lines + newline
+    if at == len(text) and not text.endswith("\n"):
+        return Splice(at, at, newline + body[: -len(newline)])
+    return Splice(at, at, body)
+
+
 def _refuse_bare_cr(text: str) -> None:
     """Refuse a text with a line break written as a bare carriage return: the splices find lines by \\n."""
     found = BARE_CR.search(text)
@@ -561,6 +655,26 @@ def _refuse_bare_cr(text: str) -> None:
 def _scalar_splice(node: ScalarNode, plain: str) -> Splice:
     quote = node.style if node.style in ("'", '"') else ""
     return Splice(node.start_mark.index, node.end_mark.index, f"{quote}{plain}{quote}")
+
+
+def yaml_string(text: str, style: str | None = None) -> str:
+    """`text` written as a YAML string scalar that is safe in block and flow context: in `style` (' or ") when
+    given, else plain when it reads back as that string, else single-quoted; double-quoted (JSON escapes) when it
+    holds a character a single-quoted scalar can't carry as written."""
+    printable = text.isprintable()
+    if style == '"' or not printable:
+        return json.dumps(text, ensure_ascii=False)
+    if style is None and PLAIN_TEXT.match(text) and _reads_as_text(text):
+        return text
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _reads_as_text(text: str) -> bool:
+    """Whether `text`, written plain, resolves to a string: not `on`, `null`, `1e3` or another typed scalar."""
+    try:
+        return yaml.safe_load(text) == text
+    except yaml.YAMLError:
+        return False
 
 
 def _flow_entry_splice(text: str, entry: tuple[Node, Node]) -> Splice:
