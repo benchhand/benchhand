@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import coverage
 import pytest
 import yaml
 
@@ -254,6 +255,37 @@ def test_the_coverage_step_passes_with_every_shard_file_and_fails_without_a_shar
 
     assert unknown.returncode == 1
     assert "shard count is unknown" in unknown.stdout
+
+
+@pytest.mark.parametrize("tree", ["packages", "tools"])
+def test_combining_shards_from_hosted_and_pool_checkouts_reports_each_file_once(
+    tree: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each shard reads its own selector, so one run can mix hosted and pool shards, whose checkouts differ.
+    roots = [
+        "/home/runner/work/benchhand-next/benchhand-next",
+        "/actions-runner/_work/benchhand-next/benchhand-next",
+    ]
+    source = tmp_path / tree / "module.py"
+    source.parent.mkdir()
+    source.write_text("a = 1\nb = 2\n", encoding="utf-8")
+    shards = []
+    for line, root in enumerate(roots, start=1):
+        shard = coverage.CoverageData(basename=str(tmp_path / f"coverage-shard-{line}.data"))
+        shard.add_lines({f"{root}/{tree}/module.py": [line]})
+        shard.write()
+        shards.append(shard.base_filename())
+    monkeypatch.chdir(tmp_path)
+
+    combined = coverage.Coverage(
+        data_file=str(tmp_path / ".coverage"), config_file=str(ROOT / "pyproject.toml")
+    )
+    combined.combine(shards)
+    data = combined.get_data()
+
+    (measured,) = data.measured_files()
+    assert Path(measured).resolve() == source.resolve()
+    assert sorted(data.lines(measured) or []) == [1, 2]
 
 
 def test_reuse_is_not_a_mise_tool_because_the_pipx_backend_failed_on_the_pool() -> None:

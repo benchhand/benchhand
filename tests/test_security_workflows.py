@@ -20,8 +20,15 @@ def call(name: str, job: str) -> dict[str, Any]:
 
 
 def test_the_dependency_audit_fails_on_an_advisory_of_any_severity() -> None:
-    # `just audit`, which the shared audit replaced, failed on every unwaived osv-scanner finding.
+    # The shared audit's lowest threshold fails from CVSS 0.1 up; `just audit` fails on every unwaived finding,
+    # a 0.0 score included, in the product lockfiles.
     assert call("security.yml", "supply-chain")["with"]["severity"] == "low"
+    assert [step.get("run") for step in call("security.yml", "audit")["steps"]][-1] == "just audit"
+    recipe = (WORKFLOWS.parents[1] / "justfile").read_text(encoding="utf-8")
+    assert (
+        "osv-scanner scan source --lockfile uv.lock --lockfile ui/pnpm-lock.yaml --lockfile contracts/pnpm-lock.yaml"
+        in recipe
+    )
 
 
 def test_the_dependency_audit_still_reads_the_product_lockfiles() -> None:

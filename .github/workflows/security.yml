@@ -4,8 +4,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# The shared workflow is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; those
-# lines exceed 80 columns.
+# Each action and the shared workflow are pinned to a full SHA with the version as a comment, which zizmor and
+# Renovate read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: security
 # The dependency audit (the shared supply-chain.yml): osv-scanner over every lockfile, plus pip-audit, govulncheck,
@@ -49,3 +49,27 @@ jobs:
         site/*
         providers/kernel/locks/*
         providers/sheet-flatmat/*
+
+  # Stays local until the shared verdict can fail on every advisory: the shared audit's `low` floor is CVSS 0.1, so
+  # an advisory scored 0.0 passes there. `just audit` fails on any unwaived osv-scanner finding in uv.lock and both
+  # pnpm lockfiles, as before the shared audit.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: 1.59.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        env:
+          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
+        with:
+          version: 2026.12.4
+          install_args: osv-scanner
+          cache: false
+      - run: just audit
