@@ -66,6 +66,7 @@ from benchhand_core.config.providers import (
 )
 from benchhand_core.providers.calls import HookOutcome, failed, missing_hook
 from benchhand_core.providers.diagnostics import ProviderFailure, host_failure, provider_failure
+from benchhand_core.providers.inputs import entry_present
 from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, read_manifest
 
 ENTRY_POINT_GROUP = "benchhand.providers"
@@ -101,6 +102,16 @@ class ManifestRead:
     sha256: str
     label: str
     name: str | None = None
+
+
+@dataclass(frozen=True)
+class ManifestLook:
+    """One manifest path discovery looked at: the resolved path it tried to read, whether an entry was there (False
+    only for one ``lstat`` proved absent), and the label findings name it by."""
+
+    path: Path
+    present: bool
+    label: str
 
 
 @dataclass(frozen=True)
@@ -161,6 +172,9 @@ class Discovery:
     reads: tuple[ManifestRead, ...] = ()
     """Every manifest file read, apart from the candidates: an invalid, unselected or refused one too, so a call's
     report names each file the discovery read (FR-066)."""
+    looked: tuple[ManifestLook, ...] = ()
+    """Every manifest path discovery looked at, and whether a file was there, so a call refuses one that appeared or
+    is gone since."""
 
     def serving(self, kind: str, hook_id: str) -> tuple[DiscoveredProvider, ...]:
         """The runnable providers that declare the hook."""
@@ -249,6 +263,7 @@ class _Scan:
         self.candidates: list[DiscoveredProvider] = []
         self.findings: list[Finding] = []
         self.reads: list[ManifestRead] = []
+        self.looked: list[ManifestLook] = []
 
     def add(  # noqa: PLR0913 - one candidate's source, name and place
         self, source: Source, label: str, path: Path, location: str | None = None, holder: Path | None = None
@@ -270,6 +285,7 @@ class _Scan:
         self, source: Source, label: str, real: Path, location: str | None = None, holder: Path | None = None
     ) -> None:
         """Read and validate the manifest at ``real``, an already resolved path, and open nothing else."""
+        self.looked.append(ManifestLook(real, entry_present(real) is not False, label))
         try:
             manifest, digest = read_manifest(real)
         except ManifestInvalid as invalid:
@@ -503,4 +519,5 @@ def discover(
         loaded.config.providers or ProviderSettings(),
         tuple(refused),
         tuple(scan.reads),
+        tuple(scan.looked),
     )

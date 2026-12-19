@@ -13,8 +13,9 @@ package, the manifest's folder (data-model.md, FR-076), or it is refused before 
 The calling tool opens each reported file through spec 011's step interface (``ToolReport.open_input``), which
 reports it as a tool input and hashes the bytes it hands out. ``open_inputs`` does that, reads each file to its end,
 and keeps the bytes with the file they came from: the host and the builder use them and open no path again. A
-settings or manifest file whose bytes differ from the discovery's is refused with ``infra.provider.manifest_changed``;
-a lock over ``MAX_INPUT_BYTES`` is refused unread past the cap. The lock's bytes are judged against its sha256 by the
+settings or manifest file whose bytes differ from the discovery's is refused with ``infra.provider.manifest_changed``,
+and so is a settings or manifest path that had no file at discovery and has one now, or had one and has none
+(``presence_changed``; analyze.md); a lock over ``MAX_INPUT_BYTES`` is refused unread past the cap. The lock's bytes are judged against its sha256 by the
 build (FR-076), which runs before any ``uv`` command.
 
 ``check_opened`` is the lease's gate: a lease is given only for opened bytes of the settings files and the
@@ -234,6 +235,34 @@ def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:
         opened[file.real] = _open_one(report, file)
         kept.append(file)
     return OpenedInputs(opened, tuple(kept))
+
+
+def entry_present(path: Path) -> bool | None:
+    """Whether ``path`` has a directory entry, by ``lstat``: a dangling link is present. None when the system
+    won't say, such as a folder it refuses to search."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        return None
+    return True
+
+
+def presence_changed(looked: Iterable[tuple[Path, bool, str]]) -> ProviderFailure | None:
+    """The refusal of a call when a settings or manifest path discovery looked at, given with whether an entry was
+    there and what a failure calls it, now has a file where it had none, or has none where it had one:
+    ``infra.provider.manifest_changed``. Only the presence is compared, never a link's target; a path whose presence
+    the system won't tell is passed over. None when nothing appeared or went."""
+    for path, present, subject in looked:
+        now = entry_present(path)
+        if now is not None and now != present:
+            why = "is gone" if present else "appeared"
+            return host_failure(
+                MANIFEST_CHANGED,
+                f"{subject} {why} since discovery looked for it, so the call is refused; restart to pick up the change",
+            )
+    return None
 
 
 def check_opened(

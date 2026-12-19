@@ -106,6 +106,7 @@ from benchhand_core.providers.inputs import (
     manifest_file,
     open_inputs,
     over_cap,
+    presence_changed,
     read_file,
     settings_file,
 )
@@ -224,7 +225,11 @@ class ProviderHost:
         if provider is None:
             return ProviderLease(None, None, _not_runnable(discovery, name))
         checked = [*self._settings_files(), manifest_file(provider, self._input_roots)]
-        refusal = check_opened(name, inputs, checked) or _unstartable(provider, self._builder)
+        refusal = (
+            self._presence_refusal()
+            or check_opened(name, inputs, checked)
+            or _unstartable(provider, self._builder)
+        )
         if refusal is not None:
             return ProviderLease(None, None, refusal)
         assert inputs is not None  # check_opened refuses a lease without them
@@ -242,6 +247,16 @@ class ProviderHost:
 
     def _settings_files(self) -> list[InputFile]:
         return [settings_file(read, self._input_roots) for read in self._loaded.reads]
+
+    def _presence_refusal(self) -> ProviderFailure | None:
+        """``infra.provider.manifest_changed`` when a settings path the loader looked at, or a manifest path
+        discovery looked at, has a file now where it had none, or none where it had one; else None."""
+        settings = [(path, present, "a benchhand.toml") for path, present in self._loaded.looked]
+        manifests = [
+            (each.path, each.present, f"the provider manifest {each.label}")
+            for each in self.discover().looked
+        ]
+        return presence_changed([*settings, *manifests])
 
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """The files the host read, each under its project path or named root with the sha256 of the bytes it
@@ -270,7 +285,11 @@ class ProviderHost:
         no path again. Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file
         that differs from the one discovery read, ``infra.provider.environment_failed`` for a lock outside its
         provider's package, which isn't opened, or over the cap, and the opener's ``InputOutsideRoots`` for a file
-        outside every root."""
+        outside every root. A settings or manifest path that had no file at discovery and has one now, or had one and
+        has none, is ``infra.provider.manifest_changed`` too, before anything is opened."""
+        refusal = self._presence_refusal()
+        if refusal is not None:
+            raise refusal
         return open_inputs(report, self._call_files(providers))
 
     def preflight(self, name: str) -> Preflight:

@@ -2540,6 +2540,65 @@ def test_an_unlocked_uv_provider_whose_manifest_or_selection_changed_after_disco
     assert spawned == []  # nothing started
 
 
+def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a_spawn(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, selecting("alpha"), builder=builder)  # no project file at discovery
+    assert [each.name for each in host.discover().providers] == ["alpha"]
+    project = tmp_path / "project" / "benchhand.toml"
+    project.parent.mkdir(exist_ok=True)
+    project.write_text(selecting())  # the user now selects nothing
+    spawned = spawns(monkeypatch)
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.open_inputs(report_of(tmp_path, site), ["alpha"])
+        lease = host.lease("alpha", inputs=as_on_disk(host, "alpha"))  # the files discovery read, as on disk
+        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    appeared = (
+        "infra.provider.manifest_changed",
+        "a benchhand.toml appeared since discovery looked for it, so the call is refused; "
+        "restart to pick up the change",
+    )
+    assert (refused.value.code, refused.value.message) == appeared
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == appeared
+    assert outcome.coverage == "unknown"
+    assert fake_uv.commands() == []
+    assert spawned == []
+
+
+def test_a_settings_file_removed_after_discovery_refuses_the_call_before_uv_or_a_spawn(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, None, selecting("alpha"), builder=builder)
+    opened = host.open_inputs(report_of(tmp_path, site), ["alpha"])  # the call opens its files
+    (tmp_path / "project" / "benchhand.toml").unlink()  # then the file is gone
+    spawned = spawns(monkeypatch)
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.open_inputs(report_of(tmp_path, site), ["alpha"])
+        lease = host.lease("alpha", inputs=opened)
+        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert refused.value.code == "infra.provider.manifest_changed"
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.manifest_changed",
+        "a benchhand.toml is gone since discovery looked for it, so the call is refused; "
+        "restart to pick up the change",
+    )
+    assert outcome.coverage == "unknown"
+    assert fake_uv.commands() == []
+    assert spawned == []
+
+
 def test_a_lease_over_inputs_that_miss_the_providers_manifest_is_refused(
     tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
