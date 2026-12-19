@@ -418,6 +418,7 @@ _OWN: Mapping[str, str] = {
     "waiver.unapproved": "a waiver's decision is missing or isn't the user's approval",
     # freecad: the FreeCAD runtime (spec 015)
     "freecad.lock_abi_mismatch": "a FreeCAD provider's lock pins a distribution with no wheel that FreeCAD's Python accepts",
+    "freecad.version_list_invalid": "the FreeCAD version list breaks its contract or lists a version or a platform twice, so it offers nothing",
     # guide: the guide tool
     "guide.fragment_invalid": "a guide fragment or tool-notes path is outside the guide folder, or its heading is missing",
     "guide.role_unknown": "the flow names no such role",
