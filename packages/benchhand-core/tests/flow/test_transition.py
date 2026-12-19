@@ -1860,6 +1860,24 @@ def test_the_human_step_passes_when_a_decision_on_its_version_accepts_the_unprov
     _refused_with(repeat, stage="parts")
     assert repeat.reason == UNPROVED
 
+    # A new accepted decision on v1 replaces the rejected one: the human step is offered again and its approval
+    # cites the replacement, though the historical DR-015 is still on disk (FR-011, FR-051).
+    _accept_intervals(lamp_arm, 16, "v1")
+    offered = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1")
+    assert [
+        (a.tool, (a.arguments or {}).get("to"), (a.arguments or {}).get("version"))
+        for a in offered.next_actions
+    ] == [("flow.transition", "parts", "v1")]
+    retry = _approve(_state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request())
+    assert (retry.status, retry.reason, retry.decision_id) == (EnvelopeStatus.ok, None, "DR-017")
+    replacement = _decision(lamp_arm, "DR-017")
+    assert (replacement.status.value, replacement.version, replacement.accepts_intervals) == (
+        "approved",
+        "v1",
+        "DR-016",
+    )
+    assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].approved
+
 
 @pytest.mark.parametrize(
     ("version", "status"),

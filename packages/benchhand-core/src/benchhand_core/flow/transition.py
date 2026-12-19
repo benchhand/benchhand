@@ -150,6 +150,7 @@ from benchhand_core.flow.gates import (
     DerivedGate,
     counted_gate_decisions,
 )
+from benchhand_core.flow.interval_credit import credits_intervals
 from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, item_states
 from benchhand_core.flow.items import Membership
 from benchhand_core.flow.listing import Listing
@@ -853,7 +854,14 @@ def _listing(call: TransitionState, scope: ItemScope, digest: str | None) -> Lis
 
 
 def _gate_decisions(record: Record) -> list[GateDecision]:
-    return [d.front for d in record.decisions.values() if isinstance(d.front, GateDecision)]
+    """The record's gate decisions that keep their credit (`credits_intervals`, FR-011): one whose cited acceptance
+    of the unproved intervals was rejected or superseded since settles no provisional step, as in the replay. Its
+    file stays on disk as history."""
+    return [
+        d.front
+        for d in record.decisions.values()
+        if isinstance(d.front, GateDecision) and credits_intervals(record, d.front)
+    ]
 
 
 def _request_context(call: TransitionState, digest: str | None, sealed: Sealed | None) -> RequestContext:
