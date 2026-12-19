@@ -14,6 +14,7 @@ a test must prove were never reached (a spawn, a file open)."""
 from __future__ import annotations
 
 import builtins
+import dataclasses
 import hashlib
 import io
 import json
@@ -28,15 +29,20 @@ from typing import Any
 import benchhand
 import benchhand_core.providers.process as process_module
 import pytest
+import typer
+from benchhand.cli import _mounted, main
+from benchhand.cli.edge import Host, build_edge
 from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.config import ConfigPaths, load_config
-from benchhand_core.middleware import CallContext, ChainSlots, PlaceholderBody, Surface, ToolRegistry
+from benchhand_core.middleware import CallContext, Chain, ChainSlots, PlaceholderBody, Surface, ToolRegistry
+from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.tools.provider_cli import provider_cli_body
+from typer.testing import CliRunner
 
 SYNTHETIC = (
     Path(__file__).resolve().parents[3] / "benchhand-core" / "tests" / "fixtures" / "synthetic_provider.py"
@@ -56,13 +62,14 @@ def private_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def manifest_text(
+def manifest_text(  # noqa: PLR0913  (each keyword is one line of the manifest)
     name: str,
     *,
     access: str = "read",
     config: dict[str, Any] | None = None,
     command: list[str] | None = None,
     environment: str = 'kind = "system"',
+    resident: bool = False,
 ) -> str:
     """A manifest of one ``cli`` entry, ``probe``, whose provider is the synthetic one run with ``config``."""
     given = {"log": "/dev/null", "reply": CLI_RUN, **(config or {})}
@@ -73,7 +80,7 @@ def manifest_text(
             'version = "1.2.3"',
             'kinds = ["cli"]',
             f"command = {json.dumps(program)}",
-            "resident = false",
+            f"resident = {str(resident).lower()}",
             "",
             "[protocol]",
             "min = 1",
@@ -730,3 +737,234 @@ def test_body_an_out_folder_the_host_cannot_remove_is_reported_after_the_calls_o
         )
     assert result.findings[-1].severity.value == "warning"
     assert len(left) == 1
+
+
+# ---------------------------------------------------------------------------------------- the CLI mount (B11)
+# ``benchhand <provider> <command>`` over the real ``main()``: the edge builds the host from the user's and the
+# project's ``benchhand.toml``, the mount reads its inspection, and a command runs the tool through ``Chain.call``.
+
+SEEDED = "SEEDED-SECRET-MARKER-7f3a"
+"""A marker the synthetic provider writes to its standard error."""
+
+
+@pytest.fixture
+def at(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Make ``where`` the run's host: its project the working directory, its user folder the user configuration."""
+
+    def place(where: World) -> None:
+        (where.project / "design").mkdir(exist_ok=True)
+        monkeypatch.chdir(where.project)
+        real = Host.current
+        monkeypatch.setattr(Host, "current", lambda: dataclasses.replace(real(), user_config_dir=where.user))
+
+    return place
+
+
+def cli(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    """The exit code, stdout and stderr of ``main(args)``."""
+    code = 0
+    try:
+        main(args)
+    except SystemExit as leave:
+        code = leave.code if isinstance(leave.code, int) else 1
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+@pytest.fixture
+def chain_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Surface]]:
+    """Every ``Chain.call`` from now on, as its tool and the surface of its context, and then the real call."""
+    seen: list[tuple[str, Surface]] = []
+    real = Chain.call
+
+    def recording(self: Chain, tool: str, raw: bytes, context: CallContext) -> Any:
+        seen.append((tool, context.surface))
+        return real(self, tool, raw, context)
+
+    monkeypatch.setattr(Chain, "call", recording)
+    return seen
+
+
+def audit_entries(where: World) -> int:
+    """How many audit entries the project holds."""
+    folder = where.project / AUDIT_PATH
+    return (
+        sum(len(path.read_text().splitlines()) for path in folder.glob("*.jsonl")) if folder.exists() else 0
+    )
+
+
+def test_mount_a_read_entry_is_in_help_with_its_summary_and_runs_through_chain_call_on_the_cli_surface(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], chain_calls: list[tuple[str, Surface]]
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    code, out, _ = cli(["--help"], capsys)
+    assert code == 0
+    assert "probe-prov" in out
+    assert "probe: Checks the provider" in out
+    code, out, _ = cli(["probe-prov", "--help"], capsys)
+    assert code == 0
+    assert "Checks the provider" in out
+    assert chain_calls == []
+    code, out, err = cli(["probe-prov", "probe", "--json"], capsys)
+    assert (code, err) == (0, "probe-prov probe: pass\n")
+    assert json.loads(out)["verdict"] == "pass"
+    assert chain_calls == [("provider.cli", Surface.cli)]
+
+
+def test_mount_an_admin_entry_runs_under_provider_cli_admin_and_is_absent_from_the_mcp_surface(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], chain_calls: list[tuple[str, Surface]]
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", access="admin")})
+    at(where)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    assert code == 0, out
+    assert chain_calls == [("provider.cli_admin", Surface.cli)]
+    edge = build_edge(where.project, Host.current())
+    try:
+        assert "provider.cli_admin" in edge.registry.view(Surface.cli)
+        assert "provider.cli_admin" not in edge.registry.view(Surface.mcp)
+        assert "provider.cli" in edge.registry.view(Surface.mcp)
+    finally:
+        edge.providers.close()  # type: ignore[union-attr]
+
+
+def test_mount_the_descriptors_cli_command_of_provider_cli_admin_names_a_command_the_mount_registers(
+    tmp_path: Path, at: Any
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", access="admin")})
+    at(where)
+    edge = build_edge(where.project, Host.current())
+    try:
+        form = edge.registry.view(Surface.cli)["provider.cli_admin"].cli_command
+        assert form == "benchhand <provider> <admin-cmd>"
+        words = form.replace("<provider>", "probe-prov").replace("<admin-cmd>", "probe").split()
+        group = typer.main.get_group(_mounted(edge))
+        provider = group.commands[words[1]]
+        assert words[0] == "benchhand"
+        assert provider.commands[words[2]].help == "Checks the provider"  # type: ignore[attr-defined]
+    finally:
+        edge.providers.close()  # type: ignore[union-attr]
+
+
+def test_mount_a_provider_named_like_a_core_command_is_not_mounted(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], chain_calls: list[tuple[str, Surface]]
+) -> None:
+    where = world(tmp_path, {"config": manifest_text("config")})
+    at(where)
+    code, out, _ = cli(["config", "probe", "--json"], capsys)
+    assert code == 2
+    assert chain_calls == []
+
+
+def test_mount_arguments_over_the_chains_budget_are_refused_before_the_provider_starts(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    attempts = spawns(monkeypatch)
+    before = audit_entries(where)
+    code, out, _ = cli(
+        ["probe-prov", "probe", "--limit", "chain.max_arguments_bytes=100", "--json", "--", "x" * 200], capsys
+    )
+    envelope = json.loads(out)
+    assert code == 1
+    assert envelope["status"] == "error"
+    assert envelope["findings"][0]["code"].startswith("chain.")
+    assert attempts == []
+    assert audit_entries(where) == before + 1
+    assert envelope["provenance"]["tool"] == "provider.cli"
+
+
+def test_mount_a_refused_call_with_the_provider_resident_takes_no_lease_and_dispatches_nothing(
+    tmp_path: Path, at: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "requests.log"
+    manifest = manifest_text("probe-prov", config={"log": str(log)}, resident=True)
+    where = world(tmp_path, {"probe-prov": manifest})
+    at(where)
+    leases: list[str] = []
+    real = ProviderHost.lease
+
+    def counting(self: ProviderHost, name: str, **options: Any) -> Any:
+        leases.append(name)
+        return real(self, name, **options)
+
+    monkeypatch.setattr(ProviderHost, "lease", counting)
+    edge = build_edge(None, Host.current(), {"chain.max_arguments_bytes": 100})
+    app = _mounted(edge)
+    try:
+        first = CliRunner().invoke(app, ["probe-prov", "probe", "--json"], obj=edge)
+        assert first.exit_code == 0, first.output
+        assert leases == ["probe-prov"]
+        requests = log.read_text()
+        entries = audit_entries(where)
+        attempts = spawns(monkeypatch)
+        second = CliRunner().invoke(app, ["probe-prov", "probe", "--json", "--", "x" * 200], obj=edge)
+        assert second.exit_code == 1
+        assert json.loads(second.stdout)["status"] == "error"
+        assert leases == ["probe-prov"]
+        assert log.read_text() == requests
+        assert attempts == []
+        assert audit_entries(where) == entries + 1
+    finally:
+        edge.providers.close()  # type: ignore[union-attr]
+
+
+def test_mount_each_run_gets_one_audit_entry_and_one_stamp(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    before = audit_entries(where)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    assert code == 0
+    assert audit_entries(where) == before + 1
+    envelope = json.loads(out)
+    assert envelope["provenance"]["tool"] == "provider.cli"
+    assert [each["name"] for each in envelope["provenance"]["providers"]] == ["probe-prov"]
+
+
+EXITS = [
+    pytest.param(({"result": {"coverage": {"status": "pass"}}}, "", 0), id="pass"),
+    pytest.param(({"result": {"coverage": {"status": "fail", "reason": "no"}}}, "", 1), id="fail"),
+    pytest.param(({"result": {"coverage": {"status": "unknown", "reason": "no"}}}, "", 1), id="unknown"),
+    pytest.param(({"fault": "hang"}, "initialize_timeout_s = 1", 2), id="timeout"),
+    pytest.param(({"fault": "stray"}, "", 2), id="protocol-error"),
+]
+
+
+@pytest.mark.parametrize("case", EXITS)
+def test_mount_the_exit_code_comes_from_the_shared_table(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], case: tuple[dict[str, Any], str, int]
+) -> None:
+    config, settings, expected = case
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", config=config)}, settings=settings)
+    at(where)
+    code, _, _ = cli(["probe-prov", "probe"], capsys)
+    assert code == expected
+
+
+def test_mount_a_provider_that_cannot_start_exits_2(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = manifest_text("probe-prov", command=[str(tmp_path / "no-such-program")])
+    where = world(tmp_path, {"probe-prov": missing})
+    at(where)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    assert code == 2
+    assert json.loads(out)["findings"][0]["code"] == "infra.provider.spawn_failed"
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_mount_a_seeded_stderr_marker_never_reaches_the_terminal(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], as_json: bool
+) -> None:
+    where = world(
+        tmp_path, {"probe-prov": manifest_text("probe-prov", config={"stderr_text": SEEDED + "\n"})}
+    )
+    at(where)
+    code, out, err = cli(["probe-prov", "probe", *(["--json"] if as_json else [])], capsys)
+    assert code == 0
+    assert SEEDED not in out
+    assert SEEDED not in err

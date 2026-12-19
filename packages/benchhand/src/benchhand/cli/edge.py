@@ -72,6 +72,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
@@ -210,6 +211,9 @@ class EdgeInputs:
     _config: BenchhandConfig
     session: ProjectSession
     jobs: JobServicePort = field(default_factory=NoJobService)
+    providers: ProviderHost | None = None
+    """The run's provider host, whose inspection the CLI mounts the providers' subcommands from and whose lease
+    each of them takes (spec 010, FR-051, FR-052). None outside a project: no provider subcommand is mounted."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -265,6 +269,8 @@ class Edge:
     registry: ToolRegistry
     chain: Chain
     benchhand_version: str
+    providers: ProviderHost | None = None
+    """The run's provider host, or None outside a project. ``main()`` closes it when the command is done."""
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     """One id for every call of this run."""
 
@@ -450,6 +456,8 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
     )
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
     limits = resolve_limits(loaded.layers, cli_limits)
+    package_root = _resolved(host.package_dir)
+    providers = _provider_host(loaded, project, user_config_root, package_root)
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -459,8 +467,9 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         home=paths.home,
         _config=loaded.config,
         session=_one_shot_session(project, given),
+        providers=providers,
     )
-    registry, chain = _chain(inputs, host.registry_folder, _slots(limits))
+    registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
     return Edge(
         flags=decisions,
         loaded=loaded,
@@ -468,7 +477,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         project_given=given,
         project_root=project,
         user_config_root=user_config_root,
-        package_root=_resolved(host.package_dir),
+        package_root=package_root,
         # STUB(bhn-cy83.1): no spec names the installed-provider root folder yet, so the provider root holds none.
         provider_root=None,
         home=host.resolved_home(),
@@ -476,7 +485,20 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         registry=registry,
         chain=chain,
         benchhand_version=version(APP_NAME),
+        providers=providers,
     )
+
+
+def _provider_host(
+    loaded: LoadedConfig[BenchhandConfig], project: Path | None, user_config_root: Path, package_root: Path
+) -> ProviderHost | None:
+    """The run's provider host over the loaded settings, whose files the chain's opener places under the roots of the
+    call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run with none
+    mounts no provider subcommand. Discovery runs when the host is first asked, and starts nothing (FR-074)."""
+    if project is None:
+        return None
+    roots = InputRoots(project=project, user_config=user_config_root, package=package_root, provider=None)
+    return ProviderHost(loaded, project_root=project, input_roots=roots)
 
 
 def _one_shot_session(project: Path | None, given: Path | None) -> OneShotSession:
@@ -496,9 +518,10 @@ def _state_dir(environ: Mapping[str, str]) -> Path | None:
         raise EdgeFailed([refused.finding], "the user state directory is refused") from None
 
 
-def _slots(limits: ResolvedLimits) -> ChainSlots:
+def _slots(limits: ResolvedLimits, providers: ProviderHost | None = None) -> ChainSlots:
     """The chain's limits in force: the bounds on a call's arguments, the audit's retention and rotation, and the
-    bound on a result the MCP surface sends (spec 008 FR-037)."""
+    bound on a result the MCP surface sends (spec 008 FR-037), and the provider host the provenance step asks for
+    the providers a call used (spec 010, FR-066)."""
 
     def value(name: str) -> int:
         return limits.values[name].value
@@ -511,6 +534,7 @@ def _slots(limits: ResolvedLimits) -> ChainSlots:
             retention_days=value("audit.retention_days"), rotate_bytes=value("audit.rotate_bytes")
         ),
         result_bound=value("envelope.result_bound_bytes"),
+        providers=providers,
     )
 
 
