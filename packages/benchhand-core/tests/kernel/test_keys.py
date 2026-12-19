@@ -242,6 +242,23 @@ def test_a_record_that_lists_no_glb_or_no_step_never_stands_in(tmp_path: Path) -
     assert not stands_in(_record(key, [step, glb]), key, tmp_path)
 
 
+def test_a_manufacturing_step_and_a_glb_without_the_primary_step_never_stand_in(tmp_path: Path) -> None:
+    key = part_key(_request(), FILES, _covered())
+    step, glb = _stored_outputs(tmp_path)
+    data = b"ISO-10303-21;\nDATA;\nbent;\nENDSEC;\n"
+    (tmp_path / "parts" / "LMP-0003.manufacture.step").write_bytes(data)
+    manufacture = {
+        "path": "parts/LMP-0003.manufacture.step",
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "step_data_sha256": "7" * 64,
+    }
+    assert stands_in(_record(key, [step, glb, manufacture]), key, tmp_path)
+
+    assert not stands_in(_record(key, [manufacture, glb]), key, tmp_path)
+    (tmp_path / "parts" / "LMP-0003.step").unlink()
+    assert not stands_in(_record(key, [manufacture, glb]), key, tmp_path)
+
+
 # ---- the reuse rule (FR-059; research R4), against a fake of spec 010's accessor ------------------------------
 
 

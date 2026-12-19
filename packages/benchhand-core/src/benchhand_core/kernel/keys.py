@@ -52,9 +52,12 @@ PART_RECORD = "part.yaml"
 """The part's record file: the request carries every field of it that a build reads, so its bytes aren't keyed."""
 LEFT_OUT_REQUEST_FIELDS = frozenset({"model", "outputs"})
 """The request's paths: where the model is and where the files go. Every other field is keyed, a later one too."""
-MANDATORY_OUTPUT_SUFFIXES = (".step", ".glb")
-"""The outputs every part build gives, by the suffix of its path: its STEP and its GLB, both of which assembly
-reads (FR-058). A stored record that lists no output of one of them never stands in for a build."""
+
+
+def primary_step_path(pn: str) -> str:
+    """The path, relative to ``build/``, a part's record gives its primary STEP (``step`` in the protocol's
+    ``outputs``). The optional ``manufactureStep`` is ``parts/<pn>.manufacture.step``."""
+    return f"parts/{pn}.step"
 
 
 @dataclass(frozen=True)
@@ -222,14 +225,15 @@ def _holds(root: Path, relative: str, sha256: str) -> bool:
 
 
 def _lists_mandatory_outputs(stored: PartBuildRecord) -> bool:
-    return all(
-        any(output.path.endswith(suffix) for output in stored.outputs) for suffix in MANDATORY_OUTPUT_SUFFIXES
-    )
+    """Whether the record lists the part's primary STEP, by its path ``parts/<pn>.step`` (a manufacturing STEP,
+    ``parts/<pn>.manufacture.step``, is a different role and doesn't count), and a GLB."""
+    paths = [output.path for output in stored.outputs]
+    return primary_step_path(stored.pn) in paths and any(path.endswith(".glb") for path in paths)
 
 
 def stands_in(stored: PartBuildRecord | None, key: str | None, outputs_root: Path) -> bool:
     """Whether a stored part build stands in for building the part again: its key matches, it read back valid with
-    the solids its record declared, it lists a STEP and a GLB output (FR-058), and every output it names is present
+    the solids its record declared, it lists its primary STEP and a GLB output (FR-058), and every output it names is present
     under ``outputs_root`` and still hashes to its recorded sha256 (FR-020)."""
     if stored is None or not matches(stored.part_key, key):
         return False
