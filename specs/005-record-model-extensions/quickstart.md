@@ -97,6 +97,9 @@ Expected:
 
 ## 6. Approval manifest hash (B6; US5; FR-027 to FR-030; SC-006)
 
+Deferred (the security cut of 2026-12-06): `bhn-sqtk` and `bhn-xwfx` are closed as will not do, so `test_manifest_hash.py`
+and the `SealedManifests` cases of FR-079 and SC-006 don't exist. Only the FR-027 and FR-028 cases below can run.
+
 ```sh
 uv run pytest packages/benchhand-core/tests/record/test_manifest_hash.py
 ```
