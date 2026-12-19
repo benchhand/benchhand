@@ -13,7 +13,7 @@ import json
 import shutil
 import sys
 import textwrap
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +29,18 @@ from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.rules_compile import run_rules_compile
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
-from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, ToolReport, build_chain
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
+    Surface,
+    ToolReport,
+    build_chain,
+)
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 
@@ -50,6 +61,8 @@ class Inputs:
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
 
     @property

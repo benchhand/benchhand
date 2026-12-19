@@ -519,7 +519,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `concept.check` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `concept.py` | `concept.py check` |
 | `concept.set_primitive` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
 | `concept.snapshot` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
-| `contracts.describe` | [mcp-server](#mcp-server) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/014-mcp-server/spec.md:319` | – |
+| `contracts.describe` | [mcp-server](#mcp-server) | read | `server/contracts-describe.schema.json` | `server/contracts-describe.schema.json#/$defs/DescribePayload` | sync | none | P3 | planned | contract: `contracts/server/contracts-describe.tsp:16` | – |
 | `docs.get` | [docs-index](#docs-index) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 6, item 5` | – |
 | `docset.build` | [product-docs](#product-docs) | write | not yet defined | not yet defined | job | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | `build_guide.py` |
 | `docset.list` | [product-docs](#product-docs) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | – |
@@ -581,7 +581,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `preview.serve` | [preview-host](#preview-host) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:377` | `viewer.py serve`, `viewer.py gallery`, `serve.py` |
 | `preview.stop` | [preview-host](#preview-host) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:377` | `viewer.py stop` |
 | `project.check_profile` | [project-profile](#project-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py check` |
-| `project.open` | [project-session](#project-session) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:301` | – |
+| `project.open` | [project-session](#project-session) | read | `server/project-open.schema.json` | `server/project-open.schema.json#/$defs/ProjectOpenPayload` | sync | none | P3 | planned | contract: `contracts/server/project-open.tsp:15` | – |
 | `project.questions` | [project-profile](#project-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py questions` |
 | `project.record_profile` | [project-profile](#project-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py record` |
 | `provider.cli` | [provider-cli](#provider-cli) | read | `provider/cli.schema.json#/$defs/ProviderCliReadInput` | `provider/protocol.schema.json#/$defs/CliRunResult` | sync | none | P4 | planned | contract: `contracts/provider/cli.tsp:22` | – |
@@ -767,7 +767,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (114)
+### Missing interfaces (112)
 
 #### Capabilities with no MCP tool (18)
 
@@ -794,7 +794,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (91)
+#### Tools with no contract (89)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -803,7 +803,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `concept.check`: input and output
 - `concept.set_primitive`: input and output
 - `concept.snapshot`: input and output
-- `contracts.describe`: input and output
 - `docs.get`: input and output
 - `docset.build`: input and output
 - `docset.list`: input and output
@@ -852,7 +851,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `preview.serve`: input and output
 - `preview.stop`: input and output
 - `project.check_profile`: input and output
-- `project.open`: input and output
 - `project.questions`: input and output
 - `project.record_profile`: input and output
 - `record.add_bom_row`: input and output

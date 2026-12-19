@@ -3506,28 +3506,28 @@ tools:
   - name: project.open
     capability: project-session
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: server/project-open.schema.json
+    output: server/project-open.schema.json#/$defs/ProjectOpenPayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:301
+      kind: contract
+      ref: contracts/server/project-open.tsp:15
     note: Sets the session's project; writes nothing in it.
   - name: contracts.describe
     capability: mcp-server
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: server/contracts-describe.schema.json
+    output: server/contracts-describe.schema.json#/$defs/DescribePayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: specs/014-mcp-server/spec.md:319
+      kind: contract
+      ref: contracts/server/contracts-describe.tsp:16
     note: The baseline of the schemas and accepted-values resources
       (owner, 2026-12-03, spec 014 clarify Q5).
   - name: project.questions
