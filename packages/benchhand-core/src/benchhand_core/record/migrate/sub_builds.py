@@ -510,7 +510,8 @@ def _has_unkeyed_bench(data: Any) -> bool:
     case the row would edit."""
     operations = data.get("operations") if isinstance(data, dict) else None
     return isinstance(operations, list) and any(
-        isinstance(step, dict) and step.get("kind") == "bench" and "sub_build" not in step for step in operations
+        isinstance(step, dict) and step.get("kind") == "bench" and "sub_build" not in step
+        for step in operations
     )
 
 
