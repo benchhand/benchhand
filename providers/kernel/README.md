@@ -7,7 +7,7 @@ benchhand-kernel is MPL-2.0. List item 42's release workflow publishes it to PyP
 ## Layout
 
 - `pyproject.toml`: the distribution. It names no kernel, so `uv sync --all-packages` installs it into the workspace environment without one.
-- `src/benchhand_kernel/`: the provider code. The hooks land with the next K3 tasks.
+- `src/benchhand_kernel/`: the provider code. `model.py` loads a part's `model.py` and calls its `build(params)`, and `adapters/` holds the CadQuery and build123d adapters, which each import their own kernel and are imported only for a part that names it. The hooks land with the next K3 tasks. The header parser is on the host, in `benchhand_core.kernel.header`: the provider only checks that a part's kernel is its own.
 - `manifests/kernel-cadquery.toml` and `manifests/kernel-build123d.toml`: the two manifests, each of kind `kernel` with the hooks `build`, `export` and `inspect`. Each pins `benchhand-kernel==<version>` beside its kernel pins. Neither is resident (FR-052).
 - `manifests/locks/`: one hash-pinned lock per provider. Each manifest names its lock relative to its own folder, as spec 010's loader reads it. The wheel ships `manifests/` as `benchhand_kernel/manifests/`, so the same paths hold in an install (FR-063), and the sdist ships it too.
 - `locks/`: the lock project and the test lock of each suite (below).
@@ -47,5 +47,5 @@ just kernel-test standalone                                  # tests/standalone
 
 ## Not built yet
 
-- The hooks, the header parser, the worker pool, the quiet OCCT logs and the stdout capture: the next K3 tasks.
+- The hooks, the worker pool, the quiet OCCT logs and the stdout capture: the next K3 tasks.
 - The host's launch of these manifests through spec 010's `ProviderHost` (`bhn-5lyd`). The host finds a manifest as `benchhand-provider.toml`, while these two are named after their providers.
