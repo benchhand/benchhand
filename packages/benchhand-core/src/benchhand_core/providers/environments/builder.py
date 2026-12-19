@@ -374,10 +374,14 @@ class EnvironmentBuilder:
 
     def _probe(self, interpreter: str, call: _Call, envs: Path) -> tuple[str, str]:
         """The interpreter's exact version and its platform tag, both part of the key. The probe runs isolated
-        (``-I``: no ``PYTHONPATH``, no user site, no current folder on the path) and writes no bytecode (``-B``), so
-        no startup import of the user's or the project's runs in it and it writes nothing outside the cache."""
+        (``-I``: no ``PYTHONPATH``, no user site, no current folder on the path), without ``site`` (``-S``: no
+        ``.pth`` hook or ``sitecustomize`` of the interpreter's own site-packages) and writes no bytecode (``-B``),
+        so no startup code of the user's, the project's or the interpreter's runs in it and it writes nothing
+        outside the cache."""
         words = (
-            self._run([interpreter, "-I", "-B", "-c", PROBE], call, envs).decode("utf-8", "replace").split()
+            self._run([interpreter, "-I", "-S", "-B", "-c", PROBE], call, envs)
+            .decode("utf-8", "replace")
+            .split()
         )
         if len(words) != 2:
             raise EnvironmentBuildFailure(

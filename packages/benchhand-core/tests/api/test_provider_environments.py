@@ -822,6 +822,32 @@ def test_build_a_deleted_locked_environment_rebuilds_to_the_same_resolved_set_an
     assert before["version"] == "1.0"
 
 
+def test_resolve_the_interpreter_probe_runs_no_site_hook_of_the_interpreter_it_probes(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An ordinary virtual environment whose site-packages holds a .pth startup hook: a probe that ran site would run
+    # the hook, which here writes a file outside the cache (FR-039; bead bhn-oc3v9).
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    python = venv / "bin" / "python"
+    purelib = subprocess.run(
+        [str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    ran = tmp_path / "hook-ran"
+    Path(purelib, "startup-hook.pth").write_text(f"import pathlib; pathlib.Path({str(ran)!r}).touch()\n")
+    subprocess.run([str(python), "-c", "pass"], check=True)
+    assert ran.exists()  # the hook runs at an ordinary start of this interpreter
+    ran.unlink()
+    builder = builder_in(tmp_path)
+    monkeypatch.setattr(builder, "_interpreter", lambda *_: str(python))
+    resolved = builder.resolve(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert len(resolved.key.digest) == 64  # the probe answered
+    assert not ran.exists()
+
+
 def test_resolve_the_interpreter_probe_runs_no_startup_import_from_pythonpath_and_writes_no_bytecode(
     tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
