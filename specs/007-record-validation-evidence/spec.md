@@ -363,6 +363,15 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 
 - **FR-047**: The evidence reader MUST read every input of the assessment (the authored files below `design/`, the sealed history below `hw/`, the sources folder, the model sources, the guideline sets of the project and where a cited path lies) through a `FileSource` (`record/evidence/source.py`, bead `bhn-mol-opew.5`). `read_built_version` and `version_digest` read the working tree at the project root through `WorkingTree`, with the results they gave before the seam and no change to any stored digest. One result is stricter: a folder that exists and can't be listed (the sources folder, a folder of guideline sets) refuses the acceptance and is never read as empty. `read_built_version_from` and `version_digest_from` read one `FileSource` only: an edit made to the working tree before or during the assessment can't change the result. A source reports a read failure as the working tree does, so an input that does not read fails closed with the same finding and never passes. The shipped guideline sets aren't part of the project. `read_built_version` reads their directory from disk (`load_shipped`). `read_built_version_from` takes them already read and opens no directory. (Source: spec 013 FR-071; bead `bhn-mol-opew.5`.)
 
+**Service-class downgrade**
+
+- **FR-048**: Changing the product's service class MUST stay an ordinary record edit that needs no new approval, and no approval binds the class (owner ruling, option C, 2026-12-13, bead `bhn-2khm`). A downgrade from the class of a baseline is surfaced instead, because the safety_critical waiver bans (FR-031, `record/evidence/waivers.py`) read the recorded class and a lower class lifts them. The baseline is the sealed version the freeze names, or the sealed version `flow.impact` is given as `since_version` (spec 003 `resolve_baseline`). The classes order as the contract's `service_class` does, ascending, with `unknown` lowest: a current record with no known class counts as lower than a known one. Nothing is reported when there is no baseline, when the class is the same or higher, or when the baseline's class isn't known.
+
+  - Validate MUST give one `record.service_class_downgrade` finding, a warning, that names both classes. It uses the frozen version as the baseline. A frozen version that doesn't read is no baseline, so validate stays silent and the anchor check (FR-046) and `version.verify` report why (FR-026).
+  - The change-impact payload MUST carry `service_class_downgrade`, with `before`, `after` and `waived_obligations`: each obligation that a ledger waiver covers now and that the baseline's class would have refused. A downgrade counts as an impact. A waiver that a finding's disposition holds is not listed. Expiry isn't judged, so a listed waiver may have expired.
+
+  Source: owner ruling 2026-12-13; `bhn-vmhn` final delta review (reviewer 8bd61755); FR-031, FR-033, spec 013 FR-019 to FR-025.
+
 ### Key Entities
 
 - **Finding**: one reported problem, in the `common/finding` shape: code, severity, document path, pointer, subject and message.
