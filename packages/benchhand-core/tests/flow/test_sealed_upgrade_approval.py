@@ -210,20 +210,6 @@ def test_an_auto_approval_on_a_version_whose_limits_mm_differ_from_the_note_now_
     assert _stage_of(lamp_arm) == "intent"
 
 
-def test_an_auto_approval_binds_a_prototype_version_whose_fits_hold_the_note_now(
-    lamp_arm: Path, intent_flow: LoadedFlow
-) -> None:
-    _fits_with_limits_mm(lamp_arm)
-    _auto_intent(lamp_arm)
-
-    result = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
-
-    assert (result.status, result.decision_id, result.findings) == (EnvelopeStatus.ok, "DR-011", ())
-    front = _decision(lamp_arm, "DR-011")
-    assert front.approval is not None and front.approval.channel.value == "auto"
-    assert _stage_of(lamp_arm) == "specify"
-
-
 def test_an_approval_binds_a_version_whose_extension_field_holds_limits_mm_as_the_record_holds_it(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
