@@ -189,6 +189,9 @@ def test_a_folder_that_is_a_link_is_refused_below(root: Path) -> None:
 
 
 @pytest.mark.skipif(not hasattr(os, "O_PATH"), reason="search-only folder descriptors need O_PATH (Linux)")
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root bypasses folder read permission"
+)
 def test_a_search_only_folder_still_gives_its_readable_leaf(root: Path) -> None:
     folder = root / "design" / "parts"
     folder.mkdir()

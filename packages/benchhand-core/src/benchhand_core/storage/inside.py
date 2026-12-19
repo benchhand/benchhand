@@ -25,9 +25,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 _READ = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC  # a FIFO opens at once instead of waiting for a writer
-# A folder is only searched, never listed: O_PATH (Linux) needs search permission and not read permission, so a
-# folder that can be traversed but not listed still gives its readable leaf. Elsewhere O_RDONLY is the fallback and
-# needs read permission on each folder.
+# A folder is only searched, never listed. With O_PATH (Linux) opening the folder needs no read permission, and the
+# walk needs only search permission on each folder it looks a child up through, so a folder that can be traversed
+# but not listed still gives its readable leaf. Elsewhere O_RDONLY is the fallback and needs read permission on each
+# folder.
 _FOLDER = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
