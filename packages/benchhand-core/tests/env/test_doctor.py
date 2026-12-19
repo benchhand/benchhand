@@ -9,6 +9,7 @@ and :78 (the report carries elapsed time)."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import errno
 import hashlib
@@ -678,6 +679,68 @@ def test_a_check_keeps_a_smaller_declared_limit_and_is_held_to_the_budget() -> N
     assert Probe("x", limits=larger).limits_within(DEFAULT_PROBE_LIMITS) == DEFAULT_PROBE_LIMITS
     assert Probe("x", limits=ProbeLimits(1, 10**7)).limits_within(SMALL) == ProbeLimits(1, 1024)
     assert Probe("x").limits_within(SMALL) == SMALL
+
+
+class _FakeChild:
+    """A child that has already exited with code 0 and left one version line on stdout, as ``Popen`` gives it: the
+    two pipes are real, so the production reader reads them."""
+
+    def __init__(self) -> None:
+        out_read, self._out_write = os.pipe()
+        err_read, self._err_write = os.pipe()
+        os.write(self._out_write, b"uv 0.9.7\n")
+        os.close(self._out_write)  # stdout ends; stderr stays open until the test ends
+        self.stdout = os.fdopen(out_read, "rb")
+        self.stderr = os.fdopen(err_read, "rb")
+        self.pid = 2**22 + 1
+
+    def poll(self) -> int:
+        return 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+    def kill(self) -> None:
+        os.close(self._err_write)
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            os.close(self._err_write)
+
+
+class _FailingOs:
+    """``os`` as the probe module sees it: the second pipe read raises, and the fake child's group is already gone."""
+
+    def __init__(self, fail: Exception) -> None:
+        self._fail = fail
+        self._reads = 0
+
+    def read(self, fd: int, size: int) -> bytes:
+        self._reads += 1
+        if self._reads > 1:
+            raise self._fail
+        return os.read(fd, size)
+
+    def killpg(self, pid: int, sig: int) -> None:
+        raise ProcessLookupError(pid)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(os, name)
+
+
+def test_a_reader_failure_after_a_valid_version_line_is_unknown_never_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child exited 0 and its first line parses, but the read of the rest of its output failed: the output isn't
+    known, so the check is ``unknown`` with the errno name, not ``pass`` on partial output."""
+    child = _FakeChild()
+    monkeypatch.setattr(probe_module.subprocess, "Popen", lambda *_args, **_kwargs: child)
+    monkeypatch.setattr(probe_module, "os", _FailingOs(OSError(errno.EIO, "input/output error")))
+    try:
+        check = only(UvCheck(machine(tmp_path, UV_OK)))
+    finally:
+        child.close()
+    assert (check.status, check.reason) == (U, "The check could not run (EIO).")
 
 
 @pytest.mark.parametrize(("timeout", "cap"), [(0, 1), (-1, 1), (1, 0), (float("nan"), 1)])

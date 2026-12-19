@@ -324,15 +324,23 @@ class FeaSolverCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, project_root: Path | None) -> None:
+    def __init__(
+        self, project_root: Path | None, on_read: Callable[[str, bytes], None] | None = None
+    ) -> None:
         self._root = project_root
+        self._on_read = on_read
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if self._root is None:
             return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROJECT)]
         try:
-            product = store.read_document(self._root, documents.PRODUCT)
+            data = store.read_bytes(self._root, documents.PRODUCT.path)
+            if self._on_read is not None:
+                self._on_read(documents.PRODUCT.path, data)
+            product = store.document_from_text(
+                documents.PRODUCT, store.decoded_text(documents.PRODUCT.path, data)
+            )
         except RecordError as error:
             return [check_from_findings([_value_free(finding) for finding in error.findings()], **identity)]
         profile = product.flow.profile
@@ -398,10 +406,13 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
     freecad: CheckSource,
     providers: Sequence[CheckSource] = (),
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
+    on_read: Callable[[str, bytes], None] | None = None,
 ) -> tuple[CheckSource, ...]:
     """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
     (``provider_checks``). ``freecad`` is the FreeCAD check (``FreeCADCheck``), which the edge builds with the
-    ``--allow-unsupported`` flag and the call's report. ``host.<harness>`` has no source until spec 41 (Phase 6)."""
+    ``--allow-unsupported`` flag and the call's report. ``host.<harness>`` has no source until spec 41 (Phase 6).
+    ``on_read`` is given the project-relative path and the bytes of each project file a source read, so the
+    caller can report them to the call's provenance (FR-058)."""
     return (
         UvCheck(environ, budget=budget),
         config,
@@ -409,5 +420,5 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
         CHROMIUM_PLACEHOLDER,
         VIEWER_PLACEHOLDER,
         freecad,
-        FeaSolverCheck(project_root),
+        FeaSolverCheck(project_root, on_read),
     )
