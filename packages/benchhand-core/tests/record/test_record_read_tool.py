@@ -10,11 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
@@ -53,6 +55,8 @@ class _RunInputs:
     home: Path | None = None
     session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
     jobs: JobServicePort = field(default_factory=NoJobService)
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def limits(self) -> ResolvedLimits:
