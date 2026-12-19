@@ -451,13 +451,13 @@ def test_a_tooling_only_parts_step_stays_in_the_product_exports_when_occurrences
 # check reads how the planner resolved each reference the step names.
 
 ELBOW_ORDER = f"{ORDER}@op:press_elbow_pin"
-# A close of the upper link into the lower link that encloses the elbow pin, LMP-0006, which press_elbow_pin presses:
-# that step names it only in `closes`.
+# A close of the upper link into the head that encloses the elbow pin, LMP-0006, which press_elbow_pin presses: that
+# step names it only in `closes`, and the close names none of that step's parts otherwise.
 CLOSE_ELBOW = {
     "id": "close_elbow",
     "kind": "close",
     "part": "LMP-0003",
-    "into": "LMP-0002",
+    "into": "LMP-0004",
     "closes": ["LMP-0006"],
 }
 
@@ -548,8 +548,17 @@ BENCH_SPARE = {"id": "bench_spare", "kind": "bench", "part": "@spare-ring", "sub
 
 
 def _with_spares(data: Any) -> None:
+    """close_elbow after ring_elbow; the elbow pin is the explicit occurrence elbow-pin, which every other step and
+    joint names by its id, so only close_elbow names it by its bare PN."""
     _close_after_elbow(data)
-    data["occurrences"].append({"id": "spare-ring", "PN": "LMP-0011"})
+    arm = next(group for group in data["subassemblies"] if group["id"] == "arm_sub")
+    arm["parts"].remove("LMP-0006")
+    arm["occurrences"].append("@elbow-pin")
+    data["occurrences"] += [{"id": "elbow-pin", "PN": "LMP-0006"}, {"id": "spare-ring", "PN": "LMP-0011"}]
+    _step(data, "press_elbow_pin")["part"] = "@elbow-pin"
+    _step(data, "ring_elbow")["into"] = "@elbow-pin"
+    _joint(data, "J-005")["child"] = "@elbow-pin"
+    _joint(data, "J-011")["parent"] = "@elbow-pin"
     data["subassemblies"].append(SPARE_SUB)
     data["operations"].append(BENCH_SPARE)
 
@@ -568,6 +577,7 @@ def test_a_closes_target_made_ambiguous_by_an_occurrence_in_another_build_stales
     """close_elbow's part, receiver and obstacles are as they were: the new occurrence is a member of spare_sub's
     sub-build. Its `closes` target now names two occurrences, so the planner marks its access unknown."""
     root, sha = built
+    edit(root, "parts/LMP-0006/part.yaml", _frame("part_local"))  # a part placed twice is modelled part_local
     edit(root, "assembly.yaml", _with_spares)
     _entries(root, sha, (ACCESS, "op:close_elbow"))
     ident = f"{ACCESS}@op:close_elbow"
