@@ -1505,7 +1505,7 @@ def test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provid
     found = [
         (manifest.name, entry.name, entry.access.value)
         for manifest in map(load_manifest, builtin_manifests())
-        for entry in manifest.cli
+        for entry in (manifest.cli or [])
     ]
     assert sorted(found) == sorted(BUILTIN_CLI)
 
