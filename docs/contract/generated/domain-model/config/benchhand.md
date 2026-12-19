@@ -6,7 +6,7 @@ Provisional: one benchhand.toml, the user's or the project's, and their merge. E
 
 ## Diagrams
 
-6 types in 1 diagrams.
+7 types in 1 diagrams.
 
 ### 1. `benchhand`
 
@@ -24,6 +24,7 @@ Relationships in diagram 1:
 | benchhand | composition via `chain` | ChainSettings | 0..1 |
 | benchhand | association via `audit` | AuditSettings (tool/audit) | 0..1 |
 | benchhand | association via `envelope` | EnvelopeSettings (envelope/envelope) | 0..1 |
+| benchhand | composition via `server` | ServerSettings | 0..1 |
 | benchhand | composition via `freecad` | FreecadSettings | 0..1 |
 
 Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
@@ -42,6 +43,7 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 | `chain` | `ChainSettings` | no | The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) |
 | `audit` | `AuditSettings` | no | The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) |
 | `envelope` | `EnvelopeSettings` | no | The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) |
+| `server` | `ServerSettings` | no | The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040) |
 | `freecad` | `FreecadSettings` | no | The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) |
 
 ### `FlowSettings`
@@ -80,6 +82,18 @@ The chain table of benchhand.toml. Each field is a limit in spec 009's limit reg
 |---|---|---|---|
 | `max_arguments_bytes` | `integer` | no | The largest arguments of one call, in bytes (spec 011, FR-069) |
 | `max_arguments_depth` | `integer` | no | How many levels the arguments of one call may nest (spec 011, FR-069) |
+
+### `ServerSettings`
+
+The server table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 014, FR-040)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `max_request_bytes` | `integer` | no | The largest request the server reads, in bytes. At start it must be at least the argument bound the chain enforces plus 64 KiB (spec 014, FR-038) |
+| `max_in_flight_calls` | `integer` | no | The most calls that run at once (spec 014, FR-039) |
+| `max_waiting_calls` | `integer` | no | The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039) |
+| `shutdown_grace_s` | `integer` | no | How many seconds the server lets running calls finish after the first end signal (spec 014, FR-006) |
+| `roots_discovery_timeout_s` | `integer` | no | How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026) |
 
 ### `FreecadSettings`
 

@@ -49,7 +49,9 @@ permissions:
 # Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests` and `lint` run on the org's
 # self-hosted pool when a selector job (`select-runner-*`, one per job class) finds enough idle runners at selection
 # time, and on ubuntu-latest otherwise. Another run can take the runners between selection and dispatch, and a
-# routed job then waits for a free slot. Every event routes, the merge queue included. Fork pull requests and
+# routed job then waits for a free slot. `lint` routes on every event. `tests` never routes on a pull request, so
+# the heavy runners stay free for the merge queue, and routes on the other events only while the repository variable
+# POOL_TESTS is 'true' (see `select-runner-tests`). Fork pull requests and
 # Dependabot always get ubuntu-latest, with no API call. A missing key (a `workflow_call` caller that passes no
 # secrets), a selector error or an unreachable API also gives ubuntu-latest. A selector's `min-idle` is the number of
 # jobs in its class, so a class goes to the pool only when the pool can take all of it. The tests class has six jobs

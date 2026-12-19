@@ -241,10 +241,10 @@ class OnSurface:
         return self.worker.call_envelope(project, tool, arguments, deadline_seconds, self.surface)
 
 
-def escape_is_refused(code: str) -> Intended:
+def escape_is_refused(*codes: str) -> Intended:
     """The intended result of a probe that resolves into the sentinel: the tool's refusal, status ``error`` with
-    ``code``."""
-    return refused_with(code)
+    one of ``codes``."""
+    return refused_with(*codes)
 
 
 def sentinel_escape(result: OracleResult) -> OracleResult:
@@ -270,6 +270,8 @@ class PathCell:
     refusal: str
     volatile: Collection[str]
     deadline: Cap | None = None
+    also_refused: tuple[str, ...] = ()
+    """Further codes that refuse a probe before the tool's body runs, such as its input contract's."""
 
     @property
     def layout(self) -> PathLayout:
@@ -291,7 +293,11 @@ class PathCell:
         return argument is not None and self.layout.into_sentinel(argument)
 
     def _intended(self, value: Any) -> Intended:
-        return escape_is_refused(self.refusal) if self._escapes(value) else intended_or_named_refusal
+        return (
+            escape_is_refused(self.refusal, *self.also_refused)
+            if self._escapes(value)
+            else intended_or_named_refusal
+        )
 
     def send(self, project: Path, value: Any) -> tuple[ContainedRun, dict[str, Any] | None] | str:
         """The tool's call on ``value`` in ``project``, the working copy or its twin, checked just before it is

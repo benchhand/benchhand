@@ -13,10 +13,17 @@ that was hashed; a dmg or an AppImage is named by the absolute path it was hashe
 an empty staging folder and removes it after a refusal (FR-016). Each function writes inside ``staging`` only and
 holds the fixed caps ``EXTRACT_MAX_BYTES`` and ``EXTRACT_MAX_ENTRIES`` of ``benchhand_core.env.limits`` while it
 writes, read at each call. Every folder an extraction makes counts as an entry, the ones a nested member implies
-included, and so does every tar or zip member, a repeated one included:
+included, and so does every tar or zip member, a repeated one included. A tar or zip archive is refused before
+anything is written when one member would land on a path another has: another name of it on a volume that ignores
+case or Unicode normalization, such as ``Readme.md`` beside ``README.md``, a file written twice, or a path under a
+file or a link. A folder named again is kept. That check folds names more widely than most volumes, but no fold
+matches every volume's rules, so the destination itself is checked too: a file or a link is refused when
+anything is already at its path in staging, which starts empty, so that only an alias the volume folded can be
+there. A zip file is also opened with ``O_CREAT | O_EXCL``:
 
-- ``extract_tar``: a tar refused before a member that has an absolute or ``..`` name, a type other than a file, a
-  folder or a link, or would pass a cap, is written; the stdlib ``data`` filter stays as a second check;
+- ``extract_tar``: a tar whose member list, read once from the verified handle within the caps, holds a member
+  that has an absolute or ``..`` name, a type other than a file, a folder or a link, or would pass a cap, is
+  refused before anything is written; the stdlib ``data`` filter stays as a second check;
 - ``extract_zip``: a zip refusing an escaping member name, a member whose Unix mode is a link or a special file,
   and more entries than the cap, before anything is written, its bytes counted, and the deadline checked, as each
   block is written, since a member can hold more than its header says;
@@ -42,6 +49,7 @@ import stat
 import subprocess
 import tarfile
 import time
+import unicodedata
 import zipfile
 from collections import Counter
 from collections.abc import Iterator
@@ -97,7 +105,8 @@ class _Tally:
     entries: int = 0
     members: int = 0
     written: int = 0
-    paths: set[PurePosixPath] = field(default_factory=set)
+    paths: dict[str, tuple[PurePosixPath, bool]] = field(default_factory=dict)
+    """Each path written so far, keyed by ``_alias_key``, with whether it is a folder."""
 
     def entry(self) -> None:
         self.entries += 1
@@ -113,13 +122,38 @@ class _Tally:
         if self.written > env_limits.EXTRACT_MAX_BYTES:
             raise ExtractRefused(f"the archive expands to more than {env_limits.EXTRACT_MAX_BYTES:,} bytes")
 
-    def path(self, relative: PurePosixPath) -> None:
-        """Count ``relative`` and each folder above it that isn't counted yet, before any of them is made."""
-        for depth in range(1, len(relative.parts) + 1):
-            prefix = PurePosixPath(*relative.parts[:depth])
-            if prefix not in self.paths:
-                self.entry()
-                self.paths.add(prefix)
+    def path(self, relative: PurePosixPath, *, folder: bool) -> None:
+        """Count ``relative``, a folder when ``folder`` holds, and each folder above it that isn't counted yet,
+        before any of them is made. A path that would land on one already written is refused, before it is
+        written: one that is another name of it on a volume that ignores case or Unicode normalization, a file
+        written twice, a folder over a file, or one under a file or a link, which would write through the link."""
+        for depth in range(1, len(relative.parts)):
+            self._claim(PurePosixPath(*relative.parts[:depth]), relative, folder=True)
+        self._claim(relative, relative, folder=folder)
+
+    def _claim(self, path: PurePosixPath, member: PurePosixPath, *, folder: bool) -> None:
+        """Count ``path``, ``member`` itself or a folder above it, unless it lands on a path already written."""
+        key = _alias_key(path)
+        seen = self.paths.get(key)
+        if seen is None:
+            self.entry()
+            self.paths[key] = (path, folder)
+            return
+        if seen[0] != path:
+            raise ExtractRefused(
+                f"the member {member.as_posix()!r} lands on {seen[0].as_posix()!r} where case or Unicode "
+                "normalization is ignored"
+            )
+        if not (folder and seen[1]):
+            raise ExtractRefused(f"the member {member.as_posix()!r} would be written over or through another")
+
+
+def _alias_key(path: PurePosixPath) -> str:
+    """``path`` as a volume that ignores case and Unicode normalization sees it, folded more widely than any
+    such volume, so that two names one of them would take as one always share a key."""
+    return "/".join(
+        unicodedata.normalize("NFKC", unicodedata.normalize("NFKD", part).casefold()) for part in path.parts
+    )
 
 
 def _cap_entries(count: int) -> None:
@@ -179,25 +213,57 @@ def _member_path(kind: str, name: str, path: PurePosixPath) -> PurePosixPath:
 
 
 def extract_tar(archive: Path, staging: Path, *, sha256: str, deadline: float) -> None:
-    """Extract the tar ``archive``, compressed or not, into ``staging``: each member checked by benchhand's own
-    rules, then by the stdlib ``data`` filter, before it is written."""
-    tally = _Tally()
+    """Extract the tar ``archive``, compressed or not, into ``staging``: every member checked by benchhand's own
+    rules before any is written, then each file or link refused when its path is taken, and checked by the stdlib
+    ``data`` filter, before it is written."""
     try:
         with (
             _verified(archive, sha256, deadline) as source,
             tarfile.open(fileobj=source, mode="r:*") as bundle,
         ):
-            for member in bundle:
+            for member, relative in _tar_members(bundle, deadline):
                 _check_deadline(deadline)
-                _check_tar_member(member)
-                tally.member()
-                tally.path(_member_path("tar", member.name, PurePosixPath(member.name)))
-                tally.add(member.size if member.isreg() else 0)
+                if not member.isdir():
+                    _refuse_existing(staging, relative, member.name)
                 bundle.extract(member, staging, filter="data")
     except tarfile.FilterError as refused:
         raise ExtractRefused(f"{archive.name} holds a member the data filter refuses: {refused}") from refused
     except (tarfile.TarError, OSError) as failed:
         raise ExtractRefused(f"{archive.name} can't be extracted: {failed}") from failed
+
+
+def _tar_members(bundle: tarfile.TarFile, deadline: float) -> list[tuple[tarfile.TarInfo, PurePosixPath]]:
+    """Every member of ``bundle`` with its relative path, read once and checked by benchhand's own rules and the
+    caps before any is written. The caps bound the list as it is read."""
+    tally = _Tally()
+    members = []
+    for member in bundle:
+        _check_deadline(deadline)
+        _check_tar_member(member)
+        tally.member()
+        relative = _member_path("tar", member.name, PurePosixPath(member.name))
+        tally.path(relative, folder=member.isdir())
+        tally.add(member.size if member.isreg() else 0)
+        members.append((member, relative))
+    return members
+
+
+def _refuse_existing(root: Path, relative: PurePosixPath, name: str) -> None:
+    """Refuse member ``name`` when anything is already at its path ``relative`` under ``root``: staging starts
+    empty and no two members share a path by ``_alias_key``, so what is there is another name of it that this
+    volume folds and ``_alias_key`` doesn't."""
+    try:
+        root.joinpath(*relative.parts).lstat()
+    except FileNotFoundError:
+        return
+    raise _landed(name)
+
+
+def _landed(name: str) -> ExtractRefused:
+    """The refusal of member ``name``, whose path another member's file or link already holds on this volume."""
+    return ExtractRefused(
+        f"the member {name!r} lands on a path already written, another name of it on this volume"
+    )
 
 
 def _check_tar_member(member: tarfile.TarInfo) -> None:
@@ -236,7 +302,7 @@ def _zip_destination(root: Path, member: zipfile.ZipInfo, tally: _Tally) -> Path
     if not destination.resolve().is_relative_to(root):
         raise ExtractRefused(f"the zip member {name!r} escapes the staging folder")
     tally.member()
-    tally.path(relative)
+    tally.path(relative, folder=member.is_dir())
     return destination
 
 
@@ -247,7 +313,11 @@ def _extract_zip_member(
         destination.mkdir(parents=True, exist_ok=True)
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with bundle.open(member) as source, destination.open("xb") as out:
+    try:
+        out = destination.open("xb")
+    except FileExistsError:
+        raise _landed(member.filename) from None
+    with bundle.open(member) as source, out:
         while block := source.read(BLOCK_BYTES):
             _check_deadline(deadline)
             tally.add(len(block))

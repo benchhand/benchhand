@@ -82,6 +82,7 @@ SCHEMAS = {
 STRATEGIES = {name: argument_strategies(schema, fallback_strategy) for name, schema in SCHEMAS.items()}
 NOT_BUILT = "tool.not_built"
 STUB_BEADS = {
+    "contracts.describe": "bhn-o6zcf",
     "env.doctor": "bhn-95yf",
     "env.setup": "bhn-wqqi",
     "evidence.assess": "bhn-f9nh",
@@ -92,6 +93,7 @@ STUB_BEADS = {
     "jobs.result": "bhn-3ca0.1",
     "jobs.start": "bhn-3ca0.1",
     "jobs.status": "bhn-3ca0.1",
+    "project.open": "bhn-mzzfr",
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",
     "record.validate": "bhn-f9nh",
@@ -108,6 +110,7 @@ OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 BUILT_SEED_RESULTS = {
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
+    "record.read": ("ok", []),
     "record.write_decision": ("ok", []),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
     "version.verify": ("error", ["version.not_sealed"]),

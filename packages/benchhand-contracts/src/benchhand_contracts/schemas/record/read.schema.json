@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/record/read.schema.json",
+  "title": "benchhand record.read arguments, provisional",
+  "description": "Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside design/ is a tool rule: a design/ that is itself a link, or a path that a link leads out of design/, is an error with record.path_outside, and is never read",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "path"
+  ],
+  "properties": {
+    "path": {
+      "description": "The file to read, such as design/product.yaml",
+      "type": "string",
+      "pattern": "^design(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))+$"
+    }
+  },
+  "examples": [
+    {
+      "path": "design/product.yaml"
+    },
+    {
+      "path": "design/parts/LMP-0001/part.yaml"
+    }
+  ],
+  "$defs": {
+    "RecordReadPayload": {
+      "description": "What record.read returns: the file's path as the call named it and its text as written",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "text"
+      ],
+      "properties": {
+        "path": {
+          "description": "The path the call named",
+          "type": "string",
+          "pattern": "^design(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))+$"
+        },
+        "text": {
+          "description": "The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now",
+          "type": "string"
+        }
+      },
+      "examples": [
+        {
+          "path": "design/product.yaml",
+          "text": "schema_version: 1\ntitle: Desk lamp\n"
+        }
+      ]
+    }
+  }
+}

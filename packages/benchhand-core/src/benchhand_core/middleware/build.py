@@ -7,7 +7,11 @@
 
 The edge gives ``build_chain`` the run's inputs and its flag decisions. ``build_chain`` binds each body factory of
 ``benchhand_core.tools.wiring.BODIES`` to those inputs and loads the registry over the bodies. The edge gets the
-registry, which hands a body only to the chain, and the chain."""
+registry, which hands a body only to the chain, and the chain.
+
+The inputs also carry the ports a body may need from its edge, ``benchhand_core.tools.ports``: the session's
+project and the job service (spec 014, research R3). This package re-exports the ports, so an edge reaches them
+through the gate and never imports a tool module."""
 
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from benchhand_core.middleware.chain import Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.registry import REGISTRY_FOLDER, ToolRegistry
+from benchhand_core.tools.ports import JobServicePort, ProjectSession
 
 if TYPE_CHECKING:
     from importlib.resources.abc import Traversable
@@ -46,6 +51,16 @@ class RunInputs(Protocol):
         """The record YAML file bound the run resolved, ``record.yaml_max_bytes`` from the user's file, the
         project's file or ``--limit``; None for its registry default. The wiring puts it in force around each
         built body."""
+        ...
+
+    @property
+    def session(self) -> ProjectSession:
+        """The session's project binding, which ``project.open`` reads and sets (spec 014, FR-027)."""
+        ...
+
+    @property
+    def jobs(self) -> JobServicePort:
+        """The process's job service, each operation run on the job thread that owns it (spec 014, research R4)."""
         ...
 
     @property

@@ -36,7 +36,7 @@ One FreeCAD release. Each platform appears at most once in platforms (FR-001)
 | `version` | `FreecadVersionNumber` | yes |  |
 | `status` | `FreecadVersionStatus = candidate\|supported\|deprecated\|removed` | yes |  |
 | `release_url` | `https_url` | yes | The page of the release the downloads come from |
-| `checksums_url` | `https_url` | yes | The release's published checksum asset. A change to a platform's url or sha256 is checked against it (FR-063); setup never fetches it |
+| `checksums_url` | `https_url` | yes | Where the release publishes the sha256 of each download: a checksum asset of lines of a sha256 and a file name, or, ending in /, the release's download folder, where FreeCAD publishes \<file>-SHA256.txt beside each download. A change to a platform's url or sha256 is checked against it (FR-063); setup never fetches it |
 | `platforms` | `FreecadPlatform[1..*]` | yes | One entry for each platform the release has a download for, with no platform twice |
 
 ### `FreecadPlatform`

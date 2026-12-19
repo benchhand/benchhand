@@ -309,7 +309,8 @@ def test_an_infill_in_a_unit_of_another_dimension_gives_the_dimension_finding_an
         "record.unit_dimension_mismatch",
         "/intent/route/0/print_settings/infill/percentage",
     )
-    for named in ("operation print", "mm", "length", "ratio"):
+    # the schema's x-dimension check reports it (FR-053), so the part never reaches the range rule
+    for named in ("mm", "length", "ratio"):
         assert named in finding.message
 
 
