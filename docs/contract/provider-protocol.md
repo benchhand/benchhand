@@ -163,6 +163,7 @@ MCP-level deadlines are separate. A tool whose provider work can run past about 
 
 - Each side drops the properties that the schema doesn't define in what it receives, before it validates the rest, and never sends fields that aren't in the negotiated version's schema. The runtime validators enforce this in both directions ([ADR-0017](../adr/0017-contracts.md)). A violation is a typed error with the schema path, and nothing is coerced. The error names that path in `data.detail.schemaPath`, as the absolute schema URI or as its `#/...` fragment in the protocol schema, for example `#/$defs/Request/required`.
 - `provider.codeDigest` in the `initialize` reply is provenance that the provider reports, and nobody attests it. The host doesn't verify it. A consumer never treats an absent digest as a match.
+- `runtime` in the `initialize` reply is the provider's runtime report, such as FreeCAD's version and each addon's commit, and it is provenance that the provider reports too. The host keeps it for the process and doesn't verify it. A provider that sends none has none in its stamp.
 - A new hook, feature, optional field or error code is a minor change. Removing or retyping anything needs a new major protocol version.
 - The schema's `x-version` is separate from the wire `protocolVersion`: schema 1.2.1, wire protocol 1. Schema 1.2.0 narrowed the `cli/run` params before the first release and before any peer implemented that hook, so the wire protocol stays 1 ([versioning](versioning.md#version-bumps)).
 

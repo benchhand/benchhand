@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
+from ..common import runtime_schema
 from ..model import diff_schema
 
 
@@ -1637,19 +1638,6 @@ class Protocol(RootModel[Request | Notification | SuccessResponse | ErrorRespons
     """
 
 
-class InitializeResult(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    protocol_version: Annotated[int, Field(alias="protocolVersion", ge=1)]
-    provider: Provider
-    hooks: Annotated[list[HookDecl], Field(min_length=1)]
-    features: Features
-    limits: Limits
-    needs: Needs
-
-
 class KernelBuildPartsInput(ContractModel):
     """
     The `parts` stage: the parts this provider builds, at most 5,000. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
@@ -1713,6 +1701,23 @@ class KernelDiffInput(ContractModel):
     operation: Literal["diff"]
     budget_s: Annotated[float, Field(gt=0.0, le=480.0)]
     pairs: Annotated[list[KernelDiffPair1 | KernelDiffPair2], Field(max_length=10000, min_length=1)]
+
+
+class InitializeResult(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    protocol_version: Annotated[int, Field(alias="protocolVersion", ge=1)]
+    provider: Provider
+    hooks: Annotated[list[HookDecl], Field(min_length=1)]
+    features: Features
+    limits: Limits
+    needs: Needs
+    runtime: runtime_schema.RuntimeReport | None = None
+    """
+    The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport.
+    """
 
 
 class KernelBuildOutput(RootModel[KernelBuildPartsOutput | KernelBuildAssembleOutput]):

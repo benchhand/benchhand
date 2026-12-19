@@ -92,8 +92,9 @@ class ResolvedOccurrence:
     sourcing: MakeBuy | None
     # A bought part's class, `other` when it states none; None for any other part.
     purchased_class: PurchasedClass | None
-    # None only for a resolved product whose part is existing or has no record: R5 has no row for it, and
-    # `assembly.category_ambiguous` reports it. Any other role takes its R5 row, with or without a part record.
+    # None for a resolved product whose part is existing (R5 has no row for it, and `assembly.category_ambiguous`
+    # reports it), and for any occurrence whose part record is missing or unread: its sourcing is unknown, so it
+    # gets no category whatever its role (FR-051).
     category: FilterCategory | None
     # A kit occurrence that no joint names as its parent or child end: kept, not mounted (FR-010, research R18).
     stowed: bool
@@ -261,7 +262,7 @@ def _resolve(
         context_group=group,
         sourcing=sourcing,
         purchased_class=purchased,
-        category=_category(role, group, sourcing),
+        category=_category(role, group, sourcing) if part is not None else None,
         stowed=role is Role.kit and occurrence.id not in named,
         product_path=product_path,
         scene_path=_scene_path(role, group, product_path),

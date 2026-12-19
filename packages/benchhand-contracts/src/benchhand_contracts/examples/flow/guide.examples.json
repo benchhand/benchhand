@@ -8,6 +8,9 @@
         {
           "role": "cad-part-designer",
           "unit": "PN-0001"
+        },
+        {
+          "stage": "layout"
         }
       ],
       "invalid": [
@@ -44,6 +47,23 @@
           "instance": {
             "role": 12345,
             "unit": "PN-0001"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": "layout",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": 12345
           }
         }
       ]

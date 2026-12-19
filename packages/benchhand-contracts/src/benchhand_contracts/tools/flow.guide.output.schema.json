@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/tools/flow.guide.output.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.1",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json",
     "version": "0.8.0"
   },
   "x-payload": {
     "id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json#/$defs/GuidePayload",
-    "version": "0.2.0"
+    "version": "0.3.1"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -724,6 +724,33 @@
         "N_m"
       ]
     },
+    "common.runtime.AddonCommit": {
+      "description": "A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "common.runtime.RuntimeAddon": {
+      "description": "A FreeCAD addon the runtime loaded, at one commit of its repository",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "commit"
+      ],
+      "properties": {
+        "url": {
+          "description": "The addon's git repository",
+          "$ref": "#/$defs/common.url.https_url"
+        },
+        "commit": {
+          "description": "The full commit id, never a branch, a tag or an abbreviated id",
+          "$ref": "#/$defs/common.runtime.AddonCommit"
+        }
+      }
+    },
     "common.runtime.RuntimeReport": {
       "description": "What a provider's runtime reports once per process, such as FreeCAD's version and the commit of each addon it loaded. It reports what is installed and pins nothing: the pins are the manifest's. The provider reports it and the host doesn't verify it",
       "type": "object",
@@ -748,7 +775,7 @@
           "description": "Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/provider.manifest.FreecadAddon"
+            "$ref": "#/$defs/common.runtime.RuntimeAddon"
           }
         }
       },
@@ -1015,7 +1042,7 @@
       ],
       "properties": {
         "stage": {
-          "description": "The current stage",
+          "description": "The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true",
           "$ref": "#/$defs/record.common.stage"
         },
         "goal": {
@@ -1032,8 +1059,12 @@
           "description": "The fragment rendered, which shows when the lead's fragment stood in",
           "$ref": "#/$defs/flow.flow.FlowGuideFragment"
         },
+        "reference": {
+          "description": "True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage",
+          "const": true
+        },
         "unit": {
-          "description": "The unit asked for",
+          "description": "The unit asked for, validated against the record and echoed. For reference guidance it narrows nothing: the steps and tools depend only on the stage and the role",
           "type": "string",
           "minLength": 1
         },
@@ -1043,7 +1074,7 @@
           "minLength": 1
         },
         "tools": {
-          "description": "The tools relevant now, each with its note",
+          "description": "The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance",
           "type": "array",
           "items": {
             "$ref": "#/$defs/flow.guide.GuideTool"
@@ -1081,7 +1112,7 @@
       ]
     },
     "flow.guide.GuideTool": {
-      "description": "A tool relevant now, with its note",
+      "description": "A tool of the guide, with its note",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1277,36 +1308,6 @@
       "description": "A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.",
       "type": "string",
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$"
-    },
-    "provider.manifest.FreecadAddon": {
-      "description": "A FreeCAD addon pinned to one commit of its repository",
-      "type": "object",
-      "properties": {
-        "url": {
-          "description": "The addon's git repository",
-          "$ref": "#/$defs/provider.manifest.HttpsUrl"
-        },
-        "commit": {
-          "description": "The full commit id, never a branch, a tag or an abbreviated id",
-          "$ref": "#/$defs/provider.manifest.GitCommitId"
-        }
-      },
-      "required": [
-        "url",
-        "commit"
-      ],
-      "additionalProperties": false
-    },
-    "provider.manifest.GitCommitId": {
-      "description": "A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
-      "type": "string",
-      "pattern": "^[0-9a-f]{40}$",
-      "not": {
-        "pattern": "[\\u0000-\\u001f\\u007f]"
-      }
-    },
-    "provider.manifest.HttpsUrl": {
-      "$ref": "#/$defs/common.url.https_url"
     },
     "provider.protocol.AbsPath": {
       "description": "Absolute POSIX path.",

@@ -178,6 +178,7 @@ Relationships in diagram 8:
 | InitializeResult | composition via `features` | InitializeResult.features | 1 |
 | InitializeResult | composition via `limits` | Limits | 1 |
 | InitializeResult | composition via `needs` | Needs | 1 |
+| InitializeResult | association via `runtime` | RuntimeReport (common/runtime) | 0..1 |
 
 ### 9. `KernelInspectPartsOutput`
 
@@ -206,19 +207,20 @@ Relationships in diagram 10:
 | CadAppUnfoldOutput | composition via `bends` | CadAppUnfoldBend | 0..* |
 | CadAppUnfoldOutput | composition via `warnings` | CadAppUnfoldWarning | 0..* |
 
-### 11. `InitializeParams`
+### 11. `HookResultBase`
 
-![Diagram 11 of provider/protocol, InitializeParams: the table below lists its relationships](protocol/11-initializeparams.svg)
+![Diagram 11 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/11-hookresultbase.svg)
 
 Relationships in diagram 11:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| HookResultBase | composition via `coverage` | Coverage | 1 |
+| HookResultBase | composition via `artifacts` | Artifact | 0..* |
+| JobResult.result (provider/freecad-job) | inheritance (the source is the parent) | HookResultBase | — |
 | InitializeParams | composition via `host` | InitializeParams.host | 1 |
 | InitializeParams | composition via `capabilities` | InitializeParams.capabilities | 1 |
 | InitializeParams | composition via `limits` | Limits | 1 |
-| HookResultBase | composition via `coverage` | Coverage | 1 |
-| HookResultBase | composition via `artifacts` | Artifact | 0..* |
 | KernelExportInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelExportInput | composition via `parts` | KernelExportInput.parts | 1..5000 |
 | KernelExportInput | composition via `outputs` | KernelExportInput.outputs | 1..10000 |
@@ -240,7 +242,7 @@ Relationships in diagram 12:
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-Types of other contracts, drawn as stubs: [`model/diff`](../model/diff.md).
+Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md), [`model/diff`](../model/diff.md), [`provider/freecad-job`](freecad-job.md).
 
 ## Types
 
@@ -965,6 +967,7 @@ In diagram 8.
 | `features` | `object` | yes |  |
 | `limits` | `Limits` | yes |  |
 | `needs` | `Needs` | yes |  |
+| `runtime` | `RuntimeReport` | no | The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport. |
 
 ### `InitializeResult.provider`
 
@@ -1096,6 +1099,38 @@ What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6
 | `bends` | `CadAppUnfoldBend[]` | yes | One row per bend, in flatmat's order. |
 | `warnings` | `CadAppUnfoldWarning[]` | yes |  |
 
+### `Artifact`
+
+In diagram 11.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `AbsPath` | yes |  |
+| `mediaType` | `string` | yes |  |
+| `role` | `string` | yes |  |
+| `bytes` | `integer` | yes |  |
+| `sha256` | `Sha256` | yes |  |
+
+### `HookResultBase`
+
+In diagram 11.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `coverage` | `Coverage` | yes |  |
+| `artifacts` | `Artifact[]` | yes |  |
+| `nondeterministic` | `boolean` | no |  |
+| `output` | `object` | no |  |
+
+### `Coverage`
+
+In diagram 11.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `enum pass\|fail\|unknown` | yes |  |
+| `reason` | `string` | no |  |
+
 ### `InitializeParams`
 
 In diagram 11.
@@ -1126,38 +1161,6 @@ In diagram 11.
 |---|---|---|---|
 | `hooks` | `HookKind[]` | yes |  |
 | `features` | `FeatureName[]` | yes |  |
-
-### `Artifact`
-
-In diagram 11.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `path` | `AbsPath` | yes |  |
-| `mediaType` | `string` | yes |  |
-| `role` | `string` | yes |  |
-| `bytes` | `integer` | yes |  |
-| `sha256` | `Sha256` | yes |  |
-
-### `Coverage`
-
-In diagram 11.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `status` | `enum pass\|fail\|unknown` | yes |  |
-| `reason` | `string` | no |  |
-
-### `HookResultBase`
-
-In diagram 11.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `coverage` | `Coverage` | yes |  |
-| `artifacts` | `Artifact[]` | yes |  |
-| `nondeterministic` | `boolean` | no |  |
-| `output` | `object` | no |  |
 
 ### `KernelExportInput`
 
@@ -1276,6 +1279,16 @@ In diagram 12.
 | `outDir` | `AbsPath` | yes |  |
 | `input` | `CliRunInput` | yes |  |
 
+### `HookParamsBase`
+
+In diagram 12.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `object` | yes |  |
+
 ### `CancelParams`
 
 In diagram 12.
@@ -1304,16 +1317,6 @@ In diagram 12.
 | `level` | `enum debug\|info\|warning\|error` | yes |  |
 | `message` | `string` | yes |  |
 | `data` | `any` | no |  |
-
-### `HookParamsBase`
-
-In diagram 12.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `projectRoot` | `AbsPath` | yes |  |
-| `outDir` | `AbsPath` | yes |  |
-| `input` | `object` | yes |  |
 
 ### `KernelBuildPart`
 

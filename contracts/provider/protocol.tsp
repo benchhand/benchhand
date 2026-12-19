@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "../common/runtime.tsp";
 import "../model/diff.tsp";
 
 using TypeSpec.JsonSchema;
@@ -26,7 +27,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "1.4.0")
+@extension("x-version", "1.5.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
@@ -154,6 +155,9 @@ model InitializeResult {
   };
   limits: Limits;
   needs: Needs;
+
+  /** The runtime report of the provider's process, such as FreeCAD's version and each addon's commit, sent once per process. The provider reports it and the host doesn't verify it. The host keeps it for that process, and spec 011's provenance stamp carries it. Its one shape is common/runtime's RuntimeReport. */
+  runtime?: Common.Runtime.RuntimeReport;
 }
 
 model Needs {
@@ -1440,6 +1444,32 @@ union ErrorCodes {
     features: #{ required: #[], optional: #["progress"] },
     limits: #{ maxInFlight: 4 },
     needs: #{ freecad: false, chromium: false, network: false },
+  }
+);
+
+@@example(
+  InitializeResult,
+  #{
+    protocolVersion: 1,
+    provider: #{
+      name: "benchhand-freecad",
+      version: "0.1.0",
+      codeDigest: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+    },
+    hooks: #[#{ kind: "cad-app", id: "freecad" }],
+    features: #{ required: #[], optional: #["progress"] },
+    limits: #{ maxInFlight: 4 },
+    needs: #{ freecad: true, chromium: false, network: false },
+    runtime: #{
+      name: "freecad",
+      version: "1.0.2",
+      addons: #[
+        #{
+          url: "https://github.com/shaise/FreeCAD_FastenersWB",
+          commit: "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382",
+        }
+      ],
+    },
   }
 );
 

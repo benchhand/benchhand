@@ -5,6 +5,7 @@ specs:
   - decisions-approvals
   - record-validation
   - selection-change-impact
+  - freecad-runtime
   - build-kernel-interface
   - mcp-server
 not_yet_specced: []
@@ -25,6 +26,7 @@ speckit:
   state-database: 003-project-storage
   managed-ignores: 003-project-storage
   units-model: 005-record-model-extensions
+  design-parameters: 005-record-model-extensions
   object-store: 003-project-storage
   job-journal: 004-jobs
   run-leases: 003-project-storage

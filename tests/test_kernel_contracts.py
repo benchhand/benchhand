@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The kernel contracts of spec 016 (K1, bead bhn-bam64): the kernel hook bodies in provider/protocol 1.4.0,
+"""The kernel contracts of spec 016 (K1, bead bhn-bam64): the kernel hook bodies in provider/protocol 1.5.0,
 record/part-build, kernel/settings and model/diff, each 0.1.0 provisional (plan.md, Contracts; data-model.md as
 amended on the spec's analyze branch). The hook params and results stay the hook-base unions (the 2026-12-16
 ruling for cad-app/unfold), so the bodies are the `input` and `output` definitions these tests judge."""
@@ -155,8 +155,8 @@ def _fixture(stem: str) -> list[dict[str, Any]]:
 # ---- versions and the versioning doc --------------------------------------------------------------------
 
 
-def test_the_protocol_is_at_1_4_0_and_the_three_new_contracts_are_provisional_at_0_1_0() -> None:
-    assert (_protocol()["x-version"], _protocol()["x-protocol-version"]) == ("1.4.0", 1)
+def test_the_protocol_is_at_1_5_0_and_the_three_new_contracts_are_provisional_at_0_1_0() -> None:
+    assert (_protocol()["x-version"], _protocol()["x-protocol-version"]) == ("1.5.0", 1)
     for rel_path in (
         "record/part-build.schema.json",
         "kernel/settings.schema.json",
@@ -168,7 +168,7 @@ def test_the_protocol_is_at_1_4_0_and_the_three_new_contracts_are_provisional_at
 
 def test_the_versioning_doc_lists_the_protocol_bump_and_the_three_new_contracts() -> None:
     doc = VERSIONING.read_text(encoding="utf-8")
-    assert "`provider/protocol.schema.json` 1.4.0 gives the three `kernel` hooks their bodies" in doc
+    assert "`provider/protocol.schema.json` 1.5.0 gives the three `kernel` hooks their bodies" in doc
     assert "`model/diff.schema.json` (version `0.1.0`) is provisional." in doc
     assert "`record/part-build.schema.json` (version `0.1.0`) is provisional." in doc
     assert "`kernel/settings.schema.json` (version `0.1.0`) is provisional." in doc

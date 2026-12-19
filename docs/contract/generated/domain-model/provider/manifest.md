@@ -34,15 +34,6 @@ Types of other contracts, drawn as stubs: [`provider/protocol`](protocol.md).
 
 ## Types
 
-### `FreecadAddon`
-
-A FreeCAD addon pinned to one commit of its repository
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `url` | `https_url` | yes | The addon's git repository |
-| `commit` | `GitCommitId` | yes | The full commit id, never a branch, a tag or an abbreviated id |
-
 ### `manifest`
 
 | Field | Type | Required | Description |
@@ -108,8 +99,17 @@ An upstream file the environment builder downloads into the environment's files 
 |---|---|---|---|
 | `kind` | `const freecad` | yes |  |
 | `addons` | `FreecadAddon[1..*]` | no | The FreeCAD addons the provider needs, each pinned to a full commit id |
-| `lock` | `EnvironmentLock` | no | The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package |
+| `lock` | `EnvironmentLock` | no | The hashed lock of the packages FreeCAD's Python needs, the addons' and the provider's own, compiled wheels included, for FreeCAD's bundled Python (cp311 for FreeCAD 1.1.4), and of each addon's commit archive: a requirements file with a hash for every entry |
 | `files` | `PinnedFile[1..*]` | no | The pinned upstream files the provider needs |
+
+### `FreecadAddon`
+
+A FreeCAD addon pinned to one commit of its repository
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `url` | `https_url` | yes | The addon's git repository |
+| `commit` | `GitCommitId` | yes | The full commit id, never a branch, a tag or an abbreviated id |
 
 ### `manifest.environment.system`
 

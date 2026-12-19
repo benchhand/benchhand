@@ -37,6 +37,7 @@ const AREAS = [
   { dir: "selection", title: "Selection", intro: "The arguments and payload of `selection.assess`, the read-only assessment of a project's manufacturing selection." },
   { dir: "recheck", title: "Recheck", intro: "The arguments and payloads of `recheck.stamp` and `recheck.verify`: the stamp that binds a gate decision to its evidence, and the verdict that checks it against the tree." },
   { dir: "validation", title: "Validation", intro: "The arguments and payload of `record.validate`, `evidence.assess` and `evidence.digest`: the record's validation, a sealed version's evidence assessment and its acceptance digest." },
+  { dir: "server", title: "Server", intro: "The arguments and payloads of `project.open` and `contracts.describe`: the session's project, and a published schema or the accepted values of one of its fields." },
   { dir: "version", title: "Version", intro: "The arguments and payloads of `version.parts`, `version.seal` and `version.verify`: a sealed version's parts, the seal that writes it, and the check that re-hashes its bundles." },
   { dir: "kernel", title: "Kernel", intro: "The `kernel` settings table of `benchhand.toml`: the limits of the build kernel interface." },
   { dir: "model", title: "Model", intro: "The payload of `model.diff`, the version diff result: one row per part in either version, with its shared, A-only and B-only volumes, the budget in force and whether the diff is complete." },

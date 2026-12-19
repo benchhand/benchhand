@@ -385,6 +385,46 @@ def test_the_build_kernel_interface_spec_has_a_block_section_for_each_block_of_i
     assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 26)]
 
 
+def _freecad_runtime() -> Any:
+    index = load_index(REPO_ROOT)
+    return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "freecad-runtime")
+
+
+def test_the_specs_index_lists_the_freecad_runtime_spec_and_not_its_capability_as_unspecced() -> None:
+    index = load_index(REPO_ROOT)
+    spec = _freecad_runtime()
+
+    assert "freecad-runtime" in index.specs
+    assert spec.capabilities == ["freecad-runtime"]
+    assert "freecad-runtime" not in index.not_yet_specced
+
+
+def test_the_specs_page_has_one_row_for_the_freecad_runtime_spec() -> None:
+    page = (REPO_ROOT / PAGE_FILE).read_text(encoding="utf-8")
+    rows = [line for line in page.splitlines() if line.startswith("| [freecad-runtime](")]
+
+    assert rows == [
+        "| [freecad-runtime](freecad-runtime.md) | FreeCAD runtime | approved | `freecad-runtime` | 7 | 1 S, 3 M, 3 L |"
+    ]
+
+
+def test_the_freecad_runtime_spec_closes_or_defers_every_register_entry_joined_to_it() -> None:
+    spec = _freecad_runtime()
+    joined = joined_issues(spec, load_sources(REPO_ROOT))
+    listed = sorted(entry["id"] for entry in [*spec.closes, *spec.defers])
+
+    assert joined == []
+    assert listed == []
+
+
+def test_the_freecad_runtime_spec_has_the_block_sections_of_its_plan() -> None:
+    spec = _freecad_runtime()
+
+    assert [block["id"] for block in spec.blocks] == ["FC-1", "FC-2", "FC-3", "FC-4", "FC-5", "FC-6", "FC-7"]
+    assert sorted(spec.block_sections()) == sorted(block["id"] for block in spec.blocks)
+    assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 22)]
+
+
 MCP_CAPABILITIES = ["mcp-server", "project-session"]
 
 

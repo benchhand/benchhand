@@ -193,7 +193,7 @@ class Storage(ContractModel):
     """
     Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked. Superseded by sealed_binaries, spec 003's storage choice: recording no longer writes it, and the field stays only so a record that holds it still validates (spec 005, FR-087)
     """
-    sealed_binaries: SealedBinaries | None = None
+    sealed_binaries: SealedBinaries = SealedBinaries.ignored
     """
     Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice
     """
