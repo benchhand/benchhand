@@ -23,8 +23,10 @@ from pathlib import Path, PurePosixPath
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding, error
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.ignore import is_junk
 from benchhand_core.record.store import project_file, read_bounded
+from benchhand_core.storage.inside import FileOverCapError, read_regular
 
 # Version snapshots, check bundles and releases are sealed: their bytes are what a digest or a seal states,
 # so no rule rewrites them, even when they hold v2 forms.
@@ -212,8 +214,8 @@ def _copy_file(source: Path, copy: Path, relative: str, budget: int, rewritten: 
 
 def _stand_in(source: Path, copy: Path, relative: str) -> bool:
     """Hold `source`, the resolved place of `relative`, at `copy` as an empty file of its name, and say so, when it
-    lies in an `UNREAD_FOLDERS` folder and is a regular file above `_STAND_IN_OVER` bytes. It is opened first, as
-    the copier would open it, so one that can't be read still refuses the copy; the name stays, so the copy still
+    lies in an `UNREAD_FOLDERS` folder and is a regular file above `_STAND_IN_OVER` bytes. It is read first, as
+    the evidence probe reads it (`read_regular`, `MAX_TEXT_BYTES`), so one that can't be read still refuses the copy; the name stays, so the copy still
     holds every file. Anything else is left to `_copy_file`: it is copied whole, or refused."""
     below = PurePosixPath(relative).relative_to(documents.LEGACY).parts
     if len(below) < 2 or below[0] not in UNREAD_FOLDERS:
@@ -221,8 +223,10 @@ def _stand_in(source: Path, copy: Path, relative: str) -> bool:
     status = source.lstat()
     if not stat.S_ISREG(status.st_mode) or status.st_size <= _STAND_IN_OVER:
         return False
-    with source.open("rb"):
-        pass
+    try:  # read as the evidence probe reads it, so a file it would find unreadable still refuses the copy
+        read_regular(source, MAX_TEXT_BYTES)
+    except FileOverCapError:
+        pass  # the probe doesn't read one past its cap either
     copy.write_bytes(b"")
     return True
 

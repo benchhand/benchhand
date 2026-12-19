@@ -101,6 +101,30 @@ def test_a_large_motion_file_an_evidence_row_cites_is_held_empty_and_the_row_sti
     assert [refusal.code for refusal in result.refusals] == []
 
 
+def test_a_large_motion_file_whose_read_fails_refuses_the_copy_rather_than_standing_in(
+    tmp_path: Path, temp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stand-in is made only after the file reads as the evidence probe would read it, so a file that opens but
+    whose read fails refuses the dry run, as validation of the file itself would."""
+    root = _project(tmp_path)
+    monkeypatch.setattr(inventory, "MAX_COPY_BYTES", _copied_total(root) + BUDGET)
+    (root / "hw" / "motion").mkdir()
+    bad = root / "hw" / "motion" / "run-01.bin"
+    bad.write_bytes(b"\0" * LARGE)
+    _cite(root, "design/motion/run-01.bin")
+    real = os.read
+
+    def failing(fd: int, size: int) -> bytes:
+        if os.fstat(fd).st_ino == bad.stat().st_ino:
+            raise OSError(errno.EIO, "input/output error")
+        return real(fd, size)
+
+    monkeypatch.setattr(os, "read", failing)
+    result = migrate(root)
+    assert result.status != MigrationStatus.ready
+    assert list(temp.iterdir()) == []
+
+
 @pytest.mark.parametrize("cited", [False, True], ids=["uncited", "cited by an evidence row"])
 def test_a_large_file_outside_the_unread_folders_is_copied_whole_and_counts(
     tmp_path: Path, temp: Path, monkeypatch: pytest.MonkeyPatch, cited: bool
