@@ -13,6 +13,7 @@ over wheels of synthetic packages in a folder of their own (`UV_OFFLINE`, `UV_FI
 from __future__ import annotations
 
 import base64
+import dataclasses
 import errno
 import faulthandler
 import hashlib
@@ -54,6 +55,7 @@ from benchhand_core.providers import (
     HookOutcome,
     ManagedProvider,
     ProviderFailure,
+    ProviderHost,
     ProviderLease,
     ProviderProcess,
     failure_finding,
@@ -68,6 +70,7 @@ from benchhand_core.providers.environments.builder import (
     ResolvedBuild,
 )
 from benchhand_core.providers.environments.downloads import DownloadFailed, _proxy_for, download_pinned
+from benchhand_core.providers.environments.freecad import FreeCADInterpreter, FreeCADNotFound
 from benchhand_core.providers.environments.key import (
     EnvironmentKey,
     PinnedFileRef,
@@ -156,13 +159,18 @@ def make_environment(folder: Path, key: EnvironmentKey, files: dict[str, bytes] 
 
 @pytest.fixture(autouse=True)
 def no_build(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    if "wheels" in request.fixturenames:
+    if {"wheels", "process_allowed"} & set(request.fixturenames):
         return
 
     def refuse(*args: object, **kwargs: object) -> None:
         raise AssertionError("a process was started")
 
     monkeypatch.setattr(subprocess, "Popen", refuse)
+
+
+@pytest.fixture
+def process_allowed() -> None:
+    """Lifts the guard of ``no_build`` for a test that starts a provider process and builds nothing."""
 
 
 def env_path(cache: Path, key: EnvironmentKey) -> Path:
@@ -3391,3 +3399,352 @@ def test_pinned_file_whose_staging_folder_cannot_be_made_fails_the_build_and_lea
     assert leftovers(builder, "ccx.bin") == []
     assert partial_folders(builder) == []
     assert [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"] == []
+
+
+# ------------------------------------------------------------------------------------------------ freecad and system
+
+
+class FoundFreeCAD:
+    """A test locator that finds the interpreter it was given, as a ``supported`` selection: a selection with no
+    status fails closed, and every verdict of it is UNKNOWN (FR-052)."""
+
+    def __init__(self, interpreter: Path) -> None:
+        self.interpreter = interpreter
+
+    def find(self) -> FreeCADInterpreter | FreeCADNotFound:
+        return FreeCADInterpreter(self.interpreter, status="supported")
+
+
+def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two optional inputs, named
+    tmp_path: Path,
+    kind: str,
+    command: list[str],
+    *,
+    files: tuple[PinnedFile, ...] = (),
+    freecad: Any = None,
+    builder: EnvironmentBuilder | None = None,
+) -> ProviderHost:
+    """A host over one listed provider named ``kindly`` of kind ``kind``, with the command and pinned files given."""
+    user, project = tmp_path / "user", tmp_path / "project"
+    (user / "kindly").mkdir(parents=True)
+    project.mkdir()
+    lines = ['name = "kindly"', 'version = "1.0.0"', 'kinds = ["solver"]', f"command = {json.dumps(command)}"]
+    lines += ["", "[protocol]", "min = 1", "max = 1", "", "[[hooks]]", 'kind = "solver"', 'id = "solve"', ""]
+    lines += ["[environment]", f'kind = "{kind}"', ""]
+    for pinned in files:
+        lines += ["[[environment.files]]", f'name = "{pinned.name}"', f'url = "{pinned.url}"']
+        lines += [f'sha256 = "{pinned.sha256}"', ""]
+    lines += ["[needs]", "freecad = false", "chromium = false", "network = false", ""]
+    (user / "kindly" / MANIFEST_FILE).write_text("\n".join(lines))
+    (user / "benchhand.toml").write_text('[providers]\nmanifests = ["kindly/benchhand-provider.toml"]\n')
+    paths = ConfigPaths(
+        user_file=user / "benchhand.toml", project_file=project / "benchhand.toml", home=tmp_path
+    )
+    (tmp_path / "builtin").mkdir()
+    return ProviderHost(
+        load_config(paths),
+        project_root=project,
+        builtin_root=tmp_path / "builtin",
+        roots=[],
+        freecad=freecad,
+        builder=builder,
+    )
+
+
+def solved_by(host: ProviderHost, tmp_path: Path) -> HookOutcome:
+    """What the host's one provider ``kindly`` answers to a solve, with the host closed afterwards."""
+    try:
+        return solve(host.lease("kindly"), tmp_path / "project")
+    finally:
+        host.close()
+
+
+BUILT_COMMAND = ["python", str(BUILT_PROVIDER), "json"]
+"""A provider that needs nothing built: it imports the standard library's ``json`` and reports its environment."""
+
+FREECAD_COMMAND = ["/nonexistent/benchhand-test/freecadcmd", str(BUILT_PROVIDER), "json"]
+"""A ``freecad`` manifest's command whose first word runs nothing: the provider answers only when the locator's
+interpreter replaced it."""
+
+
+@pytest.mark.usefixtures("process_allowed")
+def test_freecad_provider_starts_under_the_located_interpreter_with_freecadcmd_set(tmp_path: Path) -> None:
+    host = kind_host(tmp_path, "freecad", FREECAD_COMMAND, freecad=FoundFreeCAD(Path(sys.executable)))
+    outcome = solved_by(host, tmp_path)
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    assert outcome.result["output"]["freecadcmd"] == sys.executable
+    assert Path(outcome.result["output"]["prefix"]).resolve() == Path(sys.prefix).resolve()
+    assert outcome.result["output"]["files"] is None  # no pinned file, so no files folder and no build
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.usefixtures("process_allowed")
+def test_freecad_provider_with_a_pinned_file_that_matches_its_sha256_sees_the_file_and_the_key(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    outcome = solved_by(host, tmp_path)
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    (folder,) = [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"]
+    assert outcome.result["output"]["files"] == str(folder / "files")
+    assert outcome.result["output"]["env_key"] == folder.name
+    assert outcome.result["output"]["freecadcmd"] == sys.executable
+    assert (folder / "files" / "ccx.bin").read_bytes() == UPSTREAM
+    assert files_server.requests == ["/ccx.bin"]
+
+
+def test_freecad_provider_whose_pinned_file_does_not_match_its_sha256_is_refused_before_launch(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", b"upstream, tampered with")
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        BUILT_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message == "the file ccx.bin doesn't hash to its pinned sha256"
+    assert files_server.requests == ["/ccx.bin"]
+    assert leftovers(builder, "ccx.bin") == []
+    assert [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"] == []
+
+
+def test_freecad_provider_that_lists_pinned_files_on_a_host_with_no_builder_is_refused_before_launch(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        BUILT_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+    )
+    outcome = solved_by(host, tmp_path)
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message == (
+        "kindly lists pinned files and this host has no environment builder, so it isn't started"
+    )
+    assert files_server.requests == []
+
+
+def test_freecad_provider_with_the_stub_locator_gives_unknown_hooks_naming_freecad_and_a_fix(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    host = kind_host(tmp_path, "freecad", BUILT_COMMAND, files=(files_server.pin("ccx.bin", UPSTREAM),))
+    outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
+    assert outcome.coverage == "unknown"
+    failure = outcome.failure
+    assert failure is not None
+    assert (failure.diagnostic, failure.code, failure.infrastructure) == (
+        "external-missing",
+        "provider.external_missing",
+        False,
+    )
+    assert failure.message == "FreeCAD can't be located: this build has no FreeCAD runtime yet"
+    assert failure.fix == (
+        "use a provider of kind 'uv' or 'system', or install a build of benchhand with the FreeCAD runtime"
+    )
+    assert outcome.reason == failure.message
+    assert files_server.requests == []  # nothing is downloaded for a provider that can't run
+
+
+def test_freecad_provider_whose_cache_folder_is_a_regular_file_gives_environment_failed_naming_the_manifest(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    builder = builder_in(tmp_path)
+    builder.cache.write_text("not a folder")
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message.startswith(
+        "the environment of the manifest kindly can't be built, so it isn't started: "
+    )
+    assert files_server.requests == []
+    assert builder.cache.read_text() == "not a folder"
+
+
+def test_freecad_provider_the_launch_check_refuses_looks_for_no_freecad_and_downloads_nothing(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    looked: list[str] = []
+
+    class RecordingFreeCAD(FoundFreeCAD):
+        def find(self) -> FreeCADInterpreter | FreeCADNotFound:
+            looked.append("find")
+            return super().find()
+
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=RecordingFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    (provider,) = host.discover().providers
+    moved = dataclasses.replace(provider, location="kindly/../../outside/benchhand-provider.toml")
+    host._discovery = dataclasses.replace(host.discover(), providers=(moved,))  # the location changed since
+    outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ("outside-root", "infra.provider.outside_root")
+    assert (
+        outcome.failure.message
+        == "the manifest of kindly leaves its root through .., so the provider isn't started"
+    )
+    assert looked == []
+    assert files_server.requests == []
+    assert not builder.cache.exists()
+
+
+def deadline_threads(before: set[threading.Thread]) -> list[threading.Thread]:
+    return [
+        each for each in threading.enumerate() if each.name == "provider-deadlines" and each not in before
+    ]
+
+
+def test_closing_the_host_during_a_pinned_file_download_starts_no_provider_and_ends_the_deadline_thread(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.stall_before_the_answer("ccx.bin")
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    host.discover()
+    before = set(threading.enumerate())
+    leased: list[ProviderLease] = []
+    leasing = threading.Thread(target=lambda: leased.append(host.lease("kindly")), daemon=True)
+    leasing.start()
+    assert files_server.reached.wait(30)
+    started = time.monotonic()
+    host.close()
+    assert time.monotonic() - started < 10  # the close cancelled the download; it didn't wait it out
+    leasing.join(10)
+    assert not leasing.is_alive()
+    (lease,) = leased
+    assert lease.identity is None  # the guard of no_build fails the test if a process starts
+    assert lease.failure is not None
+    assert codes(lease.failure) == ("provider-exited", "infra.provider.exited")
+    assert lease.failure.message == "the host closed the provider kindly"
+    assert deadline_threads(before) == []
+    assert leftovers(builder, "ccx.bin") == []
+    assert partial_folders(builder) == []
+
+
+def test_a_close_that_comes_as_the_pinned_files_are_ready_spawns_no_provider(
+    tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    build = EnvironmentBuilder.build_resolved
+    closer: list[threading.Thread] = []
+
+    def built_then_closed(self: EnvironmentBuilder, resolved: ResolvedBuild, **options: Any) -> Any:
+        finished = build(self, resolved, **options)
+        closer.append(threading.Thread(target=host.close, daemon=True))
+        closer[0].start()
+        assert options["cancel"].wait(10)  # the close reached the start, which has its files
+        return finished
+
+    monkeypatch.setattr(EnvironmentBuilder, "build_resolved", built_then_closed)
+    lease = host.lease("kindly")  # the guard of no_build fails the test if a process starts
+    closer[0].join(10)
+    assert not closer[0].is_alive()
+    assert lease.identity is None
+    assert lease.failure is not None
+    assert codes(lease.failure) == ("provider-exited", "infra.provider.exited")
+    assert lease.failure.message == "the host closed the provider kindly"
+    assert files_server.requests == ["/ccx.bin"]
+
+
+@pytest.fixture
+def commands_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder at the front of ``PATH`` that holds the program ``kindly-system-provider``, which runs the built
+    provider under this interpreter."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    program = folder / "kindly-system-provider"
+    program.write_text(f"#!/bin/sh\nexec {sys.executable} {BUILT_PROVIDER} json\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    return folder
+
+
+@pytest.mark.usefixtures("process_allowed", "commands_on_path")
+def test_system_provider_runs_its_command_from_path_and_builds_no_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("an environment was built")
+
+    for method in ("build", "resolve", "build_resolved", "resolve_files_only"):
+        monkeypatch.setattr(EnvironmentBuilder, method, forbidden, raising=False)
+    host = kind_host(
+        tmp_path,
+        "system",
+        ["kindly-system-provider"],
+        freecad=FoundFreeCAD(Path("/nowhere/freecadcmd")),
+        builder=builder_in(tmp_path),
+    )
+    outcome = solved_by(host, tmp_path)
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    assert outcome.result["output"]["freecadcmd"] is None
+    assert outcome.result["output"]["files"] is None
+    assert outcome.result["output"]["env_key"] is None
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.usefixtures("process_allowed")
+def test_system_provider_whose_command_is_not_on_path_gives_spawn_failed_naming_it(tmp_path: Path) -> None:
+    host = kind_host(tmp_path, "system", ["kindly-no-such-program", "--serve"])
+    outcome = solved_by(host, tmp_path)
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ("provider-spawn-failed", "infra.provider.spawn_failed")
+    assert outcome.failure.message.startswith("can't start the provider 'kindly-no-such-program': ")

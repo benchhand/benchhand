@@ -1,0 +1,2 @@
+error migrate.fit_limits_mm hw/interfaces.yaml /interfaces/0/limits/running_fit/limits_mm
+error migrate.fit_limits_mm hw/interfaces.yaml /interfaces/1/limits/locating_fit/limits_mm
