@@ -8,6 +8,7 @@
 import "@typespec/json-schema";
 import "../envelope/envelope.tsp";
 import "../jobs/job.tsp";
+import "../kernel/settings.tsp";
 import "../provider/settings.tsp";
 import "../tool/audit.tsp";
 
@@ -20,7 +21,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.19.0")
+@extension("x-version", "0.20.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -52,6 +53,9 @@ model BenchhandConfig {
 
   /** The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) */
   freecad?: FreecadSettings;
+
+  /** The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026) */
+  kernel?: Kernel.Settings.KernelSettings;
 }
 
 /** The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19) */
@@ -159,5 +163,6 @@ model FreecadSettings {
     audit: #{ retention_days: 60 },
     server: #{ max_in_flight_calls: 4, shutdown_grace_s: 30 },
     freecad: #{ probe_timeout_s: 300 },
+    kernel: #{ build_workers: 8, diff_time_budget_s: 60 },
   }
 );

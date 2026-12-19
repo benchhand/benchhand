@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.19.0",
+  "x-version": "0.20.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -47,6 +47,10 @@
     "freecad": {
       "description": "The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026)",
       "$ref": "#/$defs/FreecadSettings"
+    },
+    "kernel": {
+      "description": "The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026)",
+      "$ref": "../kernel/settings.schema.json"
     }
   },
   "examples": [
@@ -80,6 +84,10 @@
       },
       "freecad": {
         "probe_timeout_s": 300
+      },
+      "kernel": {
+        "build_workers": 8,
+        "diff_time_budget_s": 60
       }
     }
   ],
