@@ -758,6 +758,61 @@ def test_a_sealed_file_git_ignores_despite_the_managed_exceptions_refuses_the_se
     assert _tree(layout.root / ".benchhand") == before
 
 
+def test_a_record_gitignore_that_ignores_snapshot_files_refuses_the_seal_naming_each_path(
+    layout: ProjectLayout,
+) -> None:
+    """FR-071 (bhn-hbkqa): the record's own `.gitignore`, at any depth in `design/`, is copied into the snapshot,
+    where it outranks the managed un-ignore rule; the seal places it there before it asks git, and refuses."""
+    _git_project(layout)
+    (layout.design / ".gitignore").write_text("*.pdf\n")
+    (layout.design / "parts/.gitignore").write_text("part.yaml\n")
+    _build(layout)
+    before = _tree(layout.root / ".benchhand")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.severity.value, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            "error",
+            "Git ignores files the version would track, despite the managed exceptions: "
+            ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml, "
+            ".benchhand/sealed/versions/v1/record/sources/datasheet.pdf. Nothing was written.",
+        )
+    ]
+    assert _tree(layout.root / ".benchhand") == before
+    assert _versions(layout) == []
+
+
+def test_a_record_gitattributes_that_converts_snapshot_files_refuses_the_seal(layout: ProjectLayout) -> None:
+    """The record's own `.gitattributes` is placed where the snapshot puts it too."""
+    _git_project(layout)
+    (layout.design / "parts/.gitattributes").write_text("*.yaml eol=crlf\n")
+    _build(layout)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.converted",
+            "Git would convert files the version would track at checkout: "
+            ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml (eol=crlf). Nothing was written.",
+        )
+    ]
+    assert _versions(layout) == []
+
+
+def test_a_record_gitignore_that_ignores_no_snapshot_file_seals(layout: ProjectLayout) -> None:
+    _git_project(layout)
+    (layout.design / "sources/.gitignore").write_text("*.FCBak\n")
+    _build(layout)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.version == "v1"
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+
+
 def test_a_git_project_with_the_managed_files_seals_and_its_version_verifies(layout: ProjectLayout) -> None:
     """The tracking check passes on the managed rules alone, with a top-level rule that ignores `*.json`."""
     _git_project(layout)

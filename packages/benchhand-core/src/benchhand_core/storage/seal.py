@@ -105,6 +105,7 @@ from benchhand_core.storage.hashing import TreeRefusedError, snapshot
 from benchhand_core.storage.ignores import (
     IgnoresRefused,
     check_tracking,
+    record_rule_files,
     restore_managed_files,
     stale_managed_files,
 )
@@ -426,14 +427,17 @@ def _version_fields(build: CompletedBuild, label: str, carried: tuple[Carried, .
 def _check_tracking(
     layout: ProjectLayout, build: CompletedBuild, label: str, choice: Any, environ: Mapping[str, str]
 ) -> None:
-    """Before any write: git tracks every file the version plans to hold as written (FR-071)."""
+    """Before any write: git tracks every file the version plans to hold as written, under the record's own rule
+    files where the snapshot will put them (FR-071)."""
     version = layout.sealed_version(label).relative_to(layout.root).as_posix()
     binaries = set(build.manifest.binaries)
+    record = snapshot(layout.root)
     texts = [f"{version}/{MANIFEST}", f"{version}/{BUILD_JSON}"]
-    texts += [f"{version}/{_RECORD}{path}" for path in snapshot(layout.root)]
+    texts += [f"{version}/{_RECORD}{path}" for path in record]
     texts += [f"{version}/{_BUILD}{path}" for path in sorted(build.manifest.outputs) if path not in binaries]
     planned = [f"{version}/{_BUILD}{path}" for path in sorted(binaries)]
-    if findings := check_tracking(layout, texts, planned, choice, environ=environ):
+    placed = record_rule_files(layout, f"{version}/{_RECORD.rstrip('/')}", record)
+    if findings := check_tracking(layout, texts, planned, choice, placed=placed, environ=environ):
         raise _Refused(*findings)
 
 
