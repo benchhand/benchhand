@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from importlib.resources import files
@@ -23,7 +24,7 @@ import yaml
 from ajv_support import CALLS, ajv_verdicts, run_ajv
 from benchhand.flags import FLAGS, FLAGS_FILE
 from benchhand.flags import KERNEL_TOOLS as KERNEL_TOOLS_FLAG
-from benchhand_contracts import kernel_tree_bounds, violations
+from benchhand_contracts import Finding, kernel_tree_bounds, violations
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.kernel.settings_schema import KernelSettings
 from benchhand_contracts.models.model.diff_schema import VersionDiffResult
@@ -1460,6 +1461,8 @@ class _RunInputs:
     session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
     jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def limits(self) -> ResolvedLimits:

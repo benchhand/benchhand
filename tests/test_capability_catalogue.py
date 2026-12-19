@@ -113,11 +113,11 @@ def _catalogue() -> dict[str, Any]:
                 "name": "record migrate",
                 "capability": "jobs",
                 "status": "built",
-                "evidence": ["packages/benchhand/src/benchhand/cli/app.py:74"],
+                "evidence": ["packages/benchhand/src/benchhand/cli/app.py:80"],
                 "phase": 1,
                 "access": "write",
                 "role": "admin",
-                "source": {"kind": "code", "ref": "packages/benchhand/src/benchhand/cli/app.py:73"},
+                "source": {"kind": "code", "ref": "packages/benchhand/src/benchhand/cli/app.py:79"},
             }
         ],
         "prototype_commands": [

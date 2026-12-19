@@ -118,15 +118,17 @@ def install_addons(  # noqa: PLR0913 - the addons, their lock, the folder and th
     archives = [
         lock.addon(addon.url, addon.commit) for addon in addons
     ]  # a missing entry refuses before any fetch
-    _refuse_clashes(archives)
+    addon_folders(archives)
     mod = environment / MOD_FOLDER
     for archive in archives:
         _install(archive, mod, environment, timeout_s=timeout_s, cancel=cancel, build_due=build_due)
 
 
-def _refuse_clashes(archives: list[AddonArchive]) -> None:
-    """Refuse a name that isn't a plain folder name, and two addons whose folders are one name when case is
-    ignored."""
+def addon_folders(archives: Sequence[AddonArchive]) -> tuple[str, ...]:
+    """The folder of each of ``archives`` under ``Mod/``, in order. Refuses a name that isn't a plain folder name,
+    and two addons whose folders are one name when case is ignored, such as two manifest entries for one repository
+    that differ only in a trailing ``/``. The build runs it before the key is looked up, so a ready environment
+    can't skip it."""
     seen: dict[str, AddonArchive] = {}
     for archive in archives:
         name = addon_name(archive)
@@ -141,6 +143,7 @@ def _refuse_clashes(archives: list[AddonArchive]) -> None:
                 state="finished",
             )
         seen[name.casefold()] = archive
+    return tuple(addon_name(archive) for archive in archives)
 
 
 def _install(  # noqa: PLR0913 - one addon and the bounds of its fetch
