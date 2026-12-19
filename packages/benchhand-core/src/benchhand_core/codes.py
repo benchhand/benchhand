@@ -94,6 +94,7 @@ _OWN: Mapping[str, str] = {
     "migrate.key_conflict": "a file holds both a prototype key and the key that replaces it",
     "migrate.migrated_gate_reserved": "a prototype decision holds a migrated_gate key, which only the migration writes",
     "migrate.place_interface_end": "a place step of the migrated record cites an interface without the placed occurrence at either end (for a unit, its base), so it needs a hand edit",
+    "migrate.placement_unchecked": "the dry run couldn't read the assembly as its hand edits would leave it, so it checked no place step",
     "migrate.retained_by_scalar": "a step gives retained_by as one step id, and record version 3 reads a list",
     "migrate.scan_failed": "a directory under hw/ can't be listed",
     "migrate.scan_incomplete": "the files the migration read differ from its validation copy",

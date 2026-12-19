@@ -7,8 +7,8 @@ junk, sealed history, or the service's own lock and temporary files.
 
 A symbolic link whose target resolves outside the project refuses the record (`migrate.symlink_outside`):
 validating the migrated copy would read through it. A symbolic link to a directory is refused outright
-(`migrate.unsupported_layout`), so no link nested under one goes unchecked. The service reads no file once
-the scan reports either.
+(`migrate.unsupported_layout`), so no link nested under one goes unchecked, and so is a link to no file. The service
+reads no file once the scan reports any of them.
 """
 
 from __future__ import annotations
@@ -85,7 +85,20 @@ class Inventory:
 
 
 def _outside(root: Path, link: Path, relative: str) -> Finding | None:
-    target = link.resolve()
+    try:  # strictly, as the filesystem follows it: a link through a missing folder opens nothing
+        target = link.resolve(strict=True)
+    except OSError:
+        target = link.parent / os.readlink(link)
+        if target.resolve() == root or root in target.resolve().parents:
+            return error(
+                "migrate.unsupported_layout",
+                relative,
+                f"this symbolic link points to {os.readlink(link)}, which opens no file; the dry run copies the "
+                "file a link points to",
+                action="Point the link at a file of the project, or remove it, then migrate again; nothing "
+                "changed.",
+            )
+        target = target.resolve()
     if target == root or root in target.parents:
         if target.is_dir():
             return error(
@@ -93,6 +106,15 @@ def _outside(root: Path, link: Path, relative: str) -> Finding | None:
                 relative,
                 f"this symbolic link points to a directory, {target}; the migration does not walk one",
                 action="Replace the link with a copy of the directory, then migrate again; nothing changed.",
+            )
+        if not target.is_file():
+            return error(
+                "migrate.unsupported_layout",
+                relative,
+                f"this symbolic link points to {target}, which is not a file; the dry run copies the file a "
+                "link points to",
+                action="Point the link at a file of the project, or remove it, then migrate again; nothing "
+                "changed.",
             )
         return None
     return error(
@@ -239,7 +261,8 @@ def copy_for_validation(
     validation rule reads (`UNREAD_FOLDERS`), which it holds empty (`_stand_in`). Each is resolved
     inside the project first, as the record reader resolves it (`project_file`): one that resolves outside it now,
     though the scan found it inside, gives `record.path_refused`. A symbolic link becomes a copy of the file it
-    resolves to, so the copy holds no link out of itself. Anything that resolves to other than a regular file is
+    resolves to, found strictly (a link through a missing folder opens no
+    file: `OSError`), so the copy holds no link out of itself. Anything that resolves to other than a regular file is
     `migrate.copy_failed` before it is opened. A record YAML file is read bounded (`read_bounded`), so one past
     `record.yaml_max_bytes` gives RecordTooLargeError unread; any other file, which may be a large binary the
     record cites, is streamed. `rewritten` maps a path to the bytes a rule changed it to, which the copy holds in
@@ -250,6 +273,9 @@ def copy_for_validation(
     for relative in [*inventory.readable(), *sorted(inventory.links - set(inventory.files))]:
         if is_sealed(relative):
             continue
+        (root / relative).resolve(
+            strict=True
+        )  # as the filesystem follows a link: through a missing folder it opens nothing
         source, copy = project_file(root, relative), target / copied(relative)
         copy.parent.mkdir(parents=True, exist_ok=True)
         changed = (rewritten or {}).get(relative)

@@ -300,7 +300,8 @@ def test_a_link_to_a_named_pipe_in_the_project_is_refused_without_being_opened(
     (root / "hw" / "docs" / "link.bin").symlink_to("pipe.bin")
     result = _migrate_unblocked(root, root / "hw" / "docs" / "pipe.bin")
     assert result.status == MigrationStatus.refused
-    assert {refusal.code for refusal in result.refusals} == {"migrate.copy_failed"}
+    # the scan refuses a link to anything but a file before the copy is made, so the pipe is never reached
+    assert {refusal.code for refusal in result.refusals} == {"migrate.unsupported_layout"}
     assert list(temp.iterdir()) == []
 
 
