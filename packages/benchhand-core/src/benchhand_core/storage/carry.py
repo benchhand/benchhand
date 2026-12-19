@@ -9,7 +9,10 @@ FR-057, FR-059, FR-062; research R6 steps 6 and 11, R7; ADR-0026).
 build's `results/` (now `results.taken/`), as `<kind>/<subject>/`, in this order:
 
 1. its staged manifest verifies: every file of the result hashes to the manifest and nothing stands in the folder
-   that the manifest doesn't list, else `manifest_unverified`;
+   that the manifest doesn't list, else `manifest_unverified`. The manifest and each text file are then read whole,
+   once, and those bytes are what step 11 publishes; bytes that differ are `manifest_unverified` too. A read that
+   fails says nothing of the bytes, so it raises `Indeterminate`, with the path and the errno, and the seal refuses
+   before its commit point with the results handed back;
 2. it ran against the sealed build, else `other_build`;
 3. its `staged_results` row matches the sha256 of its manifest, so benchhand's writer published it, else
    `writer_unverified`. With no state database, or one the seal can't read, there are no rows and nothing is
@@ -22,10 +25,10 @@ has no staged identity to list, so it is neither carried nor listed. A kind and 
 sealed build's result first. No check is rerun.
 
 `publish_carried` is step 11, after the version and its claim stand. It publishes each carried result under
-`.benchhand/sealed/<kind>/<V>/<S>/`, one bundle at a time: its files byte for byte, hashed as written, and its
-manifest with every field of the staged one, plus `path`, `kind`, `version` and `version_manifest_sha256`, the
-version digest (FR-059). A result whose manifest or files changed since the judgement is
-`CarriedResultChangedError`.
+`.benchhand/sealed/<kind>/<V>/<S>/`, one bundle at a time: the bytes of its files as the judgement read them (a
+recovery's plan reads them for a listed check, `listed_carried`), hashed as written, and its manifest with every
+field of the staged one, plus `path`, `kind`, `version` and `version_manifest_sha256`, the version digest
+(FR-059). It reads nothing of the staged result, so a failed read after the version's commit point can't stop it.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ import json
 import re
 import shutil
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -54,15 +57,16 @@ from benchhand_core.storage.bundles import (
     assemble_bundle,
     check_manifest_size,
     manifest_bytes,
+    parse_manifest,
     publish_bundle,
-    read_manifest,
 )
-from benchhand_core.storage.inside import inside, read_regular, sha256_regular
+from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular, sha256_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStore
 from benchhand_core.storage.staging import CompletedBuild, staged_builds_in_order
 from benchhand_core.storage.state import StateDatabase, storage_registry
+from benchhand_core.storage.strict_read import Indeterminate
 from benchhand_core.storage.verify import verify_bundle
 
 RESULT_FILE_CAP = (
@@ -76,19 +80,29 @@ _PLACEHOLDER_DIGEST = "0" * 64  # as long as a version digest, for the size of a
 _WRITTEN = frozenset({"files", "path", "kind", "binaries", "version", "version_manifest_sha256"})
 
 
-class CarriedResultChangedError(OSError):
-    """A carried result whose manifest or files differ from what the seal judged."""
+@dataclass(frozen=True)
+class Carried:
+    """A staged result the seal chose to carry: its entry for the seal's answer, the raw bytes of its staged
+    manifest and of each of its text files by key, as judged, and the keys of its object-store binaries."""
+
+    entry: CarriedEntry
+    manifest: bytes
+    files: Mapping[str, bytes]  # the bytes of its files that are not binaries, by key
+    binaries: tuple[str, ...]  # the keys of its files that are object-store binaries
+
+    @property
+    def texts(self) -> tuple[str, ...]:
+        """The keys of its files that are not binaries."""
+        return tuple(self.files)
 
 
 @dataclass(frozen=True)
-class Carried:
-    """A staged result the seal chose to carry: its entry for the seal's answer, its folder in `results.taken/` and
-    the keys of its files."""
+class _Read:
+    """A staged result as read once for publishing: its manifest's raw bytes, parsed, and its text files' bytes."""
 
-    entry: CarriedEntry
-    folder: Path
-    texts: tuple[str, ...]  # the keys of its files that are not binaries
-    binaries: tuple[str, ...]  # the keys of its files that are object-store binaries
+    raw: bytes
+    manifest: BundleManifest
+    files: dict[str, bytes]
 
 
 @dataclass(frozen=True)
@@ -164,17 +178,55 @@ def _staged_results(results: Path) -> Iterator[_Staged]:
             yield _Staged(kind, folder.name, folder, digest)
 
 
-def _verified_manifest(layout: ProjectLayout, staged: _Staged) -> BundleManifest | None:
-    """The manifest of `staged`, when its files hash to it and nothing else stands in the folder."""
+def read_texts(
+    folder: Path, manifest: BundleManifest, read: Callable[[Path, int], bytes]
+) -> dict[str, bytes] | None:
+    """The bytes of each text file `manifest` lists below `folder`, by key, read with `read`; None when one doesn't
+    hash to the manifest. A key that leaves `folder` raises `PathOutsideRootError`."""
+    binaries = set(manifest.binaries or ())
+    files: dict[str, bytes] = {}
+    for key, sha256 in manifest.files.items():
+        if key in binaries:
+            continue
+        data = read(inside(folder, key), RESULT_FILE_CAP)
+        if hashlib.sha256(data).hexdigest() != sha256:
+            return None
+        files[key] = data
+    return files
+
+
+def _captured(path: Path, cap: int) -> bytes:
+    """The bytes of the regular file `path`, at most `cap`; a read that fails raises `Indeterminate`, since it
+    confirms no mismatch."""
+    try:
+        return read_regular(path, cap)
+    except OSError as error:
+        raise Indeterminate(path, error) from None
+
+
+def _verified(layout: ProjectLayout, staged: _Staged) -> _Read | None:
+    """`staged` read once for publishing, when its files hash to its manifest, nothing else stands in the folder,
+    the manifest's bytes still have the sha256 the listing found and each text file read has its listed sha256.
+    None is a confirmed mismatch; a read after the verification that fails raises `Indeterminate`."""
     try:
         if verify_bundle(layout, staged.folder.relative_to(layout.root).as_posix()):
             return None
-    except OSError:
+    except (OSError, ValueError):  # a PathOutsideRootError is a ValueError
         return None
-    return read_manifest(staged.folder)
+    raw = _captured(staged.folder / MANIFEST, MANIFEST_CAP)
+    manifest = parse_manifest(raw)
+    if manifest is None or hashlib.sha256(raw).hexdigest() != staged.manifest_sha256:
+        return None
+    try:
+        files = read_texts(staged.folder, manifest, _captured)
+    except PathOutsideRootError:
+        return None
+    except OSError as error:  # a key that can't be resolved
+        raise Indeterminate(staged.folder, error) from None
+    return None if files is None else _Read(raw, manifest, files)
 
 
-_Verdict = tuple[NotCarriedReason, list[str] | None] | BundleManifest
+_Verdict = tuple[NotCarriedReason, list[str] | None] | _Read
 
 
 def _verdict(
@@ -184,17 +236,18 @@ def _verdict(
     record: Mapping[str, str],
     trust: _Trust,
 ) -> _Verdict:
-    """Why `staged` isn't carried, with the inputs that changed for `changed_input`; its manifest when it is
+    """Why `staged` isn't carried, with the inputs that changed for `changed_input`; the result as read when it is
     carried."""
-    manifest = _verified_manifest(layout, staged)
-    if manifest is None:
+    read = _verified(layout, staged)
+    if read is None:
         return NotCarriedReason.manifest_unverified, None
+    manifest = read.manifest
     if manifest.build_digest != build.digest:
         return NotCarriedReason.other_build, None
     if trust.manifest_sha256(staged.kind, staged.subject) != staged.manifest_sha256:
         return NotCarriedReason.writer_unverified, None
     changed = sorted(path for path, sha256 in (manifest.inputs or {}).items() if record.get(path) != sha256)
-    return (NotCarriedReason.changed_input, changed) if changed else manifest
+    return (NotCarriedReason.changed_input, changed) if changed else read
 
 
 def _not_carried(
@@ -219,7 +272,7 @@ def _sealed_fields(document: Mapping[str, Any], label: str, version_sha256: str)
     }
 
 
-def _carried(layout: ProjectLayout, label: str, staged: _Staged, manifest: BundleManifest) -> Carried:
+def _carried(layout: ProjectLayout, label: str, staged: _Staged, read: _Read) -> Carried:
     """The result as carried. Its sealed manifest, with the version digest still to come, must fit the readers'
     cap: a result whose manifest would be over it refuses the seal (`storage.budget_exceeded`) here, before the
     commit point, never after it."""
@@ -230,6 +283,7 @@ def _carried(layout: ProjectLayout, label: str, staged: _Staged, manifest: Bundl
         staged_manifest_sha256=staged.manifest_sha256,
         sealed_path=sealed,
     )
+    manifest = read.manifest
     document = manifest.model_dump(mode="json", exclude_none=True)
     binaries = tuple(manifest.binaries or ())
     check_manifest_size(
@@ -242,8 +296,7 @@ def _carried(layout: ProjectLayout, label: str, staged: _Staged, manifest: Bundl
         ),
         sealed,
     )
-    texts = tuple(key for key in manifest.files if key not in binaries)
-    return Carried(entry, staged.folder, texts, binaries)
+    return Carried(entry, read.raw, read.files, binaries)
 
 
 def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argument
@@ -262,7 +315,7 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
         verdict = _verdict(layout, build, staged, record, trust)
         listed[staged.kind.value, staged.subject] = (
             _carried(layout, label, staged, verdict)
-            if isinstance(verdict, BundleManifest)
+            if isinstance(verdict, _Read)
             else _not_carried(staged, *verdict)
         )
     for other in reversed(staged_builds_in_order(layout)):
@@ -279,39 +332,17 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
     )
 
 
-def _changed(item: Carried, what: str) -> CarriedResultChangedError:
-    return CarriedResultChangedError(f"{item.entry.sealed_path}: {what} changed since the seal judged it")
-
-
-def _read_files(item: Carried, document: Mapping[str, Any]) -> tuple[dict[str, bytes], dict[str, str]]:
-    """The staged result's files by their keys, each hashed against the manifest, and its binaries by sha256."""
-    listed: Mapping[str, str] = document["files"]
-    binaries = {key: listed[key] for key in document.get("binaries") or ()}
-    files: dict[str, bytes] = {}
-    for key, sha256 in listed.items():
-        if key in binaries:
-            continue
-        data = read_regular(inside(item.folder, key), RESULT_FILE_CAP)
-        if hashlib.sha256(data).hexdigest() != sha256:
-            raise _changed(item, key)
-        files[key] = data
-    return files, binaries
-
-
 def _publish(
     layout: ProjectLayout, objects: ObjectStore, label: str, version_sha256: str, item: Carried
 ) -> None:
-    raw = read_regular(item.folder / MANIFEST, MANIFEST_CAP)
-    if hashlib.sha256(raw).hexdigest() != item.entry.staged_manifest_sha256:
-        raise _changed(item, MANIFEST)
-    document = json.loads(raw)
-    files, binaries = _read_files(item, document)
+    document = json.loads(item.manifest)
+    binaries = {key: document["files"][key] for key in item.binaries}
     staged = assemble_bundle(
         layout,
         objects,
         path=item.entry.sealed_path,
         kind=item.entry.kind,
-        files=files,
+        files=dict(item.files),
         binaries=binaries,
         fields=_sealed_fields(document, label, version_sha256),
         prefix=SEAL_ASSEMBLY_PREFIX,  # published by the seal, under the project lock
@@ -337,17 +368,20 @@ def sealed_manifest_bytes(
     )
 
 
-def listed_carried(entry: CarriedEntry, folder: Path, manifest: BundleManifest) -> Carried:
-    """A check a seal intent lists, as carried from its staged `folder`, whose verified manifest is `manifest`."""
-    binaries = tuple(manifest.binaries or ())
-    return Carried(entry, folder, tuple(key for key in manifest.files if key not in binaries), binaries)
+def listed_carried(
+    entry: CarriedEntry, raw: bytes, manifest: BundleManifest, files: Mapping[str, bytes]
+) -> Carried:
+    """A check a seal intent lists, as carried: the raw bytes `raw` of its verified staged manifest, parsed as
+    `manifest`, and the bytes of its text files that the recovery's plan read, `files`."""
+    return Carried(entry, raw, files, tuple(manifest.binaries or ()))
 
 
 def publish_carried(
     layout: ProjectLayout, label: str, version_sha256: str, carried: Sequence[Carried]
 ) -> None:
-    """Step 11: publish each of `carried` as `sealed/<kind>/<label>/<subject>/`, one bundle at a time. `version_sha256`
-    is the version digest, the sha256 of the raw bytes of the version's `manifest.json`."""
+    """Step 11: publish each of `carried` as `sealed/<kind>/<label>/<subject>/`, one bundle at a time, from the bytes
+    it carries. `version_sha256` is the version digest, the sha256 of the raw bytes of the version's
+    `manifest.json`."""
     objects = FilesystemObjectStore(layout)
     for item in carried:
         _publish(layout, objects, label, version_sha256, item)

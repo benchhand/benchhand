@@ -37,7 +37,7 @@ from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOf
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.jobs.recovery import INTERRUPTED_ERROR
 from benchhand_core.jobs.service import LAUNCH_FAILED
-from benchhand_core.storage import bundles, cleanup, seal, staged_results, staging
+from benchhand_core.storage import bundles, cleanup, recovery, seal, staged_results, staging
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.ignores import render_gitattributes, render_gitignore, restore_managed_files
@@ -775,7 +775,7 @@ def test_a_failure_after_the_commit_point_answers_seal_incomplete_and_the_versio
 ) -> None:
     _build(layout)
 
-    def no_claim(_layout: ProjectLayout, _label: str) -> Path:
+    def no_claim(_layout: ProjectLayout, _label: str, _manifest: bytes) -> Path:
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(seal, "write_label_claim", no_claim)
@@ -1381,7 +1381,7 @@ def test_cleanup_keeps_an_interrupted_earlier_seal_build_with_its_intent_and_tak
     second = _build(layout, "job-2", minute=2, result=False)
     _check(layout, second, "LMP-0001", job_id="job-2")
 
-    with mock.patch.object(seal, "recover", return_value=()):
+    with mock.patch.object(seal, "recover", return_value=recovery.Recovery(())):
         outcome = _sealed(seal.seal(layout))
 
     assert (outcome.version, outcome.staging_removed) == ("v2", ("job-2",))

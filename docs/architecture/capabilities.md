@@ -104,7 +104,7 @@ MCP tools: 113 (53 planned, 54 proposed, 6 dropped). CLI commands: 35 (5 built, 
 | [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
 | [provider-environments](#provider-environments) | Provider environments | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
 | [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 1 | 2 |
-| [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 0 | 1 |
+| [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `packages/benchhand-core`, `providers/freecad` | 0 | 1 |
 | [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
 | [model-export](#model-export) | Mesh exports | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
 | [model-inspect](#model-inspect) | Inspect geometry | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 5 | 2 |
@@ -1892,8 +1892,8 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 - Layer and container: providers, `containers.md:freecadProvider`
 - Phase and status: P4, planned, baseline
-- Owner: `providers/freecad`
-- Contracts: `provider/manifest.schema.json`
+- Owner: `packages/benchhand-core`, `providers/freecad`
+- Contracts: `provider/manifest.schema.json`, `env/freecad-versions.schema.json`, `env/freecad-install.schema.json`, `env/freecad-probe.schema.json`
 - MCP tools: –
 - CLI: `benchhand freecad probe`
 - Depends on: [provider-runtime](#provider-runtime)

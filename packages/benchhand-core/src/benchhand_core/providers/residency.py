@@ -19,7 +19,8 @@ provider, makes its calls through it and releases it. The provider process start
   the next lease starts a replacement. A lease waits meanwhile, and while another lease starts the process.
 - `close()` cancels a start that is under way: `begin_close()` sends SIGKILL to its supervisor through the handle,
   from the moment the supervisor runs, which ends its handshake, and the start closes what it started; a handle
-  already reaped sends nothing. `close()` then reaps that supervisor, waits for the start and for every stop, and
+  already reaped sends nothing. A start that is still preparing, before its spawn, is cancelled through the
+  `closing` event the starter watches, and spawns nothing. `close()` then reaps that supervisor, waits for the start and for every stop, and
   closes the host's deadline scheduler, which the provider's connections share. One deadline, set by the first
   close, bounds the whole close, the reap and the scheduler's close included. When it returns no provider process
   that it started is left, and no timer thread of its, unless a stop outlived the deadline. There is one close: a
@@ -240,7 +241,9 @@ class ManagedProvider:
     """One registered provider in one session: its process, its leases, its crashes and its deadline scheduler.
 
     `deadlines` is the scheduler the provider's connections share, passed to the starter. Without one the host makes
-    its own, from `policy`, and `close()` closes it once the connections are closed."""
+    its own, from `policy`, and `close()` closes it once the connections are closed. `closing` is the event the
+    starter watches while it prepares a start, such as a download of the environment's files: `begin_close()` sets
+    it, so that preparation ends and the start spawns nothing."""
 
     def __init__(
         self,
@@ -248,10 +251,12 @@ class ManagedProvider:
         start: Starter,
         *,
         deadlines: Deadlines | None = None,
+        closing: threading.Event | None = None,
         policy: DeadlinePolicy | None = None,
     ) -> None:
         self._manifest = manifest
         self._start = start
+        self._closing = closing or threading.Event()
         self._owns_deadlines = deadlines is None
         self._deadlines = deadlines or Deadlines(policy)
         self._lock = threading.Lock()
@@ -449,13 +454,15 @@ class ManagedProvider:
 
     def begin_close(self) -> bool:
         """Mark the provider closing, the first step of the close: later leases are refused, the supervisor of a
-        start under way is sent SIGKILL through its handle, which does nothing once it is reaped, and the process
+        start under way is sent SIGKILL through its handle, which does nothing once it is reaped, a start still preparing
+        is cancelled through `closing`, and the process
         that is up is stopped on a thread of its own. Joins nothing. Idempotent: the first call sets the close's
         deadline, and says so."""
         with self._lock:
             if self._closed:
                 return False
             self._closed = True
+            self._closing.set()  # a start still preparing ends and spawns nothing
             self._close_due = time.monotonic() + CLOSE_JOIN_SECONDS
             if self._spawned is not None:
                 self._spawned.signal_kill()
