@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The two unit-install findings that the bench conversion (`sub_builds.py`) can't settle from one file, as typed
+hand-edit refusals (bead bhn-9avse, the px53.3 gate's G2).
+
+After `assembly-bench-unit` keys a unit, the step that installs it takes the unit's id as its `part`, and the
+validator judges it against the unit's base:
+
+- `assembly.place_interface_end`: a `place` of the unit cites an interface that has the unit's base at neither end.
+  The interface's ends are in `interfaces.yaml`, a different file from the one a rule rewrites, and the base is what
+  the old step's `part` named, so no rule can tell a citation that keeps its meaning from one that doesn't.
+- `assembly.sub_build_joint_end`: a joining step of the unit names no joint whose child is the unit's base. The
+  record has no such joint to name, and a joint is a design fact (parent, axis, origin, limits) that no rule invents.
+
+The dry run already validates the migrated copy, so it asks the validator and turns each of these findings on
+`assembly.yaml` into a `migrate.*` refusal at the same step, with the hand edit as its action. Nothing is guessed:
+a record whose unit installs the validator accepts gets no refusal, and the refusal clears once the hand edit
+makes the validator accept the step.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from benchhand_core.record import documents
+from benchhand_core.record.finding import Finding, error
+
+PLACE_INTERFACE_END = "migrate.place_interface_end"
+SUB_BUILD_JOINT_END = "migrate.sub_build_joint_end"
+
+_ASSEMBLY = documents.legacy(documents.ASSEMBLY.path)
+
+# the validator's code -> (the migrate code, what is wrong, the hand edit)
+_REFUSALS = {
+    "assembly.place_interface_end": (
+        PLACE_INTERFACE_END,
+        "the interface that the place step {step} cites has neither end at the placed part; for a unit, the "
+        "placed part is its base, the occurrence that the unit's bench step names",
+        "Cite the interface between the unit's base and the part it is placed on, or correct the ends of the "
+        "interface that the step cites in interfaces.yaml, or delete the step's interface key and cite the "
+        "interface on the step of the unit that works at it. Then migrate again.",
+    ),
+    "assembly.sub_build_joint_end": (
+        SUB_BUILD_JOINT_END,
+        "the step {step} joins a unit, and its verify_joint names no joint of the record whose child is the "
+        "unit's base, the occurrence that the unit's bench step names",
+        "Add a joint to the joints of assembly.yaml whose child is the unit's base, and whose parent, axis, "
+        "origin and limits are the design's, then set this step's verify_joint to its id. If the record has such "
+        "a joint already, set verify_joint to it. Then migrate again.",
+    ),
+}
+
+
+def unit_install_refusals(remaining: Iterable[Finding]) -> tuple[Finding, ...]:
+    """One refusal per validation finding of the migrated copy's assembly document that is one of the two codes
+    above, at that finding's pointer and subject, naming the hand edit."""
+    refusals: list[Finding] = []
+    for finding in remaining:
+        found = _REFUSALS.get(finding.code)
+        if found is None or finding.path != documents.ASSEMBLY.path:
+            continue
+        code, message, action = found
+        subject = finding.subject
+        refusals.append(
+            error(
+                code,
+                _ASSEMBLY,
+                message.format(step=subject or finding.pointer or "(unnamed)"),
+                pointer=finding.pointer,
+                subject=subject,
+                action=action,
+            )
+        )
+    return tuple(refusals)
