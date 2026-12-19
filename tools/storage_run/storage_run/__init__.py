@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The storage run: the Phase 2 review-gate run of spec 003 (quickstart.md, scenario 11; bead bhn-nsrm).
+
+It copies a record into a temporary git repository as `design/`, runs the storage setup, writes a staged build
+with the staged-build writer (Phase 2 has no kernel provider) and two staged check results, seals, verifies, edits
+a record file, verifies again, clones the repository, verifies the clone and runs `git status` in both. It is a
+dev tool, not packaged. Run it as::
+
+    PYTHONPATH=tools/storage_run uv run python -m storage_run --record-copy <copy of a record folder>
+
+A prototype `hw/` record is refused by the setup unless `--convert-prototype` converts it first.
+"""
