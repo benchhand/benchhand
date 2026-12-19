@@ -245,11 +245,12 @@ class ToolReport:
         (FR-066)."""
         self.providers.append(str(name))
 
-    def open_input(self, path: str | PathLike[str]) -> InputHandle:
+    def open_input(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
         closes. The digest is of the bytes the body reads through that handle; the path is never opened again.
-        A refused input is kept in ``refusals`` and raises ``InputOutsideRoots``."""
-        contained = self._open_contained(path)
+        With ``within``, the path this opens must also resolve inside that folder. A refused input is kept in
+        ``refusals`` and raises ``InputOutsideRoots``."""
+        contained = self._open_contained(path, within)
         handle = InputHandle(contained.handle)
         self._opened.append(_OpenedInput(root=contained.root, path=contained.path, handle=handle))
         return handle
@@ -272,9 +273,9 @@ class ToolReport:
         self._opened.append(ReportedInput(root=contained.root, path=contained.path, sha256=digest))
         return data
 
-    def _open_contained(self, path: str | PathLike[str]) -> ContainedFile:
+    def _open_contained(self, path: str | PathLike[str], within: Path | None = None) -> ContainedFile:
         try:
-            return open_contained(path, self.context)
+            return open_contained(path, self.context, within)
         except InputOutsideRoots as refused:
             self.refusals.append(refused.finding.model_copy(deep=True))
             raise

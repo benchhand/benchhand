@@ -108,6 +108,7 @@ from benchhand_core.providers.inputs import (
     over_cap,
     presence_changed,
     read_file,
+    retargeted,
     settings_file,
 )
 from benchhand_core.providers.inspection import Inspection, inspect_discovery
@@ -256,7 +257,9 @@ class ProviderHost:
             (each.path, each.present, f"the provider manifest {each.label}")
             for each in self.discover().looked
         ]
-        return presence_changed([*settings, *manifests])
+        return presence_changed([*settings, *manifests]) or retargeted(
+            (read.file, read.resolved, "a benchhand.toml") for read in self._loaded.reads
+        )
 
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """The files the host read, each under its project path or named root with the sha256 of the bytes it
@@ -266,7 +269,8 @@ class ProviderHost:
         that resolves outside its provider's package is left out, since it is never opened. A name that isn't
         runnable adds nothing. The list holds what the host read so far, whatever a call does next, so a call that
         fails before negotiation reports it all."""
-        return tuple(file for file in self._call_files(providers) if file.refusal is None)
+        files = (file for file in self._call_files(providers) if file.refusal is None)
+        return _distinct_files(list(files))
 
     def _call_files(self, providers: Sequence[str] | None) -> tuple[InputFile, ...]:
         """``input_files(providers)``, with a refused lock kept, so that its opening fails."""
@@ -277,7 +281,7 @@ class ProviderHost:
         ):
             lock = lock_file(each, self._input_roots)
             files += [] if lock is None else [lock]
-        return _distinct_files(files)
+        return _distinct_files(files, by_owner=True)
 
     def open_inputs(self, report: ToolReport, providers: Sequence[str] | None = None) -> OpenedInputs:
         """Open ``input_files(providers)`` through ``report``, spec 011's step interface, which reports each as a tool
@@ -358,11 +362,12 @@ def _unstartable(provider: DiscoveredProvider, builder: EnvironmentBuilder | Non
     return None
 
 
-def _distinct_files(files: Sequence[InputFile]) -> tuple[InputFile, ...]:
-    """``files`` in order, each file once by its path."""
-    seen: dict[Path, InputFile] = {}
+def _distinct_files(files: Sequence[InputFile], *, by_owner: bool = False) -> tuple[InputFile, ...]:
+    """``files`` in order, each file once by its path, or once for each owner of it with ``by_owner``: a lock two
+    providers pin is read once but each keeps its own."""
+    seen: dict[tuple[Path, str | None], InputFile] = {}
     for file in files:
-        seen.setdefault(file.real, file)
+        seen.setdefault((file.real, file.owner if by_owner else None), file)
     return tuple(seen.values())
 
 

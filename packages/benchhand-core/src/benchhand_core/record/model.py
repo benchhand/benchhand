@@ -13,6 +13,7 @@ from typing import Any
 import benchhand_contracts
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.record import (
+    annotations_schema,
     assembly_schema,
     bom_row_schema,
     decision_schema,
@@ -39,6 +40,7 @@ VerificationRow = benchhand_contracts.VerificationRow  # the generated row model
 Part = part_schema.Part
 Policy = policy_schema.Policy
 Trials = trial_schema.Trials
+AnnotationEdits = annotations_schema.AnnotationEdits
 DecisionFrontMatter = decision_schema.DecisionFrontMatter
 DecisionFront = decision_schema.GateDecision | decision_schema.DesignDecision
 Guideline = manufacturing_guideline_schema.ManufacturingGuideline
