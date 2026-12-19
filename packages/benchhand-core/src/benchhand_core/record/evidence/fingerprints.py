@@ -20,6 +20,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Any
 
 from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind
@@ -30,6 +31,7 @@ from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.guidelines import digests_for
 from benchhand_core.record.evidence.view import JsonMap, RecordView, is_fact, items, mapping
 from benchhand_core.record.finding import pointer
+from benchhand_core.record.rules import assembly_steps
 from benchhand_core.record.rules.assembly import (
     AssemblyTooLargeError,
     Inventory,
@@ -130,8 +132,14 @@ CONCEPT = "concept"
 ENVELOPE = "envelope"
 JOINT = "joint:"
 # The family whose evidence reads the access projection of a step: the parts its tool access cites as envelope join
-# the step's members (FR-053). Installation order and closure (assembly.order) read none of them.
+# the step's members (FR-053), with the composed poses and geometry of the occurrences the access check reads.
+# Installation order and closure (assembly.order) read none of them.
 ACCESS = "assembly.access"
+# The family whose evidence reads the export projection of the product: each part's grouping, labels and frame.
+EXPORT = "cad.product_exports"
+PRODUCT = "product"
+# The part fields a product export groups, labels and places a part by (roles.py `_resolve`, the part's model frame).
+EXPORT_FIELDS = ("make_buy", "purchased_class", "title", "rev", "model_frame")
 
 
 def family_domains(family: str) -> frozenset[str]:
@@ -143,6 +151,16 @@ def family_domains(family: str) -> frozenset[str]:
 def is_access(family: str | None) -> bool:
     """Whether `family` is assembly.access, the one family that reads a step's access projection (FR-053)."""
     return family is not None and family.startswith(ACCESS)
+
+
+def reads_projection(family: str | None, key: str) -> bool:
+    """Whether evidence of `family` on subject `key` reads that subject's family projection (`access_fingerprints`)
+    rather than its shared fingerprints: assembly.access on a step, and cad.product_exports on the product."""
+    if family is None:
+        return False
+    if is_access(family):
+        return key.startswith("op:")
+    return family.startswith(EXPORT) and key == PRODUCT
 
 
 def subject_key(subject: Mapping[str, Any]) -> str:
@@ -608,11 +626,14 @@ class _Values:
         return {pn for pn in cited if isinstance(pn, str) and pn in self.record.parts}
 
     def values(self, key: str, *, access: bool = False) -> dict[str, Any]:
-        """impact.py:427. With `access`, the values of a step as its access evidence reads them: the parts its tool
-        access cites as envelope join its members, each with its geometry through `_envelope_geometry` (a bought
-        part's STEP with it). No other family reads that projection (FR-053)."""
+        """impact.py:427. With `access`, the values of the subject as its family projection reads them
+        (`reads_projection`): for a step, its access projection, where the parts its tool access cites as envelope
+        join its members, each with its geometry through `_envelope_geometry` (a bought part's STEP with it), and the
+        occurrences the access check reads join its geometry (`_access_inputs`); for the product, its export
+        projection (`_export_inputs`). No other family reads them (FR-053)."""
         if key in self.record.parts:
             return self.part_values(key)
+        access = access and key.startswith("op:")
         envelope = self.envelope_parts(key) if access else set()
         members = {pn: self.part_values(pn) for pn in sorted({*self.members(key), *envelope})}
         combined: dict[str, Any] = {d: {pn: v.get(d) for pn, v in members.items()} for d in DOMAINS}
@@ -638,7 +659,132 @@ class _Values:
                     pn: (part or {}).get("make_buy") for pn, part in sorted(self.record.parts.items())
                 },
             }
+        if access:
+            combined["geometry"] = {"parts": combined["geometry"], "access": self._access_inputs(key[3:])}
         return combined
+
+    def projection(self, key: str) -> dict[str, Any]:
+        """The family projection of subject `key`: a step's access projection, or the product's export projection,
+        whose occurrences add each part's grouping, labels and frame (`EXPORT_FIELDS`) to the product's."""
+        if key != PRODUCT:
+            return self.values(key, access=True)
+        combined = self.values(key)
+        combined["occurrences"] = {**combined["occurrences"], "export": self._export_inputs()}
+        return combined
+
+    def _export_inputs(self) -> dict[str, Any]:
+        """What a product export reads of each part besides its geometry and placement: its sourcing and purchased
+        class (its group in the product tree, roles.py `_resolve`), its title and revision (its label) and its
+        model frame."""
+        return {
+            pn: {field: mapping(part).get(field) for field in EXPORT_FIELDS}
+            for pn, part in sorted(self.record.parts.items())
+        }
+
+    @cached_property
+    def _state(self) -> assembly_steps.AssemblyState | None:
+        """The build state the order and access rules read, or None when it can't be formed: no inventory, a
+        refused one, or steps that don't normalize."""
+        placed = self.inventory
+        if placed is None or placed.refused:
+            return None
+        try:
+            return assembly_steps.sequence(assembly_steps.normalize(self.record.assembly), placed)
+        except assembly_steps.OperationsError:
+            return None
+
+    @cached_property
+    def _steps(self) -> dict[str, assembly_steps.StepState]:
+        """Each step id -> its first step state."""
+        found: dict[str, assembly_steps.StepState] = {}
+        for step in self._state.steps if self._state is not None else ():
+            found.setdefault(step.operation.id, step)
+        return found
+
+    @cached_property
+    def _placed(self) -> dict[str, str]:
+        """Each occurrence id -> the digest of what the access check reads of it, filled as it is asked for."""
+        return {}
+
+    def _occurrence(self, ident: str) -> str:
+        """The digest of occurrence `ident` as the access check places it: its part, the part's model frame and
+        geometry domain, and its composed placement (FR-012), the subassemblies above it
+        included. An id that names no occurrence is named as unresolved."""
+        if ident not in self._placed:
+            self._placed[ident] = digest(self._occurrence_value(ident))
+        return self._placed[ident]
+
+    def _occurrence_value(self, ident: str) -> Any:
+        placed = self.inventory
+        occurrence = None if placed is None else placed.occurrences.get(ident)
+        if placed is None or occurrence is None:
+            return {"unresolved": ident}
+        chain = placed.placements.get(ident)
+        pn = occurrence.pn
+        return {
+            "PN": pn,
+            "model_frame": mapping(self.record.parts.get(pn)).get("model_frame"),
+            "geometry": self._part_geometry(pn),
+            "placement": None if chain is None else [p.model_dump(mode="json") for p in chain],
+            "incomplete_ancestry": ident in placed.incomplete_ancestry,
+        }
+
+    def _part_geometry(self, pn: str) -> Any:
+        """The geometry domain of `pn`, read once per part; a PN with no part record is named as missing. Stated
+        limit: a bought part's STEP bytes are not among it, as in the part's own geometry domain."""
+        if pn not in self._geometries:
+            known = pn in self.record.parts
+            self._geometries[pn] = self.part_values(pn).get("geometry") if known else {"missing": pn}
+        return self._geometries[pn]
+
+    @cached_property
+    def _geometries(self) -> dict[str, Any]:
+        return {}
+
+    def _operated(self, step: assembly_steps.StepState) -> Any:
+        """The operated occurrence of a step, or for a step whose part is a unit, every member of that unit."""
+        if not step.operation.names_unit:
+            return self._occurrence(step.part)
+        state = self._state
+        build = None if state is None else state.builds.get(step.part)
+        if build is None:
+            return {"unit": step.part, "unknown": True}
+        members = build.members | build.installed | build.moved
+        return {
+            "unit": step.part,
+            "base": build.base,
+            "members": {ref: self._occurrence(ref) for ref in sorted(members)},
+        }
+
+    def _access_inputs(self, ident: str) -> Any:
+        """What the access check of step `ident` reads of the build (`assembly_steps.access_plan`): the operated
+        occurrence (a unit's members), the receiving one and every other occurrence present once the step is done,
+        the obstacles, each through `_occurrence`. A step the build state doesn't hold gives the whole assembly
+        without its steps, so any change to it stales the step's access evidence (fail closed)."""
+        step = self._steps.get(ident)
+        if step is None:
+            return {"unresolved": _without(self.assembly, "operations")}
+        after = set(step.present) | ({step.part} if step.operation.installs else set())
+        return {
+            "operated": self._operated(step),
+            "receiving": None if step.into is None else self._occurrence(step.into),
+            "present": {ref: self._occurrence(ref) for ref in sorted(after - {step.part})},
+        }
+
+    @cached_property
+    def _placements(self) -> Mapping[str, assembly_steps.Placement] | None:
+        if self.inventory is None:
+            return None
+        return assembly_steps.placements(self.record.assembly, self.inventory)
+
+    def _retention(self, ident: str) -> Any:
+        """FR-018 on place step `ident`: the ids its `retained_by` names that the order rule accepts, which record
+        order decides (a later joining step of the place's build, before its unit's first install). A place the
+        build state doesn't hold gives every step id in record order, so any move stales it (fail closed)."""
+        found = (self._placements or {}).get(ident)
+        if found is not None:
+            return {"accepted": list(found.retainers)}
+        return {"record_order": [op.get("id") for op in self.operations]}
 
     def _subject_view(self, key: str, combined: Mapping[str, Any]) -> dict[str, Any]:
         policy = _get(self.use_case, "evidence_policy")
@@ -664,7 +810,11 @@ class _Values:
             operation = self._step_named(key[3:])
             retaining = self._retaining(operation) if operation is not None else []
             if operation is not None and retaining:
-                operation = {**operation, "retaining": [self._with_joint(r) for r in retaining]}
+                operation = {
+                    **operation,
+                    "retaining": [self._with_joint(r) for r in retaining],
+                    "retention": self._retention(key[3:]),
+                }
             return {"interface": {"operation": operation, "parts": combined["interface"]}}
         if key.startswith(JOINT):
             return {"interface": {"joint": self._joint_inputs(key), "parts": combined["interface"]}}
@@ -806,8 +956,13 @@ def fingerprints(
 ) -> dict[str, str]:
     """sha256 per dependency domain of `subject` (impact.py:463). `geometry` maps a PN to the sha256 of
     its model source; the lot is a property of physical evidence, never fingerprinted here. For evidence of the
-    family `assembly.access`, a step's fingerprints are those of its access projection (`access_fingerprints`)."""
-    values = _Values(record, inventory, geometry).values(subject_key(subject), access=is_access(family))
+    family `assembly.access` on a step, or `cad.product_exports` on the product, the fingerprints are those of the
+    subject's family projection (`access_fingerprints`). With no family, the product's are its export projection: it
+    adds to the product's values only, so evidence that names no family is judged against the widest of them."""
+    key = subject_key(subject)
+    view = _Values(record, inventory, geometry)
+    projected = reads_projection(family, key) or (family is None and key == PRODUCT)
+    values = view.projection(key) if projected else view.values(key)
     return {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
 
 
@@ -863,15 +1018,15 @@ def subject_fingerprints(
 def access_fingerprints(
     record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
 ) -> dict[str, dict[str, str]]:
-    """The fingerprints of each step that cites an envelope part, as its access evidence reads them (FR-053): the
-    step's own, with each cited part's geometry (and a bought part's STEP) joining it. Kept apart from
-    `subject_fingerprints`, so no change-impact report or other family's staleness rule reads them; a step that cites
-    none has no entry, and its access evidence reads the step's own fingerprints."""
+    """The fingerprints of each subject's family projection (`reads_projection`): every step as its access evidence
+    reads it (FR-053), the step's own with each cited envelope part's geometry (and a bought part's STEP) and the
+    occurrences the access check places joining it, and the product as its export evidence reads it. Kept apart from
+    `subject_fingerprints`, so no change-impact report or other family's staleness rule reads them."""
     view = _Values(record, inventory, geometry)
     found = {}
     for key in _subject_keys(record, view):
-        if view.envelope_parts(key):
-            values = view.values(key, access=True)
+        if key == PRODUCT or key.startswith("op:"):
+            values = view.projection(key)
             found[key] = {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
     return found
 
@@ -941,7 +1096,8 @@ def stale_obligations(
 ) -> dict[str, tuple[str, ...]]:
     """The obligations whose subject changed in a domain their family depends on; record-derived
     obligations are recomputed, never stale (impact.py:535). `access` holds the domains that changed in a step's
-    access projection (`access_fingerprints`), which an assembly.access obligation reads besides the step's own."""
+    access and export projections (`access_fingerprints`), which an assembly.access obligation on a step and a
+    cad.product_exports obligation on the product read besides the subject's own (`reads_projection`)."""
     stale = {}
     for item in obligations:
         family = item.obligation.family
@@ -949,7 +1105,7 @@ def stale_obligations(
             continue
         key = subject_key(item.subject)
         hit = set(changed.get(key, ()))
-        if is_access(family):
+        if reads_projection(family, key):
             hit |= set((access or {}).get(key, ()))
         domains = tuple(d for d in DOMAINS if d in hit and d in family_domains(family))
         if domains:
@@ -976,10 +1132,11 @@ def current_of(
     access: Mapping[str, Mapping[str, str]],
 ) -> Mapping[str, str]:
     """The current fingerprints an evidence entry is judged against: its subject's, or for assembly.access
-    evidence of a step that cites an envelope part, the step's access projection (`access_fingerprints`)."""
+    evidence of a step, or cad.product_exports evidence of the product, its family projection (`access_fingerprints`)."""
     key = subject_key(mapping(entry.get("subject")))
     obligation = entry.get("obligation")
-    if isinstance(obligation, str) and is_access(obligation.split("@", 1)[0]) and key in access:
+    family = obligation.split("@", 1)[0] if isinstance(obligation, str) else None
+    if reads_projection(family, key) and key in access:
         return access[key]
     return current.get(key, {})
 
