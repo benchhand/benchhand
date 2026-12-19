@@ -142,6 +142,7 @@ version = "0.0.0"
 source = { editable = "packages/benchhand" }
 dependencies = [
     { name = "benchhand-core" },
+    { name = "benchhand-sdk" },
     { name = "mcp" },
     { name = "openfeature-sdk" },
     { name = "platformdirs" },
@@ -152,6 +153,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "benchhand-core", editable = "packages/benchhand-core" },
+    { name = "benchhand-sdk", editable = "packages/benchhand-sdk" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "openfeature-sdk", specifier = "==0.10.0" },
     { name = "platformdirs", specifier = ">=4.14" },
@@ -217,10 +219,14 @@ version = "0.0.0"
 source = { editable = "providers/kernel" }
 dependencies = [
     { name = "benchhand-provider" },
+    { name = "benchhand-sdk" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "benchhand-provider", editable = "packages/benchhand-provider" }]
+requires-dist = [
+    { name = "benchhand-provider", editable = "packages/benchhand-provider" },
+    { name = "benchhand-sdk", editable = "packages/benchhand-sdk" },
+]
 
 [[package]]
 name = "benchhand-provider"

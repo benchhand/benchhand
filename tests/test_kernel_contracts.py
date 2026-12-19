@@ -33,12 +33,14 @@ from benchhand_contracts.models.tool.descriptor_schema import ToolDescriptor
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import (
+    CallContext,
     CallState,
     JobServicePort,
     NoJobService,
     OneShotSession,
     ProjectSession,
     Surface,
+    ToolRegistry,
     build_chain,
 )
 from benchhand_core.middleware.descriptors import DeclaredTool, check_descriptors, defined_flags
@@ -1514,3 +1516,231 @@ def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
         "`model/diff.schema.json` 0.2.0 lets `model.diff` compare a staged build as well as a sealed version"
         in doc
     )
+
+
+# kernel/build-jobs: the internal child jobs (spec 016, FR-060, FR-061; research R18; bead bhn-d5n0h) ---------------
+
+BUILD_JOBS = f"{CONTRACTS}kernel/build-jobs.schema.json"
+JOB = f"{CONTRACTS}jobs/job.schema.json"
+INTERNAL_FOLDER = files("benchhand_contracts").joinpath("internal_tools")
+CHILD_TOOLS = {
+    "kernel.build_parts": f"{BUILD_JOBS}#/$defs/PartsJobInput",
+    "kernel.build_assemble": f"{BUILD_JOBS}#/$defs/AssembleJobInput",
+}
+
+
+def _build_jobs() -> dict[str, Any]:
+    return _schema("kernel/build-jobs.schema.json")
+
+
+def _internal_entries() -> dict[str, dict[str, Any]]:
+    registry = json.loads(INTERNAL_FOLDER.joinpath("registry.json").read_text())
+    return {entry["descriptor"]["name"]: entry for entry in registry["tools"]}
+
+
+def _child(name: str) -> dict[str, Any]:
+    return copy.deepcopy(_build_jobs()["$defs"][name]["examples"][0])
+
+
+def test_build_jobs_is_provisional_at_0_1_0_and_jobs_job_is_one_minor_up() -> None:
+    assert (_build_jobs()["x-version"], _build_jobs()["x-status"]) == ("0.1.0", "provisional")
+    assert _schema("jobs/job.schema.json")["x-version"] == "4.1.0"
+    doc = VERSIONING.read_text(encoding="utf-8")
+    assert "`kernel/build-jobs.schema.json` (version `0.1.0`) is provisional." in doc
+    assert "`jobs/job.schema.json` 4.1.0 adds three members to `OwnToolJobKind`" in doc
+
+
+def test_build_jobs_own_tool_job_kinds_hold_the_three_build_kinds() -> None:
+    assert _schema("jobs/job.schema.json")["$defs"]["OwnToolJobKind"]["enum"] == [
+        "version/seal",
+        "release/package",
+        "model/build",
+        "kernel/build_parts",
+        "kernel/build_assemble",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("definition", "stage"), [("PartsJobInput", "parts"), ("AssembleJobInput", "assemble")]
+)
+def test_build_jobs_a_parts_and_an_assemble_example_validate(definition: str, stage: str) -> None:
+    example = _child(definition)
+    assert example["params"]["stage"] == stage
+    assert violations(f"{BUILD_JOBS}#/$defs/{definition}", example) == []
+
+
+def test_build_jobs_every_result_example_validates_and_names_artifacts_by_part_or_model() -> None:
+    examples = _build_jobs()["examples"]
+    assert [example["output"]["stage"] for example in examples] == ["parts", "assemble"]
+    for example in examples:
+        assert violations(BUILD_JOBS, example) == []
+    assert [sorted(artifact) for artifact in examples[1]["artifacts"]] == [
+        ["bytes", "model", "role", "sha256"]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("definition", "field", "target"),
+    [
+        ("PartsJobInput", "params", "KernelBuildPartsInput"),
+        ("AssembleJobInput", "params", "KernelBuildAssembleInput"),
+    ],
+)
+def test_build_jobs_each_input_names_its_stage_params_by_reference_and_copies_no_field(
+    definition: str, field: str, target: str
+) -> None:
+    schema = _build_jobs()["$defs"][definition]
+    assert schema["additionalProperties"] is False
+    assert sorted(schema["properties"]) == ["params", "parent_job_id", "provider"]
+    assert schema["properties"][field] == {"$ref": f"../provider/protocol.schema.json#/$defs/{target}"}
+    assert schema["properties"]["parent_job_id"] == {"$ref": "../jobs/job.schema.json#/$defs/JobId"}
+
+
+def test_build_jobs_the_result_names_the_providers_output_by_reference() -> None:
+    output = _build_jobs()["properties"]["output"]
+    assert {key: value for key, value in output.items() if key != "description"} == {
+        "$ref": "../provider/protocol.schema.json#/$defs/KernelBuildOutput"
+    }
+
+
+@pytest.mark.parametrize("definition", ["PartsJobInput", "AssembleJobInput"])
+def test_build_jobs_an_input_that_inlines_the_protocols_fields_in_place_of_the_reference_is_refused(
+    definition: str,
+) -> None:
+    example = _child(definition)
+    inlined = {
+        "parent_job_id": example["parent_job_id"],
+        "provider": example["provider"],
+        **example["params"],
+    }
+    assert sorted(_paths(f"{BUILD_JOBS}#/$defs/{definition}", inlined)) == [
+        ("", f"{BUILD_JOBS}#/$defs/{definition}/additionalProperties"),
+        ("", f"{BUILD_JOBS}#/$defs/{definition}/required"),
+    ]
+
+
+def test_build_jobs_a_parts_input_refuses_the_assemble_stage_and_the_reverse() -> None:
+    parts, assemble = _child("PartsJobInput"), _child("AssembleJobInput")
+    assert violations(f"{BUILD_JOBS}#/$defs/PartsJobInput", {**parts, "params": assemble["params"]})
+    assert violations(f"{BUILD_JOBS}#/$defs/AssembleJobInput", {**assemble, "params": parts["params"]})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"provider": "freecad"},
+        {"provider": "kernel-occ"},
+        {"parent_job_id": ""},
+        {"params": None},
+    ],
+)
+def test_build_jobs_an_input_with_another_provider_or_no_parent_is_refused(change: dict[str, Any]) -> None:
+    assert violations(f"{BUILD_JOBS}#/$defs/PartsJobInput", {**_child("PartsJobInput"), **change})
+
+
+def test_build_jobs_the_result_schema_has_no_path_field() -> None:
+    schema = _build_jobs()
+    assert sorted(schema["properties"]) == ["artifacts", "output", "provider"]
+    assert sorted(schema["$defs"]["BuildJobPartArtifact"]["properties"]) == ["bytes", "pn", "role", "sha256"]
+    assert sorted(schema["$defs"]["BuildJobModelArtifact"]["properties"]) == [
+        "bytes",
+        "model",
+        "role",
+        "sha256",
+    ]
+    result = copy.deepcopy(schema["examples"][0])
+    result["artifacts"][0]["path"] = "/work/lamp/out/parts/LMP-0003/part.step"
+    assert violations(BUILD_JOBS, result)
+    result = copy.deepcopy(schema["examples"][0])
+    result["path"] = "/work/lamp/out"
+    assert violations(BUILD_JOBS, result)
+
+
+@pytest.mark.parametrize(
+    ("artifact", "valid"),
+    [
+        ({"pn": "LMP-0003", "role": "step", "bytes": 1}, True),
+        ({"model": "lamp", "role": "product-step", "bytes": 1}, True),
+        ({"model": "LMP-0003", "role": "scene-glb", "bytes": 0}, True),
+        ({"pn": "LMP-0003", "model": "lamp", "role": "step", "bytes": 1}, False),
+        ({"role": "step", "bytes": 1}, False),
+        ({"pn": "LMP-0003", "role": "Step", "bytes": 1}, False),
+        ({"pn": "LMP-0003", "role": "step", "bytes": -1}, False),
+        ({"pn": "LMP-0003", "role": "step", "bytes": 1, "sha256": "abc"}, False),
+    ],
+)
+def test_build_jobs_an_artifact_names_a_part_or_a_model_with_its_role_digest_and_size(
+    artifact: dict[str, Any], valid: bool
+) -> None:
+    instance = {"sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", **artifact}
+    assert (violations(f"{BUILD_JOBS}#/$defs/BuildJobArtifact", instance) == []) is valid
+
+
+def test_build_jobs_model_name_is_the_protocols_kernel_model_name() -> None:
+    copy_of = {k: v for k, v in _build_jobs()["$defs"]["BuildJobModelName"].items() if k != "description"}
+    leaf = _protocol()["$defs"]["KernelBuildAssembleOutput"]["properties"]["models"]["items"]["properties"]
+    assert copy_of == {k: v for k, v in leaf["model"].items() if k != "description"}
+
+
+def test_build_jobs_each_descriptor_has_execution_mode_job_and_the_flag_kernel_tools() -> None:
+    entries = _internal_entries()
+    assert sorted(entries) == ["kernel.build_assemble", "kernel.build_parts"]
+    for name, input_id in CHILD_TOOLS.items():
+        entry, descriptor = entries[name], entries[name]["descriptor"]
+        assert (descriptor["execution_mode"], descriptor["flag"]) == ("job", "kernel-tools"), name
+        assert (descriptor["stage_gate_class"], descriptor["access"], descriptor["phase"]) == (
+            "none",
+            "write",
+            4,
+        )
+        assert "idempotency_key" not in descriptor
+        assert entry["input"] == {"id": input_id, "version": "0.1.0"}
+        assert entry["payload"] == {"id": BUILD_JOBS, "version": "0.1.0"}
+        assert ToolDescriptor.model_validate(descriptor).name == name
+
+
+def test_build_jobs_the_public_registry_folder_holds_neither_descriptor() -> None:
+    assert not {"kernel.build_parts", "kernel.build_assemble"} & set(_registry_entries())
+    public = sorted(path.name for path in TOOLS_FOLDER.iterdir())
+    assert [name for name in public if name.startswith("kernel.")] == []
+    internal = sorted(path.name for path in INTERNAL_FOLDER.iterdir())
+    assert internal == [
+        "kernel.build_assemble.input.schema.json",
+        "kernel.build_assemble.output.schema.json",
+        "kernel.build_parts.input.schema.json",
+        "kernel.build_parts.output.schema.json",
+        "registry.json",
+    ]
+
+
+def test_build_jobs_the_internal_registry_loads_on_its_own_with_the_schemas_of_each_child() -> None:
+    def never(_call: CallState) -> Any:
+        raise AssertionError("a child body is never called here")
+
+    registry = ToolRegistry.load(
+        dict.fromkeys(CHILD_TOOLS, never),
+        defined_flags=SHIPPED_FLAGS,
+        enabled_flags={"kernel-tools"},
+        folder=INTERNAL_FOLDER,
+    )
+    for name, input_id in CHILD_TOOLS.items():
+        schemas = registry.schemas(name)
+        assert schemas.input_schema["x-contract"] == {"id": input_id, "version": "0.1.0"}
+        assert schemas.output_schema["x-payload"] == {"id": BUILD_JOBS, "version": "0.1.0"}
+        example = _child(input_id.rpartition("/")[2])
+        assert list(Draft202012Validator(schemas.input_schema).iter_errors(example)) == []
+
+
+@pytest.mark.parametrize("surface", [Surface.mcp, Surface.debug, Surface.cli])
+def test_build_jobs_no_surface_view_holds_or_dispatches_a_child_descriptor(
+    surface: Surface, tmp_path: Path
+) -> None:
+    registry, chain = build_chain(_RunInputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert "model.build" in registry.view(surface)
+    assert not set(CHILD_TOOLS) & set(registry.view(surface))
+    where = CallContext(
+        project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.3.0", surface=surface
+    )
+    for name in CHILD_TOOLS:
+        result = chain.call(name, json.dumps(_child(CHILD_TOOLS[name].rpartition("/")[2])).encode(), where)
+        assert [finding.code for finding in result.findings] == ["chain.dispatch.unknown_tool"], name

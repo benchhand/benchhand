@@ -37,7 +37,7 @@ line-length = 110
 target-version = "py312"
 # benchhand-contracts and benchhand-provider install under a provider's own Python, such as FreeCAD 1.1.4's 3.11, so
 # ruff reports any newer syntax in them (packages/benchhand-contracts/tests/test_python311.py).
-per-file-target-version = { "packages/benchhand-contracts/**" = "py311", "packages/benchhand-provider/**" = "py311" }
+per-file-target-version = { "packages/benchhand-contracts/**" = "py311", "packages/benchhand-provider/**" = "py311", "packages/benchhand-sdk/**" = "py311" }
 extend-exclude = [
   "reference",
   # Spec Kit v1.4.5, written by `specify init`; refreshed by `specify`, not edited here.
@@ -46,6 +46,7 @@ extend-exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/schemas",
   "packages/benchhand-contracts/src/benchhand_contracts/examples",
   "packages/benchhand-contracts/src/benchhand_contracts/tools",
+  "packages/benchhand-contracts/src/benchhand_contracts/internal_tools",
 ]
 
 [tool.ruff.lint]
@@ -58,7 +59,7 @@ ignore = ["E501"]
 max-complexity = 10
 
 [tool.pytest.ini_options]
-testpaths = ["packages", "tests", "tools/eval/tests"]
+testpaths = ["packages", "providers/kernel/tests/unit", "tests", "tools/eval/tests"]
 pythonpath = [
   "tools/gen",
   "tools/equiv",

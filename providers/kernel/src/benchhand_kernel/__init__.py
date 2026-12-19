@@ -6,9 +6,9 @@
 
 One distribution serves two providers, ``kernel-cadquery`` and ``kernel-build123d``, from the manifests under
 ``manifests/``. Each runs in its own environment, built from its own lock, which adds its kernel: this package
-imports no kernel at import time and names none as a dependency. The hooks ``kernel/build``, ``kernel/export``
-and ``kernel/inspect`` land with the next K3 tasks; until then a provider started from either manifest has no
-module to run, so it fails to start and its hooks are UNKNOWN.
+imports no kernel at import time and names none as a dependency. ``python -m benchhand_kernel`` serves the hooks
+``kernel/build``, ``kernel/export`` and ``kernel/inspect`` (:mod:`benchhand_kernel.provider`); until the K4 to K7
+tasks serve their stages and operations, each valid request answers coverage unknown, never a pass.
 """
 
 from __future__ import annotations

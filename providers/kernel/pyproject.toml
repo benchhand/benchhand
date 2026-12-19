@@ -4,7 +4,8 @@
 
 # The kernel providers kernel-cadquery and kernel-build123d: one distribution, two manifests (spec 016, FR-006,
 # FR-063; research R1). It names no kernel: CadQuery pins OCP 7.9 and build123d OCP 8.0, so no one environment can
-# hold both. Each manifest's lock under locks/ adds its kernel, and the workspace environment holds neither.
+# hold both. Each manifest's lock under locks/ adds its kernel, and the workspace environment holds neither. It depends
+# on benchhand-sdk, which the part models it builds import (FR-043).
 [project]
 name = "benchhand-kernel"
 version = "0.0.0"
@@ -25,7 +26,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Topic :: Scientific/Engineering",
 ]
-dependencies = ["benchhand-provider"]
+dependencies = ["benchhand-provider", "benchhand-sdk"]
 
 [project.urls]
 Homepage = "https://github.com/benchhand/benchhand-next"
@@ -34,6 +35,7 @@ Documentation = "https://benchhand.github.io/benchhand/"
 
 [tool.uv.sources]
 benchhand-provider = { workspace = true }
+benchhand-sdk = { workspace = true }
 
 [build-system]
 requires = ["hatchling>=1.27"]
