@@ -24,7 +24,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from benchhand_contracts.models.record.assembly_schema import Role
+from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
 
 from benchhand_core.record import documents
 from benchhand_core.record.model import as_json
@@ -50,20 +50,26 @@ class RecordIndex:
     joints: frozenset[str] | None
     steps: Mapping[str, JsonMap] | None  # each assembly step by its id
     interfaces: frozenset[str] | None
-    roles: Mapping[str, Role]  # each occurrence's resolved role, by its id; empty when it can't resolve
+    # each occurrence's resolved role and context group, by its id; empty when the roles can't resolve
+    roles: Mapping[str, tuple[Role, ContextGroup | None]]
 
     def has_part(self, pn: str) -> bool:
         return pn in self.parts or pn in self.unread_parts
 
-    def role(self, ref: str) -> Role | None:
-        """The role of the occurrence `ref` names (a PN for an implicit one), or its part's default."""
+    def role(self, ref: str) -> tuple[Role, ContextGroup | None] | None:
+        """The role and context group of the occurrence `ref` names (a PN for an implicit one), or its part's
+        default (rules/roles.py): an existing part is context in the existing group, any other a product."""
         ident = ref[1:] if ref.startswith("@") else ref
         if ident in self.roles:
             return self.roles[ident]
         part = self.parts.get(ref)
         if part is None:
             return None
-        return Role.context if part.get("make_buy") == "existing" else Role.product
+        return (
+            (Role.context, ContextGroup.existing)
+            if part.get("make_buy") == "existing"
+            else (Role.product, None)
+        )
 
     def sourcing(self, ref: str) -> str | None:
         """The make_buy of the part `ref` names, directly or through its occurrence; None when unknown."""
@@ -241,5 +247,5 @@ def index(read: RecordRead, resolved: Mapping[str, ResolvedOccurrence] | None) -
         joints=assembly.joints,
         steps=assembly.steps,
         interfaces=_interface_ids(read),
-        roles={ident: found.role for ident, found in (resolved or {}).items()},
+        roles={ident: (found.role, found.context_group) for ident, found in (resolved or {}).items()},
     )

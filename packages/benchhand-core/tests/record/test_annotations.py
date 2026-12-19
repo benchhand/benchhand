@@ -184,6 +184,18 @@ def test_a_product_part_in_a_reference_group_gives_one_located_finding(lamp_arm:
     ]
 
 
+def test_reference_geometry_in_a_sourcing_group_gives_one_located_finding(lamp_arm: Path) -> None:
+    def to_reference(document: Document) -> None:
+        ring = next(item for item in document["occurrences"] if item["id"] == "ring-head")
+        ring.update(role="context", context_group="reference")
+
+    _edit_yaml(lamp_arm / "design" / "assembly.yaml", to_reference)
+    shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
+    assert _at_annotations(validate(lamp_arm)) == [
+        ("annotations.group_member", "error", "@ring-head", "/sets/arm_sub/groups/1/entry/members/1")
+    ]
+
+
 def test_a_callout_on_a_feature_of_another_kind_gives_one_located_finding(lamp_arm: Path) -> None:
     # elbow_bore is the hole of IF-002's fits, not a thread
     document = _fixture()

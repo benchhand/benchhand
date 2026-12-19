@@ -11,12 +11,14 @@ no finding (FR-042).
   the record, and so does each set's subject: `annotations.dangling_reference`, one per edit and id, at the first
   place the edit names it. An edit whose key or target no longer resolves stays in the file: no rule writes it.
   A group's key is a derived group's id, which only the derived set holds, so `check_set` checks it.
-- A material, and a callout label's material, is the part record's: `annotations.material_mismatch`.
+- A material, and a callout label's material, is the part record's: `annotations.material_mismatch`. A component
+  states no material of its own, so a component's material is its part's.
 - A fastener's restated torque is its assembly step's: `annotations.torque_mismatch`. A step that states no known
   torque can't confirm one.
-- A sourcing group holds only parts of its make_buy, so fasteners and purchased hardware go in buy, and no context
-  or tooling occurrence. A reference or construction group holds only context or tooling occurrences:
-  `annotations.group_member` (FR-035).
+- A sourcing group holds only parts of its make_buy, so fasteners and purchased hardware go in buy, and no
+  reference geometry. A reference or construction group holds no product or kit occurrence:
+  `annotations.group_member` (FR-035). The record has no mark for construction geometry, so a construction
+  group is checked only for that.
 - A callout on a feature names a kind the record gives that feature (annotation_index): `annotations.callout_kind`
   (FR-036).
 
@@ -31,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
-from benchhand_contracts.models.record.assembly_schema import Role
+from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
 from pydantic import ValidationError
 
 from benchhand_core.record import documents
@@ -326,11 +328,15 @@ def _torques(record: RecordIndex, edit: _Edit) -> Iterator[Finding]:
 
 
 def _misplaced(record: RecordIndex, group: JsonMap, member: str) -> str | None:
-    """Why `member` doesn't belong in `group` (FR-035), or None."""
-    role = record.role(member)
+    """Why `member` doesn't belong in `group` (FR-035), or None. Reference geometry is a context occurrence of
+    the reference group (spec 006, FR-036, FR-037)."""
+    resolved = record.role(member)
+    if resolved is None:
+        return None
+    role, context_group = resolved
     if group["kind"] == "sourcing":
-        if role in (Role.context, Role.tooling):
-            return f"it is a {role.value} occurrence, which goes in a reference or construction group"
+        if role is Role.context and context_group is ContextGroup.reference:
+            return "it is reference geometry, which goes in its own reference group"
         sourcing = record.sourcing(member)
         wanted = group["sourcing"]["make_buy"]
         if sourcing is not None and sourcing != wanted:
