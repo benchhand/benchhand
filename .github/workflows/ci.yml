@@ -8,8 +8,9 @@
 # which zizmor and Renovate read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: ci
-# A pull request runs a fast subset; the merge queue (`merge_group`) and every other trigger run everything. `main`
-# gets no push run. Work lands on `main` through the merge queue
+# A pull request runs a fast subset, and the merge queue (`merge_group`) runs the rest of the normal suite. The heavy
+# tier (see the notes above `jobs`) runs on demand, nightly and in every release candidate's run. `main` gets no push
+# run. Work lands on `main` through the merge queue
 # (.github/rulesets/main.json, docs/tooling.md): the queue builds the squash commit on a temporary branch and runs
 # this workflow on it (`merge_group`), so what lands is the tree that was tested, with the PRs ahead of it in. A push
 # run would repeat that. `merge_group` takes no path filter, so the pull request trigger has none either: a required
@@ -17,14 +18,15 @@ name: ci
 # break that only two landings together cause (or a dependency that moved) shows within a day, and it saves the uv
 # and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
 # on demand. release-candidate.yml calls it (`workflow_call`) on every candidate tag, so a candidate's commit passes
-# the whole of CI before anything is built from it. The call takes no inputs: under `workflow_call` this run's
+# the whole of CI, the heavy tier included, before anything is built from it. The call takes no inputs: under `workflow_call` this run's
 # `github.sha` is the caller's, the commit the tag pointed at when it was pushed, so the default checkout of every
 # job here tests the candidate's commit. A commit taken from an input would be one CodeQL cannot trust.
 # `ready_for_review` runs the workflow again when a draft is marked ready: the shared ci-gate fails on a draft pull
-# request ("Mark the PR ready for review"). The jobs still run on a draft, so their results show early.
+# request ("Mark the PR ready for review"). The jobs still run on a draft, so their results show early. `labeled`
+# runs it when a pull request gets the `ci:heavy` label, which turns the heavy tier on (below).
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   merge_group:
   schedule:
     - cron: "17 3 * * *"
@@ -45,12 +47,21 @@ permissions:
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `tests` matrix, and `lint` (one step per check) runs beside them. A pull request gets an answer fast and leaves
-# the slower jobs to the queue (bead bhn-3ea2p): the same six shards without coverage, the fuzz targets' fixed matrix only,
-# and no `shards`, `wheels` or `provider-conformance`. The queue runs all of it, the shards with coverage, before anything lands.
-# `changes` plans the run: one boolean per gated job, and the shard count. The shared `ci-gate` fails unless every job
-# the plan selected passed and every job it left out was skipped. `check` merges the shard coverage outside pull
-# requests and passes only when `ci-gate` passed. The `main` ruleset requires only `check`; once it requires
-# `ci-gate / verdict` instead, `check` keeps only the coverage report.
+# the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz targets' fixed matrix only, and no
+# `shards` or `wheels`. The queue adds `shards` and `wheels` before anything lands.
+#
+# The heavy tier (T3 of srobroek/ci-workflows docs/test-tiers.md) holds the line coverage of the six shards, the
+# generated and random examples of the fuzz targets, and `provider-conformance` with the spec 016 kernel suites. It
+# runs on a dispatch, on a pull request with the `ci:heavy` label, nightly when `main` has a commit since the last
+# green nightly, and in every release candidate's run (release-candidate.yml calls this workflow on the tag push).
+# The shared plan.yml decides it (the `tier` job), and `changes` reads its `heavy` output. A pull request and a
+# merge group run the shards without coverage and the fuzz targets' fixed cases, and skip `provider-conformance`.
+# A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it.
+# `changes` plans the run: one boolean per gated job, the shard count and the heavy tier. The shared `ci-gate` fails
+# unless every job the plan selected passed and every job it left out was skipped, so a skipped heavy job passes
+# exactly when the heavy tier is off. `check` merges the shard coverage on heavy runs and passes only when `ci-gate`
+# passed. The `main` ruleset requires only `check`; once it requires `ci-gate / verdict` instead, `check` keeps only
+# the coverage report.
 #
 # Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests` and `lint` run on the org's self-hosted
 # pool when their selector (the shared select-runner.yml) sees an idle runner at selection time, and on ubuntu-latest
@@ -66,9 +77,38 @@ permissions:
 # run (#667). `shards`, `wheels` and `provider-conformance` stay hosted.
 
 jobs:
-  # The plan of this run: which gated job runs on this event, and the shard count. Its `plan` output is ci-gate's plan.
+  # Nightly only: whether `main` has a commit since the last successful scheduled run of this workflow. With no new
+  # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
+  since:
+    if: ${{ github.event_name == 'schedule' }}
+    uses: srobroek/ci-workflows/.github/workflows/nightly-since.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    permissions:
+      contents: read
+      actions: read
+
+  # The shared plan, for its `heavy` output only: a dispatch, the `ci:heavy` label, a nightly with new commits, and
+  # an RC tag (`**-rc.*` matches rc/vX.Y.Z-rc.N). Its one lane is hosted, so it starts no selector; routing stays
+  # with the selectors below. A release-please PR runs no heavy tier, because the candidate's run carries it
+  # (`release-pr-heavy: false`).
+  tier:
+    needs: since
+    if: ${{ !cancelled() }}
+    uses: srobroek/ci-workflows/.github/workflows/plan.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    permissions:
+      contents: read
+    with:
+      lanes: '{"lanes": {"heavy": {"tier": "heavy", "class": "hosted"}}}'
+      contracts: none
+      merge-queue: "true"
+      release-pr-heavy: false
+      nightly-changed: ${{ needs.since.outputs.changed }}
+
+  # The plan of this run: which gated job runs on this event, the shard count and the heavy tier. Its `plan` output
+  # is ci-gate's plan.
   changes:
     name: plan
+    needs: tier
+    if: ${{ !cancelled() && needs.tier.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -78,21 +118,33 @@ jobs:
       # jobs read the count. Each shard has its own selector below, `select-tests-1` to `select-tests-<count>`.
       splits: ${{ steps.plan.outputs.splits }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
+      heavy: ${{ steps.plan.outputs.heavy }}
     steps:
       - id: plan
         env:
           SPLITS: "6"
-          IS_PR: ${{ github.event_name == 'pull_request' }}
+          EVENT: ${{ github.event_name }}
+          HEAVY: ${{ needs.tier.outputs.heavy }}
+          HEAVY_REASON: ${{ needs.tier.outputs.heavy-reason }}
         run: |
           set -euo pipefail
-          if [ "$IS_PR" = true ]; then full=false; else full=true; fi
+          if [ "$EVENT" = pull_request ]; then full=false; else full=true; fi
+          if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
+          echo "heavy tier: $heavy ($HEAVY_REASON)"
+          # Only release-candidate.yml runs this workflow on a push: a tag push, through workflow_call.
+          if [ "$EVENT" = push ] && [ "$heavy" != true ]; then
+            echo "::error::a release candidate's run must run the heavy tier, and the plan turned it off: $HEAVY_REASON"
+            exit 1
+          fi
           groups=$(seq -s, 1 "$SPLITS")
-          plan='{"lint":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$full"',"provider-conformance":'"$full"'}'
+          plan='{"lint":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$full"',"provider-conformance":'"$heavy"'}'
           echo "$plan"
           {
             echo "plan=$plan"
             echo "splits=$SPLITS"
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
+            echo "heavy=$heavy"
           } >> "$GITHUB_OUTPUT"
 
   # Heavy class: one selector per test shard, `min-idle: 1` each. Best-effort routing, see the top of this file.
@@ -101,8 +153,11 @@ jobs:
   # the selector cannot see, so a routed shard can wait for a slot.
   select-tests-1:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
+    permissions:
+      contents: read
+      pull-requests: read
     with:
       class: heavy
       min-idle: 1
@@ -111,8 +166,11 @@ jobs:
 
   select-tests-2:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
+    permissions:
+      contents: read
+      pull-requests: read
     with:
       class: heavy
       min-idle: 1
@@ -121,8 +179,11 @@ jobs:
 
   select-tests-3:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
+    permissions:
+      contents: read
+      pull-requests: read
     with:
       class: heavy
       min-idle: 1
@@ -131,8 +192,11 @@ jobs:
 
   select-tests-4:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
+    permissions:
+      contents: read
+      pull-requests: read
     with:
       class: heavy
       min-idle: 1
@@ -141,8 +205,11 @@ jobs:
 
   select-tests-5:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
+    permissions:
+      contents: read
+      pull-requests: read
     with:
       class: heavy
       min-idle: 1
@@ -151,15 +218,18 @@ jobs:
 
   select-tests-6:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
+    permissions:
+      contents: read
+      pull-requests: read
     with:
       class: heavy
       min-idle: 1
     secrets:
       app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
 
-  # The tests, side by side: six shards, without coverage on a pull request and with it on every other run.
+  # The tests, side by side: six shards, with line coverage on a heavy-tier run and without it otherwise.
   # Stays local: test.yml takes one runner for every leg, but each shard reads its own selector, and the shards need
   # the prototype checkout, Chrome and the coverage data steps below.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
@@ -168,7 +238,7 @@ jobs:
   # pytest-split deals the tests out by the
   # durations committed in tests/.test_durations (`just test-durations` refreshes them; a test missing from the file
   # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in
-  # parallel. Outside pull requests it collects coverage and uploads the data for the `check` job to merge. The tests
+  # parallel. On a heavy-tier run it collects coverage and uploads the data for the `check` job to merge. The tests
   # check the committed function map, inventory, issue register, catalogue and specs; with BENCHHAND_REFERENCE_DIR
   # set and CI=true the map's coverage and the inventory against the prototype are required, not skipped.
   tests:
@@ -232,20 +302,20 @@ jobs:
       - name: Contract tools pinned in contracts/package.json
         run: pnpm install --frozen-lockfile
         working-directory: contracts
-      - name: Shard ${{ matrix.group }} of ${{ matrix.splits }} of the tests, in parallel, with line coverage outside pull requests
+      - name: Shard ${{ matrix.group }} of ${{ matrix.splits }} of the tests, in parallel, with line coverage on heavy-tier runs
         env:
           COVERAGE_FILE: coverage-shard-${{ matrix.group }}.data
-          EVENT: ${{ github.event_name }}
+          HEAVY: ${{ needs.changes.outputs.heavy }}
           GROUP: ${{ matrix.group }}
           SPLITS: ${{ matrix.splits }}
         run: |
-          if [ "$EVENT" = pull_request ]; then
-            just test-shard-no-cov "$GROUP" "$SPLITS"
-          else
+          if [ "$HEAVY" = true ]; then
             just test-shard "$GROUP" "$SPLITS"
+          else
+            just test-shard-no-cov "$GROUP" "$SPLITS"
           fi
       - name: Coverage data of this shard
-        if: github.event_name != 'pull_request'
+        if: needs.changes.outputs.heavy == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-shard-${{ matrix.group }}
@@ -256,8 +326,8 @@ jobs:
 
   # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
   # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
-  # the job runs beside the shards, so it adds nothing to the run time. Like the other jobs below it, it runs outside
-  # pull requests only, on ubuntu-latest.
+  # the job runs beside the shards, so it adds nothing to the run time. Like `wheels`, it runs outside pull requests
+  # only, on ubuntu-latest.
   # Stays local, like `wheels` and `provider-conformance`: each runs repository recipes no shared block covers.
   shards:
     needs: changes
@@ -292,7 +362,7 @@ jobs:
   # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001). The
   # providers with a real kernel run their own suites here too, each in its own environment: sheet-flatmat, and the
   # CadQuery, build123d and standalone suites of providers/kernel (spec 016, FR-006). The pull request jobs stay
-  # kernel-free (docs/testing.md). Hosted, and outside pull requests only.
+  # kernel-free (docs/testing.md). Hosted, and in the heavy tier only: neither a pull request nor a merge group runs it.
   provider-conformance:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['provider-conformance'] }}
@@ -319,9 +389,10 @@ jobs:
           just kernel-test standalone
 
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). A pull
-  # request runs the fixed cases only: the seeds, the matrices and the harness checks, not the generated or random
-  # examples that spend a target's budget (`just test-fuzz-matrix`). Every other run runs them all. Go builds the
-  # compile tool, which F5's valid seed (a fixed case, so on every path) needs to reach `rules.compile`'s intended result.
+  # request and a merge group run the fixed cases only: the seeds, the matrices and the harness checks, not the
+  # generated or random examples that spend a target's budget (`just test-fuzz-matrix`). A heavy-tier run runs them
+  # all. Go builds the compile tool, which F5's valid seed (a fixed case, so on every path) needs to reach
+  # `rules.compile`'s intended result.
   # Stays local: the fuzz recipes are repository-specific.
   fuzz:
     needs: changes
@@ -338,20 +409,23 @@ jobs:
         with:
           mise-tools: go
       - run: uv sync --all-packages --locked
-      - name: The fuzz targets, serially; their fixed cases only on a pull request
+      - name: The fuzz targets, serially; every example on a heavy-tier run, the fixed cases otherwise
         env:
-          EVENT: ${{ github.event_name }}
+          HEAVY: ${{ needs.changes.outputs.heavy }}
         run: |
-          if [ "$EVENT" = pull_request ]; then
-            just test-fuzz-matrix
-          else
+          if [ "$HEAVY" = true ]; then
             just test-fuzz
+          else
+            just test-fuzz-matrix
           fi
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-light:
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    # The selector reads the merge queue with this token, to keep a group with a fork PR off the pool.
+    permissions:
+      contents: read
+      pull-requests: read
     with:
       class: light
       min-idle: 1 # lint
@@ -461,16 +535,17 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, lint, tests, shards, wheels, provider-conformance, fuzz]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
       plan: ${{ needs.changes.outputs.plan }}
       planner: changes
 
-  # The context the `main` ruleset requires. It passes only when `ci-gate` passed, and outside pull requests it puts
-  # the coverage of every shard in the job summary (no threshold). Stays local: no shared block merges coverage.py
-  # data. Once the ruleset requires `ci-gate / verdict`, this job keeps only the coverage report.
+  # The context the `main` ruleset requires. It passes only when `ci-gate` passed, and on a heavy-tier run it puts
+  # the coverage of every shard in the job summary (no threshold). A pull request or a merge group has no coverage
+  # data, and `ci-gate` accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared
+  # block merges coverage.py data. Once the ruleset requires `ci-gate / verdict`, this job keeps only the coverage report.
   check:
     needs: [changes, tests, ci-gate]
     if: ${{ always() }}
@@ -481,15 +556,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
-        if: needs.tests.result == 'success' && github.event_name != 'pull_request'
+        if: needs.tests.result == 'success' && needs.changes.outputs.heavy == 'true'
       - name: Coverage data of every shard
-        if: needs.tests.result == 'success' && github.event_name != 'pull_request'
+        if: needs.tests.result == 'success' && needs.changes.outputs.heavy == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-shard-*
           merge-multiple: true
       - name: Line coverage of all shards in the job summary
-        if: needs.tests.result == 'success' && github.event_name != 'pull_request'
+        if: needs.tests.result == 'success' && needs.changes.outputs.heavy == 'true'
         env:
           SPLITS: ${{ needs.changes.outputs.splits }}
         run: |
