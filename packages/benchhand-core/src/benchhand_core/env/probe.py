@@ -129,15 +129,23 @@ def probe_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return minimal
 
 
-def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[str, str]) -> ProbeResult:
-    """Run ``command`` and give its outcome. ``OSError`` from starting it propagates; the doctor service turns it
-    into the check's ``unknown`` with the errno name, and so does any failure of the output reader."""
+def run_probe(
+    command: Sequence[str],
+    limits: ProbeLimits,
+    environment: Mapping[str, str],
+    *,
+    cwd: str | None = None,
+) -> ProbeResult:
+    """Run ``command`` in ``cwd`` (this process's folder when None) and give its outcome. ``OSError`` from
+    starting it propagates; the doctor service turns it into the check's ``unknown`` with the errno name, and
+    so does any failure of the output reader."""
     process = subprocess.Popen(  # noqa: S603 - a fixed, resolved argv, never a shell.
         list(command),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=dict(environment),
+        cwd=cwd,
         start_new_session=True,
         close_fds=True,
     )

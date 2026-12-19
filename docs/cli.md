@@ -177,12 +177,18 @@ A limit's value comes from the layers of [Precedence](#precedence), and its sour
 | `flow.excerpt_max_chars` | 001 | 200 | 1 | 3,200 | chars |
 | `flow.max_issues` | 001 | 100 | 1 | 1,600 | entries |
 | `flow.max_view_packets` | 001 | 200 | 1 | 3,200 | entries |
+| `freecad.addon_fetch_timeout_s` | 015 | 600 | 1 | 9,600 | seconds |
+| `freecad.probe_timeout_s` | 015 | 120 | 1 | 1,920 | seconds |
+| `freecad.version_read_timeout_s` | 015 | 15 | 1 | 240 | seconds |
 | `jobs.journal_max_rows` | 004 | 20,000 | 1 | 320,000 | entries |
 | `jobs.journal_retention_days` | 004 | 30 | 1 | 480 | days |
 | `jobs.log_max_bytes` | 004 | 16,777,216 | 1 | 268,435,456 | bytes |
 | `jobs.max_running_jobs` | 004 | 8 | 1 | 128 | entries |
 | `jobs.writer_hold_ms` | 004 | 2,000 | 1 | 32,000 | milliseconds |
 | `jobs.writer_wait_ms` | 004 | 5,000 | 1 | 80,000 | milliseconds |
+| `kernel.build_workers` | 016 | 4 | 1 | 64 | entries |
+| `kernel.diff_reply_headroom_s` | 016 | 5 | 1 | 80 | seconds |
+| `kernel.diff_time_budget_s` | 016 | 30 | 1 | 480 | seconds |
 | `providers.build_lock_wait_s` | 010 | 900 | 1 | 14,400 | seconds |
 | `providers.build_queue_keys` | 010 | 16 | 1 | 256 | entries |
 | `providers.build_timeout_s` | 010 | 900 | 1 | 14,400 | seconds |
@@ -198,5 +204,10 @@ A limit's value comes from the layers of [Precedence](#precedence), and its sour
 | `providers.warm_pool_size` | 010 | 4 | 1 | 64 | entries |
 | `record.quote_max_chars` | 007 | 120 | 1 | 1,920 | chars |
 | `record.yaml_max_bytes` | 007 | 1,048,576 | 1,024 | 4,194,304 | bytes |
+| `server.max_in_flight_calls` | 014 | 8 | 1 | 64 | entries |
+| `server.max_request_bytes` | 014 | 2,097,152 | 1,048,576 | 33,554,432 | bytes |
+| `server.max_waiting_calls` | 014 | 64 | 0 | 1,024 | entries |
+| `server.roots_discovery_timeout_s` | 014 | 2 | 1 | 32 | seconds |
+| `server.shutdown_grace_s` | 014 | 10 | 1 | 160 | seconds |
 
 Spec 009's own bounds are not registry entries. The `doctor` probe's time and output cap, and the download and extraction bounds of `setup`, are fixed constants in `benchhand_core.env.limits`, and the walk of `rules compile` has no bound. The old keys for them are retired.

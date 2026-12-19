@@ -122,3 +122,25 @@ def test_the_scan_finds_each_spelling_of_the_tuple() -> None:
 
     assert [_defines_entry_tuple(ast.parse(source)) for source in forms] == [True] * len(forms)
     assert [_defines_entry_tuple(ast.parse(source)) for source in others] == [False] * len(others)
+
+
+def test_spec_015_is_listed_with_its_three_waits() -> None:
+    assert "benchhand_core.freecad.limits" in LIMIT_OWNERS
+    limits = importlib.import_module("benchhand_core.freecad.limits").LIMITS
+
+    assert [entry.name for entry in limits] == [
+        "freecad.version_read_timeout_s",
+        "freecad.probe_timeout_s",
+        "freecad.addon_fetch_timeout_s",
+    ]
+
+
+def test_spec_016_is_listed_with_its_three_kernel_limits() -> None:
+    assert "benchhand_core.kernel.limits" in LIMIT_OWNERS
+    limits = importlib.import_module("benchhand_core.kernel.limits").LIMITS
+
+    assert [entry.name for entry in limits] == [
+        "kernel.build_workers",
+        "kernel.diff_time_budget_s",
+        "kernel.diff_reply_headroom_s",
+    ]

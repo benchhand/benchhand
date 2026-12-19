@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/model.measure.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MeasureInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of model.measure: a version and two references, each a part, a face of a part or a point",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "from",
+    "to"
+  ],
+  "properties": {
+    "version": {
+      "$ref": "#/$defs/model.export.VersionSelector"
+    },
+    "from": {
+      "$ref": "#/$defs/provider.protocol.KernelMeasureRef"
+    },
+    "to": {
+      "$ref": "#/$defs/provider.protocol.KernelMeasureRef"
+    }
+  },
+  "examples": [
+    {
+      "version": "v4",
+      "from": {
+        "pn": "LMP-0003",
+        "face": 12
+      },
+      "to": {
+        "point": [
+          0,
+          0,
+          25
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "jobs.job.JobId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "model.export.StagedBuildRef": {
+      "description": "A staged build, by the job id that names its folder under .benchhand/staging/",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "staged"
+      ],
+      "properties": {
+        "staged": {
+          "$ref": "#/$defs/jobs.job.JobId"
+        }
+      }
+    },
+    "model.export.VersionSelector": {
+      "description": "The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/record.common.version"
+        },
+        {
+          "$ref": "#/$defs/model.export.StagedBuildRef"
+        }
+      ]
+    },
+    "provider.protocol.KernelFaceRef": {
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/provider.protocol.KernelPartNumber"
+        },
+        "face": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pn",
+        "face"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0003",
+          "face": 12
+        }
+      ]
+    },
+    "provider.protocol.KernelMeasureRef": {
+      "description": "What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/provider.protocol.KernelPartRef"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.KernelFaceRef"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.KernelPointRef"
+        }
+      ]
+    },
+    "provider.protocol.KernelPartNumber": {
+      "description": "A part number, as `KernelBuildPart` has it",
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9-]{1,31}$"
+    },
+    "provider.protocol.KernelPartRef": {
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/provider.protocol.KernelPartNumber"
+        }
+      },
+      "required": [
+        "pn"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0003"
+        }
+      ]
+    },
+    "provider.protocol.KernelPointRef": {
+      "description": "A point, in mm",
+      "type": "object",
+      "properties": {
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "point": [
+            0,
+            0,
+            12.5
+          ]
+        }
+      ]
+    },
+    "record.common.version": {
+      "description": "A built version label",
+      "type": "string",
+      "pattern": "^v[1-9][0-9]*$"
+    }
+  }
+}

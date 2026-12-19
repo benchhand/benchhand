@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -24,15 +25,27 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, 
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
-from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, build_chain
+from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
+    Surface,
+    build_chain,
+)
 from benchhand_core.middleware.descriptors import defined_flags
-from benchhand_core.storage.bundles import bundles_naming
+from benchhand_core.storage.bundles import assemble_bundle, bundles_naming, publish_bundle
 from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
+from pydantic_core import to_json
 from recheck_support import FLAGS_FILE
 
-from storage.test_version_verify import CHECK, STEP, V1, V2, seal_check, seal_version
+from storage.test_version_verify import BUILD_DIGEST, CHECK, STEP, V1, V2, seal_check, seal_version
 
 CONTRACTS = files("benchhand_contracts")
 CHANGED_ACTION = "Restore the bundle from a copy or a Git checkout."
@@ -45,6 +58,8 @@ class _RunInputs:
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
     config_findings: tuple[Finding, ...] = ()
     environ: Mapping[str, str] = field(default_factory=dict)
@@ -421,6 +436,50 @@ def test_a_changed_check_bundle_fails_and_the_version_bundle_still_passes(
         "bundles": [{"path": V1, "verdict": "pass"}, {"path": CHECK, "verdict": "fail"}],
         "findings": [changed(CHECK, "result.json")],
     }
+
+
+def _seal_many(layout: ProjectLayout, store: FilesystemObjectStore, count: int) -> Path:
+    """`v1` with `count` record files and one binary, published with its claim."""
+    source = layout.root.parent / "step-source"
+    source.write_bytes(STEP)
+    staged = assemble_bundle(
+        layout,
+        store,
+        path=V1,
+        kind=BundleKind.versions,
+        files={f"record/parts/p{index:03}.yaml": f"pn: P{index:03}\n".encode() for index in range(count)},
+        binaries={"build/arm.step": store.put(source)},
+        fields={"version": "v1", "build_digest": BUILD_DIGEST},
+    )
+    folder = publish_bundle(layout, staged)
+    write_label_claim(layout, "v1")
+    return folder
+
+
+def test_a_fail_over_the_bound_keeps_its_verdict_and_names_its_findings_by_code_with_counts_and_paths(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    """bhn-s8kp4: 300 missing record files and an absent binary are far more findings than the 20,000-byte bound
+    holds, so the chain sends its fallback; its one finding still says why the version failed."""
+    folder = _seal_many(layout, store, 300)
+    shutil.rmtree(folder / "record/parts")
+    (folder / "build/arm.step").unlink()
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert len(to_json(shown.to_wire())) <= RESULT_BOUND_BYTES
+    assert shown.payload is None
+    over = [f for f in shown.findings if f.code == "chain.result.over_bound"]
+    assert [(f.severity.value, f.message) for f in over] == [
+        (
+            "error",
+            "The result is too large to send. The part left out holds 300 errors, 0 warnings and 1 information "
+            "finding. The whole result is saved. By code: version.file_missing 300 "
+            f"({V1}/record/parts/p000.yaml, {V1}/record/parts/p001.yaml, {V1}/record/parts/p002.yaml and 297 more); "
+            f"version.bytes_absent 1 ({V1}/build/arm.step).",
+        )
+    ]
 
 
 def test_a_label_collision_fails_the_call_though_every_bundle_passes(

@@ -40,6 +40,10 @@ from benchhand_core.middleware import (
     CallState,
     ChainSlots,
     Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
     Surface,
     ToolBody,
     ToolRegistry,
@@ -1040,6 +1044,8 @@ class _RunInputs:
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
     config_findings: tuple[Finding, ...] = ()
     environ: Mapping[str, str] = field(default_factory=dict)

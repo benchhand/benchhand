@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/tools/flow.impact.output.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json",
     "version": "0.8.0"
   },
   "x-payload": {
     "id": "https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -724,6 +724,33 @@
         "N_m"
       ]
     },
+    "common.runtime.AddonCommit": {
+      "description": "A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "common.runtime.RuntimeAddon": {
+      "description": "A FreeCAD addon the runtime loaded, at one commit of its repository",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "commit"
+      ],
+      "properties": {
+        "url": {
+          "description": "The addon's git repository",
+          "$ref": "#/$defs/common.url.https_url"
+        },
+        "commit": {
+          "description": "The full commit id, never a branch, a tag or an abbreviated id",
+          "$ref": "#/$defs/common.runtime.AddonCommit"
+        }
+      }
+    },
     "common.runtime.RuntimeReport": {
       "description": "What a provider's runtime reports once per process, such as FreeCAD's version and the commit of each addon it loaded. It reports what is installed and pins nothing: the pins are the manifest's. The provider reports it and the host doesn't verify it",
       "type": "object",
@@ -748,7 +775,7 @@
           "description": "Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/provider.manifest.FreecadAddon"
+            "$ref": "#/$defs/common.runtime.RuntimeAddon"
           }
         }
       },
@@ -1065,36 +1092,6 @@
       "type": "string",
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$"
     },
-    "provider.manifest.FreecadAddon": {
-      "description": "A FreeCAD addon pinned to one commit of its repository",
-      "type": "object",
-      "properties": {
-        "url": {
-          "description": "The addon's git repository",
-          "$ref": "#/$defs/provider.manifest.HttpsUrl"
-        },
-        "commit": {
-          "description": "The full commit id, never a branch, a tag or an abbreviated id",
-          "$ref": "#/$defs/provider.manifest.GitCommitId"
-        }
-      },
-      "required": [
-        "url",
-        "commit"
-      ],
-      "additionalProperties": false
-    },
-    "provider.manifest.GitCommitId": {
-      "description": "A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
-      "type": "string",
-      "pattern": "^[0-9a-f]{40}$",
-      "not": {
-        "pattern": "[\\u0000-\\u001f\\u007f]"
-      }
-    },
-    "provider.manifest.HttpsUrl": {
-      "$ref": "#/$defs/common.url.https_url"
-    },
     "provider.protocol.AbsPath": {
       "description": "Absolute POSIX path.",
       "type": "string",
@@ -1152,7 +1149,7 @@
       "title": "benchhand change impact (flow.impact payload), provisional",
       "description": "Provisional: the payload of flow.impact, computed and never stored (spec 013, FR-020 to FR-028, FR-056, FR-057, FR-070). It compares an earlier record state with the current one over spec 007's domain fingerprints: the changed domains per subject, the subjects added and removed, the obligations and evidence made stale with their domains, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and the affected parts. Each list and map is sorted by its key and cut at a fixed bound; truncated names each cut list with the count left out, and a reader treats a non-empty truncated as an incomplete result. The in-process result is never cut",
       "x-status": "provisional",
-      "x-version": "0.1.0",
+      "x-version": "0.2.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1263,6 +1260,10 @@
           "items": {
             "$ref": "#/$defs/record.common.pn"
           }
+        },
+        "service_class_downgrade": {
+          "description": "Present only when the product's service class is lower than on the earlier side (spec 007, FR-048)",
+          "$ref": "#/$defs/record.change-impact.service_class_downgrade"
         },
         "truncated": {
           "description": "Each cut list of this payload, with the count of entries left out",
@@ -1415,6 +1416,30 @@
         }
       }
     },
+    "record.change-impact.service_class_downgrade": {
+      "description": "A product service class lower than on the earlier side, with each obligation that a ledger waiver covers now and that the earlier class would have refused. after is unknown when the current record names no known class. The list is sorted and cut at a fixed bound",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "before",
+        "after",
+        "waived_obligations"
+      ],
+      "properties": {
+        "before": {
+          "$ref": "#/$defs/record.common.service_class"
+        },
+        "after": {
+          "$ref": "#/$defs/record.common.service_class"
+        },
+        "waived_obligations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record.common.obligation_id"
+          }
+        }
+      }
+    },
     "record.change-impact.stale_evidence_domain": {
       "anyOf": [
         {
@@ -1440,6 +1465,7 @@
         "stale_evidence",
         "carry_forward",
         "affected_parts",
+        "service_class_downgrade",
         "findings"
       ]
     },
@@ -1476,6 +1502,17 @@
       "description": "A part number",
       "type": "string",
       "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
+    },
+    "record.common.service_class": {
+      "enum": [
+        "appearance_concept",
+        "fit_assembly",
+        "functional_demo",
+        "working_prototype",
+        "production",
+        "safety_critical",
+        "unknown"
+      ]
     },
     "record.common.sha256": {
       "type": "string",

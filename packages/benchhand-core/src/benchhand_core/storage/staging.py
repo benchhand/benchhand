@@ -15,16 +15,18 @@ removed path fails the build with `version.record_changed` (FR-019) and writes n
 The build digest is the RFC 8785 sha256 of `build.json`, computed by `middleware.digest`, the one canonical JSON
 function.
 
-The build creates its folder once, in `BuildWriter.start`, and never again. Every later step finds the folder by
-its name; a folder that is gone (spec 004's start renamed it to `.removing-<job-id>/`) fails the step with
-`staging.build_gone`, and the writer recreates nothing. The publication, which creates `results/` and writes
+The build creates its folder once, in `BuildWriter.start`, and never again. `start` refuses a `staging/` that is a
+link, wherever it points (FR-063), and a start that fails after it made the folder removes it. Every later step
+finds the folder by its name; a folder that is gone (spec 004's start renamed it to `.removing-<job-id>/`) fails
+the step with `staging.build_gone`, and the writer recreates nothing. The publication, which creates `results/` and writes
 `build.json`, holds the project lock (FR-045, FR-069), the lock spec 004's removal holds, so the two never
 interleave. A CAD run in between takes no lock.
 
 Once `build.json` exists the folder is complete and closed: a later write, link or second `complete` is refused with
 `staging.build_complete`. A path holds either an output or a binary, never both. A failure on either side of the
 rename of `build.json`, a full disk included, leaves no `build.json` and no `results/` this call made, so the folder
-never reads as complete unless the whole publication reached the disk.
+never reads as complete unless the whole publication reached the disk. Each folder made below `build/` is synced in
+its parent before anything goes into it, so `build.json` never reaches the disk before a folder it vouches for.
 
 `completed_builds` lists the folders whose name is a `JobId` and that hold `build.json`; `.seal-*` and
 `.removing-*` folders never match a job id, so they are never builds.
@@ -54,7 +56,15 @@ from benchhand_contracts.models.record.staged_build_schema import (
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
 from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_atomic
 from benchhand_core.storage.hashing import snapshot
-from benchhand_core.storage.inside import NotRegularFileError, inside, read_regular, sha256_regular
+from benchhand_core.storage.inside import (
+    LinkedFolderError,
+    NotRegularFileError,
+    PathOutsideRootError,
+    inside,
+    read_regular,
+    refuse_links_below,
+    sha256_regular,
+)
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.record_changes import check_record_unchanged
@@ -141,7 +151,9 @@ class BuildWriter:
         writer = cls(layout, job_id)
         writer._record = snapshot(layout.root)  # before the folder exists, so a refused tree leaves none
         with writer._guard(gone=False), locked(layout, lock):
+            writer._refuse_linked_staging()
             make_dirs(layout.staging)
+            writer._refuse_linked_staging()  # once more, now that each folder of the path is there
             try:
                 writer.folder.mkdir()
             except FileExistsError:
@@ -150,10 +162,41 @@ class BuildWriter:
                     f"the staging folder of job {job_id} already exists",
                     "pass a new job id; spec 004's start removes a leftover folder once its job has ended",
                 ) from None
-            sync_folder(layout.staging)
-            writer.build_dir.mkdir()
-            sync_folder(writer.folder)
+            writer._initialize()
         return writer
+
+    def _refuse_linked_staging(self) -> None:
+        """Refuse a `staging/` that is a link, wherever it points, and a `.benchhand/` that resolves outside the
+        project, before anything is made through them (FR-063)."""
+        try:
+            refuse_links_below(inside(self.layout.root, self.layout.machine.name), [self.layout.staging.name])
+        except (LinkedFolderError, PathOutsideRootError) as error:
+            raise self._error(
+                PATH_REFUSED,
+                f"{_relative(self.layout, self.layout.staging)} is a link, so no build is written through it",
+                "replace the link with a folder",
+            ) from error
+        except OSError as error:
+            if error.errno != errno.ELOOP:
+                raise
+            raise self._error(
+                PATH_REFUSED,
+                f"{_relative(self.layout, self.layout.staging)} became a link while it was checked",
+                "replace the link with a folder",
+            ) from error
+
+    def _initialize(self) -> None:
+        """Sync the new folder's name, then make `build/` and sync that. A failure removes the folder `start` just
+        made, so a start that fails leaves no folder; a folder that was already there never reaches this."""
+        try:
+            sync_folder(self.layout.staging)
+            self.build_dir.mkdir()
+            sync_folder(self.folder)
+        except BaseException:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                sync_folder(self.layout.staging)
+            raise
 
     def _error(self, code: str, message: str, action: str) -> StagingError:
         return StagingError(code, _relative(self.layout, self.folder), message, action)
@@ -197,8 +240,10 @@ class BuildWriter:
             )
 
     def _make_below(self, folder: Path) -> None:
-        """Create `folder`, below `build/`, and each missing folder above it down from `build/`. `build/` is never
-        created: a missing one raises `FileNotFoundError`, which `_guard` reports as a build that is gone."""
+        """Create `folder`, below `build/`, and each missing folder above it down from `build/`, and sync the parent
+        of each one created, as `make_dirs` does, so `build.json` never reaches the disk before a folder it vouches
+        for. `build/` is never created: a missing one raises `FileNotFoundError`, which `_guard` reports as a build
+        that is gone."""
         missing: list[Path] = []
         current = folder
         while current != self.build_dir and not current.is_dir():
@@ -207,6 +252,14 @@ class BuildWriter:
         for item in reversed(missing):
             with contextlib.suppress(FileExistsError):
                 item.mkdir()
+            try:
+                sync_folder(item.parent)
+            except OSError:
+                # A folder whose entry isn't durable is taken away again, so a retried write creates and syncs it
+                # anew instead of finding it and skipping the sync.
+                with contextlib.suppress(OSError):
+                    item.rmdir()
+                raise
 
     def _destination(self, relative: str) -> Path:
         try:
@@ -409,15 +462,25 @@ def judge_manifest(document: object, size: int, job_id: str) -> StagedBuildManif
     return manifest
 
 
-def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
-    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`."""
+def completed_build_from(layout: ProjectLayout, job_id: str, raw: bytes) -> CompletedBuild | None:
+    """The completed build in the folder `job_id` whose `build.json` holds `raw`, None when that isn't a valid
+    `build.json` of its own job. The seal's recovery reads the bytes itself, strictly (`strict_read`)."""
     try:
-        raw = read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)
         data = json.loads(raw)
         manifest = judge_manifest(data, len(raw), job_id)
-    except (OSError, ValueError):  # a ValidationError is a ValueError
+    except ValueError:  # a ValidationError is a ValueError
         return None
     return CompletedBuild(job_id, layout.staged_build(job_id), manifest, canonical_sha256(data))
+
+
+def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
+    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`: a build
+    that can't be read is never listed, so nothing that lists builds removes or seals it."""
+    try:
+        raw = read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)
+    except OSError:
+        return None
+    return completed_build_from(layout, job_id, raw)
 
 
 def build_digest(layout: ProjectLayout, job_id: str) -> str:
@@ -467,14 +530,22 @@ def latest_staged_build(layout: ProjectLayout) -> CompletedBuild | None:
     return ordered[-1] if ordered else None
 
 
-def take_results(build: CompletedBuild) -> None:
+def _project_root(build: CompletedBuild) -> Path:
+    """The project folder of `build`, whose folder is `<root>/.benchhand/staging/<job-id>/`."""
+    return build.folder.parents[2]
+
+
+def take_results(build: CompletedBuild, lock: ProjectLock) -> None:
     """Rename `results/` to `results.taken/`: the cutoff for late check writers, whose rename into `results/`
-    fails from here on."""
+    fails from here on. `lock` is the seal's held project lock, checked to be this project's (FR-060, FR-061)."""
+    lock.check(_project_root(build))
     os.rename(build.folder / "results", build.folder / "results.taken")
     sync_folder(build.folder)
 
 
-def hand_back(build: CompletedBuild) -> None:
-    """Rename `results.taken/` back to `results/`, for a refused seal."""
+def hand_back(build: CompletedBuild, lock: ProjectLock) -> None:
+    """Rename `results.taken/` back to `results/`, for a refused seal or the recovery of a dead one, under the held
+    project `lock`."""
+    lock.check(_project_root(build))
     os.rename(build.folder / "results.taken", build.folder / "results")
     sync_folder(build.folder)

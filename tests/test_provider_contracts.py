@@ -296,14 +296,18 @@ def _cli_run_request(params: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": 8, "method": "cli/run", "params": params}
 
 
-def test_the_protocol_contract_is_at_1_3_0_and_protocol_version_1() -> None:
+def test_the_protocol_contract_is_at_1_5_0_and_protocol_version_1() -> None:
     published = json.loads((PACKAGE / "schemas/provider/protocol.schema.json").read_text())
-    assert (published["x-version"], published["x-protocol-version"]) == ("1.3.0", 1)
+    assert (published["x-version"], published["x-protocol-version"]) == ("1.5.0", 1)
 
 
 PROTOCOL_ACCEPTED = {
     "initialize-reply-without-code-digest": (INITIALIZE_RESULT, _initialize_result()),
     "initialize-reply-with-code-digest": (INITIALIZE_RESULT, _initialize_result(codeDigest=DIGEST)),
+    "initialize-reply-with-runtime-report": (
+        INITIALIZE_RESULT,
+        {**_initialize_result(), "runtime": {"name": "freecad", "version": "1.0.2", "addons": []}},
+    ),
     "cli-run-params-without-args": (CLI_RUN_PARAMS, _cli_run_params(command="probe", args=[])),
     "cli-run-params-with-args": (CLI_RUN_PARAMS, _cli_run_params(command="env-sync", args=["--dry-run", ""])),
 }
@@ -342,6 +346,19 @@ PROTOCOL_REFUSED = {
     ),
     "code-digest-too-short": ProtocolRefused(
         INITIALIZE_RESULT, _initialize_result(codeDigest=DIGEST[:63]), "/provider/codeDigest", SHA256_PATTERN
+    ),
+    "runtime-report-addon-commit-of-a-tag": ProtocolRefused(
+        INITIALIZE_RESULT,
+        {
+            **_initialize_result(),
+            "runtime": {
+                "name": "freecad",
+                "version": "1.0.2",
+                "addons": [{"url": "https://github.com/shaise/FreeCAD_SheetMetal", "commit": "v1.4.2"}],
+            },
+        },
+        "/runtime/addons/0/commit",
+        f"{CONTRACTS}common/runtime.schema.json#/$defs/AddonCommit/pattern",
     ),
     "cli-run-command-in-uppercase": ProtocolRefused(
         CLI_RUN_PARAMS,
@@ -468,15 +485,25 @@ def _with_admin_access(access: str) -> dict[str, Any]:
     return manifest
 
 
+def test_the_freecad_lock_covers_the_providers_own_compiled_wheels_and_the_addon_archives() -> None:
+    """Spec 015, ruling D1 and FR-046: the description of the freecad branch's lock, patch 1.2.2."""
+    freecad = _manifest_schema()["properties"]["environment"]["oneOf"][1]["properties"]
+    assert freecad["lock"]["description"] == (
+        "The hashed lock of the packages FreeCAD's Python needs, the addons' and the provider's own, compiled "
+        "wheels included, for FreeCAD's bundled Python (cp311 for FreeCAD 1.1.4), and of each addon's commit "
+        "archive: a requirements file with a hash for every entry"
+    )
+
+
 def _freecad_with_files(files: list[dict[str, Any]]) -> dict[str, Any]:
     manifest = _manifest_example("cad-app-freecad")
     manifest["environment"]["files"] = files
     return manifest
 
 
-def test_the_manifest_contract_is_at_1_2_1_with_its_shapes_by_reference() -> None:
+def test_the_manifest_contract_is_at_1_2_2_with_its_shapes_by_reference() -> None:
     published = _manifest_schema()
-    assert published["x-version"] == "1.2.1"
+    assert published["x-version"] == "1.2.2"
     assert published["$defs"]["HttpsUrl"] == {"$ref": "../common/url.schema.json#/$defs/https_url"}
     uv = published["properties"]["environment"]["oneOf"][0]["properties"]
     assert uv["lock"]["$ref"] == "#/$defs/EnvironmentLock"

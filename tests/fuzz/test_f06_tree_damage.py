@@ -11,8 +11,8 @@ runnable tool of its family with its seed arguments on a fresh damaged copy, thr
 O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``recheck`` family
-(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.write_decision``) the ``result`` family (``result.retrieve``)
-and the ``version`` family (``version.verify``) run."""
+(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.read`` and ``record.write_decision``),
+the ``result`` family (``result.retrieve``) and the ``version`` family (``version.verify``) run."""
 
 from __future__ import annotations
 
@@ -86,9 +86,9 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
         return ExpectedOutcome("ok", (), verdict="pass")
     if tool == "recheck.stamp":
         return ExpectedOutcome("refused", (STRAY_FILE if stray else NOT_STAGED,))
-    if (
-        tool == "record.write_decision"
-    ):  # a new decision reads no part file and no stamp, so no damage reaches it
+    # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
+    # reaches either.
+    if tool in {"record.read", "record.write_decision"}:
         return ExpectedOutcome("ok", ())
     if (
         tool == "result.retrieve"
@@ -275,15 +275,19 @@ def assert_clean(cell: FuzzCell, round_dir: Path) -> None:
 def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> None:
     assert FAMILIES == [
         "config",
+        "contracts",
         "env",
         "evidence",
         "flow",
         "jobs",
+        "model",
+        "project",
         "provider",
         "recheck",
         "record",
         "result",
         "rules",
+        "sdk",
         "selection",
         "version",
     ]
@@ -295,7 +299,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "stale_lock",
         "half_written_temporary",
     ]
-    assert len(MATRIX_CASES) == 72
+    assert len(MATRIX_CASES) == 96
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
@@ -304,15 +308,24 @@ def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
 ) -> None:
     assert f06_context.families.runnable == {
         "recheck": ("recheck.stamp", "recheck.verify"),
-        "record": ("record.write_decision",),
+        "record": ("record.read", "record.write_decision"),
         "result": ("result.retrieve",),
         "version": ("version.verify",),
     }
 
 
+# The `unreadable` damage is `chmod 000`, which root reads through: on a runner that runs as root (the self-hosted pool)
+# the file stays readable and the damage does not exist.
+ROOT_READS_ANY_FILE = pytest.mark.skipif(
+    os.geteuid() == 0, reason="root reads any file, so chmod 000 damages nothing"
+)
+
+
 @pytest.mark.parametrize("case", MATRIX_CASES)
 def test_f06_matrix_cell(case: str, f06_run: FuzzRun, f06_context: TreeContext, round_dir: Path) -> None:
     kind, family = case.split("/")[1:]
+    if kind == DamageKind.unreadable and os.geteuid() == 0:
+        pytest.skip("root reads any file, so chmod 000 damages nothing")
     f06_context.families.require(family)
     cell = f06_run.cell(case)
 
@@ -498,6 +511,7 @@ def test_a_fixture_tool_that_passes_a_check_on_an_unreadable_stamp_fails_o4_as_a
     assert judged.results[OracleId.O3].outcome is Outcome.passed
 
 
+@ROOT_READS_ANY_FILE
 def test_the_real_tool_on_the_same_unreadable_stamp_is_malformed_and_passes_o4(
     debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
 ) -> None:
@@ -556,11 +570,12 @@ def stamp_state(root: Path, planted: bytes) -> dict[str, Any]:
             MALFORMED,
             STAMP_REFUSED,
         ),
-        (
+        pytest.param(
             "unreadable",
             {"is_dir": False, "readable": False},
             MALFORMED,
             STAMP_REFUSED,
+            marks=ROOT_READS_ANY_FILE,
         ),
         ("empty", {"size": 0, "is_dir": False}, MALFORMED, STAMP_REFUSED),
         (

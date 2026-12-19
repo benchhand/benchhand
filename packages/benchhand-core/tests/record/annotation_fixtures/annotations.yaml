@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The lamp-arm record's annotation edits (spec 005, SC-008; task review T11):
+# every entry kind and every op, on the lamp arm with spec 006's sourcing
+# (annotation_support.py): purchased-part classes and existing equipment.
+record_version: 3
+sets:
+  arm_sub:
+    groups:
+      - id: buy_pins
+        op: add
+        entry:
+          id: buy
+          kind: sourcing
+          sourcing: {make_buy: buy, purchased_class: bearings_and_shafts}
+          members: [LMP-0005, LMP-0006, LMP-0007]
+      - id: retaining_rings
+        op: replace
+        key: retaining
+        entry:
+          id: retaining
+          kind: sourcing
+          sourcing: {make_buy: buy, purchased_class: retaining}
+          members: ["@ring-elbow", "@ring-head"]
+      - id: no_construction
+        op: remove
+        key: construction
+    callouts:
+      - id: elbow_bore
+        op: add
+        entry:
+          target:
+            PN: LMP-0002
+            feature: {feature: elbow_bore}
+            feature_kind: fit
+          label:
+            PN: LMP-0002
+            name: Lower link
+            material: Aluminum 6061-T6
+            finish: As machined; deburred
+      - id: no_link_callout
+        op: remove
+        key: {PN: LMP-0003}
+      - id: base_pin_journal
+        op: add
+        entry:
+          target:
+            PN: LMP-0005
+            feature: {feature: journal}
+            feature_kind: fit
+          label:
+            PN: LMP-0005
+            name: M5 x 30 shoulder pin
+            material: Stainless steel A2
+            finish: Passivated
+    notes:
+      - id: press_support
+        op: add
+        entry:
+          scope: set
+          text: Support the hub on the press bed while pressing each pin.
+      - id: pin_handling
+        op: add
+        entry:
+          scope: {group: buy}
+          text: Keep the pins in their bag until they are pressed.
+    assembly_steps:
+      - id: press_base_pin_step
+        op: replace
+        key: press_base_pin
+        entry:
+          number: 1
+          step: press_base_pin
+          adds: [LMP-0005]
+          fasteners: []
+      - id: ring_base_step
+        op: add
+        entry:
+          number: 2
+          step: ring_base
+          adds: []
+          fasteners:
+            - occurrence: "@ring-base"
+      - id: no_head_ring_step
+        op: remove
+        key: ring_head
+  LMP-0001:
+    materials:
+      - id: base_material
+        op: replace
+        key: {PN: LMP-0001}
+        entry:
+          body: {PN: LMP-0001}
+          material: PETG
+    finishes:
+      - id: bed_face_finish
+        op: add
+        entry:
+          target: {PN: LMP-0001, feature: {feature: bed_face}}
+          roughness: {value: 6.3, units: um}
+      - id: deburr
+        op: replace
+        key: {PN: LMP-0001}
+        entry:
+          target: {PN: LMP-0001}
+          process: Deburr; no sharp edges
+    welds:
+      - id: base_weld
+        op: add
+        entry:
+          joint: J-001
+          callout: Fillet weld 3 mm all round
+      - id: no_interface_weld
+        op: remove
+        key: IF-001
+  base_sub:
+    groups:
+      - id: desk_edge
+        op: add
+        entry:
+          id: existing
+          kind: sourcing
+          sourcing: {make_buy: existing}
+          members: [LMP-0090]

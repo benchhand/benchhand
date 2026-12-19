@@ -404,7 +404,7 @@ capabilities:
       uses the same rules and is not behind the flag.'
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
-      - packages/benchhand/src/benchhand/cli/app.py:50
+      - packages/benchhand/src/benchhand/cli/app.py:80
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
       - packages/benchhand-core
@@ -1640,9 +1640,13 @@ capabilities:
     note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md:54);
       not on main.
     owner:
+      - packages/benchhand-core
       - providers/freecad
     contracts:
       - provider/manifest.schema.json
+      - env/freecad-versions.schema.json
+      - env/freecad-install.schema.json
+      - env/freecad-probe.schema.json
     prototype:
       - skills/cad-drawings/scripts/freecad_runtime.py
       - skills/cad-analysis/scripts/freecad_lookup.py
@@ -1670,8 +1674,7 @@ capabilities:
       kind: plan
       ref: docs/design-plan.md:583
     owner:
-      - providers/kernel-cadquery
-      - providers/kernel-build123d
+      - providers/kernel
     contracts:
       - provider/protocol.schema.json#/$defs/KernelBuildParams
       - provider/protocol.schema.json#/$defs/KernelBuildResult
@@ -1710,8 +1713,7 @@ capabilities:
       kind: plan
       ref: docs/design-plan.md:583
     owner:
-      - providers/kernel-cadquery
-      - providers/kernel-build123d
+      - providers/kernel
     contracts:
       - provider/protocol.schema.json#/$defs/KernelExportParams
       - provider/protocol.schema.json#/$defs/KernelExportResult
@@ -1736,8 +1738,7 @@ capabilities:
       kind: plan
       ref: docs/design-plan.md:583
     owner:
-      - providers/kernel-cadquery
-      - providers/kernel-build123d
+      - providers/kernel
     contracts:
       - provider/protocol.schema.json#/$defs/KernelInspectParams
       - provider/protocol.schema.json#/$defs/KernelInspectResult
@@ -1769,8 +1770,7 @@ capabilities:
       kind: architecture
       ref: docs/architecture/reference-map.yaml:473
     owner:
-      - providers/kernel-cadquery
-      - providers/kernel-build123d
+      - providers/kernel
     contracts_planned:
       - a version-diff result contract (spec 016)
     prototype:
@@ -1806,9 +1806,8 @@ capabilities:
       sources:
         - kind: plan
           ref: docs/design-plan.md:366
-      baseline: []
-      baseline_missing: no tool returns the SDK signatures that sdk://describe
-        lists.
+      baseline:
+        - sdk.describe
     prototype:
       - skills/cad-model/scripts/cadmodel/safe.py
       - skills/cad-model/scripts/cadmodel/holes.py
@@ -3224,6 +3223,35 @@ capabilities:
       - sketch-mode-checks
     adrs:
       - 18
+  - id: concept-overlay
+    title: Concept overlay
+    purpose: Show a design alternative on a built version. Core applies
+      named edits (move or hide an occurrence, add a primitive or a
+      STEP solid) to the version's scene and writes a derived,
+      stamped overlay scene that the render tool and the viewer show.
+      It never stretches a real part, rebuilds nothing, writes no
+      version and never counts as record geometry or evidence.
+    layer: core
+    container: containers.md:record
+    phase: 5
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/adr/0030-concept-overlay.md:1
+    owner:
+      - packages/benchhand-core
+      - providers/render-chromium
+      - ui/viewer
+    depends_on:
+      - model-build
+      - render-output
+      - viewer
+    note: 'ADR-0030 (proposed) decides that the overlay is a scene
+      transform in core, with render and viewer as consumers. Register
+      entry IR-213 and RULE-47 carry the acceptance; Spec 48 owns it.'
+    adrs:
+      - 30
   - id: shared-parts
     title: Shared parts across projects
     purpose: A library project releases parts at revisions. Another
@@ -3299,6 +3327,45 @@ capabilities:
     adrs:
       - 17
     no_tool_reason: A library the record service and the validator call;
+      it has no tool of its own.
+
+  - id: design-parameters
+    title: Design-parameter specs
+    purpose: 'A part record states the design parameters of its script:
+      for each named parameter its description, its default, min and
+      max as single-value quantities, whether it must be whole, and
+      whether the user may change it (editable) or the script computes
+      it (derived). The record holds the default (lead decision
+      005-Q4). On main, record/part carries the parameters map.
+      Planned: the range, dimension and integer checks in validate()
+      (record/rules/parameters.py) and record/parameters.py, which
+      gives each spec in the canonical unit to spec 002''s rules.'
+    layer: core
+    container: containers.md:record
+    phase: 2
+    status: partial
+    scope: baseline
+    evidence:
+      - contracts/record/part.tsp:181
+      - contracts/record/part.tsp:185
+    note: 'Decision bead bhn-hdy4. Spec 002 adds the CEL rules across
+      parameters beside the map (ledger 005-M12), spec 29 compares a
+      script''s PARAMS with the record''s defaults, and spec 36 writes the
+      parameters file (ledger 005-M13).'
+    source:
+      kind: plan
+      ref: specs/005-record-model-extensions/plan.md:273
+    owner:
+      - packages/benchhand-contracts
+      - packages/benchhand-core
+    contracts:
+      - record/part.schema.json
+    depends_on:
+      - units-model
+      - record-store
+    adrs:
+      - 17
+    no_tool_reason: Record data the record service reads and validates;
       it has no tool of its own.
 
 # MCP tools. input and output are contract references or `not yet defined`;
@@ -3434,28 +3501,28 @@ tools:
   - name: project.open
     capability: project-session
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: server/project-open.schema.json
+    output: server/project-open.schema.json#/$defs/ProjectOpenPayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:301
+      kind: contract
+      ref: contracts/server/project-open.tsp:15
     note: Sets the session's project; writes nothing in it.
   - name: contracts.describe
     capability: mcp-server
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: server/contracts-describe.schema.json
+    output: server/contracts-describe.schema.json#/$defs/DescribePayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: specs/014-mcp-server/spec.md:311
+      kind: contract
+      ref: contracts/server/contracts-describe.tsp:16
     note: The baseline of the schemas and accepted-values resources
       (owner, 2026-12-03, spec 014 clarify Q5).
   - name: project.questions
@@ -3503,15 +3570,15 @@ tools:
   - name: record.read
     capability: record-store
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: record/read.schema.json
+    output: record/read.schema.json#/$defs/RecordReadPayload
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: ADR-0018 readable content
+      kind: contract
+      ref: contracts/record/read.tsp:18
     implied_by:
       - docs/adr/0018-baseline-and-no-forms.md:28
       - docs/design-plan.md:574
@@ -3940,29 +4007,31 @@ tools:
   - name: model.build
     capability: model-build
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: model/build.schema.json
+    output: model/build.schema.json#/$defs/BuildPayload
     envelope: sync-or-job
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:363
+      kind: contract
+      ref: contracts/model/build.tsp:22
     replaces:
       - cad_model.py run
   - name: model.export
     capability: model-export
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: model/export.schema.json
+    output: model/export.schema.json#/$defs/ExportPayload
     envelope: sync-or-job
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:364
+      kind: contract
+      ref: contracts/model/export.tsp:21
   - name: model.check
     capability: check-orchestration
     access: write
@@ -3980,79 +4049,99 @@ tools:
   - name: model.measure
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
-    envelope: sync-or-job
+    input: model/inspect.schema.json#/$defs/MeasureInput
+    output: model/inspect.schema.json#/$defs/MeasurePayload
+    envelope: sync
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:373
+      kind: contract
+      ref: contracts/model/inspect.tsp:25
   - name: model.section
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: model/inspect.schema.json#/$defs/SectionInput
+    output: model/inspect.schema.json#/$defs/SectionPayload
     envelope: sync-or-job
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:373
+      kind: contract
+      ref: contracts/model/inspect.tsp:42
   - name: model.mass_props
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
-    envelope: sync-or-job
+    input: model/inspect.schema.json#/$defs/MassPropsInput
+    output: model/inspect.schema.json#/$defs/MassPropsPayload
+    envelope: sync
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:373
+      kind: contract
+      ref: contracts/model/inspect.tsp:59
   - name: model.interference
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: model/inspect.schema.json#/$defs/InterferenceInput
+    output: model/inspect.schema.json#/$defs/InterferencePayload
     envelope: sync-or-job
     gate: none
     phase: 4
+    flag: kernel-tools
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:373
+      kind: contract
+      ref: contracts/model/inspect.tsp:76
   - name: model.inspect
     capability: model-inspect
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: model/inspect.schema.json#/$defs/InspectInput
+    output: model/inspect.schema.json#/$defs/InspectPartsPayload
     envelope: sync-or-job
     gate: none
     phase: 4
-    status: proposed
+    flag: kernel-tools
+    status: planned
     source:
-      kind: study
-      ref: lane8-agentcad.md section 6, item 3
+      kind: contract
+      ref: contracts/model/inspect.tsp:93
     note: The study extends model.measure to any STEP and adds layered
       validity under a time budget.
   - name: model.diff
     capability: model-diff
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: model/diff.schema.json#/$defs/DiffInput
+    output: model/diff.schema.json
     envelope: sync-or-job
     gate: none
     phase: 4
-    status: proposed
+    flag: kernel-tools
+    status: planned
     source:
-      kind: study
-      ref: lane8-agentcad.md section 6, item 4
+      kind: contract
+      ref: contracts/model/diff.tsp:16
     replaces:
       - cad_model.py diff
+  - name: sdk.describe
+    capability: part-sdk
+    access: read
+    input: sdk/describe.schema.json
+    output: sdk/describe.schema.json#/$defs/SdkDescription
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/sdk/describe.tsp:19
+    note: The baseline tool of sdk://describe (spec 016, FR-049). It reads the
+      SDK's generated signature listing and starts no kernel.
   - name: model.edit_loop
     capability: edit-loop
     access: write
@@ -4891,24 +4980,24 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:34
+      - packages/benchhand/src/benchhand/cli/app.py:64
     phase: 1
     access: read
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:34
+      ref: packages/benchhand/src/benchhand/cli/app.py:64
   - name: record migrate
     capability: record-migrate
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:50
+      - packages/benchhand/src/benchhand/cli/app.py:80
     phase: 1
     access: write
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:49
+      ref: packages/benchhand/src/benchhand/cli/app.py:79
     note: Behind the record-migration feature flag, off by default; with
       it off the command refuses with feature.disabled.
   - name: mcp

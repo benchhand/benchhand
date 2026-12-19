@@ -4,6 +4,8 @@ Status: run for the owner's review gate (bead `bhn-6m8f0`, spec 012, `specs/012-
 
 The owner ruled that cuts don't wait for owner sign-off, so the security cut (ADR-0026) was in force. The full `just check` was not run for this page (the lead's override for this run). The phase stops here for the owner's approval.
 
+A second run on 2026-12-19 (section "Second run", bead `bhn-px53.3`) adds the unassisted migration, the freeze refusal, the confirmation of a removal and a full `just check` run. Where the second run overtakes a statement above, the section "What changed since the first run's findings" says so.
+
 ## Verdict
 
 - **The services work on a real record once it reads.** After a hand edit of 4 lines of the copy, the gate decision is written through the writer, the unconfirmed-items service lists and clears the migrated approvals, and one changed interface is read back as `changed_since_approval`.
@@ -85,6 +87,108 @@ The 84 items of DR-064 by kind: 1 concept, 1 envelope, 15 interfaces, 26 joints,
 
 None of F1 to F6 was fixed here (the brief says to report them). F2 is the one that changes what the owner sees at the gate.
 
+## Second run: the steps the first run left out (bead `bhn-px53.3`)
+
+Status: run 2026-12-19 against `main` at `9279b147a`, which holds the assembly migration (#661) and the CEL host. It covers the four steps that the first run didn't reach: the unassisted migration, the freeze refusal, the confirmation of a removal, and the full check. The run used a second copy of the test project. Its original was only read: the digest of command 1 is identical to the first run's, and no file under `hw/` is newer than the start of the run. This section gives commands, exit codes, finding codes and counts only.
+
+### What the second run used
+
+- **The copy.** `rsync -a` of `hw/` without `versions/`, `checks/`, `releases/` and `.cad/`: 1,298 files, 1.1 GB, of which 1.0 GB lies under `motion/`.
+- **The CLI.** `uv run benchhand record migrate` is the only record command the CLI has. It is a dry run, so there is no freeze or removal command. Both steps ran through `flow.transition` as the function `transition(TransitionState)` with the `FlowDecisionWriter`, as the first run did, because no tool is registered for it.
+- **The flow and the CEL host.** The shipped `flow/data/flow.yaml` loaded on the real `CelHost`. The `FlowCel` between them is a 20-line scratch adapter, because spec 002's adapter isn't built (F3, `flow/cel.py:71`). Its rule lists are the suite's stand-ins (`STUB(bhn-6dy)`). No `CelHostUnavailable` or syntax-only stand-in ran.
+- **The sealed version.** Every real sealed version that was tried is unreadable for an approval (finding G3). The approvals were bound to `v37`, which `build_legacy` of the test suite sealed from the migrated copy. It stands in for a build. The evidence digest also needs the one real version that the record's evidence entries cite, so that folder (32 MB) was copied under `hw/versions/`.
+- **The scripts.** The driver scripts were scratch (a `mktemp -d` folder) and aren't committed. The calls are listed so the run can be repeated. The scratch folder and the copies were deleted at the end.
+
+### Commands and results
+
+| # | Command (paths shortened) | Exit | Result |
+|---|---|---|---|
+| 1 | `find hw -type f -print0 \| xargs -0 stat -f '%N %z %m' \| shasum -a 256` on the original, after the run | 0 | 8,294 files, digest `5320079103f4…`, the same as before the first run; 0 files newer than the start of the run |
+| 2 | `uv sync -q --all-packages --all-groups`, then `rsync -a --exclude versions --exclude checks --exclude releases --exclude .cad <test project>/hw <scratch>/` | 0, 0 | 1,298 files |
+| 3 | `uv run benchhand record migrate <scratch>/hw`, as shipped | 1 | `feature.disabled record-migration`; nothing changed |
+| 4 | The same, with `flags.record-migration.defaultVariant` set to `"on"` in `packages/benchhand/src/benchhand/flags.yaml` for the run (the file was restored with `git checkout`, and the diff of this page holds only the doc) | 1 | `refused`, 68 files, 18 `migrate.gate_decision` notes and 1 error: `migrate.copy_too_large` (G1) |
+| 5 | The command of 4 again, with `motion/` moved out of the copy (940 files, 75 MB) | 1 | `refused`, 68 changed files, 18 `migrate.gate_decision` notes and 5 errors: 3 `assembly.place_unretained`, 1 `assembly.place_interface_end`, 1 `assembly.sub_build_joint_end` (G2) |
+| 6 | `uv run python materialize.py <scratch> <mig>`: `service._plan`, then `scanning.copy_for_validation` with each change's `after` text | 0 | 934 files under `design/`, 68 rewritten |
+| 7 | `uv run python hand_edit.py <mig>`: 6 text edits, which answer the 5 errors of command 5 | 0 | 3 `retained_by` open facts (`status: unknown` with a reason), 1 interface citation removed from a `place` step, 1 joint added, 1 `verify_joint` added |
+| 8 | `uv run python validate.py <mig>`: `record.validate.validate` | 0 | 0 findings: the record reads |
+| 9 | `uv run python seal.py <mig> v37`: `build_legacy`; then the first approval call at `intent` with `v37` and no cited version | 0 | `v37` sealed from the migrated copy. The digest doesn't form: `approval.evidence_unavailable`, with the files of the one real version that the evidence entries cite missing. That folder was copied, 32 MB, and the digest then forms |
+| 10 | `uv run python run1.py <mig>` and `run2.py <mig> v37` at the stage `detail` that the migration left, before any hand edit of the stage | 0 | refused: `approval.provisional_version_missing` (no version), `approval.provisional_checks_unknown` (`v37` named). No `flow.stage.unapproved`: the 4 migrated gates close their edges (F2 is fixed) (G5) |
+| 11 | Stage put back to `intent` by hand, then `walk.py <mig> 8`: `transition(version="v37")`, then the same with an approval and the card's `listing_sha256` | 0 | card: `decision.approval_missing`, 85 items, 4 migrated decisions; approval: `ok`, stage `specify`, DR-064 |
+| 12 | The same call at `specify` | 0 | refused: the guard of the edge `specify` to `concept` doesn't hold, no finding code (G6) |
+
+### Step 1: the unassisted migration
+
+The migration doesn't give a readable record unaided. Commands 4 and 5 refuse, and the 5 errors of command 5 are the whole of what stands between the dry run and a record that reads. The first run's F1 (4 `bench` operations without `sub_build`) is gone: the row `assembly-bench-unit` of #661 added 4 subassemblies and a `sub_build` to 24 operations. Of the 5 errors, `assembly.place_unretained` is the documented hand edit (`docs/contract/record-migration.md:60`). The other two (G2) aren't. After the 6 hand edits of command 7 the record validates with 0 findings, and the services run as the first run's did.
+
+### Step 2: the freeze refusal
+
+The record is at `detail`, and both staged gates after it (`detail`, `analysis`) take no step (G5). The run wrote their two approved gate decisions by hand, from DR-064's scope with no `confirms`, and put the stage at `design_freeze` by hand. Each case below is a copy of the state after command 11.
+
+| Case | Call | Exit | Result |
+|---|---|---|---|
+| A. Nothing changed since DR-064 | `freeze.py`: `transition(version="v37")`, then with an approval | 0 | card: `decision.approval_missing`, **0 items, 0 migrated decisions**. The approval is refused with no finding code: "the human step of gate design_freeze doesn't hold", requirements 0 to 2 of 4 (staged gates approved, made parts complete, no profile findings); requirement 3, the approval, isn't among them |
+| B. DR-064's `confirms` removed by hand | The same | 0 | card: **0 items, 4 migrated decisions**. The approval is refused the same way |
+| C. One interface edit (one description line) | The same | 0 | card: **14 items** (the count of F4). The approval at `v37`: 2 `approval.evidence_unavailable`, because `v37` doesn't hold the edited record. `flow.stage` stays `design_freeze`, nothing is written |
+
+The freeze is refused in every case and never granted. The cards list what the owner would confirm (FR-042, FR-061). No refusal carries an item name in its reason or its findings: the items are in the card. The refusal that stops the approval is the flow's own human step, and it holds for the 3 reasons above on this record whatever the items are. Case C wasn't replayed against a fresh sealed version, so the confirmation of changed items at the freeze itself (FR-061) wasn't run to its end. The same confirmation ran at the `intent` gate in step 3.
+
+### Step 3: the removal confirmation
+
+Start from the state after command 11 (DR-064 written), with the stage put back to `intent` by hand again. One joint of 27 is deleted by hand, with `rm_joint.py`. The record still validates with 0 findings.
+
+| What | Result |
+|---|---|
+| Item states before the next approval | 75 `approved`, 9 `changed_since_approval`, 1 `removed`; the unconfirmed-items service lists 10 |
+| The card at `intent` (`transition(version="v38")`, `v38` sealed from the edited copy) | `decision.approval_missing`, 10 items |
+| The approval with the card's `listing_sha256` | `ok`, stage `specify`, **DR-065**: scope of 84 items, `removes` 1 joint, `reapproves` 9 items, `confirms` none |
+| Item states and unconfirmed items after DR-065 | 84 `approved` and 1 `removed`; **0 unconfirmed items**, 0 migrated decisions, 0 evidence blockers |
+| The freeze card, with the two by-hand gate decisions copied from DR-065 (stage `design_freeze`) | **0 items**. The same record without DR-065 lists 10 |
+| The freeze approval on that record | refused as in step 2: the human step doesn't hold |
+
+The removal is confirmed by the next human gate, and the freeze card is clear afterwards (FR-056). The freeze itself still doesn't pass, for the flow's own requirements.
+
+### Step 4: the full check
+
+| # | Command | Exit | Result |
+|---|---|---|---|
+| 13 | `mise x -- just check` in the worktree, from `main` at `9279b147a`, before this page was changed | 1 | **Failed**, on this Mac. Of 19 recipes 15 passed (test-fuzz, test-wheel, provider-conformance, provider-sheet-flatmat, test-go, cel-conformance, cel-extensions, cel-crosscheck, cel-bundles-check, typecheck, lint, spell, lint-toml, lint-workflows, dead-code). 4 failed: `test` (15 failed, 4 errors, 17,096 passed, 74 skipped, 2 xfailed in 19 min), `cel-spec`, `contracts-check` and `reuse`. The failures group as follows. 5 in `cel/test_rule_lists.py` give `infra.celcheck.version` where the test expects a compile timeout code. 8 in `tests/test_cel_spec.py` and the `cel-spec` recipe: cel-expr-python fails 237 spec tests against a baseline of 236, one new failure. 4 errors in `tests/test_jobs_tools_contract.py` and the `contracts-check` recipe: `contracts/node_modules/.bin/tsp` is missing, so `pnpm --dir contracts install --frozen-lockfile` wasn't run on this machine. 1 in `tests/test_ci_runner_routing.py` and 1 in `freecad/test_freecad_lock.py`. `reuse` reports `build/celcheck/benchhand-celcheck`, a binary that the tests built, with no license header. The run changed no code, and none of the failing tests reads the decision or flow code of spec 012. Whether CI passes on Linux wasn't run (checklist) |
+
+### Counts
+
+| What | Count |
+|---|---|
+| Files changed by the migration dry run | 68 (by the rule of each diff header: 45 decision front matter, 18 gate decision, and 1 each of verification column, record version, heat-set keys, bom columns and assembly bench unit) |
+| Errors of the unassisted migration | 5, and 1 more (`migrate.copy_too_large`) with `motion/` present |
+| Hand edits to make the migrated copy read | 6 |
+| Real sealed versions tried for an approval, and refused | 7 of 7 |
+| Decisions written by the services | 2 (DR-064, DR-065) |
+| Decisions written by hand | 2 (detail, analysis), copied from DR-064's scope |
+| Items in DR-064's scope | 85 (1 more joint than the first run: the one hand edit added) |
+| Items in DR-065's scope | 84, with 1 removal and 9 reapproved |
+| Unconfirmed items: after an edit, after a removal, after the confirming approval | 14, 10, 0 |
+
+### Findings of the second run
+
+| # | Where | Finding |
+|---|---|---|
+| G1 | `record/migrate/inventory.py:140` (`MAX_COPY_BYTES`) | The dry run refuses the real record as it stands: 1.0 GB lies under `motion/`, and the validation copy is bounded at 512 MiB with no limit to raise it. The first run's copy left `motion/` out, so it never met this bound. |
+| G2 | `record/migrate/sub_builds.py` (the row `assembly-bench-unit`) | After the bench conversion one `place` step cites an interface whose ends hold the unit's base part and not the unit (`assembly.place_interface_end`), and one `join` step of a unit has no `verify_joint` and the record has no joint whose child is the unit's base (`assembly.sub_build_joint_end`). Not triaged: either the rule should carry the citation over, or the finding is the hand edit. |
+| G3 | `flow/transition.py:872` (`_snapshot`), `record/migrate/sealed.py` | All 7 real sealed versions tried (`v36`, `v35`, `v34`, `v30`, `v25`, `v20`, `v10`) refuse an approval with `approval.evidence_unavailable`: the sealed snapshot doesn't upgrade (an `interfaces.yaml` upgrade refusal for 6, `migrate.fit_limits_mm` as read in full for `v36`, and an `assembly.yaml` upgrade refusal for `v10`). Sealed history can't be edited, so no approval of this record can bind to a real version until a new one is built. |
+| G4 | `flow/cel.py:71` (`STUB(bhn-fl87)`), `cel/host.py:510` | `CelHost` cast to `FlowCel` loads the flow and then fails in `eval` with `TypeError: eval takes a Program from CelHost.program`. The run needed a scratch adapter. |
+| G5 | `flow/activation.py` (`STUB(bhn-bdbzh)`, `STUB(bhn-2pbd)`) | A staged gate's step on the real record is refused with `approval.provisional_checks_unknown`, so the gates `detail` and `analysis` couldn't be approved by the services. |
+| G6 | `flow/data/flow.yaml:264-268` | The guard of `specify` to `concept` doesn't hold on the migrated record. Which of its three terms fails wasn't diagnosed. |
+
+### What changed since the first run's findings
+
+| First run | At `9279b147a` |
+|---|---|
+| F1: 4 `bench` operations lack `sub_build` | Fixed by #661; 5 other errors remain (G2, and the documented `place` hand edit) |
+| F2: a migrated record at `detail` can't take its next gate | Fixed: command 10 shows no `flow.stage.unapproved`; the migrated gates close their edges (`transition.py:732-761`) |
+| F3: no CEL host | The host is built, the adapter isn't (G4) |
+| F4: one edit moves 14 items | Same: case C of step 2 |
+| F5: the freeze refusal wasn't run | Run in step 2, with the limits stated there |
+| F6: provisional steps and the release through `flow.transition` | Still stubbed; G5 is the same stub seen from the `detail` gate |
+
 ## Open stub beads
 
 `git grep -n 'STUB(bhn-' -- packages/benchhand-core/src/benchhand_core/flow` on `2d8dc4177` finds these beads, each one a stub marker in code that spec 012's services run through. The run had no `bd`, so whether each bead is open or closed wasn't checked. Check each before relying on the list.
@@ -94,7 +198,7 @@ None of F1 to F6 was fixed here (the brief says to report them). F2 is the one t
 | `bhn-glzn` | A staged gate's provisional and full steps through `flow.transition`. | `flow/transition.py:45, 466` |
 | `bhn-bq8` | A VOID and the release step through `flow.transition`. | `flow/transition.py:46, 461` |
 | `bhn-bnny` | The gate decision's transition is the one edge through its gate, until spec 016 names it. | `flow/transition.py:48, 294` |
-| `bhn-bdbzh` | The unconfirmed decisions and commitment states in the activation, `accepts_unproved_intervals`, the profile's settings. | `flow/activation.py:91, 148, 156, 238, 265, 335`, `flow/decision_request.py:227` |
+| `bhn-bdbzh` | The unconfirmed decisions and commitment states in the activation, the profile's settings. | `flow/activation.py:91, 148, 156, 238, 265, 335`, `flow/decision_request.py:227` |
 | `bhn-2pbd` | Sweep and drawing assessment, and the sealed-version reader behind the fast checks. | `flow/activation.py:94, 101, 228, 256` |
 | `bhn-fl87`, `bhn-6dy`, `bhn-jyf5` | Spec 002's CEL host, rule lists and the `flow.merge.no_value` code. | `flow/cel.py:71`, `flow/merge.py:72`, `flow/data/*.yaml` |
 | `bhn-bmzl`, `bhn-p7y1`, `bhn-8vwk` | Contract stubs: `provisional_checks` in the activation, the blockers and commitments of `flow/view`, and the trial fields. | `contracts/flow/activation.tsp:106, 261, 594`, `contracts/flow/view.tsp:42` |
@@ -105,7 +209,8 @@ Spec 012's own tasks T001 to T011 are on `main` (PRs #343, #344, #348, #350, #35
 
 - One run, on one copy, at one stage. The copy leaves out the sealed history that no evidence entry cites.
 - The release action, the provisional step on the hybrid profile and a user VOID weren't run (F6).
-- `just check` wasn't run for this page. The phase's pull request carries only this document.
+- `just check` wasn't run for the first run. The second run ran it (command 13).
+- The second run reached no freeze approval: the flow's own human step doesn't hold on this record, and a changed item at the freeze wasn't replayed against a fresh sealed version (step 2, case C).
 - The hand edits in commands 5 and 8 are what a person could do. The edit of command 5 is a stand-in for the migrate rule of F1.
 
 ## Checklist for the lead
@@ -117,4 +222,5 @@ Spec 012's own tasks T001 to T011 are on `main` (PRs #343, #344, #348, #350, #35
 - [ ] Decide whether the review-gate driver becomes a committed tool, as `tools/jobs_smoke` is, so that the run can be repeated. It would also need the CEL host (F3) to reach the freeze.
 - [ ] Decide whether the quickstart's section 5 sentence needs the F4 wording (a changed interface reopens every item that cites it).
 - [ ] Run `just check` on the PR for this page, and read the last line of the log.
+- [ ] File or confirm a bead for each of G1 to G6 (the migration's copy bound, the bench-unit rule's two findings, the sealed snapshots that don't upgrade, the `FlowCel` adapter, the staged gates' fast checks, and the guard of `specify` to `concept`).
 - [ ] The owner approves this phase, or names the changes. Nothing of phase 3 is merged or ticked before that.

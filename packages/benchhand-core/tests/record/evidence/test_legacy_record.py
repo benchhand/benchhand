@@ -42,21 +42,23 @@ SEALED_HISTORY = ("hw/versions", "hw/checks", "hw/releases")
 CORE_SOURCE = Path(__file__).resolve().parents[3] / "src" / "benchhand_core"
 
 
+# The anchor `_frozen` records: the assessment forms none, since no seal carried the prototype's packet.
+ANCHOR = "f" * 64
+NOT_CARRIED = "hw/checks/v1/cad: the version's manifest doesn't list it as carried, so no seal carried it"
+
+
 def _frozen(root: Path) -> Path:
     """The lamp-arm project with a prototype tree under hw/: a sealed v1 with its record snapshot, a check packet
-    bound to it, a capture bundle and a release, frozen at v1 with the anchor the assessment forms."""
-    write_case(root, built_as=3)
+    bound to it, a capture bundle and a release, frozen at v1. No seal carried the packet, so the assessment forms
+    no anchor (audit G2, bhn-nshgn) and the freeze records `ANCHOR`."""
+    write_case(root, built_as=3, legacy=True)
     (root / "hw/releases/A").mkdir(parents=True)
     (root / "hw/releases/A/manifest.json").write_text('{"version": "v1"}\n', encoding="utf-8")
-    record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
-    acceptance = assess(record, built, TODAY).model_dump(mode="json")["acceptance"]
-    assert acceptance["status"] == "formed", acceptance
     frozen = {
         "version": "v1",
         "manifest_sha256": sha256(root / "hw/versions/v1/manifest.json"),
         "decision": "DR-001",
-        "evidence_sha256": acceptance["evidence_sha256"],
+        "evidence_sha256": ANCHOR,
     }
     product = root / "design/product.yaml"
     data = yaml.safe_load(product.read_text(encoding="utf-8"))
@@ -89,17 +91,20 @@ def _sealed_hashes(root: Path) -> dict[str, str]:
 def test_legacy_record_on_verifies_the_prototype_history_where_it_lies_and_changes_no_byte(
     lamp_arm: Path,
 ) -> None:
-    """US1 scenario 3: the sealed v1 verifies where it lies, its packet counts, the freeze's anchor matches the
-    digest, and every file under hw/versions/, hw/checks/ and hw/releases/ keeps its sha256."""
+    """US1 scenario 3: the sealed v1 verifies where it lies, its staleness is computed, and every file under
+    hw/versions/, hw/checks/ and hw/releases/ keeps its sha256. Its packet is one no seal carried, so it is refused
+    and no digest forms: the freeze's anchor fails closed (audit G2, bhn-nshgn; no legacy concession)."""
     root = _frozen(lamp_arm)
     before = _sealed_hashes(root)
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
-    assert [packet.bundle for packet in built.packets] == ["hw/checks/v1/cad"]
-    assert built.packet_findings == ()
-    assert "hw/checks/v1/cad/manifest.json" in built.files
-    assert version_digest(root, record, "v1", legacy_record=True).digest is not None
-    assert [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR] == []
+    assert isinstance(built.staleness, ChangedSinceBuild), built.staleness
+    assert built.packets == ()
+    assert [(f.code, f.message) for f in built.packet_findings] == [("packet.invalid", NOT_CARRIED)]
+    assert "hw/checks/v1/cad/manifest.json" not in built.files  # an uncredited packet is no input
+    assert version_digest(root, record, "v1", legacy_record=True).digest is None
+    [anchor] = [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR]
+    assert anchor.severity.value == "error"
     assert _sealed_hashes(root) == before
     assert "hw/releases/A/manifest.json" in before
 

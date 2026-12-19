@@ -283,21 +283,23 @@ def test_an_existing_part_resolved_normally_is_existing_and_external() -> None:
 
 
 @pytest.mark.parametrize(
-    ("fields", "category"),
+    "fields",
     [
-        pytest.param({"role": "kit"}, FilterCategory.kit_items, id="kit"),
-        pytest.param({"role": "tooling"}, FilterCategory.tooling, id="tooling"),
-        pytest.param({"role": "context"}, FilterCategory.existing_and_external, id="context-reference"),
-        pytest.param(
-            {"role": "context", "context_group": "mounting"}, FilterCategory.mounting, id="mounting"
-        ),
+        pytest.param({"role": "kit"}, id="kit"),
+        pytest.param({"role": "tooling"}, id="tooling"),
+        pytest.param({"role": "context"}, id="context-reference"),
+        pytest.param({"role": "context", "context_group": "mounting"}, id="mounting"),
     ],
 )
-def test_a_pn_with_no_part_record_and_a_non_product_role_takes_its_r5_row(
-    fields: dict[str, object], category: FilterCategory
+def test_a_pn_with_no_part_record_and_a_non_product_role_maps_to_no_category(
+    fields: dict[str, object],
 ) -> None:
+    """FR-051: an occurrence whose part record is missing or unread gets no category, whatever its role. An
+    unread part.yaml is not in `parts` either, so the resolver sees it the same way."""
     record = {"occurrences": [occurrence("a", FILLER, **fields)], "subassemblies": [subassembly("base", "a")]}
-    assert resolve(record)["a"].category is category
+    found = resolve(record)["a"]
+    assert (found.role.value, found.category) == (fields["role"], None)
+    assert "assembly.category_ambiguous" not in codes(checked(record))
 
 
 # --------------------------------------------------------------------------- stowed kit (FR-010, research R18)

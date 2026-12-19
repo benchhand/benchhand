@@ -170,6 +170,19 @@
           ]
         },
         {
+          "id": "DR-022",
+          "kind": "design",
+          "title": "The unproved sweep intervals of v4 accepted",
+          "date": "2026-11-27",
+          "status": "accepted",
+          "decision_makers": [
+            "A. Owner"
+          ],
+          "accepts_unproved_intervals": {
+            "version": "v4"
+          }
+        },
+        {
           "id": "DR-024",
           "kind": "design",
           "title": "Layout freeze on v4",
@@ -216,6 +229,21 @@
           "policy": {
             "before": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
             "after": "7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730"
+          }
+        },
+        {
+          "id": "DR-027",
+          "kind": "design",
+          "title": "Recheck from specify (was layout)",
+          "date": "2026-12-01",
+          "status": "accepted",
+          "decision_makers": [
+            "benchhand flow engine"
+          ],
+          "recheck": {
+            "from": "layout",
+            "to": "specify",
+            "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
           }
         },
         {
@@ -861,6 +889,60 @@
           "pointer": "/id",
           "instance": {
             "kind": "design",
+            "title": "The unproved sweep intervals of v4 accepted",
+            "date": "2026-11-27",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "accepts_unproved_intervals": {
+              "version": "v4"
+            }
+          }
+        },
+        {
+          "example": 8,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-022",
+            "kind": "design",
+            "title": "The unproved sweep intervals of v4 accepted",
+            "date": "2026-11-27",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "accepts_unproved_intervals": {
+              "version": "v4"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 8,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "design",
+            "title": "The unproved sweep intervals of v4 accepted",
+            "date": "2026-11-27",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "accepts_unproved_intervals": {
+              "version": "v4"
+            }
+          }
+        },
+        {
+          "example": 9,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "design",
             "title": "Layout freeze on v4",
             "date": "2026-11-24",
             "status": "accepted",
@@ -874,7 +956,7 @@
           }
         },
         {
-          "example": 8,
+          "example": 9,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -894,7 +976,7 @@
           }
         },
         {
-          "example": 8,
+          "example": 9,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -913,7 +995,7 @@
           }
         },
         {
-          "example": 9,
+          "example": 10,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -938,7 +1020,7 @@
           }
         },
         {
-          "example": 9,
+          "example": 10,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -965,7 +1047,7 @@
           }
         },
         {
-          "example": 9,
+          "example": 10,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -991,7 +1073,7 @@
           }
         },
         {
-          "example": 10,
+          "example": 11,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -1009,7 +1091,7 @@
           }
         },
         {
-          "example": 10,
+          "example": 11,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -1029,7 +1111,7 @@
           }
         },
         {
-          "example": 10,
+          "example": 11,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -1048,7 +1130,67 @@
           }
         },
         {
-          "example": 11,
+          "example": 12,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "design",
+            "title": "Recheck from specify (was layout)",
+            "date": "2026-12-01",
+            "status": "accepted",
+            "decision_makers": [
+              "benchhand flow engine"
+            ],
+            "recheck": {
+              "from": "layout",
+              "to": "specify",
+              "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+            }
+          }
+        },
+        {
+          "example": 12,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-027",
+            "kind": "design",
+            "title": "Recheck from specify (was layout)",
+            "date": "2026-12-01",
+            "status": "accepted",
+            "decision_makers": [
+              "benchhand flow engine"
+            ],
+            "recheck": {
+              "from": "layout",
+              "to": "specify",
+              "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 12,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "design",
+            "title": "Recheck from specify (was layout)",
+            "date": "2026-12-01",
+            "status": "accepted",
+            "decision_makers": [
+              "benchhand flow engine"
+            ],
+            "recheck": {
+              "from": "layout",
+              "to": "specify",
+              "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+            }
+          }
+        },
+        {
+          "example": 13,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -1062,7 +1204,7 @@
           }
         },
         {
-          "example": 11,
+          "example": 13,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -1078,7 +1220,7 @@
           }
         },
         {
-          "example": 11,
+          "example": 13,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -1093,7 +1235,7 @@
           }
         },
         {
-          "example": 12,
+          "example": 14,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -1107,7 +1249,7 @@
           }
         },
         {
-          "example": 12,
+          "example": 14,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -1123,7 +1265,7 @@
           }
         },
         {
-          "example": 12,
+          "example": 14,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {

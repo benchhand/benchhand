@@ -13,9 +13,9 @@ over wheels of synthetic packages in a folder of their own (`UV_OFFLINE`, `UV_FI
 from __future__ import annotations
 
 import base64
+import dataclasses
 import errno
 import faulthandler
-import hashlib
 import itertools
 import json
 import logging
@@ -31,7 +31,6 @@ import sys
 import tempfile
 import threading
 import time
-import zipfile
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
@@ -52,8 +51,10 @@ from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.providers import (
     Connection,
     HookOutcome,
+    InputRoots,
     ManagedProvider,
     ProviderFailure,
+    ProviderHost,
     ProviderLease,
     ProviderProcess,
     failure_finding,
@@ -68,6 +69,7 @@ from benchhand_core.providers.environments.builder import (
     ResolvedBuild,
 )
 from benchhand_core.providers.environments.downloads import DownloadFailed, _proxy_for, download_pinned
+from benchhand_core.providers.environments.freecad import FreeCADInterpreter, FreeCADNotFound
 from benchhand_core.providers.environments.key import (
     EnvironmentKey,
     PinnedFileRef,
@@ -92,13 +94,12 @@ from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
 from benchhand_core.providers.process import Cancellation
 from job_support import wait_until
 
+from .host_support import call_lease
+from .wheel_support import FIXTURES, FakeUv, lock_for, make_wheel, sha
+
 WHEEL_A = "a" * 64
 WHEEL_B = "b" * 64
 WHEEL_C = "c" * 64
-
-
-def sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def manifest_toml(
@@ -156,13 +157,18 @@ def make_environment(folder: Path, key: EnvironmentKey, files: dict[str, bytes] 
 
 @pytest.fixture(autouse=True)
 def no_build(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    if "wheels" in request.fixturenames:
+    if {"wheels", "process_allowed"} & set(request.fixturenames):
         return
 
     def refuse(*args: object, **kwargs: object) -> None:
         raise AssertionError("a process was started")
 
     monkeypatch.setattr(subprocess, "Popen", refuse)
+
+
+@pytest.fixture
+def process_allowed() -> None:
+    """Lifts the guard of ``no_build`` for a test that starts a provider process and builds nothing."""
 
 
 def env_path(cache: Path, key: EnvironmentKey) -> Path:
@@ -577,7 +583,6 @@ def test_key_builtin_lock_rule_accepts_a_uv_manifest_with_a_lock_and_a_system_ma
 # ---------------------------------------------------------------------------------------------------------------
 # The build lifecycle (bead bhn-mol-psm3.2): real `uv`, offline, over wheels of synthetic packages.
 
-FIXTURES = Path(__file__).parent.parent / "fixtures"
 BUILT_PROVIDER = FIXTURES / "built_provider.py"
 BUILD_IN_PROCESS = FIXTURES / "build_in_process.py"
 WAIT_SECONDS = 60.0
@@ -594,80 +599,6 @@ HOLDER = (
 """Holds the flock of a build lock until its standard input ends: another server building the key."""
 
 
-def make_wheel(folder: Path, name: str, version: str) -> None:
-    """A wheel of a synthetic package whose module reports its version and whose console script `synth-tool` prints it, as `<name>-<version>-py3-none-any.whl`."""
-    dist = f"{name}-{version}.dist-info"
-    files = {
-        f"{name}/__init__.py": f"__version__ = '{version}'\n\n\ndef main():\n    print('{name} {version}')\n",
-        f"{dist}/entry_points.txt": f"[console_scripts]\nsynth-tool = {name}:main\n",
-        f"{dist}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
-        f"{dist}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-    }
-    record = ""
-    for member, text in files.items():
-        digest = base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=").decode()
-        record += f"{member},sha256={digest},{len(text.encode())}\n"
-    with zipfile.ZipFile(folder / f"{name}-{version}-py3-none-any.whl", "w") as archive:
-        for member, text in files.items():
-            archive.writestr(member, text)
-        archive.writestr(f"{dist}/RECORD", record + f"{dist}/RECORD,,\n")
-
-
-def wheel_sha(folder: Path, version: str) -> str:
-    return sha((folder / f"synthpkg-{version}-py3-none-any.whl").read_bytes())
-
-
-@pytest.fixture
-def wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A folder with the wheel of `synthpkg` 1.0, which is `uv`'s only source: offline, no index, no config."""
-    folder = tmp_path / "wheels"
-    folder.mkdir()
-    make_wheel(folder, "synthpkg", "1.0")
-    for name in [name for name in os.environ if name.startswith("UV_")]:
-        monkeypatch.delenv(name)
-    monkeypatch.setenv("UV_OFFLINE", "1")
-    monkeypatch.setenv("UV_FIND_LINKS", str(folder))
-    monkeypatch.setenv("UV_NO_CONFIG", "1")
-    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
-    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
-    return folder
-
-
-@dataclass
-class FakeUv:
-    """The stand-in for `uv` (`fixtures/fake_uv.py`): its path, and what it saw."""
-
-    path: Path
-    log: Path
-    pids: Path
-    set: Callable[..., None]
-
-    def commands(self) -> list[str]:
-        return self.log.read_text().splitlines() if self.log.exists() else []
-
-    def processes(self) -> list[int]:
-        return [int(line) for line in self.pids.read_text().split()] if self.pids.exists() else []
-
-
-@pytest.fixture
-def fake_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheels: Path) -> FakeUv:
-    real = shutil.which("uv")
-    assert real is not None, "the build tests need uv"
-    script = tmp_path / "fake-uv"
-    script.write_text(f"#!{sys.executable}\n" + (FIXTURES / "fake_uv.py").read_text())
-    script.chmod(0o755)
-    log, pids = tmp_path / "uv-commands.log", tmp_path / "uv-pids.log"
-    monkeypatch.setenv("FAKE_UV_REAL", real)
-    monkeypatch.setenv("FAKE_UV_LOG", str(log))
-    monkeypatch.setenv("FAKE_UV_PIDS", str(pids))
-
-    def setter(**variables: str) -> None:
-        for name, value in variables.items():
-            monkeypatch.setenv(name, value)
-
-    return FakeUv(script, log, pids, setter)
-
-
 def builder_in(tmp_path: Path, uv: str | Path | None = None, **options: Any) -> EnvironmentBuilder:
     return EnvironmentBuilder(str(uv or shutil.which("uv")), tmp_path / "cache", **options)
 
@@ -679,15 +610,6 @@ def request(
     files: tuple[PinnedFile, ...] = (),
 ) -> BuildRequest:
     return BuildRequest(provider, ">=3.12", dependencies, lock, files)
-
-
-def lock_for(wheels: Path, version: str) -> str:
-    """A lock of `synthpkg` at `version`, with its wheel's sha256, the folder as find-links and an index that is
-    never reached."""
-    return (
-        f"--index-url https://index.test/simple\n--find-links {wheels}\n"
-        f"synthpkg=={version} \\\n    --hash=sha256:{wheel_sha(wheels, version)}\n"
-    )
 
 
 def partial_folders(builder: EnvironmentBuilder) -> list[Path]:
@@ -898,6 +820,53 @@ def test_build_a_deleted_locked_environment_rebuilds_to_the_same_resolved_set_an
     assert second.changed_from is None
     assert answer(second, tmp_path, "after") == before
     assert before["version"] == "1.0"
+
+
+def test_resolve_the_interpreter_probe_runs_no_site_hook_of_the_interpreter_it_probes(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An ordinary virtual environment whose site-packages holds a .pth startup hook: a probe that ran site would run
+    # the hook, which here writes a file outside the cache (FR-039; bead bhn-oc3v9).
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    python = venv / "bin" / "python"
+    purelib = subprocess.run(
+        [str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    ran = tmp_path / "hook-ran"
+    Path(purelib, "startup-hook.pth").write_text(f"import pathlib; pathlib.Path({str(ran)!r}).touch()\n")
+    subprocess.run([str(python), "-c", "pass"], check=True)
+    assert ran.exists()  # the hook runs at an ordinary start of this interpreter
+    ran.unlink()
+    builder = builder_in(tmp_path)
+    monkeypatch.setattr(builder, "_interpreter", lambda *_: str(python))
+    resolved = builder.resolve(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert len(resolved.key.digest) == 64  # the probe answered
+    assert not ran.exists()
+
+
+def test_resolve_the_interpreter_probe_runs_no_startup_import_from_pythonpath_and_writes_no_bytecode(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A project-local PYTHONPATH with an ordinary sitecustomize: a probe that imported it would run it and give it a
+    # __pycache__ outside the cache before any later check (FR-039; bead bhn-oc3v9).
+    startup = tmp_path / "project-site"
+    startup.mkdir()
+    ran = tmp_path / "sitecustomize-ran"
+    (startup / "sitecustomize.py").write_text(
+        f"import pathlib, startup_helper\npathlib.Path({str(ran)!r}).touch()\n"
+    )
+    (startup / "startup_helper.py").write_text("VALUE = 1\n")
+    monkeypatch.setenv("PYTHONPATH", str(startup))
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    builder = builder_in(tmp_path)
+    resolved = builder.resolve(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert len(resolved.key.digest) == 64  # the probe answered
+    assert not ran.exists()
+    assert sorted(path.name for path in startup.iterdir()) == ["sitecustomize.py", "startup_helper.py"]
 
 
 def test_build_an_unlocked_provider_whose_find_links_gain_a_newer_wheel_rebuilds_to_a_new_key_the_host_reports(
@@ -3391,3 +3360,443 @@ def test_pinned_file_whose_staging_folder_cannot_be_made_fails_the_build_and_lea
     assert leftovers(builder, "ccx.bin") == []
     assert partial_folders(builder) == []
     assert [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"] == []
+
+
+# ------------------------------------------------------------------------------------------------ freecad and system
+
+
+class FoundFreeCAD:
+    """A test locator that finds the interpreter it was given, as a ``supported`` selection: a selection with no
+    status fails closed, and every verdict of it is UNKNOWN (FR-052)."""
+
+    def __init__(self, interpreter: Path) -> None:
+        self.interpreter = interpreter
+
+    def find(self) -> FreeCADInterpreter | FreeCADNotFound:
+        return FreeCADInterpreter(self.interpreter, status="supported")
+
+
+def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two optional inputs, named
+    tmp_path: Path,
+    kind: str,
+    command: list[str],
+    *,
+    files: tuple[PinnedFile, ...] = (),
+    freecad: Any = None,
+    builder: EnvironmentBuilder | None = None,
+    environment: tuple[str, ...] = (),
+) -> ProviderHost:
+    """A host over one listed provider named ``kindly`` of kind ``kind``, with the command and pinned files given,
+    and the ``environment`` lines that follow its kind."""
+    user, project = tmp_path / "user", tmp_path / "project"
+    (user / "kindly").mkdir(parents=True)
+    project.mkdir()
+    lines = ['name = "kindly"', 'version = "1.0.0"', 'kinds = ["solver"]', f"command = {json.dumps(command)}"]
+    lines += ["", "[protocol]", "min = 1", "max = 1", "", "[[hooks]]", 'kind = "solver"', 'id = "solve"', ""]
+    lines += ["[environment]", f'kind = "{kind}"', *environment, ""]
+    for pinned in files:
+        lines += ["[[environment.files]]", f'name = "{pinned.name}"', f'url = "{pinned.url}"']
+        lines += [f'sha256 = "{pinned.sha256}"', ""]
+    lines += ["[needs]", "freecad = false", "chromium = false", "network = false", ""]
+    (user / "kindly" / MANIFEST_FILE).write_text("\n".join(lines))
+    (user / "benchhand.toml").write_text('[providers]\nmanifests = ["kindly/benchhand-provider.toml"]\n')
+    paths = ConfigPaths(
+        user_file=user / "benchhand.toml", project_file=project / "benchhand.toml", home=tmp_path
+    )
+    (tmp_path / "builtin").mkdir()
+    return ProviderHost(
+        load_config(paths),
+        project_root=project,
+        builtin_root=tmp_path / "builtin",
+        roots=[],
+        freecad=freecad,
+        builder=builder,
+        input_roots=InputRoots(project=project, user_config=user, package=tmp_path / "builtin"),
+    )
+
+
+def solved_by(host: ProviderHost, tmp_path: Path) -> HookOutcome:
+    """What the host's one provider ``kindly`` answers to a solve, with the host closed afterwards."""
+    try:
+        return solve(call_lease(host, "kindly"), tmp_path / "project")
+    finally:
+        host.close()
+
+
+BUILT_COMMAND = ["python", str(BUILT_PROVIDER), "json"]
+"""A provider that needs nothing built: it imports the standard library's ``json`` and reports its environment."""
+
+FREECAD_COMMAND = ["/nonexistent/benchhand-test/freecadcmd", str(BUILT_PROVIDER), "json"]
+"""A ``freecad`` manifest's command whose first word runs nothing: the provider answers only when the locator's
+interpreter replaced it."""
+
+
+@pytest.mark.usefixtures("process_allowed")
+def test_freecad_provider_starts_under_the_located_interpreter_with_freecadcmd_set(tmp_path: Path) -> None:
+    host = kind_host(tmp_path, "freecad", FREECAD_COMMAND, freecad=FoundFreeCAD(Path(sys.executable)))
+    outcome = solved_by(host, tmp_path)
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    assert outcome.result["output"]["freecadcmd"] == sys.executable
+    assert Path(outcome.result["output"]["prefix"]).resolve() == Path(sys.prefix).resolve()
+    assert outcome.result["output"]["files"] is None  # no pinned file, so no files folder and no build
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.usefixtures("process_allowed")
+def test_freecad_provider_with_a_pinned_file_that_matches_its_sha256_sees_the_file_and_the_key(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    outcome = solved_by(host, tmp_path)
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    (folder,) = [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"]
+    assert outcome.result["output"]["files"] == str(folder / "files")
+    assert outcome.result["output"]["env_key"] == folder.name
+    assert outcome.result["output"]["freecadcmd"] == sys.executable
+    assert (folder / "files" / "ccx.bin").read_bytes() == UPSTREAM
+    assert files_server.requests == ["/ccx.bin"]
+
+
+def test_freecad_provider_whose_pinned_file_does_not_match_its_sha256_is_refused_before_launch(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", b"upstream, tampered with")
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        BUILT_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message == "the file ccx.bin doesn't hash to its pinned sha256"
+    assert files_server.requests == ["/ccx.bin"]
+    assert leftovers(builder, "ccx.bin") == []
+    assert [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"] == []
+
+
+def test_freecad_provider_that_lists_pinned_files_on_a_host_with_no_builder_is_refused_before_launch(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        BUILT_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+    )
+    outcome = solved_by(host, tmp_path)
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message == (
+        "kindly lists pinned files and this host has no environment builder, so it isn't started"
+    )
+    assert files_server.requests == []
+
+
+def test_freecad_provider_with_the_stub_locator_gives_unknown_hooks_naming_freecad_and_a_fix(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    host = kind_host(tmp_path, "freecad", BUILT_COMMAND, files=(files_server.pin("ccx.bin", UPSTREAM),))
+    outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
+    assert outcome.coverage == "unknown"
+    failure = outcome.failure
+    assert failure is not None
+    assert (failure.diagnostic, failure.code, failure.infrastructure) == (
+        "external-missing",
+        "provider.external_missing",
+        False,
+    )
+    assert failure.message == "FreeCAD can't be located: this build has no FreeCAD runtime yet"
+    assert failure.fix == (
+        "use a provider of kind 'uv' or 'system', or install a build of benchhand with the FreeCAD runtime"
+    )
+    assert outcome.reason == failure.message
+    assert files_server.requests == []  # nothing is downloaded for a provider that can't run
+
+
+def test_freecad_provider_whose_cache_folder_is_a_regular_file_gives_environment_failed_naming_the_manifest(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    builder = builder_in(tmp_path)
+    builder.cache.write_text("not a folder")
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message.startswith(
+        "the environment of the manifest kindly can't be built, so it isn't started: "
+    )
+    assert files_server.requests == []
+    assert builder.cache.read_text() == "not a folder"
+
+
+def test_freecad_provider_the_launch_check_refuses_looks_for_no_freecad_and_downloads_nothing(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    looked: list[str] = []
+
+    class RecordingFreeCAD(FoundFreeCAD):
+        def find(self) -> FreeCADInterpreter | FreeCADNotFound:
+            looked.append("find")
+            return super().find()
+
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=RecordingFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    (provider,) = host.discover().providers
+    moved = dataclasses.replace(provider, location="kindly/../../outside/benchhand-provider.toml")
+    host._discovery = dataclasses.replace(host.discover(), providers=(moved,))  # the location changed since
+    outcome = solved_by(host, tmp_path)  # the guard of no_build fails the test if a process starts
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ("outside-root", "infra.provider.outside_root")
+    assert (
+        outcome.failure.message
+        == "the manifest of kindly leaves its root through .., so the provider isn't started"
+    )
+    assert looked == []
+    assert files_server.requests == []
+    assert not builder.cache.exists()
+
+
+def deadline_threads(before: set[threading.Thread]) -> list[threading.Thread]:
+    return [
+        each for each in threading.enumerate() if each.name == "provider-deadlines" and each not in before
+    ]
+
+
+def test_closing_the_host_during_a_pinned_file_download_starts_no_provider_and_ends_the_deadline_thread(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.stall_before_the_answer("ccx.bin")
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    host.discover()
+    before = set(threading.enumerate())
+    leased: list[ProviderLease] = []
+    leasing = threading.Thread(target=lambda: leased.append(call_lease(host, "kindly")), daemon=True)
+    leasing.start()
+    assert files_server.reached.wait(30)
+    started = time.monotonic()
+    host.close()
+    assert time.monotonic() - started < 10  # the close cancelled the download; it didn't wait it out
+    leasing.join(10)
+    assert not leasing.is_alive()
+    (lease,) = leased
+    assert lease.identity is None  # the guard of no_build fails the test if a process starts
+    assert lease.failure is not None
+    assert codes(lease.failure) == ("provider-exited", "infra.provider.exited")
+    assert lease.failure.message == "the host closed the provider kindly"
+    assert deadline_threads(before) == []
+    assert leftovers(builder, "ccx.bin") == []
+    assert partial_folders(builder) == []
+
+
+def test_a_close_that_comes_as_the_pinned_files_are_ready_spawns_no_provider(
+    tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    builder = builder_in(tmp_path)
+    host = kind_host(
+        tmp_path,
+        "freecad",
+        FREECAD_COMMAND,
+        files=(files_server.pin("ccx.bin", UPSTREAM),),
+        freecad=FoundFreeCAD(Path(sys.executable)),
+        builder=builder,
+    )
+    build = EnvironmentBuilder.build_resolved
+    closer: list[threading.Thread] = []
+
+    def built_then_closed(self: EnvironmentBuilder, resolved: ResolvedBuild, **options: Any) -> Any:
+        finished = build(self, resolved, **options)
+        closer.append(threading.Thread(target=host.close, daemon=True))
+        closer[0].start()
+        assert options["cancel"].wait(10)  # the close reached the start, which has its files
+        return finished
+
+    monkeypatch.setattr(EnvironmentBuilder, "build_resolved", built_then_closed)
+    lease = call_lease(host, "kindly")  # the guard of no_build fails the test if a process starts
+    closer[0].join(10)
+    assert not closer[0].is_alive()
+    assert lease.identity is None
+    assert lease.failure is not None
+    assert codes(lease.failure) == ("provider-exited", "infra.provider.exited")
+    assert lease.failure.message == "the host closed the provider kindly"
+    assert files_server.requests == ["/ccx.bin"]
+
+
+# ------------------------------------------------------------------------------------------------------- uv
+
+UV_ENVIRONMENT = ('requires-python = ">=3.12"', 'dependencies = ["synthpkg"]')
+UV_COMMAND = ["python", str(BUILT_PROVIDER), "synthpkg"]
+"""A ``uv`` manifest's command: its program is the environment's ``python``, which imports the synthetic package."""
+
+
+def uv_host(
+    tmp_path: Path, builder: EnvironmentBuilder | None, command: list[str] | None = None
+) -> ProviderHost:
+    return kind_host(tmp_path, "uv", command or UV_COMMAND, builder=builder, environment=UV_ENVIRONMENT)
+
+
+def test_uv_provider_starts_in_its_built_environment(tmp_path: Path, wheels: Path) -> None:
+    builder = builder_in(tmp_path)
+    outcome = solved_by(uv_host(tmp_path, builder), tmp_path)
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    (folder,) = [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"]
+    assert outcome.result["output"]["version"] == "1.0"  # synthpkg, which only the environment has
+    assert Path(outcome.result["output"]["prefix"]).resolve() == folder.resolve()
+    assert outcome.result["output"]["env_key"] == folder.name
+    assert outcome.result["output"]["files"] is None
+
+
+def test_uv_provider_whose_program_is_not_in_its_environment_is_refused_after_the_build(
+    tmp_path: Path, wheels: Path
+) -> None:
+    builder = builder_in(tmp_path)
+    outcome = solved_by(uv_host(tmp_path, builder, ["not-installed", "provider.py"]), tmp_path)
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message == (
+        "the command of kindly must name a program in its environment's bin folder, "
+        "such as python or an installed script, so it isn't started"
+    )
+
+
+def test_uv_provider_with_a_program_path_is_refused_not_run_outside_its_environment(
+    tmp_path: Path, wheels: Path
+) -> None:
+    outcome = solved_by(
+        uv_host(tmp_path, builder_in(tmp_path), [sys.executable, str(BUILT_PROVIDER)]), tmp_path
+    )
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ENVIRONMENT_FAILED
+    assert outcome.failure.message.startswith("the command of kindly must name a program in its environment")
+
+
+def test_uv_provider_the_launch_check_refuses_builds_nothing(tmp_path: Path, wheels: Path) -> None:
+    builder = builder_in(tmp_path)
+    host = uv_host(tmp_path, builder)
+    (provider,) = host.discover().providers
+    moved = dataclasses.replace(provider, location="kindly/../../outside/benchhand-provider.toml")
+    host._discovery = dataclasses.replace(host.discover(), providers=(moved,))  # the location changed since
+    outcome = solved_by(host, tmp_path)
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ("outside-root", "infra.provider.outside_root")
+    assert not builder.cache.exists()
+
+
+def test_closing_the_host_during_a_uv_build_starts_no_provider_and_stops_the_build(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_SLOW="venv", FAKE_UV_SLOW_SECONDS="30")
+    builder = builder_in(tmp_path, fake_uv.path)
+    host = uv_host(tmp_path, builder)
+    host.discover()
+    leased: list[ProviderLease] = []
+    leasing = threading.Thread(target=lambda: leased.append(call_lease(host, "kindly")), daemon=True)
+    leasing.start()
+    assert wait_until(lambda: "venv" in fake_uv.commands(), WAIT_SECONDS)  # the build is under way
+    started = time.monotonic()
+    host.close()
+    leasing.join(10)
+    assert not leasing.is_alive()
+    assert time.monotonic() - started < 10  # the close cancelled the build; it didn't wait it out
+    (lease,) = leased
+    assert lease.identity is None
+    assert lease.failure is not None
+    assert codes(lease.failure) == ("provider-exited", "infra.provider.exited")
+    assert lease.failure.message == "the host closed the provider kindly"
+    assert_no_build_process(fake_uv)
+    assert partial_folders(builder) == []
+    assert fake_uv.commands() == ["python find", "pip compile", "venv"]  # no sync: the provider never started
+
+
+@pytest.fixture
+def commands_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder at the front of ``PATH`` that holds the program ``kindly-system-provider``, which runs the built
+    provider under this interpreter."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    program = folder / "kindly-system-provider"
+    program.write_text(f"#!/bin/sh\nexec {sys.executable} {BUILT_PROVIDER} json\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    return folder
+
+
+@pytest.mark.usefixtures("process_allowed", "commands_on_path")
+def test_system_provider_runs_its_command_from_path_and_builds_no_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("an environment was built")
+
+    for method in ("build", "resolve", "build_resolved", "resolve_files_only"):
+        monkeypatch.setattr(EnvironmentBuilder, method, forbidden, raising=False)
+    host = kind_host(
+        tmp_path,
+        "system",
+        ["kindly-system-provider"],
+        freecad=FoundFreeCAD(Path("/nowhere/freecadcmd")),
+        builder=builder_in(tmp_path),
+    )
+    outcome = solved_by(host, tmp_path)
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    assert outcome.result["output"]["freecadcmd"] is None
+    assert outcome.result["output"]["files"] is None
+    assert outcome.result["output"]["env_key"] is None
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.usefixtures("process_allowed")
+def test_system_provider_whose_command_is_not_on_path_gives_spawn_failed_naming_it(tmp_path: Path) -> None:
+    host = kind_host(tmp_path, "system", ["kindly-no-such-program", "--serve"])
+    outcome = solved_by(host, tmp_path)
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert codes(outcome.failure) == ("provider-spawn-failed", "infra.provider.spawn_failed")
+    assert outcome.failure.message.startswith("can't start the provider 'kindly-no-such-program': ")

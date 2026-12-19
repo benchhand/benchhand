@@ -41,16 +41,18 @@ SURFACE_NAMES = [
     "jobs.cancel",
     "jobs.result",
     "jobs.status",
-    "provider.cli",
     "recheck.stamp",
     "recheck.verify",
+    "record.read",
     "record.validate",
     "record.write_decision",
     "result.retrieve",
+    "sdk.describe",
     "selection.assess",
     "version.verify",
 ]
-"""The tools the ``debug`` surface offers: every registered tool except the admin ones."""
+"""The tools the ``debug`` surface offers: every registered tool except the admin ones, and except ``provider.cli``,
+which an edge with no provider host, as here outside a project, neither lists nor dispatches."""
 
 
 @pytest.fixture

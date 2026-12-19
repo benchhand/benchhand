@@ -22,6 +22,7 @@ from yaml.nodes import Node, ScalarNode, SequenceNode
 
 from benchhand_core.record.finding import Finding, error, info
 from benchhand_core.record.formats import FRONT_MATTER, FormatError, parse_yaml
+from benchhand_core.record.migrate.hand_edits import DEPRECATED_STATUS
 from benchhand_core.record.migrate.rule import Rewrite
 from benchhand_core.record.migrate.yaml_edit import Document, Target, value_of
 from benchhand_core.record.store import DECISION_FILE
@@ -156,7 +157,7 @@ def deprecated(path: str, text: str) -> Rewrite:
     if record is None or record.data.get("status") != "deprecated" or record.superseded:
         return Rewrite(text)
     refusal = error(
-        "migrate.deprecated_status",
+        DEPRECATED_STATUS,
         path,
         "status deprecated has no record version 3 counterpart, and the file names no superseded-by",
         pointer="/status",

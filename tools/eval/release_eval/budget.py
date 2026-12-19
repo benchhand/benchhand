@@ -16,10 +16,11 @@ keeps its own count: a failing cell records the failure and goes on."""
 from __future__ import annotations
 
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 from release_eval.oracles import OracleId, OracleResult, Outcome
 
@@ -28,6 +29,9 @@ DEFAULT_PROFILE = "ci"
 CAP_SECONDS = {
     "F1": 30 * 60,
     "F2": 60 * 60,
+    "F3": 30 * 60,
+    "F4": 60 * 60,
+    "F5": 30 * 60,
     "F6": 60 * 60,
     "F7": 30 * 60,
     "F8": 60 * 60,
@@ -123,6 +127,79 @@ class Deadline:
     def bound(self, seconds: float) -> float:
         """A call's deadline: its own ``seconds``, or what is left of the cap when that is less."""
         return min(seconds, self.left())
+
+
+class Cap(Protocol):
+    """A wall-clock cap a cell checks between examples and bounds each call by: a ``Deadline`` or a
+    ``TargetCap``."""
+
+    def left(self) -> float: ...
+
+    @property
+    def passed(self) -> bool: ...
+
+    def bound(self, seconds: float) -> float: ...
+
+
+class TargetCap:
+    """A target's cap that each phase starts afresh: the replay starts it when the target's first reproducer replays,
+    and the generation run holds its own, started when that run is built. The replay charges the cap only for the
+    time it spends replaying this target's reproducers, across every root, so an earlier target's replay, or another
+    target's between two roots, never comes out of a later target's, and the replay's never out of the generation's
+    (FR-028, FR-030)."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self._spent = 0.0
+        self._since: float | None = time.monotonic()
+
+    def restart(self) -> None:
+        """Nothing spent, and the clock running from now."""
+        self._spent = 0.0
+        self._since = time.monotonic()
+
+    @contextmanager
+    def charging(self) -> Iterator[None]:
+        """Charge the time spent inside to the cap, and stop the clock on the way out."""
+        if self._since is None:
+            self._since = time.monotonic()
+        try:
+            yield
+        finally:
+            self._spent += time.monotonic() - self._since
+            self._since = None
+
+    def left(self) -> float:
+        running = 0.0 if self._since is None else time.monotonic() - self._since
+        return max(self.seconds - self._spent - running, 0.0)
+
+    @property
+    def passed(self) -> bool:
+        return self.left() == 0.0
+
+    def bound(self, seconds: float) -> float:
+        return min(seconds, self.left())
+
+
+def call_seconds(limit_seconds: float, cap: Cap | None) -> float:
+    """A call's deadline: its own limit, or what is left of ``cap`` when that is less; 0 when no time remains, and
+    then the call isn't dispatched."""
+    return limit_seconds if cap is None else cap.bound(limit_seconds)
+
+
+NO_TIME_LEFT = "no time was left of the target's cap, so the call wasn't dispatched"
+
+
+def dispatch_within[Sent](
+    limit_seconds: float, cap: Cap | None, call: Callable[[float], Sent]
+) -> Sent | None:
+    """``call`` with its deadline, the cap checked immediately before it is dispatched: None, and nothing sent, once
+    no time is left. Every call of F3 to F5, a twin's and a second check's too, goes through here, and the example
+    marks what a call left out unobserved."""
+    seconds = call_seconds(limit_seconds, cap)
+    if seconds <= 0:
+        return None
+    return call(seconds)
 
 
 def observed_all(applicable: Collection[OracleId], results: Mapping[OracleId, OracleResult]) -> bool:

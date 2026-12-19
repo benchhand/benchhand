@@ -17,7 +17,7 @@ that does not read; bead bhn-cv54 fixes both (FR-039).
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -54,16 +54,16 @@ from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
 from benchhand_core.record.evidence.waivers import WaiverScope, waiver_problem
 from benchhand_core.record.finding import Finding
-from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory, refuse_too_large
 from benchhand_core.record.rules.assembly_steps import Placement, build_facts, placements
-from benchhand_core.record.rules.decisions import unknown_decision
+from benchhand_core.record.rules.decisions import unapproved_basis, unknown_decision
 
 FINDINGS = f"{documents.MANUFACTURING_DIR}/findings.yaml"
 EVIDENCE = f"{documents.MANUFACTURING_DIR}/evidence.yaml"
 PRODUCT = documents.PRODUCT.path
 NOT_COMPUTED = "not_computed"
-__all__ = ["EvidenceAssessment", "assess"]
+__all__ = ["EvidenceAssessment", "assess", "replacement_evidence"]
 
 
 def _finding(code: str, severity: str, path: str, message: str, **optional: str | None) -> Finding:
@@ -398,6 +398,12 @@ def _disposition(state: _State, item: JsonMap, packet: Packet) -> JsonMap | None
     return found
 
 
+def _replaces(state: _State, ident: str) -> bool:
+    """Whether the ledger entry `ident` stands as replacement evidence: every row of it passes and none is one the
+    record decides or does not expect (FR-059, FR-060)."""
+    return ident not in state.decided_ids and state.entry_results.get(ident) == "pass"
+
+
 def _dispose(
     state: _State, item: JsonMap, disposition: JsonMap | None, obligation: Obligation | None, bundle: str
 ) -> bool:
@@ -409,9 +415,7 @@ def _dispose(
     if status == "resolved":
         replacements = items(disposition.get("replacement_evidence"))
         if replacements:
-            return all(
-                e not in state.decided_ids and state.entry_results.get(e) == "pass" for e in replacements
-            )
+            return all(_replaces(state, e) for e in replacements)
         return state.record.approves(disposition.get("decision"))
     if status != "accepted_waiver":
         return False
@@ -597,7 +601,8 @@ def _facets(state: _State, statuses: list[dict[str, Any]]) -> dict[str, dict[str
 
 def _unsupported(stated: str, shown: str) -> bool:
     """A stated pass, waiver or not_assessed that the evidence does not show; a not_applicable row is accepted
-    as stated, since the row contract makes it carry its reason or decision."""
+    as stated, since the row contract makes it carry its reason or decision, and one on its decision alone needs one
+    that approves (`unapproved_basis`)."""
     return (
         (stated == "pass" and shown != "pass")
         or (stated == "waived" and shown not in ("pass", "waived"))
@@ -605,10 +610,13 @@ def _unsupported(stated: str, shown: str) -> bool:
     )
 
 
-def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisions: Collection[str]) -> None:
+def _verification(
+    state: _State, table: Mapping[str, Mapping[str, str]], decisions: Mapping[str, Decision]
+) -> None:
     """A stated pass, waiver or not_assessed in verification.csv that the evidence does not show is a
     finding: a CSV result alone is not evidence (evidence.py:1069-1102). A not_applicable or waived row whose
-    decision id names none of the record's `decisions` is a finding, by the rule validate shares (FR-008)."""
+    decision id names none of the record's `decisions` is a finding, and so is a not_applicable row without a reason
+    whose decision doesn't approve, by the rules validate shares (FR-008; spec 013, FR-043)."""
     for index, row in enumerate(state.record.verification):
         req = str(row.get("requirement") or "")
         levels = [result for result in (table.get(req) or {}).values() if result != NOT_REQUIRED]
@@ -625,7 +633,10 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisio
                     "evidence.csv_unsupported", "error", documents.VERIFICATION.path, message, pointer=pointer
                 )
             )
-        unknown = unknown_decision(stated, row.get("decision"), decisions, index)
+        decision = row.get("decision")
+        unknown = unknown_decision(stated, decision, decisions, index) or unapproved_basis(
+            stated, row.get("reason"), decision, decisions, index
+        )
         if unknown is not None:
             state.findings.append(unknown)
 
@@ -644,17 +655,20 @@ def _acceptance(state: _State) -> dict[str, Any]:
         return {"status": "refused", "reason": "; ".join(f"{f.path}: {f.message}" for f in refusals)}
     # every collected sealed and bound packet, including one the assessment refuses (evidence.py:1326-1334)
     found, reason = acceptance_inventory(
-        state.record, state.built.bound_bundles, state.built.files, from_legacy=state.built.from_legacy
+        state.record,
+        state.built.bound_bundles,
+        state.built.files,
+        label=state.built.label,
+        from_legacy=state.built.from_legacy,
     )
     if found is None:
         return {"status": "refused", "reason": reason}
     return {"status": "formed", "evidence_sha256": acceptance_digest(found), "inventory": found}
 
 
-def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessment:
-    """The evidence assessment of `record` for the built version `built`; `today` judges valid_until.
-    AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055): no
-    status, facet or digest is formed over it."""
+def _ledger_state(record: Record, built: BuiltVersion, today: date) -> _State:
+    """The assessment's state of `record` on `built` up to its ledger step, which judges every ledger entry.
+    AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055)."""
     refuse_too_large(as_json(record.assembly))
     record_view = fp.with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
     placed, _ = inventory(record.assembly, record.parts)
@@ -678,6 +692,22 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     _guideline_refusals(state)
     _unread_inputs(state)
     _ledger_sources(state)
+    return state
+
+
+def replacement_evidence(record: Record, built: BuiltVersion, today: date) -> frozenset[str]:
+    """The ledger entry ids that stand as a `resolved` disposition's replacement evidence on `built`, as `assess`
+    judges them: the same judgment, so a reader of the dispositions credits no other (spec 013, FR-043).
+    AssemblyTooLargeError as `assess` raises it."""
+    state = _ledger_state(record, built, today)
+    return frozenset(ident for ident in state.entry_results if _replaces(state, ident))
+
+
+def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessment:
+    """The evidence assessment of `record` for the built version `built`; `today` judges valid_until.
+    AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055): no
+    status, facet or digest is formed over it."""
+    state = _ledger_state(record, built, today)
     _path_refusals(state)
     _dispositions(state)
     _acceptances(state)
@@ -689,7 +719,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
             "version": built.label,
             "manifest_sha256": built.manifest_sha256,
             "build_staleness": "computed" if isinstance(built.staleness, ChangedSinceBuild) else NOT_COMPUTED,
-            "expected_sha256": expected_digest(as_json(o) for o in expected),
+            "expected_sha256": expected_digest(as_json(o) for o in state.expected),
             "statuses": statuses,
             "facets": table,
             "findings": [as_json(f) for f in state.findings],

@@ -186,8 +186,10 @@ lint-go: (_need "go") (_need "golangci-lint")
     cd {{celcheck}} && GOTOOLCHAIN=local golangci-lint run ./...
 
 # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
-reuse: (_need "reuse")
-    reuse lint
+# `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is
+# not a mise tool: mise's pipx backend failed on the self-hosted pool. The extra is the encoding detector reuse needs.
+reuse:
+    uvx --from 'reuse[charset-normalizer]==6.3.0' reuse lint
 
 # Spelling in source, docs and config (_typos.toml lists what is left out and why).
 spell: (_need "typos")
@@ -290,7 +292,7 @@ test-shard-no-cov group splits:
 
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
-# merge queue's eight shards and a pull request's six.
+# shard count `select-runner-tests` sets.
 test-shards-complete splits:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -352,6 +354,25 @@ provider-conformance:
 # workspace (providers/sheet-flatmat/README.md). They start the provider and drive it with the conformance kit.
 provider-sheet-flatmat:
     uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4
+
+# The kernel providers' locks (spec 016, FR-006; providers/kernel/README.md, Locks): `uv lock` each lock project
+# under providers/kernel/locks/, export its lock and test lock, and set each manifest's lock sha256. With `--check`
+# it writes nothing and exits 1 on any drift.
+[positional-arguments]
+kernel-lock *args:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env lock "$@"
+
+# Build kernel-cadquery's or kernel-build123d's environment from its manifest's lock through spec 010's environment
+# builder, with the workspace packages as wheels built from this checkout, and print its folder.
+kernel-env provider:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env env {{provider}}
+
+# Run a kernel suite (`cadquery`, `build123d` or `standalone`) in its environment, built from its test lock:
+# `just kernel-test build123d -- providers/kernel/tests/kernel`. Without paths it runs the suite's own tests. These
+# need a real kernel, so the pull request job never runs them; CI's `kernels` job does (docs/testing.md).
+[positional-arguments]
+kernel-test suite *args:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env test "$@"
 
 # The release gate's command items, as CI runs them (docs/release/readiness-gate.md): every pinned command is
 # configured as trusted, the tag names a configured candidate, and each candidate's acceptance passes. `tag` is

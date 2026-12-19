@@ -867,7 +867,7 @@
 - id: S011-FR-063
   kind: cited
   test: packages/benchhand-core/tests/api/test_chain_guidance.py
-  bound_sha256: bd883e2f5175f70acd74848b53c2bdc9b2ac15214bd29bf31bc8cfae6c20ae5e
+  bound_sha256: cbdff23a6d6e50162f7473f9cdcb7338f0b0ae7c03f324dbf673b76fadda6564
 
 - id: S011-FR-064
   kind: cited

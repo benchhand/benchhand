@@ -23,7 +23,6 @@ from .checks import (
     phase3_sources,
     provider_id_segment,
     provider_id_segments,
-    provider_placeholders,
 )
 from .doctor import PROVIDER_NAMES_CHECK_ID, DoctorService, fold_status
 from .probe import (
@@ -63,6 +62,5 @@ __all__ = [
     "phase3_sources",
     "provider_id_segment",
     "provider_id_segments",
-    "provider_placeholders",
     "run_probe",
 ]

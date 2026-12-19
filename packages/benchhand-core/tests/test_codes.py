@@ -39,6 +39,21 @@ def test_the_registry_holds_the_migrate_codes_with_their_summaries() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "profile.conflict",
+        "profile.decision_missing",
+        "profile.default_changed",
+        "profile.missing",
+        "profile.not_asked",
+        "profile.storage_superseded",
+    ],
+)
+def test_the_registry_holds_the_profile_checks_codes(code: str) -> None:
+    assert code in codes.CODES
+
+
 def test_the_flow_engines_catalogue_is_part_of_the_registry() -> None:
     assert codes.CODES["flow.load.not_yaml"] == "the file can't be read as YAML"
     assert codes.CODES["flow.load.duplicate_key"] == "a mapping of the file gives the same key twice"

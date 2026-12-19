@@ -50,6 +50,7 @@ import fcntl
 import logging
 import os
 import shutil
+import sysconfig
 import tempfile
 import threading
 import time
@@ -65,7 +66,12 @@ from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, ProviderFailure
 from benchhand_core.providers.environments.downloads import DownloadFailed, DownloadOverCap, download_pinned
-from benchhand_core.providers.environments.key import EnvironmentKey, PinnedFileRef, environment_key
+from benchhand_core.providers.environments.key import (
+    EnvironmentKey,
+    PinnedFileRef,
+    ResolvedDistribution,
+    environment_key,
+)
 from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
 from benchhand_core.providers.environments.runner import (
     POLL_SECONDS,
@@ -89,6 +95,8 @@ LOCK_WAIT_SECONDS = float(ENTRIES["providers.build_lock_wait_s"].default)
 DOWNLOAD_TIMEOUT_SECONDS = float(ENTRIES["providers.download_timeout_s"].default)
 DOWNLOAD_MAX_BYTES = int(ENTRIES["providers.download_max_bytes"].default)
 TAIL_BYTES = int(ENTRIES["providers.stderr_tail_bytes"].default)
+FILES_ONLY_INTERPRETER = "freecad"
+"""What the key of a files-only ``freecad`` environment holds where a ``uv`` one holds its interpreter's version."""
 DEFAULT_INDEX = "https://pypi.org/simple"
 """The index uv uses when nothing configures one: the effective default of a lock that names none (FR-030)."""
 MAX_TAIL_BYTES = sinks.LOG_BYTES
@@ -155,14 +163,17 @@ class BuiltEnvironment:
 
 @dataclass(frozen=True)
 class ResolvedBuild:
-    """A request resolved to its environment key: the resolved set as the text ``uv pip sync`` reads, and the
-    interpreter. ``build_resolved`` builds it."""
+    """A request resolved to its environment key: the resolved set as the text ``uv pip sync`` reads, the same set
+    parsed into ``distributions``, and the interpreter. ``build_resolved`` builds it."""
 
     request: BuildRequest
     key: EnvironmentKey
     text: str
     interpreter: str
+    distributions: tuple[ResolvedDistribution, ...]
     files: tuple[PinnedFile, ...] = ()
+    files_only: bool = False
+    """A ``freecad`` environment: a folder for the pinned files and the marker, with no uv environment in it."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -256,6 +267,19 @@ class EnvironmentBuilder:
             raise _stopped(stopped, call) from None
         return BuiltEnvironment(resolved.key, path, built, self._note_key(resolved.request, resolved.key))
 
+    @staticmethod
+    def resolve_files_only(request: BuildRequest) -> ResolvedBuild:
+        """The key of the ``freecad`` kind's environment of ``request``: a folder that holds the pinned files and
+        the marker (FR-032, FR-071). It runs no process. The files don't depend on the FreeCAD that runs the
+        provider, so the key covers the platform and the files' names and digests; the addons and the lock that
+        spec 015's build puts in the folder are its own inputs. Raises ``EnvironmentBuildFailure``."""
+        _refuse_aliases(request.files)
+        try:
+            key = environment_key(FILES_ONLY_INTERPRETER, sysconfig.get_platform(), (), request.file_refs())
+        except ValueError as error:
+            raise EnvironmentBuildFailure(f"the files can't be keyed: {error}", state="finished") from None
+        return ResolvedBuild(request, key, "", "", (), request.files, files_only=True)
+
     def found(self, resolved: ResolvedBuild) -> BuiltEnvironment | None:
         """The finished folder of ``resolved`` when the cache holds one, found without its lock, or None. Builds
         nothing."""
@@ -317,7 +341,7 @@ class EnvironmentBuilder:
             raise EnvironmentBuildFailure(
                 f"the resolved set can't be keyed: {error}", state="finished"
             ) from None
-        return ResolvedBuild(request, key, text, interpreter, request.files)
+        return ResolvedBuild(request, key, text, interpreter, resolved, request.files)
 
     def _run(self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False) -> bytes:
         """A build tool's output once it succeeds. A tool that fails, or can't start, is a failed build."""
@@ -349,8 +373,16 @@ class EnvironmentBuilder:
         return path[-1].strip()
 
     def _probe(self, interpreter: str, call: _Call, envs: Path) -> tuple[str, str]:
-        """The interpreter's exact version and its platform tag, both part of the key."""
-        words = self._run([interpreter, "-c", PROBE], call, envs).decode("utf-8", "replace").split()
+        """The interpreter's exact version and its platform tag, both part of the key. The probe runs isolated
+        (``-I``: no ``PYTHONPATH``, no user site, no current folder on the path), without ``site`` (``-S``: no
+        ``.pth`` hook or ``sitecustomize`` of the interpreter's own site-packages) and writes no bytecode (``-B``),
+        so no startup code of the user's, the project's or the interpreter's runs in it and it writes nothing
+        outside the cache."""
+        words = (
+            self._run([interpreter, "-I", "-S", "-B", "-c", PROBE], call, envs)
+            .decode("utf-8", "replace")
+            .split()
+        )
         if len(words) != 2:
             raise EnvironmentBuildFailure(
                 "the interpreter reported no version and platform", state="finished"
@@ -389,6 +421,14 @@ class EnvironmentBuilder:
         return final, True
 
     def _install(self, plan: ResolvedBuild, partial: Path, call: _Call, envs: Path) -> None:
+        if plan.files_only:
+            partial.mkdir()
+        else:
+            self._sync(plan, partial, call, envs)
+        self._download(plan, partial, call)
+        write_marker(partial, plan.key)  # last: a folder without it isn't finished
+
+    def _sync(self, plan: ResolvedBuild, partial: Path, call: _Call, envs: Path) -> None:
         self._run(
             [self.uv, "venv", "--relocatable", "--python", plan.interpreter, str(partial)],
             call,
@@ -400,8 +440,6 @@ class EnvironmentBuilder:
             pinned.write_text(plan.text, encoding="utf-8")
             command = [self.uv, "pip", "sync", "--python", str(partial / "bin" / "python")]
             self._run([*command, "--require-hashes", str(pinned)], call, envs, show=True)
-        self._download(plan, partial, call)
-        write_marker(partial, plan.key)  # last: a folder without it isn't finished
 
     def _download(self, plan: ResolvedBuild, partial: Path, call: _Call) -> None:
         """Each pinned file into the folder's ``files``, kept only on a sha256 match. Each download ends by the

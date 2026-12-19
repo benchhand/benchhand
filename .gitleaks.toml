@@ -36,3 +36,25 @@ condition = "AND"
 paths = ['''^packages/benchhand-core/tests/envelope/test_retrieve\.py$''']
 regexTarget = "match"
 regexes = ['''api_key=hunter2-sk-live-0123456789''']
+
+[[allowlists]]
+description = "A part build record keys each build by its part key, a sha256 content hash (spec 016), in the contract, its schema, examples and generated page."
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''part_key"?: "[0-9a-f]{64}"''']
+
+[[allowlists]]
+description = "A profile-recorder test plants a fake live-key literal to show recorded values never reach a finding."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/benchhand-core/tests/record/profile/test_record\.py$''']
+regexTarget = "match"
+regexes = ['''sk-live-4eC39HqLyjWDarjtT1zdp7dc''']
+
+[[allowlists]]
+description = "A test's own sentinel secret, checked to never reach a finding (tests/record/profile/test_conflicts.py)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/benchhand-core/tests/record/profile/test_conflicts\.py$''']
+regexTarget = "match"
+regexes = ['''SECRET = "sk-live-[0-9A-Za-z]{24}"''']

@@ -9,7 +9,12 @@ ADR-0026 decision 2).
 regular file up to a cap and refuses anything else, so a FIFO can't hang a read and a huge file can't exhaust
 memory. `sha256_regular` digests a regular file by streaming it, for cited files with no size limit. Each caller
 passes its own root and cap. Neither makes a link, owner, mode or identity check: a link that
-resolves inside the root is followed (ADR-0026).
+resolves inside the root is followed (ADR-0026). `read_regular_below` reads a path already resolved below a real
+folder, opening each component from the one before it with no link followed, so a component swapped for a link
+after the resolution is refused rather than followed. Each folder is opened search-only where the OS has
+O_PATH (Linux), so a folder with search but no read permission still gives a readable leaf. `refuse_links_below`
+refuses a link at any folder of a path below a real folder, for the machine zone's own folders, which are never
+links (FR-063).
 """
 
 from __future__ import annotations
@@ -18,9 +23,15 @@ import errno
 import hashlib
 import os
 import stat
+from collections.abc import Sequence
 from pathlib import Path
 
 _READ = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC  # a FIFO opens at once instead of waiting for a writer
+# A folder is only searched, never listed. With O_PATH (Linux) opening the folder needs no read permission, and the
+# walk needs only search permission on each folder it looks a child up through, so a folder that can be traversed
+# but not listed still gives its readable leaf. Elsewhere O_RDONLY is the fallback and needs read permission on each
+# folder.
+_FOLDER = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def resolve_refusing_loops(path: Path) -> Path:
@@ -47,6 +58,10 @@ class NotRegularFileError(OSError):
     """A path that names a folder, a FIFO, a device or anything else that isn't a regular file."""
 
 
+class LinkedFolderError(OSError):
+    """A folder that is a link where a real folder is required."""
+
+
 class FileOverCapError(OSError):
     """A regular file larger than the cap its reader allows. `size` is its size when the reader knows it: the
     size `read_regular` found before reading, or the bytes it read of a file that grew past the cap."""
@@ -71,16 +86,17 @@ def inside(root: Path, relative: str | Path) -> Path:
     return resolved
 
 
-def read_regular(path: Path, cap: int) -> bytes:
-    """The bytes of the regular file `path`, at most `cap` of them. Anything that isn't a regular file gives
-    `NotRegularFileError` without blocking, a larger file `FileOverCapError`, and an absent one
-    `FileNotFoundError`. A file whose size is already past `cap` is refused unread; one that grows while it is
-    read stops at `cap + 1` bytes."""
-    fd = os.open(path, _READ)
+def _refuse_special(mode: int, path: Path) -> None:
+    """`NotRegularFileError` unless `mode` is a regular file's."""
+    if not stat.S_ISREG(mode):
+        raise NotRegularFileError(f"{path.name}: not a regular file")
+
+
+def _read_open(fd: int, path: Path, cap: int) -> bytes:
+    """The bytes of the open file `fd`, the file `path`, at most `cap`, as `read_regular` reads them; closes `fd`."""
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise NotRegularFileError(f"{path.name}: not a regular file")
+        _refuse_special(info.st_mode, path)  # the leaf replaced since its stat
         if info.st_size > cap:
             raise FileOverCapError(path, cap, info.st_size)
         chunks: list[bytes] = []
@@ -98,13 +114,68 @@ def read_regular(path: Path, cap: int) -> bytes:
     return b"".join(chunks)
 
 
+def read_regular(path: Path, cap: int) -> bytes:
+    """The bytes of the regular file `path`, at most `cap` of them. Anything that isn't a regular file gives
+    `NotRegularFileError` before it is opened, a larger file `FileOverCapError`, and an absent one
+    `FileNotFoundError`. A file whose size is already past `cap` is refused unread; one that grows while it is
+    read stops at `cap + 1` bytes."""
+    _refuse_special(os.stat(path).st_mode, path)
+    return _read_open(os.open(path, _READ), path, cap)
+
+
+def read_regular_below(folder: Path, parts: Sequence[str], cap: int) -> bytes:
+    """The bytes of the regular file `folder/parts`, read as `read_regular` reads, with no link followed:
+    `LinkedFolderError` when `folder` itself is a link. Each folder of `parts` is opened from the one before it,
+    so one that is a link, perhaps swapped in since `parts` was resolved, gives an OSError (ELOOP) and nothing
+    below it is opened. The leaf's own type is checked before it is opened, and an empty `parts`, `folder`
+    itself, is `NotRegularFileError`."""
+    if stat.S_ISLNK(os.lstat(folder).st_mode):
+        raise LinkedFolderError(f"{folder.name}: a link, not a folder")
+    if not parts:
+        raise NotRegularFileError(f"{folder.name}: not a regular file")
+    fd = os.open(folder, _FOLDER)
+    try:
+        for name in parts[:-1]:
+            child = os.open(name, _FOLDER, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        leaf = parts[-1]
+        _refuse_special(os.stat(leaf, dir_fd=fd, follow_symlinks=False).st_mode, Path(leaf))
+        opened = os.open(leaf, _READ | os.O_NOFOLLOW, dir_fd=fd)
+    finally:
+        os.close(fd)
+    return _read_open(opened, folder.joinpath(*parts), cap)
+
+
+def refuse_links_below(folder: Path, parts: Sequence[str]) -> None:
+    """Refuse a link at any folder of `parts` below the real folder `folder`: each one there is checked with
+    `lstat` and opened from the one before it with `O_NOFOLLOW`, so a link gives `LinkedFolderError`, and one
+    swapped for a link since its `lstat` an OSError (ELOOP). A missing folder ends the walk: whatever creates it
+    there creates a real one. Something else than a folder at a name gives an OSError (ENOTDIR)."""
+    fd = os.open(folder, _FOLDER)
+    try:
+        for name in parts:
+            try:
+                mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(mode):
+                raise LinkedFolderError(f"{name}: a link, not a folder")
+            child = os.open(name, _FOLDER, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    finally:
+        os.close(fd)
+
+
 def sha256_regular(path: Path) -> str:
     """The sha256 of the regular file `path`, streamed so no size limit applies and memory stays bounded. Anything
-    that isn't a regular file gives `NotRegularFileError` without blocking, and an absent one `FileNotFoundError`."""
+    that isn't a regular file gives `NotRegularFileError` before it is opened, and an absent one
+    `FileNotFoundError`."""
+    _refuse_special(os.stat(path).st_mode, path)
     fd = os.open(path, _READ)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise NotRegularFileError(f"{path.name}: not a regular file")
+        _refuse_special(os.fstat(fd).st_mode, path)
         with os.fdopen(fd, "rb", closefd=False) as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
     finally:

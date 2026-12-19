@@ -73,7 +73,7 @@ Each hook is one request method named `<kind>/<hook>`. Its params and result are
 
 | Kind | Methods | Purpose |
 |---|---|---|
-| `kernel` | `kernel/build`, `kernel/export`, `kernel/inspect` | Run `model.py` part scripts to STEP, export formats, query geometry. |
+| `kernel` | `kernel/build`, `kernel/export`, `kernel/inspect` | Run `model.py` part scripts to STEP, export formats, query geometry. Schema 1.5.0 publishes their bodies (spec 016). `kernel/build` carries a `KernelBuildInput`, a `parts` or an `assemble` stage, and answers a `KernelBuildOutput`. `kernel/export` carries a `KernelExportInput` and answers a `KernelExportOutput`. `kernel/inspect` carries a `KernelInspectInput`, one of seven operations with `diff` among them, and answers a `KernelInspectOutput`. Each output names its kernel and version. It never names its pins, which the host takes from the selected environment (spec 016 FR-072). Every output path is a destination the host made under `outDir` before dispatch (FR-069). The params and results stay the shared base shapes. No provider implements the hooks yet. |
 | `cad-app` | `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold` | CAD application jobs. `cad-app/unfold` is implemented: the sheet-flatmat provider ([`providers/sheet-flatmat`](../../providers/sheet-flatmat/README.md)) unfolds sheet metal with flatmat, not FreeCAD ([CAD-libraries](../design/cad-libraries-2026-11-27.md) D-44 as amended 2026-12-16). TechDraw drawings, assembly solve and FEM preparation are planned for the FreeCAD provider in Phase 4, and no provider serves them yet. |
 | `solver` | `solver/solve` | Solve an analysis case, for example CalculiX static FEA. |
 | `collision` | `collision/check`, `collision/sweep` | Interference, clearance and motion sweeps. |
@@ -163,6 +163,7 @@ MCP-level deadlines are separate. A tool whose provider work can run past about 
 
 - Each side drops the properties that the schema doesn't define in what it receives, before it validates the rest, and never sends fields that aren't in the negotiated version's schema. The runtime validators enforce this in both directions ([ADR-0017](../adr/0017-contracts.md)). A violation is a typed error with the schema path, and nothing is coerced. The error names that path in `data.detail.schemaPath`, as the absolute schema URI or as its `#/...` fragment in the protocol schema, for example `#/$defs/Request/required`.
 - `provider.codeDigest` in the `initialize` reply is provenance that the provider reports, and nobody attests it. The host doesn't verify it. A consumer never treats an absent digest as a match.
+- `runtime` in the `initialize` reply is the provider's runtime report, such as FreeCAD's version and each addon's commit, and it is provenance that the provider reports too. The host keeps it for the process and doesn't verify it. A provider that sends none has none in its stamp.
 - A new hook, feature, optional field or error code is a minor change. Removing or retyping anything needs a new major protocol version.
 - The schema's `x-version` is separate from the wire `protocolVersion`: schema 1.2.1, wire protocol 1. Schema 1.2.0 narrowed the `cli/run` params before the first release and before any peer implemented that hook, so the wire protocol stays 1 ([versioning](versioning.md#version-bumps)).
 

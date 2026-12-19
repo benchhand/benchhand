@@ -1,0 +1,63 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelStepQueryOutput": {
+  class: aggregate
+  label: "KernelStepQueryOutput"
+  "provider_protocol__KernelStepQueryValues": {
+    class: union
+    label: "KernelStepQueryValues  «union»"
+    shape: sql_table
+  }
+  "provider_protocol__KernelStepFacesValue": {
+    class: owned
+    label: "KernelStepFacesValue  «type»"
+    shape: sql_table
+    "faces": "integer" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepBoundsValue": {
+    class: owned
+    label: "KernelStepBoundsValue  «type»"
+    shape: sql_table
+    "bounds_mm": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepBoundsValue__bounds_mm": {
+    class: owned
+    label: "KernelStepBoundsValue.bounds_mm  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepDistanceValue": {
+    class: owned
+    label: "KernelStepDistanceValue  «type»"
+    shape: sql_table
+    "distance_mm": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepQueryOutput": {
+    class: owned
+    label: "KernelStepQueryOutput  «type»"
+    shape: sql_table
+    "operation": "const step_query" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "KernelStepQueryValues" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./03-kernelinspectoutput.svg"
+}
+"stub__provider_protocol__KernelInspectOutput": {
+  class: stub
+  label: "KernelInspectOutput"
+  link: "./03-kernelinspectoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepFacesValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepBoundsValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepDistanceValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepBoundsValue"."bounds_mm" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepBoundsValue__bounds_mm": "bounds_mm [1]" { class: composition }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput"."values" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": "values [1]" { class: composition }

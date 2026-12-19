@@ -4,13 +4,6 @@ direction: right
 "aggregate__provider_manifest": {
   class: aggregate
   label: "manifest"
-  "provider_manifest__FreecadAddon": {
-    class: owned
-    label: "FreecadAddon  «type»"
-    shape: sql_table
-    "url": "https_url" { constraint: "req" }
-    "commit": "GitCommitId" { constraint: "req" }
-  }
   "provider_manifest": {
     class: document
     label: "manifest  «document»"
@@ -75,6 +68,13 @@ direction: right
     "lock": "EnvironmentLock"
     "files": "PinnedFile[1..*]"
   }
+  "provider_manifest__FreecadAddon": {
+    class: owned
+    label: "FreecadAddon  «type»"
+    shape: sql_table
+    "url": "https_url" { constraint: "req" }
+    "commit": "GitCommitId" { constraint: "req" }
+  }
   "provider_manifest__environment__system": {
     class: owned
     label: "manifest.environment.system  «type»"
@@ -93,12 +93,12 @@ direction: right
 "stub__provider_protocol__HookDecl": {
   class: stub
   label: "HookDecl\n(provider/protocol)"
-  link: "../protocol/02-initializeresult.svg"
+  link: "../protocol/08-initializeresult.svg"
 }
 "stub__provider_protocol__Needs": {
   class: stub
   label: "Needs\n(provider/protocol)"
-  link: "../protocol/02-initializeresult.svg"
+  link: "../protocol/08-initializeresult.svg"
 }
 
 "aggregate__provider_manifest"."provider_manifest__environment__uv" -> "aggregate__provider_manifest"."provider_manifest__environment": { class: inheritance }

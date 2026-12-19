@@ -530,6 +530,44 @@
             "chromium": false,
             "network": false
           }
+        },
+        {
+          "protocolVersion": 1,
+          "provider": {
+            "name": "benchhand-freecad",
+            "version": "0.1.0",
+            "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+          },
+          "hooks": [
+            {
+              "kind": "cad-app",
+              "id": "freecad"
+            }
+          ],
+          "features": {
+            "required": [],
+            "optional": [
+              "progress"
+            ]
+          },
+          "limits": {
+            "maxInFlight": 4
+          },
+          "needs": {
+            "freecad": true,
+            "chromium": false,
+            "network": false
+          },
+          "runtime": {
+            "name": "freecad",
+            "version": "1.0.2",
+            "addons": [
+              {
+                "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+              }
+            ]
+          }
         }
       ],
       "invalid": [
@@ -725,6 +763,135 @@
               "freecad": false,
               "chromium": false,
               "network": false
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/protocolVersion",
+          "instance": {
+            "provider": {
+              "name": "benchhand-freecad",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "freecad"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "runtime": {
+              "name": "freecad",
+              "version": "1.0.2",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "protocolVersion": 1,
+            "provider": {
+              "name": "benchhand-freecad",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "freecad"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "runtime": {
+              "name": "freecad",
+              "version": "1.0.2",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/protocolVersion",
+          "instance": {
+            "protocolVersion": "not-a-number",
+            "provider": {
+              "name": "benchhand-freecad",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "freecad"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "runtime": {
+              "name": "freecad",
+              "version": "1.0.2",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ]
             }
           }
         }
@@ -1272,6 +1439,5747 @@
             "pn": 12345,
             "status": "fail",
             "error": "fillet failed"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelFileRef",
+      "valid": [
+        {
+          "path": "/work/lamp/out/parts/LMP-0003/part.step",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/path",
+          "instance": {
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "path": "/work/lamp/out/parts/LMP-0003/part.step",
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/path",
+          "instance": {
+            "path": 12345,
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelIdentity",
+      "valid": [
+        {
+          "name": "build123d",
+          "version": "0.9.1"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/name",
+          "instance": {
+            "version": "0.9.1"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "name": "build123d",
+            "version": "0.9.1",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/name",
+          "instance": {
+            "name": 12345,
+            "version": "0.9.1"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelBuildInput",
+      "valid": [
+        {
+          "stage": "parts",
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "model": "/work/lamp/design/parts/LMP-0003/model.py",
+              "kernel": "build123d",
+              "outputs": {
+                "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                "record": "/work/lamp/out/parts/LMP-0003/build.json"
+              },
+              "expectedSolids": 1
+            }
+          ],
+          "workers": 1
+        },
+        {
+          "stage": "assemble",
+          "trees": [
+            {
+              "model": "LMP-0003",
+              "product": {
+                "key": "product",
+                "label": "LMP-0003",
+                "hidden": false,
+                "children": [
+                  {
+                    "occurrence": "arm",
+                    "pn": "LMP-0003",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  }
+                ]
+              },
+              "scene": {
+                "key": "scene",
+                "label": "LMP-0003",
+                "hidden": false,
+                "children": [
+                  {
+                    "occurrence": "arm",
+                    "pn": "LMP-0003",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/out/verified/LMP-0003.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/out/verified/LMP-0003.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            }
+          ],
+          "outputs": [
+            {
+              "model": "LMP-0003",
+              "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+              "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+              "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+              "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                  "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                },
+                "expectedSolids": 1
+              }
+            ],
+            "workers": 1
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": "parts",
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                  "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                },
+                "expectedSolids": 1
+              }
+            ],
+            "workers": 1,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": 12345,
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                  "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                },
+                "expectedSolids": 1
+              }
+            ],
+            "workers": 1
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "trees": [
+              {
+                "model": "LMP-0003",
+                "product": {
+                  "key": "product",
+                  "label": "LMP-0003",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                },
+                "scene": {
+                  "key": "scene",
+                  "label": "LMP-0003",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "outputs": [
+              {
+                "model": "LMP-0003",
+                "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+                "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+                "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+                "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
+              }
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": "assemble",
+            "trees": [
+              {
+                "model": "LMP-0003",
+                "product": {
+                  "key": "product",
+                  "label": "LMP-0003",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                },
+                "scene": {
+                  "key": "scene",
+                  "label": "LMP-0003",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "outputs": [
+              {
+                "model": "LMP-0003",
+                "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+                "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+                "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+                "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": 12345,
+            "trees": [
+              {
+                "model": "LMP-0003",
+                "product": {
+                  "key": "product",
+                  "label": "LMP-0003",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                },
+                "scene": {
+                  "key": "scene",
+                  "label": "LMP-0003",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "outputs": [
+              {
+                "model": "LMP-0003",
+                "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+                "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+                "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+                "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsInput",
+      "valid": [
+        {
+          "stage": "parts",
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "name": "arm link",
+              "model": "/work/lamp/design/parts/LMP-0003/model.py",
+              "modelFrame": "part_local",
+              "kernel": "build123d",
+              "outputs": {
+                "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                "record": "/work/lamp/out/parts/LMP-0003/build.json"
+              },
+              "expectedSolids": 1
+            },
+            {
+              "pn": "LMP-0007",
+              "model": "/work/lamp/design/parts/LMP-0007/model.py",
+              "kernel": "build123d",
+              "outputs": {
+                "step": "/work/lamp/out/parts/LMP-0007/part.step",
+                "glb": "/work/lamp/out/parts/LMP-0007/part.glb",
+                "manufactureStep": "/work/lamp/out/parts/LMP-0007/manufacture.step",
+                "record": "/work/lamp/out/parts/LMP-0007/build.json"
+              },
+              "manufacture": {
+                "state": "flat",
+                "tolerance": {
+                  "rel": 0.005
+                }
+              },
+              "expectedSolids": 1
+            }
+          ],
+          "workers": 2,
+          "font": {
+            "path": "/work/lamp/fonts/osifont.ttf",
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "name": "arm link",
+                "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                "modelFrame": "part_local",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                  "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                },
+                "expectedSolids": 1
+              },
+              {
+                "pn": "LMP-0007",
+                "model": "/work/lamp/design/parts/LMP-0007/model.py",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0007/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0007/part.glb",
+                  "manufactureStep": "/work/lamp/out/parts/LMP-0007/manufacture.step",
+                  "record": "/work/lamp/out/parts/LMP-0007/build.json"
+                },
+                "manufacture": {
+                  "state": "flat",
+                  "tolerance": {
+                    "rel": 0.005
+                  }
+                },
+                "expectedSolids": 1
+              }
+            ],
+            "workers": 2,
+            "font": {
+              "path": "/work/lamp/fonts/osifont.ttf",
+              "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": "parts",
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "name": "arm link",
+                "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                "modelFrame": "part_local",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                  "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                },
+                "expectedSolids": 1
+              },
+              {
+                "pn": "LMP-0007",
+                "model": "/work/lamp/design/parts/LMP-0007/model.py",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0007/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0007/part.glb",
+                  "manufactureStep": "/work/lamp/out/parts/LMP-0007/manufacture.step",
+                  "record": "/work/lamp/out/parts/LMP-0007/build.json"
+                },
+                "manufacture": {
+                  "state": "flat",
+                  "tolerance": {
+                    "rel": 0.005
+                  }
+                },
+                "expectedSolids": 1
+              }
+            ],
+            "workers": 2,
+            "font": {
+              "path": "/work/lamp/fonts/osifont.ttf",
+              "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": 12345,
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "name": "arm link",
+                "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                "modelFrame": "part_local",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                  "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                },
+                "expectedSolids": 1
+              },
+              {
+                "pn": "LMP-0007",
+                "model": "/work/lamp/design/parts/LMP-0007/model.py",
+                "kernel": "build123d",
+                "outputs": {
+                  "step": "/work/lamp/out/parts/LMP-0007/part.step",
+                  "glb": "/work/lamp/out/parts/LMP-0007/part.glb",
+                  "manufactureStep": "/work/lamp/out/parts/LMP-0007/manufacture.step",
+                  "record": "/work/lamp/out/parts/LMP-0007/build.json"
+                },
+                "manufacture": {
+                  "state": "flat",
+                  "tolerance": {
+                    "rel": 0.005
+                  }
+                },
+                "expectedSolids": 1
+              }
+            ],
+            "workers": 2,
+            "font": {
+              "path": "/work/lamp/fonts/osifont.ttf",
+              "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelPartRequest",
+      "valid": [
+        {
+          "pn": "LMP-0004",
+          "model": "/work/lamp/design/parts/LMP-0004/model.py",
+          "kernel": "cadquery",
+          "outputs": {
+            "step": "/work/lamp/out/parts/LMP-0004/part.step",
+            "glb": "/work/lamp/out/parts/LMP-0004/part.glb",
+            "record": "/work/lamp/out/parts/LMP-0004/build.json"
+          },
+          "expectedSolids": 2
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "model": "/work/lamp/design/parts/LMP-0004/model.py",
+            "kernel": "cadquery",
+            "outputs": {
+              "step": "/work/lamp/out/parts/LMP-0004/part.step",
+              "glb": "/work/lamp/out/parts/LMP-0004/part.glb",
+              "record": "/work/lamp/out/parts/LMP-0004/build.json"
+            },
+            "expectedSolids": 2
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0004",
+            "model": "/work/lamp/design/parts/LMP-0004/model.py",
+            "kernel": "cadquery",
+            "outputs": {
+              "step": "/work/lamp/out/parts/LMP-0004/part.step",
+              "glb": "/work/lamp/out/parts/LMP-0004/part.glb",
+              "record": "/work/lamp/out/parts/LMP-0004/build.json"
+            },
+            "expectedSolids": 2,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "model": "/work/lamp/design/parts/LMP-0004/model.py",
+            "kernel": "cadquery",
+            "outputs": {
+              "step": "/work/lamp/out/parts/LMP-0004/part.step",
+              "glb": "/work/lamp/out/parts/LMP-0004/part.glb",
+              "record": "/work/lamp/out/parts/LMP-0004/build.json"
+            },
+            "expectedSolids": 2
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelBuildAssembleInput",
+      "valid": [
+        {
+          "stage": "assemble",
+          "trees": [
+            {
+              "model": "lamp",
+              "product": {
+                "key": "product",
+                "label": "Desk lamp",
+                "hidden": false,
+                "children": [
+                  {
+                    "key": "arm",
+                    "label": "Arm",
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "arm-lower",
+                        "pn": "LMP-0003",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          40,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "scene": {
+                "key": "scene",
+                "label": "Desk lamp",
+                "hidden": false,
+                "children": [
+                  {
+                    "occurrence": "arm-lower",
+                    "pn": "LMP-0003",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      40,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "key": "context",
+                    "label": "Context",
+                    "hidden": true,
+                    "children": [
+                      {
+                        "occurrence": "desk",
+                        "pn": "LMP-0009",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/out/verified/LMP-0003.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/out/verified/LMP-0003.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            },
+            {
+              "pn": "LMP-0009",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+              },
+              "source": "reused"
+            }
+          ],
+          "outputs": [
+            {
+              "model": "lamp",
+              "productStep": "/work/lamp/out/models/lamp/product.step",
+              "sceneStep": "/work/lamp/out/models/lamp/scene.step",
+              "productGlb": "/work/lamp/out/models/lamp/product.glb",
+              "sceneGlb": "/work/lamp/out/models/lamp/scene.glb"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "trees": [
+              {
+                "model": "lamp",
+                "product": {
+                  "key": "product",
+                  "label": "Desk lamp",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "key": "arm",
+                      "label": "Arm",
+                      "hidden": false,
+                      "children": [
+                        {
+                          "occurrence": "arm-lower",
+                          "pn": "LMP-0003",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            40,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "scene": {
+                  "key": "scene",
+                  "label": "Desk lamp",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm-lower",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        40,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    },
+                    {
+                      "key": "context",
+                      "label": "Context",
+                      "hidden": true,
+                      "children": [
+                        {
+                          "occurrence": "desk",
+                          "pn": "LMP-0009",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              },
+              {
+                "pn": "LMP-0009",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                  "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                  "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                },
+                "source": "reused"
+              }
+            ],
+            "outputs": [
+              {
+                "model": "lamp",
+                "productStep": "/work/lamp/out/models/lamp/product.step",
+                "sceneStep": "/work/lamp/out/models/lamp/scene.step",
+                "productGlb": "/work/lamp/out/models/lamp/product.glb",
+                "sceneGlb": "/work/lamp/out/models/lamp/scene.glb"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": "assemble",
+            "trees": [
+              {
+                "model": "lamp",
+                "product": {
+                  "key": "product",
+                  "label": "Desk lamp",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "key": "arm",
+                      "label": "Arm",
+                      "hidden": false,
+                      "children": [
+                        {
+                          "occurrence": "arm-lower",
+                          "pn": "LMP-0003",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            40,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "scene": {
+                  "key": "scene",
+                  "label": "Desk lamp",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm-lower",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        40,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    },
+                    {
+                      "key": "context",
+                      "label": "Context",
+                      "hidden": true,
+                      "children": [
+                        {
+                          "occurrence": "desk",
+                          "pn": "LMP-0009",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              },
+              {
+                "pn": "LMP-0009",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                  "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                  "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                },
+                "source": "reused"
+              }
+            ],
+            "outputs": [
+              {
+                "model": "lamp",
+                "productStep": "/work/lamp/out/models/lamp/product.step",
+                "sceneStep": "/work/lamp/out/models/lamp/scene.step",
+                "productGlb": "/work/lamp/out/models/lamp/product.glb",
+                "sceneGlb": "/work/lamp/out/models/lamp/scene.glb"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": 12345,
+            "trees": [
+              {
+                "model": "lamp",
+                "product": {
+                  "key": "product",
+                  "label": "Desk lamp",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "key": "arm",
+                      "label": "Arm",
+                      "hidden": false,
+                      "children": [
+                        {
+                          "occurrence": "arm-lower",
+                          "pn": "LMP-0003",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            40,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "scene": {
+                  "key": "scene",
+                  "label": "Desk lamp",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "arm-lower",
+                      "pn": "LMP-0003",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        40,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    },
+                    {
+                      "key": "context",
+                      "label": "Context",
+                      "hidden": true,
+                      "children": [
+                        {
+                          "occurrence": "desk",
+                          "pn": "LMP-0009",
+                          "placement": [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            1
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              },
+              {
+                "pn": "LMP-0009",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                  "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                  "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                },
+                "source": "reused"
+              }
+            ],
+            "outputs": [
+              {
+                "model": "lamp",
+                "productStep": "/work/lamp/out/models/lamp/product.step",
+                "sceneStep": "/work/lamp/out/models/lamp/scene.step",
+                "productGlb": "/work/lamp/out/models/lamp/product.glb",
+                "sceneGlb": "/work/lamp/out/models/lamp/scene.glb"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/PartGeometry",
+      "valid": [
+        {
+          "pn": "LMP-0009",
+          "step": {
+            "path": "/work/lamp/.benchhand/objects/44/4444.step",
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "glb": {
+            "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+            "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+          },
+          "source": "reused"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "step": {
+              "path": "/work/lamp/.benchhand/objects/44/4444.step",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "glb": {
+              "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+              "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+            },
+            "source": "reused"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0009",
+            "step": {
+              "path": "/work/lamp/.benchhand/objects/44/4444.step",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "glb": {
+              "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+              "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+            },
+            "source": "reused",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "step": {
+              "path": "/work/lamp/.benchhand/objects/44/4444.step",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "glb": {
+              "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+              "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+            },
+            "source": "reused"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/ExportTree",
+      "valid": [
+        {
+          "model": "LMP-0003",
+          "product": {
+            "key": "product",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": [
+              {
+                "occurrence": "arm",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          },
+          "scene": {
+            "key": "scene",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": [
+              {
+                "occurrence": "arm",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/model",
+          "instance": {
+            "product": {
+              "key": "product",
+              "label": "LMP-0003",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "arm",
+                  "pn": "LMP-0003",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            "scene": {
+              "key": "scene",
+              "label": "LMP-0003",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "arm",
+                  "pn": "LMP-0003",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "model": "LMP-0003",
+            "product": {
+              "key": "product",
+              "label": "LMP-0003",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "arm",
+                  "pn": "LMP-0003",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            "scene": {
+              "key": "scene",
+              "label": "LMP-0003",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "arm",
+                  "pn": "LMP-0003",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/model",
+          "instance": {
+            "model": 12345,
+            "product": {
+              "key": "product",
+              "label": "LMP-0003",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "arm",
+                  "pn": "LMP-0003",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            "scene": {
+              "key": "scene",
+              "label": "LMP-0003",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "arm",
+                  "pn": "LMP-0003",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/ExportTreeNode",
+      "valid": [
+        {
+          "key": "scene",
+          "label": "Desk lamp",
+          "hidden": false,
+          "children": [
+            {
+              "key": "tooling",
+              "label": "Tooling",
+              "hidden": true,
+              "children": [
+                {
+                  "occurrence": "jig",
+                  "pn": "LMP-0011",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "key": "fasteners",
+                  "label": "[Fasteners]",
+                  "hidden": false,
+                  "children": [
+                    {
+                      "occurrence": "screw-1",
+                      "pn": "LMP-0012",
+                      "placement": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/key",
+          "instance": {
+            "label": "Desk lamp",
+            "hidden": false,
+            "children": [
+              {
+                "key": "tooling",
+                "label": "Tooling",
+                "hidden": true,
+                "children": [
+                  {
+                    "occurrence": "jig",
+                    "pn": "LMP-0011",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "key": "fasteners",
+                    "label": "[Fasteners]",
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "screw-1",
+                        "pn": "LMP-0012",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "key": "scene",
+            "label": "Desk lamp",
+            "hidden": false,
+            "children": [
+              {
+                "key": "tooling",
+                "label": "Tooling",
+                "hidden": true,
+                "children": [
+                  {
+                    "occurrence": "jig",
+                    "pn": "LMP-0011",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "key": "fasteners",
+                    "label": "[Fasteners]",
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "screw-1",
+                        "pn": "LMP-0012",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/key",
+          "instance": {
+            "key": 12345,
+            "label": "Desk lamp",
+            "hidden": false,
+            "children": [
+              {
+                "key": "tooling",
+                "label": "Tooling",
+                "hidden": true,
+                "children": [
+                  {
+                    "occurrence": "jig",
+                    "pn": "LMP-0011",
+                    "placement": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "key": "fasteners",
+                    "label": "[Fasteners]",
+                    "hidden": false,
+                    "children": [
+                      {
+                        "occurrence": "screw-1",
+                        "pn": "LMP-0012",
+                        "placement": [
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1,
+                          0,
+                          0,
+                          0,
+                          0,
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/ExportTreeLeaf",
+      "valid": [
+        {
+          "occurrence": "arm-upper",
+          "pn": "LMP-0003",
+          "placement": [
+            0,
+            -1,
+            0,
+            10,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            120,
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/occurrence",
+          "instance": {
+            "pn": "LMP-0003",
+            "placement": [
+              0,
+              -1,
+              0,
+              10,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              120,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "occurrence": "arm-upper",
+            "pn": "LMP-0003",
+            "placement": [
+              0,
+              -1,
+              0,
+              10,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              120,
+              0,
+              0,
+              0,
+              1
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/occurrence",
+          "instance": {
+            "occurrence": 12345,
+            "pn": "LMP-0003",
+            "placement": [
+              0,
+              -1,
+              0,
+              10,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              120,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelBuildOutput",
+      "valid": [
+        {
+          "stage": "parts",
+          "kernel": {
+            "name": "cadquery",
+            "version": "2.5.2"
+          },
+          "parts": [
+            {
+              "pn": "LMP-0004",
+              "status": "pass",
+              "seconds": 1.8,
+              "warnings": [],
+              "record": "parts/LMP-0004/build.json"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0004",
+                "status": "pass",
+                "seconds": 1.8,
+                "warnings": [],
+                "record": "parts/LMP-0004/build.json"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": "parts",
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0004",
+                "status": "pass",
+                "seconds": 1.8,
+                "warnings": [],
+                "record": "parts/LMP-0004/build.json"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": 12345,
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0004",
+                "status": "pass",
+                "seconds": 1.8,
+                "warnings": [],
+                "record": "parts/LMP-0004/build.json"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsOutput",
+      "valid": [
+        {
+          "stage": "parts",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "status": "pass",
+              "seconds": 2.4,
+              "warnings": [
+                "fillet radius clamped to 0.4 mm on a cosmetic edge"
+              ],
+              "record": "parts/LMP-0003/build.json"
+            },
+            {
+              "pn": "LMP-0006",
+              "status": "pass",
+              "seconds": 1.1,
+              "warnings": [],
+              "record": "parts/LMP-0006/build.json"
+            },
+            {
+              "pn": "LMP-0007",
+              "status": "fail",
+              "seconds": 0.6,
+              "error": {
+                "code": "kernel.glb_disagrees",
+                "message": "the GLB of LMP-0007 does not depict its STEP shape"
+              },
+              "warnings": []
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "status": "pass",
+                "seconds": 2.4,
+                "warnings": [
+                  "fillet radius clamped to 0.4 mm on a cosmetic edge"
+                ],
+                "record": "parts/LMP-0003/build.json"
+              },
+              {
+                "pn": "LMP-0006",
+                "status": "pass",
+                "seconds": 1.1,
+                "warnings": [],
+                "record": "parts/LMP-0006/build.json"
+              },
+              {
+                "pn": "LMP-0007",
+                "status": "fail",
+                "seconds": 0.6,
+                "error": {
+                  "code": "kernel.glb_disagrees",
+                  "message": "the GLB of LMP-0007 does not depict its STEP shape"
+                },
+                "warnings": []
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": "parts",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "status": "pass",
+                "seconds": 2.4,
+                "warnings": [
+                  "fillet radius clamped to 0.4 mm on a cosmetic edge"
+                ],
+                "record": "parts/LMP-0003/build.json"
+              },
+              {
+                "pn": "LMP-0006",
+                "status": "pass",
+                "seconds": 1.1,
+                "warnings": [],
+                "record": "parts/LMP-0006/build.json"
+              },
+              {
+                "pn": "LMP-0007",
+                "status": "fail",
+                "seconds": 0.6,
+                "error": {
+                  "code": "kernel.glb_disagrees",
+                  "message": "the GLB of LMP-0007 does not depict its STEP shape"
+                },
+                "warnings": []
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "status": "pass",
+                "seconds": 2.4,
+                "warnings": [
+                  "fillet radius clamped to 0.4 mm on a cosmetic edge"
+                ],
+                "record": "parts/LMP-0003/build.json"
+              },
+              {
+                "pn": "LMP-0006",
+                "status": "pass",
+                "seconds": 1.1,
+                "warnings": [],
+                "record": "parts/LMP-0006/build.json"
+              },
+              {
+                "pn": "LMP-0007",
+                "status": "fail",
+                "seconds": 0.6,
+                "error": {
+                  "code": "kernel.glb_disagrees",
+                  "message": "the GLB of LMP-0007 does not depict its STEP shape"
+                },
+                "warnings": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelPartResult",
+      "valid": [
+        {
+          "pn": "LMP-0005",
+          "status": "fail",
+          "error": {
+            "code": "kernel.model_raised",
+            "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+            "file": "design/parts/LMP-0005/model.py",
+            "line": 42
+          },
+          "warnings": []
+        },
+        {
+          "pn": "LMP-0006",
+          "status": "pass",
+          "warnings": [],
+          "record": "parts/LMP-0006/build.json"
+        },
+        {
+          "pn": "LMP-0008",
+          "status": "fail",
+          "error": {
+            "code": "kernel.worker_died",
+            "message": "the worker building LMP-0008 exited with signal 9"
+          },
+          "warnings": []
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "status": "fail",
+            "error": {
+              "code": "kernel.model_raised",
+              "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+              "file": "design/parts/LMP-0005/model.py",
+              "line": 42
+            },
+            "warnings": []
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0005",
+            "status": "fail",
+            "error": {
+              "code": "kernel.model_raised",
+              "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+              "file": "design/parts/LMP-0005/model.py",
+              "line": 42
+            },
+            "warnings": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "status": "fail",
+            "error": {
+              "code": "kernel.model_raised",
+              "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+              "file": "design/parts/LMP-0005/model.py",
+              "line": 42
+            },
+            "warnings": []
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "status": "pass",
+            "warnings": [],
+            "record": "parts/LMP-0006/build.json"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0006",
+            "status": "pass",
+            "warnings": [],
+            "record": "parts/LMP-0006/build.json",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "status": "pass",
+            "warnings": [],
+            "record": "parts/LMP-0006/build.json"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "status": "fail",
+            "error": {
+              "code": "kernel.worker_died",
+              "message": "the worker building LMP-0008 exited with signal 9"
+            },
+            "warnings": []
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0008",
+            "status": "fail",
+            "error": {
+              "code": "kernel.worker_died",
+              "message": "the worker building LMP-0008 exited with signal 9"
+            },
+            "warnings": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "status": "fail",
+            "error": {
+              "code": "kernel.worker_died",
+              "message": "the worker building LMP-0008 exited with signal 9"
+            },
+            "warnings": []
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelBuildAssembleOutput",
+      "valid": [
+        {
+          "stage": "assemble",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "models": [
+            {
+              "model": "lamp",
+              "files": [
+                {
+                  "path": "/work/lamp/out/models/lamp/product.step",
+                  "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+                },
+                {
+                  "path": "/work/lamp/out/models/lamp/scene.step",
+                  "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "models": [
+              {
+                "model": "lamp",
+                "files": [
+                  {
+                    "path": "/work/lamp/out/models/lamp/product.step",
+                    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+                  },
+                  {
+                    "path": "/work/lamp/out/models/lamp/scene.step",
+                    "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": "assemble",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "models": [
+              {
+                "model": "lamp",
+                "files": [
+                  {
+                    "path": "/work/lamp/out/models/lamp/product.step",
+                    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+                  },
+                  {
+                    "path": "/work/lamp/out/models/lamp/scene.step",
+                    "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+                  }
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "models": [
+              {
+                "model": "lamp",
+                "files": [
+                  {
+                    "path": "/work/lamp/out/models/lamp/product.step",
+                    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+                  },
+                  {
+                    "path": "/work/lamp/out/models/lamp/scene.step",
+                    "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelExportInput",
+      "valid": [
+        {
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ],
+          "parts": [
+            {
+              "pn": "LMP-0003",
+              "colour": "#FF8000",
+              "material": "PETG"
+            }
+          ],
+          "formats": [
+            "stl",
+            "3mf"
+          ],
+          "outputs": [
+            {
+              "pn": "LMP-0003",
+              "format": "stl",
+              "path": "/work/lamp/out/exports/LMP-0003.stl"
+            },
+            {
+              "pn": "LMP-0003",
+              "format": "3mf",
+              "path": "/work/lamp/out/exports/LMP-0003.3mf"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/geometry",
+          "instance": {
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "colour": "#FF8000",
+                "material": "PETG"
+              }
+            ],
+            "formats": [
+              "stl",
+              "3mf"
+            ],
+            "outputs": [
+              {
+                "pn": "LMP-0003",
+                "format": "stl",
+                "path": "/work/lamp/out/exports/LMP-0003.stl"
+              },
+              {
+                "pn": "LMP-0003",
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/LMP-0003.3mf"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "colour": "#FF8000",
+                "material": "PETG"
+              }
+            ],
+            "formats": [
+              "stl",
+              "3mf"
+            ],
+            "outputs": [
+              {
+                "pn": "LMP-0003",
+                "format": "stl",
+                "path": "/work/lamp/out/exports/LMP-0003.stl"
+              },
+              {
+                "pn": "LMP-0003",
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/LMP-0003.3mf"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/geometry",
+          "instance": {
+            "geometry": {
+              "not": "an-array"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "colour": "#FF8000",
+                "material": "PETG"
+              }
+            ],
+            "formats": [
+              "stl",
+              "3mf"
+            ],
+            "outputs": [
+              {
+                "pn": "LMP-0003",
+                "format": "stl",
+                "path": "/work/lamp/out/exports/LMP-0003.stl"
+              },
+              {
+                "pn": "LMP-0003",
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/LMP-0003.3mf"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelExportOutput",
+      "valid": [
+        {
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "files": [
+            {
+              "pn": "LMP-0003",
+              "format": "stl",
+              "path": "/work/lamp/out/exports/LMP-0003.stl",
+              "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+              "bytes": 68484
+            },
+            {
+              "pn": "LMP-0003",
+              "format": "3mf",
+              "path": "/work/lamp/out/exports/LMP-0003.3mf",
+              "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "bytes": 20480
+            }
+          ],
+          "checks": [
+            {
+              "pn": "LMP-0003",
+              "format": "3mf",
+              "closed": true,
+              "outward": true
+            },
+            {
+              "pn": "LMP-0003",
+              "format": "stl",
+              "closed": false,
+              "outward": true,
+              "crack": "edge (12, 13) has one triangle"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kernel",
+          "instance": {
+            "files": [
+              {
+                "pn": "LMP-0003",
+                "format": "stl",
+                "path": "/work/lamp/out/exports/LMP-0003.stl",
+                "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+                "bytes": 68484
+              },
+              {
+                "pn": "LMP-0003",
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/LMP-0003.3mf",
+                "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                "bytes": 20480
+              }
+            ],
+            "checks": [
+              {
+                "pn": "LMP-0003",
+                "format": "3mf",
+                "closed": true,
+                "outward": true
+              },
+              {
+                "pn": "LMP-0003",
+                "format": "stl",
+                "closed": false,
+                "outward": true,
+                "crack": "edge (12, 13) has one triangle"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "files": [
+              {
+                "pn": "LMP-0003",
+                "format": "stl",
+                "path": "/work/lamp/out/exports/LMP-0003.stl",
+                "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+                "bytes": 68484
+              },
+              {
+                "pn": "LMP-0003",
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/LMP-0003.3mf",
+                "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                "bytes": 20480
+              }
+            ],
+            "checks": [
+              {
+                "pn": "LMP-0003",
+                "format": "3mf",
+                "closed": true,
+                "outward": true
+              },
+              {
+                "pn": "LMP-0003",
+                "format": "stl",
+                "closed": false,
+                "outward": true,
+                "crack": "edge (12, 13) has one triangle"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kernel",
+          "instance": {
+            "kernel": [
+              "not-an-object"
+            ],
+            "files": [
+              {
+                "pn": "LMP-0003",
+                "format": "stl",
+                "path": "/work/lamp/out/exports/LMP-0003.stl",
+                "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+                "bytes": 68484
+              },
+              {
+                "pn": "LMP-0003",
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/LMP-0003.3mf",
+                "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                "bytes": 20480
+              }
+            ],
+            "checks": [
+              {
+                "pn": "LMP-0003",
+                "format": "3mf",
+                "closed": true,
+                "outward": true
+              },
+              {
+                "pn": "LMP-0003",
+                "format": "stl",
+                "closed": false,
+                "outward": true,
+                "crack": "edge (12, 13) has one triangle"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelInspectInput",
+      "valid": [
+        {
+          "operation": "step_query",
+          "step": {
+            "path": "/work/study/bracket.step",
+            "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+          },
+          "select": {
+            "kind": "bounds"
+          }
+        },
+        {
+          "operation": "diff",
+          "budget_s": 25,
+          "pairs": [
+            {
+              "pn": "LMP-0003",
+              "a": {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              },
+              "b": {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                  "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                  "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                },
+                "source": "reused"
+              }
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "step": {
+              "path": "/work/study/bracket.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            "select": {
+              "kind": "bounds"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "step_query",
+            "step": {
+              "path": "/work/study/bracket.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            "select": {
+              "kind": "bounds"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "step": {
+              "path": "/work/study/bracket.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            "select": {
+              "kind": "bounds"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "budget_s": 25,
+            "pairs": [
+              {
+                "pn": "LMP-0003",
+                "a": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                    "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                  },
+                  "source": "reused"
+                },
+                "b": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                    "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                  },
+                  "source": "reused"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "diff",
+            "budget_s": 25,
+            "pairs": [
+              {
+                "pn": "LMP-0003",
+                "a": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                    "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                  },
+                  "source": "reused"
+                },
+                "b": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                    "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                  },
+                  "source": "reused"
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "budget_s": 25,
+            "pairs": [
+              {
+                "pn": "LMP-0003",
+                "a": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                    "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                  },
+                  "source": "reused"
+                },
+                "b": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                    "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                  },
+                  "source": "reused"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelPartRef",
+      "valid": [
+        {
+          "pn": "LMP-0003"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0003",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelFaceRef",
+      "valid": [
+        {
+          "pn": "LMP-0003",
+          "face": 12
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "face": 12
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0003",
+            "face": 12,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "face": 12
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelPointRef",
+      "valid": [
+        {
+          "point": [
+            0,
+            0,
+            12.5
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/point",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "point": [
+              0,
+              0,
+              12.5
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/point",
+          "instance": {
+            "point": {
+              "not": "an-array"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelMeasureInput",
+      "valid": [
+        {
+          "operation": "measure",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ],
+          "from": {
+            "pn": "LMP-0003",
+            "face": 12
+          },
+          "to": {
+            "point": [
+              0,
+              0,
+              12.5
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "from": {
+              "pn": "LMP-0003",
+              "face": 12
+            },
+            "to": {
+              "point": [
+                0,
+                0,
+                12.5
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "measure",
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "from": {
+              "pn": "LMP-0003",
+              "face": 12
+            },
+            "to": {
+              "point": [
+                0,
+                0,
+                12.5
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "from": {
+              "pn": "LMP-0003",
+              "face": 12
+            },
+            "to": {
+              "point": [
+                0,
+                0,
+                12.5
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelSectionInput",
+      "valid": [
+        {
+          "operation": "section",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/out/verified/LMP-0003.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/out/verified/LMP-0003.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            }
+          ],
+          "plane": {
+            "origin": [
+              0,
+              0,
+              6
+            ],
+            "normal": [
+              0,
+              0,
+              1
+            ]
+          },
+          "parts": [
+            "LMP-0003"
+          ],
+          "svg": "/work/lamp/out/section.svg"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "plane": {
+              "origin": [
+                0,
+                0,
+                6
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ]
+            },
+            "parts": [
+              "LMP-0003"
+            ],
+            "svg": "/work/lamp/out/section.svg"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "section",
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "plane": {
+              "origin": [
+                0,
+                0,
+                6
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ]
+            },
+            "parts": [
+              "LMP-0003"
+            ],
+            "svg": "/work/lamp/out/section.svg",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0003.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0003.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "plane": {
+              "origin": [
+                0,
+                0,
+                6
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ]
+            },
+            "parts": [
+              "LMP-0003"
+            ],
+            "svg": "/work/lamp/out/section.svg"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelMassPropsInput",
+      "valid": [
+        {
+          "operation": "mass_props",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ],
+          "densities": [
+            {
+              "pn": "LMP-0003",
+              "gPerCm3": 1.27
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "densities": [
+              {
+                "pn": "LMP-0003",
+                "gPerCm3": 1.27
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "mass_props",
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "densities": [
+              {
+                "pn": "LMP-0003",
+                "gPerCm3": 1.27
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "densities": [
+              {
+                "pn": "LMP-0003",
+                "gPerCm3": 1.27
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelInterferenceInput",
+      "valid": [
+        {
+          "operation": "interference",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ],
+          "occurrences": [
+            {
+              "occurrence": "arm-lower",
+              "pn": "LMP-0003",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "occurrence": "arm-upper",
+              "pn": "LMP-0003",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                11,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "pairs": [
+            {
+              "a": "arm-lower",
+              "b": "arm-upper"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "arm-lower",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "arm-upper",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  11,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "pairs": [
+              {
+                "a": "arm-lower",
+                "b": "arm-upper"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "interference",
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "arm-lower",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "arm-upper",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  11,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "pairs": [
+              {
+                "a": "arm-lower",
+                "b": "arm-upper"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "arm-lower",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "arm-upper",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  11,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "pairs": [
+              {
+                "a": "arm-lower",
+                "b": "arm-upper"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelInspectPartsInput",
+      "valid": [
+        {
+          "operation": "inspect",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "inspect",
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStepQueryInput",
+      "valid": [
+        {
+          "operation": "step_query",
+          "step": {
+            "path": "/work/study/bracket.step",
+            "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+          },
+          "select": {
+            "kind": "distance",
+            "from": {
+              "face": 3
+            },
+            "to": {
+              "point": [
+                0,
+                0,
+                12.5
+              ]
+            }
+          }
+        },
+        {
+          "operation": "step_query",
+          "step": {
+            "path": "/work/study/bracket.step",
+            "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+          },
+          "select": {
+            "kind": "faces"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "step": {
+              "path": "/work/study/bracket.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            "select": {
+              "kind": "distance",
+              "from": {
+                "face": 3
+              },
+              "to": {
+                "point": [
+                  0,
+                  0,
+                  12.5
+                ]
+              }
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "step_query",
+            "step": {
+              "path": "/work/study/bracket.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            "select": {
+              "kind": "distance",
+              "from": {
+                "face": 3
+              },
+              "to": {
+                "point": [
+                  0,
+                  0,
+                  12.5
+                ]
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "step": {
+              "path": "/work/study/bracket.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            "select": {
+              "kind": "distance",
+              "from": {
+                "face": 3
+              },
+              "to": {
+                "point": [
+                  0,
+                  0,
+                  12.5
+                ]
+              }
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "step": {
+              "path": "/work/study/bracket.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            "select": {
+              "kind": "faces"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "step_query",
+            "step": {
+              "path": "/work/study/bracket.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            "select": {
+              "kind": "faces"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "step": {
+              "path": "/work/study/bracket.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            "select": {
+              "kind": "faces"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStepFaces",
+      "valid": [
+        {
+          "kind": "faces"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "faces",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStepBounds",
+      "valid": [
+        {
+          "kind": "bounds"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "bounds",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStepDistance",
+      "valid": [
+        {
+          "kind": "distance",
+          "from": {
+            "face": 3
+          },
+          "to": {
+            "face": 8
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {
+            "from": {
+              "face": 3
+            },
+            "to": {
+              "face": 8
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "distance",
+            "from": {
+              "face": 3
+            },
+            "to": {
+              "face": 8
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345,
+            "from": {
+              "face": 3
+            },
+            "to": {
+              "face": 8
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStepFace",
+      "valid": [
+        {
+          "face": 3
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/face",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "face": 3,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/face",
+          "instance": {
+            "face": "not-a-number"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelDiffInput",
+      "valid": [
+        {
+          "operation": "diff",
+          "budget_s": 3,
+          "pairs": [
+            {
+              "pn": "LMP-0003",
+              "a": {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "reused"
+              },
+              "b": {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                  "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                  "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                },
+                "source": "reused"
+              }
+            },
+            {
+              "pn": "LMP-0010",
+              "b": {
+                "pn": "LMP-0010",
+                "step": {
+                  "path": "/work/lamp/out/verified/LMP-0010.step",
+                  "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+                },
+                "glb": {
+                  "path": "/work/lamp/out/verified/LMP-0010.glb",
+                  "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+                },
+                "source": "built"
+              }
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "budget_s": 3,
+            "pairs": [
+              {
+                "pn": "LMP-0003",
+                "a": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                    "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                  },
+                  "source": "reused"
+                },
+                "b": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                    "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                  },
+                  "source": "reused"
+                }
+              },
+              {
+                "pn": "LMP-0010",
+                "b": {
+                  "pn": "LMP-0010",
+                  "step": {
+                    "path": "/work/lamp/out/verified/LMP-0010.step",
+                    "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/out/verified/LMP-0010.glb",
+                    "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+                  },
+                  "source": "built"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "diff",
+            "budget_s": 3,
+            "pairs": [
+              {
+                "pn": "LMP-0003",
+                "a": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                    "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                  },
+                  "source": "reused"
+                },
+                "b": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                    "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                  },
+                  "source": "reused"
+                }
+              },
+              {
+                "pn": "LMP-0010",
+                "b": {
+                  "pn": "LMP-0010",
+                  "step": {
+                    "path": "/work/lamp/out/verified/LMP-0010.step",
+                    "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/out/verified/LMP-0010.glb",
+                    "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+                  },
+                  "source": "built"
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "budget_s": 3,
+            "pairs": [
+              {
+                "pn": "LMP-0003",
+                "a": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                    "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                  },
+                  "source": "reused"
+                },
+                "b": {
+                  "pn": "LMP-0003",
+                  "step": {
+                    "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                    "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+                  },
+                  "source": "reused"
+                }
+              },
+              {
+                "pn": "LMP-0010",
+                "b": {
+                  "pn": "LMP-0010",
+                  "step": {
+                    "path": "/work/lamp/out/verified/LMP-0010.step",
+                    "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+                  },
+                  "glb": {
+                    "path": "/work/lamp/out/verified/LMP-0010.glb",
+                    "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+                  },
+                  "source": "built"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelDiffPair",
+      "valid": [
+        {
+          "pn": "LMP-0003",
+          "a": {
+            "pn": "LMP-0003",
+            "step": {
+              "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+              "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            },
+            "glb": {
+              "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+              "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+            },
+            "source": "reused"
+          },
+          "b": {
+            "pn": "LMP-0003",
+            "step": {
+              "path": "/work/lamp/.benchhand/objects/44/4444.step",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "glb": {
+              "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+              "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+            },
+            "source": "reused"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "a": {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            },
+            "b": {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+              },
+              "source": "reused"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0003",
+            "a": {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            },
+            "b": {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+              },
+              "source": "reused"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "a": {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            },
+            "b": {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/44/4444.step",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+              },
+              "source": "reused"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelMeasureOutput",
+      "valid": [
+        {
+          "operation": "measure",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "values": {
+            "distance_mm": 12.5,
+            "method": "exact"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "distance_mm": 12.5,
+              "method": "exact"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "measure",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "distance_mm": 12.5,
+              "method": "exact"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "distance_mm": 12.5,
+              "method": "exact"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelSectionOutput",
+      "valid": [
+        {
+          "operation": "section",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "values": {
+            "area_mm2": 480,
+            "perimeter_mm": 104,
+            "svg": "/work/lamp/out/section.svg"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "area_mm2": 480,
+              "perimeter_mm": 104,
+              "svg": "/work/lamp/out/section.svg"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "section",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "area_mm2": 480,
+              "perimeter_mm": 104,
+              "svg": "/work/lamp/out/section.svg"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "area_mm2": 480,
+              "perimeter_mm": 104,
+              "svg": "/work/lamp/out/section.svg"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelMassPropsOutput",
+      "valid": [
+        {
+          "operation": "mass_props",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "volume_mm3": 43070.75,
+                "mass_g": 54.7,
+                "centre_mm": [
+                  50,
+                  0,
+                  6
+                ]
+              },
+              {
+                "pn": "LMP-0004",
+                "volume_mm3": 1200,
+                "centre_mm": [
+                  10,
+                  5,
+                  3
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "volume_mm3": 43070.75,
+                  "mass_g": 54.7,
+                  "centre_mm": [
+                    50,
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "pn": "LMP-0004",
+                  "volume_mm3": 1200,
+                  "centre_mm": [
+                    10,
+                    5,
+                    3
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "mass_props",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "volume_mm3": 43070.75,
+                  "mass_g": 54.7,
+                  "centre_mm": [
+                    50,
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "pn": "LMP-0004",
+                  "volume_mm3": 1200,
+                  "centre_mm": [
+                    10,
+                    5,
+                    3
+                  ]
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "volume_mm3": 43070.75,
+                  "mass_g": 54.7,
+                  "centre_mm": [
+                    50,
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "pn": "LMP-0004",
+                  "volume_mm3": 1200,
+                  "centre_mm": [
+                    10,
+                    5,
+                    3
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelInterferenceOutput",
+      "valid": [
+        {
+          "operation": "interference",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "values": {
+            "pairs": [
+              {
+                "a": "arm-lower",
+                "b": "arm-upper",
+                "overlap_mm3": 3.75
+              }
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "pairs": [
+                {
+                  "a": "arm-lower",
+                  "b": "arm-upper",
+                  "overlap_mm3": 3.75
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "interference",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "pairs": [
+                {
+                  "a": "arm-lower",
+                  "b": "arm-upper",
+                  "overlap_mm3": 3.75
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "pairs": [
+                {
+                  "a": "arm-lower",
+                  "b": "arm-upper",
+                  "overlap_mm3": 3.75
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelInspectPartsOutput",
+      "valid": [
+        {
+          "operation": "inspect",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "valid": true,
+                "solids": 1,
+                "strict_boolean": {
+                  "status": "fail",
+                  "failures": [
+                    "BOPAlgo_AlertSelfInterferingShape on the thread"
+                  ]
+                },
+                "faces": 42,
+                "bounds_mm": {
+                  "min": [
+                    -20,
+                    -6,
+                    0
+                  ],
+                  "max": [
+                    120,
+                    6,
+                    12
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "valid": true,
+                  "solids": 1,
+                  "strict_boolean": {
+                    "status": "fail",
+                    "failures": [
+                      "BOPAlgo_AlertSelfInterferingShape on the thread"
+                    ]
+                  },
+                  "faces": 42,
+                  "bounds_mm": {
+                    "min": [
+                      -20,
+                      -6,
+                      0
+                    ],
+                    "max": [
+                      120,
+                      6,
+                      12
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "inspect",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "valid": true,
+                  "solids": 1,
+                  "strict_boolean": {
+                    "status": "fail",
+                    "failures": [
+                      "BOPAlgo_AlertSelfInterferingShape on the thread"
+                    ]
+                  },
+                  "faces": 42,
+                  "bounds_mm": {
+                    "min": [
+                      -20,
+                      -6,
+                      0
+                    ],
+                    "max": [
+                      120,
+                      6,
+                      12
+                    ]
+                  }
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "valid": true,
+                  "solids": 1,
+                  "strict_boolean": {
+                    "status": "fail",
+                    "failures": [
+                      "BOPAlgo_AlertSelfInterferingShape on the thread"
+                    ]
+                  },
+                  "faces": 42,
+                  "bounds_mm": {
+                    "min": [
+                      -20,
+                      -6,
+                      0
+                    ],
+                    "max": [
+                      120,
+                      6,
+                      12
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStepQueryOutput",
+      "valid": [
+        {
+          "operation": "step_query",
+          "kernel": {
+            "name": "cadquery",
+            "version": "2.5.2"
+          },
+          "values": {
+            "bounds_mm": {
+              "min": [
+                0,
+                0,
+                0
+              ],
+              "max": [
+                40,
+                20,
+                3
+              ]
+            }
+          }
+        },
+        {
+          "operation": "step_query",
+          "kernel": {
+            "name": "cadquery",
+            "version": "2.5.2"
+          },
+          "values": {
+            "distance_mm": 17
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "values": {
+              "bounds_mm": {
+                "min": [
+                  0,
+                  0,
+                  0
+                ],
+                "max": [
+                  40,
+                  20,
+                  3
+                ]
+              }
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "step_query",
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "values": {
+              "bounds_mm": {
+                "min": [
+                  0,
+                  0,
+                  0
+                ],
+                "max": [
+                  40,
+                  20,
+                  3
+                ]
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "values": {
+              "bounds_mm": {
+                "min": [
+                  0,
+                  0,
+                  0
+                ],
+                "max": [
+                  40,
+                  20,
+                  3
+                ]
+              }
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "values": {
+              "distance_mm": 17
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "step_query",
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "values": {
+              "distance_mm": 17
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "values": {
+              "distance_mm": 17
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStepFacesValue",
+      "valid": [
+        {
+          "faces": 18
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/faces",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "faces": 18,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/faces",
+          "instance": {
+            "faces": "not-a-number"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStepBoundsValue",
+      "valid": [
+        {
+          "bounds_mm": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              40,
+              20,
+              3
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/bounds_mm",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "bounds_mm": {
+              "min": [
+                0,
+                0,
+                0
+              ],
+              "max": [
+                40,
+                20,
+                3
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/bounds_mm",
+          "instance": {
+            "bounds_mm": [
+              "not-an-object"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelStepDistanceValue",
+      "valid": [
+        {
+          "distance_mm": 17
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/distance_mm",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "distance_mm": 17,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/distance_mm",
+          "instance": {
+            "distance_mm": "not-a-number"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelDiffOutput",
+      "valid": [
+        {
+          "operation": "diff",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "rows": [
+            {
+              "pn": "LMP-0003",
+              "state": "changed",
+              "method": "exact",
+              "shared_mm3": 41250.5,
+              "a_only_mm3": 0,
+              "b_only_mm3": 1820.25
+            },
+            {
+              "pn": "LMP-0010",
+              "state": "unknown",
+              "method": "unknown",
+              "reason": "budget"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "rows": [
+              {
+                "pn": "LMP-0003",
+                "state": "changed",
+                "method": "exact",
+                "shared_mm3": 41250.5,
+                "a_only_mm3": 0,
+                "b_only_mm3": 1820.25
+              },
+              {
+                "pn": "LMP-0010",
+                "state": "unknown",
+                "method": "unknown",
+                "reason": "budget"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "diff",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "rows": [
+              {
+                "pn": "LMP-0003",
+                "state": "changed",
+                "method": "exact",
+                "shared_mm3": 41250.5,
+                "a_only_mm3": 0,
+                "b_only_mm3": 1820.25
+              },
+              {
+                "pn": "LMP-0010",
+                "state": "unknown",
+                "method": "unknown",
+                "reason": "budget"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "rows": [
+              {
+                "pn": "LMP-0003",
+                "state": "changed",
+                "method": "exact",
+                "shared_mm3": 41250.5,
+                "a_only_mm3": 0,
+                "b_only_mm3": 1820.25
+              },
+              {
+                "pn": "LMP-0010",
+                "state": "unknown",
+                "method": "unknown",
+                "reason": "budget"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelQueryInvalidOutput",
+      "valid": [
+        {
+          "operation": "step_query",
+          "kernel": {
+            "name": "cadquery",
+            "version": "2.5.2"
+          },
+          "invalid": {
+            "code": "kernel.query_invalid",
+            "message": "face 40 is not in the file, which has 18 faces"
+          }
+        },
+        {
+          "operation": "diff",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "invalid": {
+            "code": "kernel.geometry_mismatch",
+            "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "invalid": {
+              "code": "kernel.query_invalid",
+              "message": "face 40 is not in the file, which has 18 faces"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "step_query",
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "invalid": {
+              "code": "kernel.query_invalid",
+              "message": "face 40 is not in the file, which has 18 faces"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "cadquery",
+              "version": "2.5.2"
+            },
+            "invalid": {
+              "code": "kernel.query_invalid",
+              "message": "face 40 is not in the file, which has 18 faces"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "invalid": {
+              "code": "kernel.geometry_mismatch",
+              "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "diff",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "invalid": {
+              "code": "kernel.geometry_mismatch",
+              "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "invalid": {
+              "code": "kernel.geometry_mismatch",
+              "message": "the STEP of LMP-0003 on side A does not hash to its sha256"
+            }
           }
         }
       ]

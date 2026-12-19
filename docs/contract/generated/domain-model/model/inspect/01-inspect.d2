@@ -1,0 +1,111 @@
+...@../../classes
+direction: right
+
+"aggregate__model_inspect": {
+  class: aggregate
+  label: "inspect"
+  "model_inspect": {
+    class: union
+    label: "inspect  «abstract»"
+    shape: sql_table
+    "operation": "discriminator" { constraint: "req" }
+  }
+  "model_inspect__MeasurePayload": {
+    class: owned
+    label: "MeasurePayload  «type»"
+    shape: sql_table
+    "operation": "const measure" { constraint: "req" }
+    "distance_mm": "number" { constraint: "req" }
+    "method": "const exact" { constraint: "req" }
+  }
+  "model_inspect__SectionPayload": {
+    class: owned
+    label: "SectionPayload  «type»"
+    shape: sql_table
+    "operation": "const section" { constraint: "req" }
+    "area_mm2": "number" { constraint: "req" }
+    "perimeter_mm": "number" { constraint: "req" }
+    "svg": "ProjectPath"
+  }
+  "model_inspect__MassPropsPayload": {
+    class: owned
+    label: "MassPropsPayload  «type»"
+    shape: sql_table
+    "operation": "const mass_props" { constraint: "req" }
+    "parts": "object[0..5000]" { constraint: "req" }
+  }
+  "model_inspect__MassPropsPayload__parts": {
+    class: owned
+    label: "MassPropsPayload.parts  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "volume_mm3": "number" { constraint: "req" }
+    "mass_g": "number"
+    "centre_mm": "number[3]" { constraint: "req" }
+  }
+  "model_inspect__InterferencePayload": {
+    class: owned
+    label: "InterferencePayload  «type»"
+    shape: sql_table
+    "operation": "const interference" { constraint: "req" }
+    "pairs": "object[0..10000]" { constraint: "req" }
+  }
+  "model_inspect__InterferencePayload__pairs": {
+    class: owned
+    label: "InterferencePayload.pairs  «type»"
+    shape: sql_table
+    "a": "KernelSlug" { constraint: "req" }
+    "b": "KernelSlug" { constraint: "req" }
+    "overlap_mm3": "number" { constraint: "req" }
+  }
+  "model_inspect__InspectPartsPayload": {
+    class: owned
+    label: "InspectPartsPayload  «type»"
+    shape: sql_table
+    "operation": "const inspect" { constraint: "req" }
+    "parts": "object[0..5000]"
+    "step": "KernelStepQueryValues"
+  }
+  "model_inspect__InspectPartsPayload__parts": {
+    class: owned
+    label: "InspectPartsPayload.parts  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "valid": "boolean" { constraint: "req" }
+    "solids": "integer" { constraint: "req" }
+    "strict_boolean": "object" { constraint: "req" }
+    "faces": "integer" { constraint: "req" }
+    "bounds_mm": "InspectBounds" { constraint: "req" }
+  }
+  "model_inspect__InspectPartsPayload__parts__strict_boolean": {
+    class: owned
+    label: "InspectPartsPayload.parts.strict_boolean  «type»"
+    shape: sql_table
+    "status": "KernelStrictBooleanStatus = pass|fail|not_run" { constraint: "req" }
+    "failures": "KernelText[0..64]" { constraint: "req" }
+  }
+  "model_inspect__InspectBounds": {
+    class: owned
+    label: "InspectBounds  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelStepQueryValues": {
+  class: stub
+  label: "KernelStepQueryValues\n(provider/protocol)"
+  link: "../../provider/protocol/07-kernelstepqueryoutput.svg"
+}
+
+"aggregate__model_inspect"."model_inspect__MeasurePayload" -> "aggregate__model_inspect"."model_inspect": { class: inheritance }
+"aggregate__model_inspect"."model_inspect__SectionPayload" -> "aggregate__model_inspect"."model_inspect": { class: inheritance }
+"aggregate__model_inspect"."model_inspect__MassPropsPayload" -> "aggregate__model_inspect"."model_inspect": { class: inheritance }
+"aggregate__model_inspect"."model_inspect__InterferencePayload" -> "aggregate__model_inspect"."model_inspect": { class: inheritance }
+"aggregate__model_inspect"."model_inspect__InspectPartsPayload" -> "aggregate__model_inspect"."model_inspect": { class: inheritance }
+"aggregate__model_inspect"."model_inspect__MassPropsPayload"."parts" -> "aggregate__model_inspect"."model_inspect__MassPropsPayload__parts": "parts [0..5000]" { class: composition }
+"aggregate__model_inspect"."model_inspect__InterferencePayload"."pairs" -> "aggregate__model_inspect"."model_inspect__InterferencePayload__pairs": "pairs [0..10000]" { class: composition }
+"aggregate__model_inspect"."model_inspect__InspectPartsPayload__parts"."strict_boolean" -> "aggregate__model_inspect"."model_inspect__InspectPartsPayload__parts__strict_boolean": "strict_boolean [1]" { class: composition }
+"aggregate__model_inspect"."model_inspect__InspectPartsPayload__parts"."bounds_mm" -> "aggregate__model_inspect"."model_inspect__InspectBounds": "bounds_mm [1]" { class: composition }
+"aggregate__model_inspect"."model_inspect__InspectPartsPayload"."parts" -> "aggregate__model_inspect"."model_inspect__InspectPartsPayload__parts": "parts [0..5000]" { class: composition }
+"aggregate__model_inspect"."model_inspect__InspectPartsPayload"."step" -> "stub__provider_protocol__KernelStepQueryValues": "step [0..1]" { class: association }

@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/server/contracts-describe.schema.json",
+  "title": "contracts.describe arguments, provisional",
+  "description": "Provisional: the arguments of contracts.describe, which reads a schema bundled with the installed package and writes nothing (spec 014, FR-048). The root carries the ContractsDescribeTool descriptor, and the payload is DescribePayload. An $id that isn't published, or a field that isn't an enumerated property of it, is refused with flow.guide as the next action, never a payload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id"
+  ],
+  "properties": {
+    "schema_id": {
+      "$ref": "#/$defs/published_schema_id"
+    },
+    "field": {
+      "description": "A JSON Pointer (RFC 6901) into the schema to an enumerated property; absent asks for the whole schema",
+      "type": "string",
+      "pattern": "^(/([^~/]|~[01])*)*$"
+    }
+  },
+  "examples": [
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
+      "field": "/$defs/stage"
+    }
+  ],
+  "$defs": {
+    "DescribePayload": {
+      "description": "A published schema, whole without field, or the accepted values of the field asked for, in schema order (spec 014, FR-048). Exactly one of schema and values is present. That the schema is the bundled one byte for byte, and that values follow the schema's order, are tool rules, not schema rules",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_id",
+        "version",
+        "digest"
+      ],
+      "properties": {
+        "schema_id": {
+          "description": "The schema described, as asked",
+          "$ref": "#/$defs/published_schema_id"
+        },
+        "version": {
+          "description": "The schema's x-version",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+        },
+        "digest": {
+          "description": "sha256 of the schema, from the shared digest helper",
+          "$ref": "../record/common.schema.json#/$defs/sha256"
+        },
+        "schema": {
+          "description": "The whole published schema; present exactly when the call gave no field",
+          "type": "object"
+        },
+        "values": {
+          "description": "The accepted values of the field asked for, in schema order; present exactly when the call gave a field",
+          "type": "array"
+        }
+      },
+      "if": {
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "values"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "values"
+        ]
+      },
+      "examples": [
+        {
+          "schema_id": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
+          "version": "2.0.0",
+          "digest": "46b1d18383c89b75231420719c0290940581826f46a79387bb5a94dad2fea290",
+          "values": [
+            "ground",
+            "intent",
+            "specify",
+            "concept",
+            "layout",
+            "parts",
+            "detail",
+            "bom",
+            "analysis",
+            "critique",
+            "reconcile",
+            "design_freeze",
+            "release"
+          ]
+        }
+      ]
+    },
+    "published_schema_id": {
+      "description": "A published schema's $id: https://benchhand.github.io/benchhand/contracts/<dir>/<name>.schema.json, with no fragment",
+      "type": "string",
+      "pattern": "^https://benchhand\\.github\\.io/benchhand/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$"
+    }
+  }
+}

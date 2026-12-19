@@ -11,6 +11,7 @@ gives the variables the CEL program reads. Nothing is cached: each call reads it
 
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -20,6 +21,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     AnswerFacts,
     BomFacts,
     CheckId,
+    CommitmentFacts,
     CommitmentStates,
     ConceptFacts,
     CritiqueFacts,
@@ -46,12 +48,14 @@ from benchhand_contracts.models.flow.activation_schema import (
     UnconfirmedDecisions,
     VersionFacts,
 )
-from benchhand_contracts.models.flow.flow_schema import TransitionRequest
+from benchhand_contracts.models.flow.flow_schema import FlowPhase, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.decision_schema import Status
 from pydantic import ValidationError
 
 from benchhand_core.flow.cel import FlowCel
+from benchhand_core.flow.commitment_facts import NO_HISTORY, BasisHistory, commitment_facts
+from benchhand_core.flow.decision_request import IntervalAcceptance, IntervalFacts, accepting_decision
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.flow.findings import PROFILE_CHECK_UNAVAILABLE
@@ -65,17 +69,25 @@ from benchhand_core.flow.gates import (
     judged_on,
     previous_human_gate,
 )
+from benchhand_core.flow.interval_credit import accepted_interval_version
+from benchhand_core.flow.item_states import ItemStates
 from benchhand_core.flow.merge import gate_requirements
+from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
-from benchhand_core.record.evidence.built import FULL_CHECK_BUNDLE, BundleKind, Packet
+from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
+from benchhand_core.flow.version_findings import version_findings
+from benchhand_core.record.evidence.assess import replacement_evidence
+from benchhand_core.record.evidence.built import FULL_CHECK_BUNDLE, BuiltVersion, BundleKind, Packet
 from benchhand_core.record.evidence.reader import (
     BuiltVersionChangedError,
     BuiltVersionError,
+    BuiltVersionManifestError,
     VersionRef,
     label_of,
     read_built_version,
 )
-from benchhand_core.record.model import Record
+from benchhand_core.record.model import Record, cites_approval
+from benchhand_core.record.rules.assembly import AssemblyTooLargeError
 
 __all__ = [
     "FULL_CHECK_BUNDLE",
@@ -87,9 +99,13 @@ __all__ = [
     "edge_activation",
     "gate_activation",
     "gate_context",
+    "gate_phase",
+    "interval_acceptances",
+    "interval_facts",
     "read_sealed_version",
     "record_facts",
     "refused_sealed_version",
+    "routed_versions",
     "sealed_version",
 ]
 
@@ -116,22 +132,36 @@ def bindings(activation: ContractModel) -> dict[str, object]:
     return activation.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-def answer_facts(request: TransitionRequest, provisional: ProvisionalFacts | None) -> AnswerFacts:
+def answer_facts(
+    request: TransitionRequest, provisional: ProvisionalFacts | None, accepts_intervals: str | None = None
+) -> AnswerFacts:
     """The approval in a human step's request. Only an approval with the user's quoted words approves: no
     approval, a blank quote or a VOID reads `approved: false` (FR-012). The request contract already refuses a
     blank quote; the strip keeps that true here too. The request names no provisional decision: it cites the one
     the activation resolves by gate and version (spec 012, FR-010), and none when none resolves, so a human
-    requirement that needs it fails closed."""
+    requirement that needs it fails closed. Nor does it name the decision that accepts the full sweep's unproved
+    intervals: it cites `accepts_intervals`, the one the engine supplies from the record (FR-011), when one does."""
     quote = request.approval.quote.strip() if request.approval is not None else ""
     approved = request.decision != "void" and quote != ""
     cites = [provisional.id] if provisional is not None else []
+    if accepts_intervals is not None:
+        cites.append(accepts_intervals)
     return AnswerFacts(present=True, approved=approved, cites=cites)
 
 
 def _selection_decided(record: Record) -> bool:
+    """Whether the selection's assessment cites an approving decision (`cites_approval`): an id that names no
+    decision, or one that approves nothing such as a recheck record, gives the gate no credit (spec 013, FR-043)."""
     selection = record.manufacturing.get("selection")
     assessment = getattr(selection, "assessment", None)
-    return assessment is not None and assessment.decision is not None
+    return assessment is not None and cites_approval(assessment.decision, record.decisions)
+
+
+def _frozen(record: Record) -> bool:
+    """Whether the record holds a freeze whose decision approves (`cites_approval`), the same check record
+    validation reports a non-approving freeze citation by (spec 013, FR-043)."""
+    frozen = record.product.flow.frozen
+    return frozen is not None and cites_approval(frozen.decision, record.decisions)
 
 
 def record_facts(record: Record, facts: FactReader) -> RecordFacts:
@@ -159,7 +189,7 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
             MadePartFacts(pn=pn, manufacturing_outputs=ManufacturingOutputsFacts(complete=False))
             for pn in made
         ],
-        frozen=Presence(present=record.product.flow.frozen is not None),
+        frozen=Presence(present=_frozen(record)),
         # STUB(bhn-bdbzh): the approved profile's settings.
         flow=RecordFlowFacts(profile=[]),
         profile=ProfileFacts(findings=[_PROFILE_UNAVAILABLE]),
@@ -174,13 +204,17 @@ class SealedVersion:
     never reads as absent: a stale full check forms or keeps a pending VOID, any stale bundle voids an approval on
     the version and keeps a provisional gate from `full_passed` there (ADR-0026, amendment of 2026-12-16).
     `evidence` is the fast checks' result files and `full_evidence` the full check's packet, which a staged gate's
-    human step cites (FR-032)."""
+    human step cites (FR-032). `packets` are the version's check packets, whose findings `routed_versions` routes.
+    `replacements` are the ledger entry ids the evidence assessor takes as replacement evidence on the version
+    (`assess.replacement_evidence`); none for a version not read from its folder, so no resolution rests on them."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
     stale: frozenset[BundleKind] = frozenset()
     evidence: tuple[str, ...] = ()
     full_evidence: tuple[str, ...] = ()
+    packets: tuple[Packet, ...] = ()
+    replacements: frozenset[str] = frozenset()
 
     @property
     def checks(self) -> VersionChecks:
@@ -252,6 +286,7 @@ def sealed_version(
         drawings=[_DRAWING_NOT_ASSESSED],
         # STUB(bhn-bdbzh): expected.match_expected fills failed, expected_checks and results, and the
         # provisional step's prerequisites fill provisional_checks; an absent provisional_checks fails closed.
+        # `findings` is filled by `gate_context`, which routes them over every version it reads.
         failed=[],
         outputs=[],
         expected_checks=[],
@@ -265,15 +300,20 @@ def sealed_version(
     full = tuple(
         f"{packet.bundle}/result.json" for packet in packets if _is_full_bundle(label, packet.bundle)
     )
-    return SealedVersion(facts, _full_check(label, packets), stale, evidence, full)
+    return SealedVersion(
+        facts, _full_check(label, packets), stale, evidence, full_evidence=full, packets=tuple(packets)
+    )
 
 
 def refused_sealed_version(label: str, refused: BuiltVersionError) -> SealedVersion | None:
     """What built `label`, whose read refused as `refused`, gives the gates: a folder that doesn't match its manifest
-    is no packet read and every kind of its check bundles stale, never not built (ADR-0026, amendment of
-    2026-12-16); any other refusal is not built (None)."""
+    (ADR-0026, amendment of 2026-12-16), or a manifest that is there but doesn't read or breaks its contract, such
+    as a malformed `carried` list (review delta1 of bhn-nshgn), is no packet read and every kind of its check
+    bundles stale, never not built; any other refusal is not built (None)."""
     if isinstance(refused, BuiltVersionChangedError):
         return sealed_version(label, refused.manifest_sha256, (), frozenset(BundleKind))
+    if isinstance(refused, BuiltVersionManifestError):
+        return sealed_version(label, None, (), frozenset(BundleKind))
     return None
 
 
@@ -292,14 +332,53 @@ def read_sealed_version(
     except BuiltVersionError as refused:
         return refused_sealed_version(label_of(label), refused)
     stale = frozenset(bundle.kind for bundle in built.stale_bundles)
-    return sealed_version(built.label, built.manifest_sha256, built.packets, stale)
+    found = sealed_version(built.label, built.manifest_sha256, built.packets, stale)
+    return replace(found, replacements=_replacements(record, built))
+
+
+def _replacements(record: Record, built: BuiltVersion) -> frozenset[str]:
+    """The ledger entry ids the evidence assessor takes as replacement evidence on `built`; none for a record past
+    the size budget, which the assessor refuses. Today's date only judges a ledger waiver's validity, and a waived
+    entry never stands as replacement evidence, so no pass turns on it."""
+    try:
+        return replacement_evidence(record, built, datetime.date.today())
+    except AssemblyTooLargeError:
+        return frozenset()
+
+
+def interval_acceptances(record: Record) -> tuple[IntervalAcceptance, ...]:
+    """Each decision of `record` that accepts the unproved between-sample intervals of a version's full sweep, with
+    that version, in id order (spec 012, FR-011, FR-051): an accepted design decision with an
+    `accepts_unproved_intervals` scope (`accepted_interval_version`, the resolver the replay reads too). A proposed,
+    rejected or superseded one accepts nothing."""
+    found = []
+    for decision in sorted(record.decisions.values(), key=lambda d: d.id):
+        version = accepted_interval_version(decision)
+        if version is not None:
+            found.append(IntervalAcceptance(id=decision.id, version=version))
+    return tuple(found)
+
+
+def interval_facts(record: Record, full: FullCheckFacts | None) -> IntervalFacts | None:
+    """What the full check `full` left of the between-sample intervals, with the record's acceptances of them; None
+    when there is no full check or sweep, and while the sweep isn't assessed: an acceptance never stands in for a
+    sweep that wasn't run (fail closed)."""
+    sweep = None if full is None else full.sweep
+    if sweep is None or _SWEEP_NOT_ASSESSED in sweep.unproved_intervals:
+        return None
+    return IntervalFacts(left=bool(sweep.unproved_intervals), acceptances=interval_acceptances(record))
 
 
 def _decision_facts(record: Record) -> DecisionRecords:
-    # STUB(bhn-bdbzh): no decision field says it accepts a sweep's unproved intervals yet; false fails
-    # closed.
+    """Each decision of the record, on its version: a gate decision's `version`, and the version an accepted
+    decision accepts the unproved intervals of, which it marks `accepts_unproved_intervals` (FR-011)."""
+    accepted = {found.id: found.version for found in interval_acceptances(record)}
     items = [
-        DecisionFacts(id=d.id, version=getattr(d.front, "version", None), accepts_unproved_intervals=False)
+        DecisionFacts(
+            id=d.id,
+            version=accepted.get(d.id, getattr(d.front, "version", None)),
+            accepts_unproved_intervals=d.id in accepted,
+        )
         for d in sorted(record.decisions.values(), key=lambda d: d.id)
     ]
     return DecisionRecords(items=items)
@@ -324,6 +403,12 @@ class GateInputs:
     record: Record
     policy: EffectivePolicy
     facts: FactReader
+    states: ItemStates | None = None
+    """The item states of the record as it reads now (spec 012), which the commitments' currency is judged on; None
+    when they weren't read, so no brief or approach is current."""
+    history: BasisHistory = NO_HISTORY
+    """The basis items of the sealed versions since each commitment (`commitment_facts.BasisHistory`), without
+    which no commitment is current and its staleness is unknown."""
 
 
 @dataclass(frozen=True)
@@ -336,6 +421,17 @@ class GateContext:
     policy: EffectivePolicy
     gates: tuple[DerivedGate, ...]
     facts: FactReader
+    states: ItemStates | None = None
+    history: BasisHistory = NO_HISTORY
+
+
+def _commitment_states(context: GateContext) -> list[CommitmentFacts]:
+    """The state of every commitment the record holds, in its order; none under the legacy profile, which has no
+    phases and binds no commitment (`CommitmentStates`)."""
+    if not context.flow.flow.phases:
+        return []
+    commitments = context.record.product.flow.commitments or []
+    return commitment_facts(context.record, commitments, context.states, context.history)
 
 
 def gate_activation(
@@ -354,22 +450,31 @@ def gate_activation(
     label = sealed.version.label if sealed is not None else None
     light = context.facts.light_reviews(label) if label is not None else None
     provisional = _provisional(context.flow, context.record, gate_id, label)
+    full = sealed.full_check if sealed is not None else None
+    cited = accepting_decision(interval_facts(context.record, full), label)
     return GateActivation(
         gate=GateFacts(id=derived.id, kind=derived.kind, stage=derived.stage),
         version=sealed.version if sealed is not None else None,
-        full_check=sealed.full_check if sealed is not None else None,
+        full_check=full,
         light_review=light if light is not None else LightReviewFacts(),
         prev_human_gate=previous_human_gate(context.gates, gate_id),
         policy=context.policy.facts(gate_id),
-        answer=answer_facts(request, provisional) if request is not None else None,
+        answer=answer_facts(request, provisional, cited) if request is not None else None,
         provisional=provisional,
         decisions=_decision_facts(context.record),
         gates=gate_states(judged),
         record=record_facts(context.record, context.facts),
-        # STUB(bhn-bdbzh): the commitment states and the unconfirmed decisions (FR-069).
-        unconfirmed_decisions=UnconfirmedDecisions(items=[]),
-        commitments=CommitmentStates(items=[]),
+        unconfirmed_decisions=UnconfirmedDecisions(items=list(unconfirmed_decision_ids(context.record))),
+        commitments=CommitmentStates(items=_commitment_states(context)),
     )
+
+
+def gate_phase(context: GateContext, version: str | None = None) -> FlowPhase | None:
+    """The phase the record shows now, derived from its stage, its commitments and the profile (FR-066); None under
+    the legacy profile. `version` is the version the commitments are judged on."""
+    flow = context.record.product.flow
+    states = commitment_facts(context.record, flow.commitments or [], context.states, context.history)
+    return phase_of(context.flow.flow, flow.stage, version, states, make_and_test=bool(flow.make_and_test))
 
 
 def edge_activation(record: Record, facts: FactReader) -> EdgeActivation:
@@ -400,6 +505,20 @@ def _full_passed(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: 
     return passed and _full_step_holds(context, cel, gate, sealed)
 
 
+def routed_versions(inputs: GateInputs, sealed: Mapping[str, SealedVersion]) -> dict[str, SealedVersion]:
+    """`sealed` with the routed findings of each version whose check bundles all read (FR-070). A version with a stale
+    bundle keeps `findings` absent."""
+    readable = {label: version.packets for label, version in sealed.items() if not version.stale}
+    replacements = {label: version.replacements for label, version in sealed.items()}
+    routed = version_findings(inputs.flow.flow, inputs.record, readable, replacements)
+    return {
+        label: replace(version, version=version.version.model_copy(update={"findings": routed[label]}))
+        if label in routed
+        else version
+        for label, version in sealed.items()
+    }
+
+
 def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVersion]) -> GateContext:
     """The context of one call, with every gate of the flow in flow order and its derived state
     (`gates.decided_gates`). A provisional gate is `full_passed` when its version is among `sealed` (by label), has
@@ -408,7 +527,9 @@ def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVe
     no gate's `approved`."""
     checks = {label: version.checks for label, version in sealed.items()}
     decided = decided_gates(inputs.flow, inputs.record, cel, checks, inputs.facts)
-    context = GateContext(inputs.flow, inputs.record, inputs.policy, decided, inputs.facts)
+    context = GateContext(
+        inputs.flow, inputs.record, inputs.policy, decided, inputs.facts, inputs.states, inputs.history
+    )
     derived = []
     for gate in decided:
         version = sealed.get(gate.version or "") if gate.state == "provisional" else None

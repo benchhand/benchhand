@@ -19,6 +19,27 @@ Example:
 
 ## Definitions
 
+### `AddonCommit`
+
+A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+
+Type: string
+
+Constraints: `pattern: "^[0-9a-f]{40}$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}`
+
+### `RuntimeAddon`
+
+A FreeCAD addon the runtime loaded, at one commit of its repository
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `url` | [`https_url`](url.md#https_url) | yes | The addon's git repository |
+| `commit` | [`AddonCommit`](#addoncommit) | yes | The full commit id, never a branch, a tag or an abbreviated id |
+
+No other properties are allowed.
+
 ### `RuntimeReport`
 
 What a provider's runtime reports once per process, such as FreeCAD's version and the commit of each addon it loaded. It reports what is installed and pins nothing: the pins are the manifest's. The provider reports it and the host doesn't verify it
@@ -29,7 +50,7 @@ Type: object
 |---|---|---|---|
 | `name` | string | yes | The runtime's name, such as freecad `minLength: 1` |
 | `version` | string | yes | The runtime's version, as the runtime reports it `minLength: 1` |
-| `addons` | array of [`FreecadAddon`](../provider/manifest.md#freecadaddon) | yes | Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none |
+| `addons` | array of [`RuntimeAddon`](#runtimeaddon) | yes | Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none |
 
 No other properties are allowed.
 

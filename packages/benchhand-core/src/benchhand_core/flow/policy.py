@@ -40,8 +40,12 @@ the sha256 of the file before and after the change, which Validate checks (spec 
 caller outside tests (spec 009). The change refuses what the load would refuse, and writes nothing then. It makes
 the change on the bytes its write session read, which the commit checks again (FR-061).
 
-Known limit: FR-026 requires a citation, not a lookup, so the cited relaxation decision's existence is not
-checked. Spec 012's decision reader isn't on main yet.
+A relaxation (a mode other than `ask`, of a gate's entry or of the default) gets credit only when its decision
+approves (`cites_approval`): an id that names no readable decision, or one that approves nothing such as a recheck
+record, gives none (spec 013, FR-043). `set` refuses such a change with `flow.policy.relaxation_not_approving`.
+`load` reads the decisions in the same snapshot as the policy and ignores such a relaxation, with a warning of that
+code: the gate takes the mode it would have without the entry, and a default whose relaxation doesn't approve reads
+`ask`. Record validation resolves a gate's mode through the same rule (`effective_gate_mode`).
 
 `EffectivePolicy` with its `Source` and `GateMode`, and the change types, are contract shapes that bead `bhn-p7y1`
 defines (`contracts/flow/transition` and `contracts/policy/effective`). Until then they are internal types, each
@@ -87,6 +91,7 @@ from benchhand_core.flow.findings import (
     OVERRIDE_UNDECLARED_GATE,
     POLICY_UNDECLARED_GATE,
     POLICY_UNREADABLE,
+    RELAXATION_NOT_APPROVING,
     RELAXATION_UNCITED,
 )
 from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, file_bound, over_byte_bound, too_many
@@ -95,13 +100,14 @@ from benchhand_core.flow.merge import Evaluate, merge_rule_lists
 from benchhand_core.flow.records import error_findings
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import error, pointer, warning
 from benchhand_core.record.formats import MAX_TEXT_BYTES, render_yaml
-from benchhand_core.record.model import Decision, Policy, as_json
+from benchhand_core.record.model import Decision, Policy, as_json, cites_approval
 from benchhand_core.record.store import (
     READ_PASSES,
     decoded_text,
     document_from_text,
+    read_decisions,
     read_inconsistent,
     settled_transaction_state,
     transaction_state,
@@ -135,6 +141,14 @@ _UNDECLARED = "the policy names a gate the flow doesn't declare"
 _OVERRIDE_UNDECLARED = "the test-only mode override names a gate the flow doesn't declare"
 _KEY_GATE_AUTO = "a commitment gate always needs the user, so its mode can't be auto"
 _UNCITED = "a mode other than ask needs the decision that records the relaxation"
+_NOT_APPROVING = (
+    "a mode other than ask needs a decision that approves its relaxation: a gate approved or a design decision "
+    "accepted, never a recheck record"
+)
+_IGNORED = (
+    "the relaxation cites a decision that doesn't approve (a gate approved or a design decision accepted, never a "
+    "recheck record), so it is ignored and the gate's mode is as without it"
+)
 
 _SLUG = "policy-change"
 _BODY_QUOTE = "The user's words:\n\n"
@@ -333,34 +347,77 @@ def _override_refusals(override: Mapping[str, Mode], declared: Mapping[str, bool
     return tuple(findings)
 
 
-def effective_gate_mode(gate: str, asks_user: bool, policy: Policy | None) -> GateMode:
+def effective_gate_mode(
+    gate: str, asks_user: bool, policy: Policy | None, decisions: Mapping[str, Decision]
+) -> GateMode:
     """`gate`'s effective mode under `policy`, the parsed design/policy.yaml or None when there is none, for a step
-    whose flow `asks_user` says whether it asks. Record validation resolves a recorded approval with it, as the
-    decision writer does."""
-    return _gate_mode(gate, asks_user, policy, {})
+    whose flow `asks_user` says whether it asks, with the record's `decisions`, which a relaxation's citation must
+    approve. Record validation resolves a recorded approval with it, as the decision writer does."""
+    return _gate_mode(gate, asks_user, policy, {}, decisions)
 
 
-def _gate_mode(gate: str, asks_user: bool, policy: Policy | None, override: Mapping[str, Mode]) -> GateMode:
+def _relaxes(mode: Mode, decision: str | None, decisions: Mapping[str, Decision]) -> bool:
+    """Whether `mode`, cited by `decision`, takes effect: `ask` always does, and a relaxation only when its decision
+    approves (`cites_approval`; spec 013, FR-043)."""
+    return mode is Mode.ask or cites_approval(decision, decisions)
+
+
+def _default(policy: Policy, decisions: Mapping[str, Decision]) -> tuple[Mode, str | None]:
+    """The policy's default and its decision, or `ask` with none when its relaxation doesn't approve."""
+    if policy.default is Mode.ask or not _relaxes(policy.default, policy.decision, decisions):
+        return Mode.ask, None
+    return policy.default, policy.decision
+
+
+def _gate_mode(
+    gate: str,
+    asks_user: bool,
+    policy: Policy | None,
+    override: Mapping[str, Mode],
+    decisions: Mapping[str, Decision],
+) -> GateMode:
     if gate in override:
         return GateMode(override[gate], Source.override, None, asks_user=True)
     if policy is None:
         return GateMode(Mode.ask, Source.no_policy, None, asks_user)
     entry = (policy.gates or {}).get(gate)
+    if entry is not None and not _relaxes(entry.mode, entry.decision, decisions):
+        # A rejected entry never inherits the default's mode.
+        return GateMode(Mode.ask, Source.default, None, asks_user)
     if entry is not None:
         return GateMode(entry.mode, Source.gate, entry.decision, asks_user=True)
-    if policy.default is Mode.auto and gate in KEY_GATES:
+    default, decision = _default(policy, decisions)
+    if default is Mode.auto and gate in KEY_GATES:
         return GateMode(Mode.ask, Source.key_gate, None, asks_user)
-    decision = None if policy.default is Mode.ask else policy.decision
-    return GateMode(policy.default, Source.default, decision, asks_user)
+    return GateMode(default, Source.default, decision, asks_user)
 
 
 def _effective(
-    declared: Mapping[str, bool], policy: Policy | None, override: Mapping[str, Mode]
+    declared: Mapping[str, bool],
+    policy: Policy | None,
+    override: Mapping[str, Mode],
+    decisions: Mapping[str, Decision],
 ) -> EffectivePolicy:
-    gates = {gate: _gate_mode(gate, asks, policy, override) for gate, asks in declared.items()}
+    gates = {gate: _gate_mode(gate, asks, policy, override, decisions) for gate, asks in declared.items()}
     if policy is None:
         return EffectivePolicy(gates, Mode.ask, None, Rigor.standard)
-    return EffectivePolicy(gates, policy.default, policy.decision, policy.rigor)
+    default, decision = _default(policy, decisions)
+    return EffectivePolicy(gates, default, decision, policy.rigor)
+
+
+def _ignored(policy: Policy | None, decisions: Mapping[str, Decision]) -> tuple[Finding, ...]:
+    """A `flow.policy.relaxation_not_approving` warning for each relaxation of `policy` that `load` ignores because
+    its decision doesn't approve: the default's, then each gate entry's in the file's order."""
+    if policy is None:
+        return ()
+    found: list[Finding] = []
+    if not _relaxes(policy.default, policy.decision, decisions):
+        found.append(warning(RELAXATION_NOT_APPROVING, POLICY, _IGNORED, pointer="/decision"))
+    for gate, entry in (policy.gates or {}).items():
+        if not _relaxes(entry.mode, entry.decision, decisions):
+            at = pointer("gates", gate, "decision")
+            found.append(warning(RELAXATION_NOT_APPROVING, POLICY, _IGNORED, pointer=at, subject=gate))
+    return tuple(found)
 
 
 def _parsed(raw: bytes) -> tuple[Policy | None, tuple[Finding, ...]]:
@@ -376,7 +433,9 @@ def _parsed(raw: bytes) -> tuple[Policy | None, tuple[Finding, ...]]:
     return policy, ()
 
 
-def _change_refusals(change: PolicyChange, declared: Mapping[str, bool]) -> tuple[Finding, ...]:
+def _change_refusals(
+    change: PolicyChange, declared: Mapping[str, bool], decisions: Mapping[str, Decision]
+) -> tuple[Finding, ...]:
     if isinstance(change, RigorChange):
         return ()
     subject = change.gate if isinstance(change, GateModeChange) else None
@@ -386,6 +445,8 @@ def _change_refusals(change: PolicyChange, declared: Mapping[str, bool]) -> tupl
         return (error(KEY_GATE_AUTO, POLICY, _KEY_GATE_AUTO, subject=subject),)
     if change.mode is not Mode.ask and change.decision is None:
         return (error(RELAXATION_UNCITED, POLICY, _UNCITED, subject=subject),)
+    if not _relaxes(change.mode, change.decision, decisions):
+        return (error(RELAXATION_NOT_APPROVING, POLICY, _NOT_APPROVING, subject=subject),)
     return ()
 
 
@@ -517,17 +578,19 @@ def _policy_bytes(at: ProjectAnchor, path: str) -> bytes | None:
     return read_confined(at, path, max_bytes=MAX_TEXT_BYTES)
 
 
-def _policy_snapshot(at: ProjectAnchor) -> bytes | None:
-    """design/policy.yaml's bytes as they stand, read without a lock and creating nothing. Each pass samples the
-    record transaction state, a journal check and then the generation (spec 005, FR-081), before and after it
-    reads the bytes; a pass that saw it change is read once more. A journal open at a pass's start raises its
-    `RecordTransactionError`, and a change during the last pass `record.read_inconsistent`."""
+def _policy_snapshot(at: ProjectAnchor) -> tuple[bytes | None, dict[str, Decision]]:
+    """design/policy.yaml's bytes as they stand and the record's readable decisions (`read_decisions`), which a
+    relaxation must cite, read without a lock and creating nothing. Each pass samples the record transaction state,
+    a journal check and then the generation (spec 005, FR-081), before and after it reads; a pass that saw it
+    change is read once more. A journal open at a pass's start raises its `RecordTransactionError`, and a change
+    during the last pass `record.read_inconsistent`."""
     read: FileReader = _policy_bytes
     for _ in range(READ_PASSES):
         records = settled_transaction_state(at.path)
         raw = read(at, POLICY)
+        decisions = read_decisions(at.path)
         if transaction_state(at.path) == records:
-            return raw
+            return raw, decisions
     raise read_inconsistent()
 
 
@@ -554,7 +617,7 @@ class PolicyService:
         refused = _override_refusals(self.mode_override, declared)
         with project_anchor(self.boundary.root) as at:
             try:
-                raw = _policy_snapshot(at)
+                raw, decisions = _policy_snapshot(at)
             except _READ_FAILURES as failure:
                 findings = _read_refusal(failure)
                 return PolicyLoad(None, _capped((*findings, *refused), self.limits))
@@ -563,7 +626,8 @@ class PolicyService:
         policy, findings = _read(raw, declared)
         if findings or refused:
             return PolicyLoad(None, _capped((*findings, *refused), self.limits))
-        return PolicyLoad(_effective(declared, policy, self.mode_override))
+        effective = _effective(declared, policy, self.mode_override, decisions)
+        return PolicyLoad(effective, _capped(_ignored(policy, decisions), self.limits))
 
     def set(self, change: PolicyChange, *, today: datetime.date) -> PolicyChangeOutcome:
         """Make `change` and write one decision record that holds it, dated `today`, with design/policy.yaml's new
@@ -581,7 +645,8 @@ class PolicyService:
             bound = dataclasses.replace(self.boundary, root=at)
             try:
                 with bound.write([POLICY], read=_policy_bytes) as session:
-                    outcome = self._judged(session, change, today, declared)
+                    decisions = read_decisions(at.path)  # under the session's lock, after its settle
+                    outcome = self._judged(session, change, today, (declared, decisions))
                     return dataclasses.replace(outcome, records=session.state.records)
             except JournalRefusedError as refusal:  # before any read or check: the call's one result
                 refused = tuple(refusal.findings())
@@ -595,19 +660,25 @@ class PolicyService:
         session: WriteSession,
         change: PolicyChange,
         today: datetime.date,
-        declared: Mapping[str, bool],
+        record: tuple[Mapping[str, bool], Mapping[str, Decision]],
     ) -> PolicyChangeOutcome:
-        """The outcome of `change` in `session`: the change's refusals, then its one commit."""
+        """The outcome of `change` in `session`, with the flow's declared gates and the record's decisions: the
+        change's refusals, then its one commit."""
+        declared, decisions = record
         refused = (
             *_override_refusals(self.mode_override, declared),
-            *_change_refusals(change, declared),
+            *_change_refusals(change, declared, decisions),
         )
         if refused:
             return PolicyChangeOutcome(None, None, refused)
-        return self._commit(session, change, today)
+        return self._commit(session, change, today, decisions)
 
     def _commit(
-        self, session: WriteSession, change: PolicyChange, today: datetime.date
+        self,
+        session: WriteSession,
+        change: PolicyChange,
+        today: datetime.date,
+        decisions: Mapping[str, Decision],
     ) -> PolicyChangeOutcome:
         """The change's one commit in `session`, made on the policy bytes the session read (FR-061), so the
         commit's text and its conflict check judge the same snapshot."""
@@ -623,5 +694,5 @@ class PolicyService:
         written = session.commit(_decision(change, today, scope), {POLICY: text})
         if not written.written:
             return PolicyChangeOutcome(None, None, written.findings, written)
-        effective = _effective(declared, changed, self.mode_override)
+        effective = _effective(declared, changed, self.mode_override, decisions)
         return PolicyChangeOutcome(effective, written.decision_id, (), written)

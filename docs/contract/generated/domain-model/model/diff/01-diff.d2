@@ -1,0 +1,93 @@
+...@../../classes
+direction: right
+
+"aggregate__model_diff": {
+  class: aggregate
+  label: "diff"
+  "model_diff": {
+    class: document
+    label: "diff  «document»"
+    shape: sql_table
+    "a": "DiffVersionSelector" { constraint: "req" }
+    "b": "DiffVersionSelector" { constraint: "req" }
+    "parts": "DiffRow[0..10000]" { constraint: "req" }
+    "budget_s": "number" { constraint: "req" }
+    "complete": "boolean" { constraint: "req" }
+  }
+  "model_diff__DiffRow": {
+    class: union
+    label: "DiffRow  «union»"
+    shape: sql_table
+  }
+  "model_diff__DiffUnchangedRow": {
+    class: owned
+    label: "DiffUnchangedRow  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "state": "const unchanged" { constraint: "req" }
+    "method": "DiffUnchangedMethod = hash|exact" { constraint: "req" }
+  }
+  "model_diff__DiffExactRow": {
+    class: owned
+    label: "DiffExactRow  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "state": "const changed" { constraint: "req" }
+    "method": "const exact" { constraint: "req" }
+    "shared_mm3": "number" { constraint: "req" }
+    "a_only_mm3": "number" { constraint: "req" }
+    "b_only_mm3": "number" { constraint: "req" }
+  }
+  "model_diff__DiffApproximateRow": {
+    class: owned
+    label: "DiffApproximateRow  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "state": "const changed" { constraint: "req" }
+    "method": "const approximate" { constraint: "req" }
+    "shared_mm3": "number" { constraint: "req" }
+    "a_only_mm3": "number" { constraint: "req" }
+    "b_only_mm3": "number" { constraint: "req" }
+    "pitch_mm": "number" { constraint: "req" }
+  }
+  "model_diff__DiffPresenceRow": {
+    class: owned
+    label: "DiffPresenceRow  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "state": "DiffPresenceState = added|removed" { constraint: "req" }
+  }
+  "model_diff__DiffUnknownRow": {
+    class: owned
+    label: "DiffUnknownRow  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "state": "const unknown" { constraint: "req" }
+    "method": "const unknown" { constraint: "req" }
+    "reason": "DiffUnknownReason = budget|provider_failed" { constraint: "req" }
+  }
+  "model_diff__DiffErrorRow": {
+    class: owned
+    label: "DiffErrorRow  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "state": "const error" { constraint: "req" }
+    "method": "DiffErrorMethod = hash|exact|approximate" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+  }
+}
+"model_diff__DiffStagedBuildRef": {
+  class: owned
+  label: "DiffStagedBuildRef  «type»"
+  shape: sql_table
+  "staged": "DiffJobId" { constraint: "req" }
+}
+
+"aggregate__model_diff"."model_diff__DiffUnchangedRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffExactRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffApproximateRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffPresenceRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffUnknownRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffErrorRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
+"aggregate__model_diff"."model_diff" -> "model_diff__DiffStagedBuildRef": "a, b [0..1]" { class: composition }
+"aggregate__model_diff"."model_diff"."parts" -> "aggregate__model_diff"."model_diff__DiffRow": "parts [0..10000]" { class: composition }

@@ -656,7 +656,7 @@
 - id: S006-FR-016
   kind: cited
   test: tests/test_assembly_contract.py
-  bound_sha256: 50493bf48254029d139a65558093eecfd7496a3946a38bc697c10aa4252c1e8e
+  bound_sha256: a89a363fa4aa8c3a32679a86c090765f8937bba5e4496b779c419fb6d9d065d8
 
 - id: S006-FR-017
   kind: cited
@@ -718,7 +718,7 @@
 - id: S006-FR-025
   kind: cited
   test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_magnets_bonded_then_cured_then_the_hanger_installed_is_clean
-  bound_sha256: 889d4bd6dcaed964c97cd5e60a7bb12fb6b46b7167d3ddc693337fdaaef386e1
+  bound_sha256: 0ee10fd91a81b865ac1f544da2e058cabc51b5dda14ad4777997ef96e09dda2b
 
 - id: S006-FR-026
   kind: cited
@@ -743,7 +743,7 @@
       and `assembly.access` for every step and `assembly.joint`
       for every joining step, with the `not_applicable` rows of
       FR-020, FR-021 and FR-026.
-  bound_sha256: 76dceaa605757623192d2f3f4fe5dac3fb27781afe210e258f8a2eb8234a630e
+  bound_sha256: 9fd35288b8e50c01f1eabe97a750be098dcabe1dd013f823eea1c53eb3717868
 
 - id: S006-FR-030
   kind: simple
@@ -771,7 +771,7 @@
       `[<id>]`. - `assembly-install-place` turns `kind: install`
       into `kind: place`. The record goes in the notes of the record-migration
       spec''s epic.'
-  bound_sha256: 817a67d800f91179169ecebef73c573e87c1ccd2aefa3e5843a31601fa510ac6
+  bound_sha256: 98d3b1eb303e66ae00623d80e8d90fec37e8169abab57bd81eebfd385a8bba52
 
 - id: S006-FR-032
   kind: simple
@@ -794,7 +794,7 @@
       opening no path itself. Out-of-root and symlink refusal is
       spec 003's storage path control (bead `bhn-kumu`), which every
       legacy read goes through.
-  bound_sha256: d6776166ce1806c606b835726d33fc68db339c2d2e5dd3d45413cd19f9aff819
+  bound_sha256: e1e0c2332fb7a49eb4734b4f41916ac7ae6521bd60e5e2750b9d6a2daceb0f4e
 
 - id: S006-FR-034
   kind: simple
@@ -958,7 +958,7 @@
 - id: S006-FR-054
   kind: cited
   test: tests/test_assembly_contract.py::test_the_published_descriptions_name_each_frame
-  bound_sha256: bd6ff31e79a44a63730209767f6e92aa0ad96c2cbeaaa882a765e1457a96e256
+  bound_sha256: 6ebb6eacf3a3aefa81bcbde4d4d46a051b1cb3e9230c3fecc71b3c96a5fadc7e
 
 - id: S006-FR-055
   kind: cited
@@ -1091,7 +1091,7 @@
   expected:
     requirement: The contracts check records only minor bumps for
       this spec's contract changes, and no major bump.
-  bound_sha256: 0ad508734da320d5518f1c86398995a2e8dbf030860eeeb9ef3967a486cfbd90
+  bound_sha256: 30096ab55454451f776c7e46ddc2d227bf1e45378e93c7aeabb469b4261e2e16
 
 - id: S006-SC-008
   kind: simple

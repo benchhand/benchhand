@@ -1638,6 +1638,38 @@ def test_magnets_bonded_then_cured_then_the_hanger_installed_is_clean() -> None:
     ]
 
 
+def test_the_cure_hold_sees_only_its_sub_build() -> None:
+    """#334 95999a32 SubBuildTests.test_the_cure_hold_sees_only_its_sub_build. The hanger's cure hold is judged
+    against the hanger build, where the hanger is in place. The same hold in the main build, before the install, sees
+    the housing alone: the hanger isn't in place there, so `assembly.part_absent` fails the hold's own step. After the
+    install the main build holds the hanger, and the same hold passes."""
+    in_main = {key: value for key, value in CURE.items() if key != "sub_build"}
+    bench, bond_a, bond_b, place = unit_steps()
+
+    own = order([bench, bond_a, bond_b, dict(CURE), place])
+    assert own.findings == ()
+    assert own.outcome("assembly.order@op:cure-hanger")["outcome"] == "pass"
+
+    early = order([bench, bond_a, bond_b, in_main, place])
+    assert codes(early) == ["assembly.part_absent"]
+    assert codes(early, "cure-hanger") == ["assembly.part_absent"]
+    assert early.outcome("assembly.order@op:cure-hanger")["outcome"] == "fail"
+    assert early.outcome("assembly.order@op:install-hanger")["outcome"] == "pass"
+
+    late = order([bench, bond_a, bond_b, place, in_main])
+    assert late.findings == ()
+    assert late.outcome("assembly.order@op:cure-hanger")["outcome"] == "pass"
+
+
+def test_a_cure_hold_in_the_main_build_does_not_see_a_magnet_bonded_on_the_bench() -> None:
+    """The hold's part is a bench-only occurrence: the main build holds the housing alone until the hanger is
+    installed, so the hold in the main build before the install is `assembly.part_absent`."""
+    in_main = {key: value for key, value in CURE.items() if key != "sub_build"}
+    bench, bond_a, bond_b, place = unit_steps()
+    report = order([bench, bond_a, bond_b, {**in_main, "part": "@mag-a"}, place])
+    assert codes(report, "cure-hanger") == ["assembly.part_absent"]
+
+
 def test_a_hold_normalizes_its_own_fields() -> None:
     """FR-025: a hold reads its duration, fixture, orientation and cure; no other kind has them. It acts on its
     part in place, so it installs and removes nothing."""
@@ -1705,6 +1737,7 @@ def test_a_hold_summary_row_holds_duration_fixture_orientation_and_cure() -> Non
                 "sources": [SUMMARY_DATASHEET],
             },
         },
+        "sub_build": "hanger",
     }
 
 
@@ -1721,6 +1754,7 @@ def test_a_hold_summary_row_without_cure_has_no_cure_key() -> None:
         "fixture": "bench cure jig",
         "orientation": [0.0, 0.0, 1.0],
         "duration": {"status": "unknown", "reason": "not looked up"},
+        "sub_build": "hanger",
     }
 
 
@@ -1729,7 +1763,7 @@ def test_a_hold_summary_row_keys_follow_334() -> None:
     `fixture` among the text fields, then `orientation`, `duration` and `cure`, then the lists."""
     row = summary_of({**CURE, "predecessors": ["bond-mag-a"]})[0]
     assert list(row) == [
-        "id", "kind", "part", "fixture", "orientation", "duration", "cure", "predecessors"
+        "id", "kind", "part", "fixture", "orientation", "duration", "cure", "predecessors", "sub_build"
     ]  # fmt: skip
 
 
@@ -1738,7 +1772,7 @@ def test_the_summary_rows_of_other_kinds_have_no_hold_keys() -> None:
     or `cure` key."""
     rows = summary_of(dict(BENCH), bond("mag-a"), dict(PLACE))
     assert rows == [
-        {"id": "bench-hanger", "kind": "bench", "part": "TST-0102"},
+        {"id": "bench-hanger", "kind": "bench", "part": "TST-0102", "sub_build": "hanger"},
         {
             "id": "bond-mag-a",
             "kind": "join",
@@ -1748,6 +1782,7 @@ def test_the_summary_rows_of_other_kinds_have_no_hold_keys() -> None:
             "direction": [0.0, 0.0, -1.0],
             "features": ["magnet_face", "pocket_rim"],
             "consumables": ["epoxy"],
+            "sub_build": "hanger",
         },
         {
             "id": "install-hanger",
@@ -1757,8 +1792,55 @@ def test_the_summary_rows_of_other_kinds_have_no_hold_keys() -> None:
             "acceptance": "engaged",
             "direction": [0.0, 0.0, -1.0],
             "features": ["hinge_pin"],
+            "retained_by": {"status": "unknown", "reason": "the retaining joint isn't designed yet"},
         },
     ]
+
+
+def test_a_summary_row_carries_its_sub_build_only_when_it_has_one() -> None:
+    """Bhn-mol-592.11: a step of a sub-build shows its `sub_build` key, and a main-build step has none, so a guide
+    consumer can tell the two apart."""
+    rows = summary_of(dict(BENCH), dict(PLACE))
+    assert [row.get("sub_build") for row in rows] == ["hanger", None]
+    assert "sub_build" not in rows[1]
+
+
+def test_a_summary_row_lists_the_retaining_step_ids_of_a_place() -> None:
+    """Bhn-mol-592.11: a place's `retained_by` ids show as a list, in the record's order."""
+    row = summary_of({**PLACE, "retained_by": ["screw-b", "screw-a"]})[0]
+    assert row["retained_by"] == ["screw-b", "screw-a"]
+
+
+def test_a_summary_row_shows_an_open_retention_fact_with_its_reason() -> None:
+    """Bhn-mol-592.11: an open `retained_by` shows as the record's fact, status and reason, never as a missing key."""
+    row = summary_of(dict(PLACE))[0]
+    assert row["retained_by"] == {"status": "unknown", "reason": "the retaining joint isn't designed yet"}
+    not_applicable = {"status": "not_applicable", "reason": "the part is captive"}
+    assert summary_of({**PLACE, "retained_by": not_applicable})[0]["retained_by"] == not_applicable
+
+
+def test_a_summary_row_carries_the_written_instructions() -> None:
+    """Bhn-mol-592.11: a step's `instructions` show as the record's list of texts, and a step with none has no key."""
+    texts = ["Wipe the pocket with isopropyl alcohol.", "Press the magnet in by hand."]
+    rows = summary_of({**BENCH, "instructions": texts}, dict(PLACE))
+    assert rows[0]["instructions"] == texts
+    assert "instructions" not in rows[1]
+
+
+def test_a_summary_tool_row_names_the_project_part_that_is_its_envelope() -> None:
+    """Bhn-mol-592.11: a tool whose envelope is a project part shows `envelope_part` beside `envelope: null`; a tool
+    without one has no such key."""
+    step = with_tools(bond("mag-a"), {"envelope_part": TOOL_PART}, {"envelope": ENVELOPE_FILE})
+    step["tool_access"][1]["tool"] = "clamp"
+    first, second = summary_of(step)[0]["tools"]
+    assert first == {
+        "name": TOOL_NAME,
+        "declared": True,
+        "reach_known": False,
+        "envelope": None,
+        "envelope_part": TOOL_PART,
+    }
+    assert second == {"name": "clamp", "declared": True, "reach_known": False, "envelope": None}
 
 
 SUPPLIER = [{"kind": "supplier", "reference": "email"}]
