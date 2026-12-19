@@ -25,8 +25,8 @@ The planner fails closed. A source that raises, or plans a step the contract ref
 missing": the plan, from its first call on, is refused with ``setup.source_failed``, and none of that source's
 steps is kept. A declined FreeCAD download adds the warning ``setup.freecad_declined``, with both ways to add
 FreeCAD later. The planner writes nothing of its own and registers no agent host (FR-038); every effect is a
-source's step. Its findings hold fixed messages, a step or source id and at most an errno or exception name,
-never a host path or a value a source returned. The three ``setup.*`` codes beyond the contract's two are provisional (data-model.md)."""
+source's step. Its findings hold fixed messages, a step or source id and at most an errno, a provider host's
+finding code or an exception name, never a host path or a value a source returned. The three ``setup.*`` codes beyond the contract's two are provisional (data-model.md)."""
 
 from __future__ import annotations
 
@@ -50,6 +50,7 @@ from benchhand_contracts.models.env.setup_schema import (
 from pydantic import JsonValue
 
 from benchhand_core.middleware.digest import canonical_sha256
+from benchhand_core.providers.diagnostics import ProviderFailure
 
 __all__ = [
     "CONSENT_MISSING",
@@ -469,7 +470,10 @@ def _resolved_root(root: Path) -> tuple[Path, str | None]:
 
 
 def _cause(error: BaseException) -> str:
-    """An errno name, such as EACCES, or the exception's type name: never its text, which can hold a host path."""
+    """An errno name, such as EACCES, a provider host's finding code, such as ``infra.provider.manifest_changed``,
+    or the exception's type name: never its text, which can hold a host path."""
+    if isinstance(error, ProviderFailure):
+        return error.code
     number = getattr(error, "errno", None)
     if isinstance(error, OSError) and isinstance(number, int) and number in errno.errorcode:
         return errno.errorcode[number]
