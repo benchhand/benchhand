@@ -43,7 +43,7 @@ just kernel-test cadquery -- providers/kernel/tests/kernel   # named paths
 just kernel-test standalone                                  # tests/standalone
 ```
 
-`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. The pull request CI job stays kernel-free (`docs/testing.md`), and the `kernels` job runs both kernel suites and the standalone suite.
+`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. The pull request CI job stays kernel-free (`docs/testing.md`), and the `provider-conformance` job runs both kernel suites and the standalone suite.
 
 ## Not built yet
 

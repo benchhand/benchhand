@@ -369,7 +369,7 @@ kernel-env provider:
 
 # Run a kernel suite (`cadquery`, `build123d` or `standalone`) in its environment, built from its test lock:
 # `just kernel-test build123d -- providers/kernel/tests/kernel`. Without paths it runs the suite's own tests. These
-# need a real kernel, so the pull request job never runs them; CI's `kernels` job does (docs/testing.md).
+# need a real kernel, so the pull request job never runs them; CI's `provider-conformance` job does (docs/testing.md).
 [positional-arguments]
 kernel-test suite *args:
     PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env test "$@"
