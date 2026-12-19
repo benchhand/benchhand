@@ -144,7 +144,7 @@ union FreecadLookupSource {
       #{ name: "location", value: "/usr/bin/freecadcmd" },
       #{ name: "missing_modules", value: "TechDraw" }
     ],
-    fix: "Install a FreeCAD 1.2.0 build with the TechDraw workbench, or run benchhand setup to download FreeCAD 1.2.0.",
+    fix: "Install a FreeCAD 1.2.0 build with the TechDraw workbench.",
   }
 );
 @@example(

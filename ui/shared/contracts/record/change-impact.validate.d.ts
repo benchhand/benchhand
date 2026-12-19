@@ -12,5 +12,6 @@ export declare const validatetruncated_list: ValidateFunction;
 export declare const validateimpact_since: ValidateFunction;
 export declare const validateunread_input: ValidateFunction;
 export declare const validaterecheck_window: ValidateFunction;
+export declare const validateservice_class_downgrade: ValidateFunction;
 export declare const validatecarry_forward_candidate: ValidateFunction;
 export declare const validateselection_comparison: ValidateFunction;

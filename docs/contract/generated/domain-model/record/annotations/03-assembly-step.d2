@@ -1,0 +1,77 @@
+...@../../classes
+direction: right
+
+"aggregate__record_annotations__assembly_step": {
+  class: aggregate
+  label: "assembly_step"
+  "record_annotations__assembly_step": {
+    class: owned
+    label: "assembly_step  «type»"
+    shape: sql_table
+    "number": "integer" { constraint: "req" }
+    "step": "assembly_operation_id" { constraint: "req" }
+    "adds": "part_ref[]" { constraint: "req" }
+    "fasteners": "step_fastener[]" { constraint: "req" }
+  }
+  "record_annotations__step_fastener": {
+    class: owned
+    label: "step_fastener  «type»"
+    shape: sql_table
+    "occurrence": "part_ref" { constraint: "req" }
+    "torque": "quantity"
+  }
+}
+"record_annotations__finish": {
+  class: owned
+  label: "finish  «type»"
+  shape: sql_table
+  "target": "finish_target" { constraint: "req" }
+  "roughness": "quantity"
+  "process": "nonblank_text"
+}
+"record_annotations__weld": {
+  class: owned
+  label: "weld  «type»"
+  shape: sql_table
+  "joint": "weld_joint" { constraint: "req" }
+  "callout": "nonblank_text" { constraint: "req" }
+}
+"record_annotations__callout_target": {
+  class: owned
+  label: "callout_target  «type»"
+  shape: sql_table
+  "PN": "pn" { constraint: "req" }
+  "feature": "target"
+  "feature_kind": "callout_feature_kind = hole|thread|slot|fit|sealing_face"
+}
+"record_annotations__material_body": {
+  class: owned
+  label: "material_body  «type»"
+  shape: sql_table
+  "PN": "pn" { constraint: "req" }
+  "component": "semantic_id"
+}
+"record_annotations__finish_target": {
+  class: owned
+  label: "finish_target  «type»"
+  shape: sql_table
+  "PN": "pn" { constraint: "req" }
+  "feature": "target"
+}
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../../common/quantity/01-quantity.svg"
+}
+"stub__record_common__target": {
+  class: stub
+  label: "target\n(record/common)"
+  link: "../common/03-obligation-outcome.svg"
+}
+
+"record_annotations__callout_target"."feature" -> "stub__record_common__target": "feature [0..1]" { class: association }
+"record_annotations__finish_target"."feature" -> "stub__record_common__target": "feature [0..1]" { class: association }
+"record_annotations__finish"."target" -> "record_annotations__finish_target": "target [1]" { class: composition }
+"record_annotations__finish"."roughness" -> "stub__common_quantity__quantity": "roughness [0..1]" { class: association }
+"aggregate__record_annotations__assembly_step"."record_annotations__step_fastener"."torque" -> "stub__common_quantity__quantity": "torque [0..1]" { class: association }
+"aggregate__record_annotations__assembly_step"."record_annotations__assembly_step"."fasteners" -> "aggregate__record_annotations__assembly_step"."record_annotations__step_fastener": "fasteners [0..*]" { class: composition }

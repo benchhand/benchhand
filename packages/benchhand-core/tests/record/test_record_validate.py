@@ -2010,7 +2010,8 @@ def test_us4_a_hold_whose_cure_temperature_has_no_datasheet_source_is_cure_unsou
 
 def test_a_hold_duration_in_no_time_unit_is_refused_by_validate(lamp_arm: Path) -> None:
     """FR-025 (fail closed): a known duration that is no time, here a temperature, isn't left unknown for validate to
-    pass: it gives the one `intent.schema` error at assembly.yaml, and the message quotes no value."""
+    pass. The contract refuses it first (FR-053): validate gives the one `record.unit_dimension_mismatch` error at
+    assembly.yaml, which names the duration, the unit and the dimension that the field takes."""
 
     def wrong(assembly: dict[str, Any]) -> None:
         cure_hold(DATASHEET_SOURCE)(assembly)
@@ -2019,10 +2020,11 @@ def test_a_hold_duration_in_no_time_unit_is_refused_by_validate(lamp_arm: Path) 
     edit(lamp_arm, "assembly.yaml", wrong)
     findings = [finding for finding in validate(lamp_arm) if finding.code != "record.check_skipped"]
     assert [(finding.code, finding.severity, finding.path) for finding in findings] == [
-        ("intent.schema", Severity.error, "design/assembly.yaml")
+        ("record.unit_dimension_mismatch", Severity.error, "design/assembly.yaml")
     ]
-    assert "duration" in findings[0].message
-    assert "deg_C" not in findings[0].message
+    assert findings[0].message.endswith(
+        "/duration: unit 'deg_C' is a temperature unit, and the field takes time"
+    )
 
 
 def test_a_hold_with_a_reversed_duration_interval_is_a_blocking_finding(lamp_arm: Path) -> None:

@@ -159,8 +159,9 @@ def _subject_keys(record: Record, side: Side) -> dict[Key, str]:
 
 def _fingerprints(side: Side, record_view: RecordView, held: Mapping[Key, str]) -> Fingerprints:
     """The fingerprint of each held subject item: `digest` over its per-domain fingerprints."""
-    subjects = fp.subject_fingerprints(record_view, side.inventory, side.geometry)
-    subjects.update(fp.item_subject_fingerprints(record_view, side.inventory, side.geometry))
+    values = fp.FingerprintView(record_view, side.inventory, side.geometry)
+    subjects = fp.subject_fingerprints(record_view, side.inventory, side.geometry, values)
+    subjects.update(fp.item_subject_fingerprints(record_view, side.inventory, side.geometry, values))
     return {key: fp.digest(subjects[subject]) for key, subject in held.items()}
 
 

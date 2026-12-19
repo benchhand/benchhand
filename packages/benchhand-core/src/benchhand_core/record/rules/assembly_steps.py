@@ -2889,12 +2889,16 @@ def access_plan(operations: Operations, inventory: Inventory | None = None) -> t
 
 def _tool_row(tool: Tool) -> JsonDict:
     artifact = tool.envelope_artifact
-    return {
+    row: JsonDict = {
         "name": tool.name,
         "declared": tool.declared,
         "reach_known": tool.reach_known,
         "envelope": None if artifact is None else artifact[0],
     }
+    if tool.envelope_part is not None:
+        # A project part's built geometry (FR-053): `envelope` is null for it.
+        row["envelope_part"] = tool.envelope_part
+    return row
 
 
 def _plain(value: Any) -> Any:
@@ -2919,9 +2923,22 @@ def _hold_row(op: AssemblyOperation) -> JsonDict:
     return row
 
 
+def _membership_row(op: AssemblyOperation) -> JsonDict:
+    """The step's sub-build, its retaining steps (their ids, or the record's open fact with its reason) and its written
+    instructions, each only when the record states it (FR-017, FR-021, FR-024)."""
+    row: JsonDict = {}
+    if op.sub_build is not None:
+        row["sub_build"] = op.sub_build
+    if op.retained_by is not None:
+        row["retained_by"] = _plain(op.retained_by)
+    if "instructions" in op.raw:
+        row["instructions"] = _plain(op.raw["instructions"])
+    return row
+
+
 def _summary_row(op: AssemblyOperation) -> JsonDict:
     """One step's row: its set text fields, then its direction and path, then a hold's orientation, duration and
-    cure, then its non-empty lists, then its tools, in the pin's key order (assembly_operations.py:825)."""
+    cure, then its non-empty lists, then its sub_build, retained_by and instructions, then its tools, in the pin's key order (assembly_operations.py:825)."""
     row: JsonDict = {"id": op.id, "kind": op.kind, "part": op.part}
     texts = {
         "into": op.into,
@@ -2944,6 +2961,7 @@ def _summary_row(op: AssemblyOperation) -> JsonDict:
         "consumables": op.consumables,
     }
     row.update({key: list(value) for key, value in lists.items() if value})
+    row.update(_membership_row(op))
     if op.tools:
         row["tools"] = [_tool_row(tool) for tool in op.tools]
     return row

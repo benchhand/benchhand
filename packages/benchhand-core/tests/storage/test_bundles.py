@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -19,12 +20,14 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_core.storage import bundles
+from benchhand_core.storage import atomic, bundles
 from benchhand_core.storage.bundles import (
     BundleRefusedError,
     PublishUnsupportedError,
@@ -351,11 +354,147 @@ def test_a_destination_linked_to_a_folder_outside_the_project_is_refused_and_not
 def test_assembly_writes_the_manifest_last(
     layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Each file is written and synced, then its folder, and the manifest comes last (bhn-ze7o9)."""
     order: list[str] = []
-    real = bundles.write_new
-    monkeypatch.setattr(bundles, "write_new", lambda p, d: (order.append(p.name), real(p, d))[1])
+    real_new, real_sync, real_folder = bundles.write_new, atomic._sync, bundles.sync_folder  # noqa: SLF001
+
+    def sync(fd: int) -> None:
+        name = _assembly_name(layout, fd)
+        real_sync(fd)
+        if name is not None and name.endswith(".png"):
+            order.append(name)
+
+    monkeypatch.setattr(atomic, "_sync", sync)
+    monkeypatch.setattr(bundles, "write_new", lambda p, d: (order.append(p.name), real_new(p, d))[1])
+    monkeypatch.setattr(
+        bundles, "sync_folder", lambda p: (order.append(f"sync {p.name}/"), real_folder(p))[1]
+    )
     stage(layout, store, files={"a.png": b"a", "b.png": b"b"})
-    assert order == ["a.png", "b.png", "manifest.json"]
+    [folder] = [path.name for path in layout.staging.iterdir()]
+    synced = sorted(order[1:3])  # the files are synced several at once, in any order
+    assert [order[0], *synced, *order[3:]] == [
+        "sync staging/",
+        "a.png",
+        "b.png",
+        f"sync {folder}/",
+        f"sync {folder}/",
+        "manifest.json",
+    ]
+
+
+_WRITE_BACK = "an earlier write-back of this file failed"
+
+
+def _assembly_name(layout: ProjectLayout, fd: int) -> str | None:
+    """The path below its assembly folder of the file or folder open as `fd`, found by its inode; None for one
+    outside an assembly."""
+    inode = os.fstat(fd).st_ino
+    for entry in layout.staging.rglob("*") if layout.staging.is_dir() else ():
+        if entry.lstat().st_ino == inode:
+            return "/".join(entry.relative_to(layout.staging).parts[1:])
+    return None
+
+
+def _wrote(fd: int) -> bool:
+    """Whether `fd` is open for writing."""
+    return fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE != os.O_RDONLY
+
+
+def _write_back_fails(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch, failing: dict[str, Callable[[], None]]
+) -> None:
+    """Make the sync of each assembly file named in `failing` call its entry, which raises, as a write-back error
+    does: on the descriptor that wrote the file. A descriptor opened later syncs without the error, as on Linux,
+    where an error already reported, or one from before the open, is never reported to it."""
+    real = atomic._sync  # noqa: SLF001 - the one flush every sync goes through
+
+    def sync(fd: int) -> None:
+        name = _assembly_name(layout, fd)
+        if name in failing and _wrote(fd):
+            failing[name]()
+        real(fd)
+
+    monkeypatch.setattr(atomic, "_sync", sync)
+
+
+def test_a_write_back_error_on_one_file_publishes_nothing(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1 (hbkqab r1): each file is synced on the descriptor that wrote it, where a write-back error is reported,
+    so the failure of one leaves no manifest and no bundle."""
+
+    def eio() -> None:
+        raise OSError(errno.EIO, _WRITE_BACK)
+
+    _write_back_fails(layout, monkeypatch, {"b.png": eio})
+    files = {f"{n}.png": bytes([n]) for n in range(5)} | {"b.png": b"b"}
+
+    with pytest.raises(OSError, match=_WRITE_BACK) as raised:
+        publish_bundle(layout, stage(layout, store, files=files))
+
+    assert raised.value.errno == errno.EIO
+    assert list(layout.staging.iterdir()) == []
+    assert not (layout.root / RENDER_PATH).exists()
+
+
+def test_of_two_files_that_fail_their_sync_the_first_one_s_failure_raises(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failure that raises is the first file's in the assembly's order, though the second file fails first."""
+    second_failed = threading.Event()
+
+    def first() -> None:
+        assert second_failed.wait(10)
+        raise OSError(errno.EIO, "the first file's write-back failed")
+
+    def second() -> None:
+        second_failed.set()
+        raise OSError(errno.EROFS, "the second file's write-back failed")
+
+    _write_back_fails(layout, monkeypatch, {"a.png": first, "b.png": second})
+
+    with pytest.raises(OSError, match="the first file's") as raised:
+        stage(layout, store, files={"a.png": b"a", "b.png": b"b"})
+
+    assert raised.value.errno == errno.EIO
+    assert list(layout.staging.iterdir()) == []
+
+
+def test_each_file_in_nested_folders_is_synced_on_its_writer_before_the_manifest_is_written(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every file's sync has returned, and then its folder's, before the manifest is written; the deepest file's
+    sync is the slowest. Each event is recorded when the sync returns, not when it starts."""
+    done: list[tuple[str, str | None, bool]] = []
+    real, real_new = atomic._sync, bundles.write_new  # noqa: SLF001 - the one flush every sync goes through
+
+    def sync(fd: int) -> None:
+        name, wrote = _assembly_name(layout, fd), _wrote(fd)
+        if name == "x/y/deep.png":
+            time.sleep(0.2)
+        real(fd)
+        done.append(("synced", name, wrote))
+
+    monkeypatch.setattr(atomic, "_sync", sync)
+    monkeypatch.setattr(
+        bundles, "write_new", lambda p, d: (done.append(("manifest", None, True)), real_new(p, d))[1]
+    )
+    files = {"top.png": b"t", "x/mid.png": b"m", "x/y/deep.png": b"d", "x/y/z.png": b"z"}
+
+    stage(layout, store, files=files)
+
+    manifest = done.index(("manifest", None, True))
+    before = done[:manifest]
+    for name in files:
+        assert ("synced", name, True) in before, name
+    for folder, members in {
+        "x/y": ("x/y/deep.png", "x/y/z.png"),
+        "x": ("x/mid.png",),
+        "": ("top.png",),
+    }.items():
+        synced = [i for i, event in enumerate(before) if event[:2] == ("synced", folder) and not event[2]]
+        assert synced, folder
+        assert all(before.index(("synced", m, True)) < synced[-1] for m in members), folder
 
 
 def test_a_full_disk_during_assembly_publishes_nothing(
@@ -365,16 +504,16 @@ def test_a_full_disk_during_assembly_publishes_nothing(
     sealed.mkdir(parents=True)
     (sealed / "manifest.json").write_bytes(b"{}")
     before = tree(layout.sealed_root)
-    real = bundles.write_new
-    written: list[str] = []
+    real = atomic._write_all  # noqa: SLF001 - the one write every file goes through
+    written: list[int] = []
 
-    def full(path: Path, data: bytes) -> None:
-        written.append(path.name)
+    def full(fd: int, data: bytes) -> None:
+        written.append(fd)
         if len(written) == 2:
             raise OSError(errno.ENOSPC, "No space left on device")
-        real(path, data)
+        real(fd, data)
 
-    monkeypatch.setattr(bundles, "write_new", full)
+    monkeypatch.setattr(atomic, "_write_all", full)
     assert refusal(lambda: stage(layout, store, files={"a.png": b"a", "b.png": b"b"})) == "storage.disk_full"
     assert list(layout.staging.iterdir()) == []
     assert not (layout.root / RENDER_PATH).exists()

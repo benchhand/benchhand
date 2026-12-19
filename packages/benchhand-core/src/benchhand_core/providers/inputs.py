@@ -7,8 +7,10 @@
 Discovery reads every ``benchhand.toml`` and manifest once. For each file read, valid or not, the host keeps the
 sha256 of the bytes and names the file the way spec 011's stamp does: a project path, or one of the named roots
 ``user-config``, ``package`` and ``provider`` with a path relative to it. A uv provider's lock is reported too, with
-the sha256 its manifest declares. The lock is placed once, here: its resolved path must stay inside the provider's
-package, the manifest's folder (data-model.md, FR-076), or it is refused before it is opened.
+the sha256 its manifest declares. Its resolved path must stay inside the provider's package, the manifest's folder
+(data-model.md, FR-076): it is refused before it is opened when it doesn't, and the step opener applies the same
+constraint to the path it resolves and opens (``within``), so a link changed since is refused too. Two providers that
+pin one lock each keep their own lock file in the opened inputs; the bytes are read once.
 
 The calling tool opens each reported file through spec 011's step interface (``ToolReport.open_input``), which
 reports it as a tool input and hashes the bytes it hands out. ``open_inputs`` does that, reads each file to its end,
@@ -101,6 +103,8 @@ class InputFile:
     refusal: str | None = None
     """Why the file isn't opened at all, such as a lock that resolves outside its provider's package; None when it
     may be opened."""
+    within: Path | None = None
+    """The folder the opener must find the path inside when it resolves and opens it: the package of a lock."""
 
     def entry(self) -> dict[str, str]:
         """The file as spec 011's provenance input: ``root`` only for a named root."""
@@ -148,7 +152,7 @@ def lock_file(provider: DiscoveredProvider, roots: InputRoots) -> InputFile | No
     if refusal is None and not real.is_relative_to(package):
         refusal = f"{subject} resolves outside its provider's package, so it isn't read and nothing is built"
     root, path = roots.place(real)
-    return InputFile(root, path, lock.sha256, real, "lock", subject, provider.name, refusal)
+    return InputFile(root, path, lock.sha256, real, "lock", subject, provider.name, refusal, package)
 
 
 @dataclass(frozen=True)
@@ -199,12 +203,22 @@ def _read_to_end(handle: InputHandle) -> bytes | None:
     return b"".join(chunks)
 
 
-def _open_one(report: ToolReport, file: InputFile) -> bytes:
+def _narrowest(files: Iterable[InputFile], real: Path) -> Path | None:
+    """The folder the opener must find ``real`` inside: of the owners of one lock, the deepest package. Each package
+    holds ``real``, so each is an ancestor of it and the deepest is inside all. An owner that carries a refusal
+    doesn't count: its package doesn't hold ``real``, and its own refusal is raised when its turn comes."""
+    folders = [
+        each.within
+        for each in files
+        if each.real == real and each.within is not None and each.refusal is None
+    ]
+    return max(folders, key=lambda folder: len(folder.parts), default=None)
+
+
+def _open_one(report: ToolReport, file: InputFile, within: Path | None) -> bytes:
     """The whole of ``file`` opened through ``report``, judged as its kind is: see ``open_inputs``."""
-    if file.refusal is not None:
-        raise host_failure(PROVIDER_ENVIRONMENT_FAILED, file.refusal)
     try:
-        with report.open_input(file.real) as handle:
+        with report.open_input(file.real, within=within) as handle:
             data = _read_to_end(handle)
     except OSError as error:
         if file.kind == "lock":
@@ -228,12 +242,16 @@ def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:
     whose bytes differ from the discovery's, and ``provider-environment-failed`` for a lock that carries a refusal,
     which is never opened, one that can't be read, or one over ``MAX_INPUT_BYTES``. A file outside every root
     raises the opener's ``InputOutsideRoots``. The files opened before a failure stay reported."""
+    files = list(files)
     opened: dict[Path, bytes] = {}
     kept: list[InputFile] = []
     for file in files:
-        if file.real in opened:
+        if any(each.real == file.real and each.owner == file.owner for each in kept):
             continue
-        opened[file.real] = _open_one(report, file)
+        if file.refusal is not None:  # of every owner, though the path is read once
+            raise host_failure(PROVIDER_ENVIRONMENT_FAILED, file.refusal)
+        if file.real not in opened:  # one read of a path, though each owner keeps its file
+            opened[file.real] = _open_one(report, file, _narrowest(files, file.real))
         kept.append(file)
     return OpenedInputs(opened, tuple(kept))
 

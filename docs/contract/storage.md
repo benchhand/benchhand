@@ -155,7 +155,9 @@ The seal publishes in this order. Each unit is published atomically on its own, 
 
 The cleanup removes the sealed build and every completed staged build before it in the order, with their results, and every completed build that a label claim names. It keeps a later build and every folder without `build.json`, which is a running job's. It also keeps another build that holds a `seal.json` or a `results.taken/`, because that is an interrupted seal's, and names it in the info finding `storage.build_kept`. The sealed build goes last. Its intent is removed first, once the claim and each carried bundle are on disk with their folders, and then its folder. Each folder is renamed to `.removing-<job-id>/` before its files go.
 
-The managed files are replaced one at a time, and the cleanup removes builds one at a time, so a kill or failure part way leaves some done and some not. A kill after a build's rename to `.removing-<job-id>/` can leave that folder. It is never a build, no recovery or cleanup sweeps it, and it is safe to delete by hand when no seal runs.
+A fresh seal's cleanup reads its removal candidates again: it lists the completed builds in staging, reads each `build.json`, the label claims, and whether each build holds a `seal.json` or a `results.taken/`. The cleanup uses ordinary reads for them, where recovery's plan uses the strict reads of `storage/strict_read.py`. These reads have no fault path of their own: the cleanup treats a file that it can't read as absent. A failure to list the removal candidates is `storage.cleanup_failed`; a failure in the later scan of retained bytes gives no warning. A cleanup that recovery planned reads nothing of staging before it removes.
+
+The managed files are replaced one at a time, and the cleanup removes builds one at a time, so a kill or failure part way leaves some done and some not. A kill after a build's rename to `.removing-<job-id>/` can leave that folder. It is never a build. The next seal's recovery removes it as debris, and it is safe to delete by hand when no seal runs.
 
 A staging cleanup failure is the warning `storage.cleanup_failed`, and a collection failure is the warning `objects.collection_failed`. Neither fails the seal. While a running job's folder has no `build.json` yet, the seal doesn't collect at all and reports the info finding `objects.collection_deferred`, because that job may hold an object no manifest names. The seal asks spec 004's journal whether each such job has ended, never the folder's age.
 
@@ -184,11 +186,11 @@ The plan judges:
 - **An intent that isn't committed**: by its build, which is complete or confirmed gone.
 - **A `results.taken/` that no intent stands beside**: a dead seal's take, unless a claim names its build and that version stands and verifies. Then the seal was killed in its cleanup, after the intent's removal.
 - **A version folder that no claim and no intent name**: claimed once its files hash to its manifest.
-- **Debris**: each `.seal-assembly-<16 hex>/` folder and each `<job-id>/.seal.json.<16 hex>.tmp` file. A `.bundle-<16 hex>/` assembly may be a live check writer's, made outside the lock, so it stays.
+- **Debris**: each `.seal-assembly-<16 hex>/` folder, each `.removing-<job-id>/` folder and each `<job-id>/.seal.json.<16 hex>.tmp` file. A `.bundle-<16 hex>/` assembly may be a live check writer's, made outside the lock, so it stays.
 
 Then it acts, in this order:
 
-1. It removes the debris.
+1. It removes the debris. Nothing reads debris, so a removal that fails is the warning `storage.cleanup_failed`, naming the path, and the folder or file stays for the next seal. The seal reports that warning with the version it seals or recovers, and after `version.no_staged_build` when no build is left to seal.
 2. An intent that isn't committed is removed, and its results are handed back when its build is complete. When its build is gone, what is left of the folder is removed, and the seal answers `version.seal_incomplete` with a new build as the next action, once the rest of the recovery is done.
 3. A dead seal's take is handed back.
 4. A cleanup that was killed after the intent's removal is finished, with `version.recovered`.
