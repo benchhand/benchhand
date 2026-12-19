@@ -21,7 +21,11 @@ measured against the run's result bound, and cut again when the steps after the 
 Every step call and the body are isolated (FR-031, FR-061). A step that raises, or that removes the call's
 envelope, has its changes to the call undone, gets the outcome of ``failures.step_failed`` and acts in no later
 pass of that call. A body that raises gives the error envelope of ``failures.tool_failed``, which then takes
-the outbound and commit passes like any envelope."""
+the outbound and commit passes like any envelope.
+
+No step may change the validated arguments or input (FR-067). An inbound step that changes either in place has its
+changes undone and the call ends with ``chain.arguments_changed``, before the body runs; a change the body or a
+later step makes is undone, so the stamp, the audit and the cache credit the validated value (``_Held``)."""
 
 from __future__ import annotations
 
@@ -342,9 +346,12 @@ class _Run:
 @dataclass
 class _Held:
     """The validated arguments and input of one call, deep copied once per object, not once per step (bhn-gs4g4).
-    Validation sets them and nothing changes them after (``CallState.arguments``), so the copy of the one pair the
-    call holds is what a failing step's in-place change is undone to. A step that put in other objects gets a new
-    copy at its next snapshot. The ``source`` fields name the live objects the copy was taken of, by identity."""
+    No step may change them after validation (FR-067), and the chain enforces it, not trusts it: after each inbound
+    step that passed, a live field still the object the copy was taken of is compared with the copy by ``==``
+    (``changed``), and a change refuses the call. A step that put in another object gets a fresh copy of that field.
+    After the body and each later step a change is undone (``settle``), so provenance, audit and cache credit the
+    value the body was given, not the body's own edit. The copy is also what a failing step's change is undone to.
+    The ``source`` fields name the live objects the copy stands for, by identity."""
 
     source_arguments: JsonObject | None = None
     source_input: BaseModel | None = None
@@ -352,18 +359,38 @@ class _Held:
     input: BaseModel | None = None
 
     def hold(self, call: CallState) -> None:
-        """Copy the call's arguments and input unless the copy already stands for these objects."""
-        if call.arguments is self.source_arguments and call.input is self.source_input:
-            return
-        self.source_arguments, self.source_input = call.arguments, call.input
-        self.arguments = copy.deepcopy(call.arguments)
-        self.input = None if call.input is None else call.input.model_copy(deep=True)
+        """Copy each of the call's arguments and input that the copy doesn't already stand for."""
+        if call.arguments is not self.source_arguments:
+            self.source_arguments, self.arguments = call.arguments, copy.deepcopy(call.arguments)
+        if call.input is not self.source_input:
+            self.source_input, self.input = call.input, _model_copy(call.input)
+
+    def changed(self, call: CallState) -> bool:
+        """True when a field the copy stands for was changed in place; else copy any field a step replaced."""
+        if call.arguments is self.source_arguments and call.arguments != self.arguments:
+            return True
+        if call.input is self.source_input and call.input != self.input:
+            return True
+        self.hold(call)
+        return False
+
+    def settle(self, call: CallState) -> None:
+        """Undo any change to either field since the copy, made in place or by putting in another object."""
+        if call.arguments is not self.source_arguments or call.arguments != self.arguments:
+            call.arguments = copy.deepcopy(self.arguments)
+            self.source_arguments = call.arguments
+        if call.input is not self.source_input or call.input != self.input:
+            call.input = _model_copy(self.input)
+            self.source_input = call.input
 
     def restore(self, call: CallState) -> None:
         """Give the call its own copies of the held pair, and keep the held pair for a later failure."""
-        call.arguments = copy.deepcopy(self.arguments)
-        call.input = None if self.input is None else self.input.model_copy(deep=True)
+        call.arguments, call.input = copy.deepcopy(self.arguments), _model_copy(self.input)
         self.source_arguments, self.source_input = call.arguments, call.input
+
+
+def _model_copy(model: BaseModel | None) -> BaseModel | None:
+    return None if model is None else model.model_copy(deep=True)
 
 
 @dataclass(frozen=True)
@@ -447,9 +474,26 @@ def _attempt(run: _Run, name: str, chain_pass: ChainPass, act: StepAct) -> Envel
         before.restore(run.call)
         run.failed.add(name)
         return failures.step_failed(run.call, StepFailure(name, chain_pass, error), body_ran=run.body_ran)
+    else:
+        return _arguments_kept(run, name, chain_pass, before, answer)
     finally:
         _attribute_added(run.call, name)
-    return answer
+
+
+def _arguments_kept(
+    run: _Run, name: str, chain_pass: ChainPass, before: _Snapshot, answer: Envelope | None
+) -> Envelope | None:
+    """``answer``, after FR-067 is checked on the step ``name`` that passed (bhn-gs4g4, lead ruling). Before the
+    body, a step that changed the validated arguments or input in place has its changes undone and the call is
+    refused with ``chain.arguments_changed``, so the body never runs on a value validation didn't pass. After the
+    body a call can't be refused, so any change is undone."""
+    if chain_pass is not ChainPass.inbound:
+        run.held.settle(run.call)
+        return answer
+    if not run.held.changed(run.call):
+        return answer
+    before.restore(run.call)
+    return failures.arguments_changed(name)
 
 
 def _attribute_added(call: CallState, owner: str | None) -> None:
@@ -481,6 +525,9 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
         if isinstance(run.call.report, ToolReport):
             run.call.report.freeze()
         _attribute_added(run.call, None)
+    # The body's own change to its arguments isn't credited as its input: the stamp, the audit and the cache take
+    # the validated value (FR-067).
+    run.held.settle(run.call)
     return envelope.model_copy(deep=True)
 
 

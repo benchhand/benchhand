@@ -396,6 +396,7 @@ _OWN: Mapping[str, str] = {
     "cel.profile.not_canonical": "a profile manifest isn't in its canonical form",
     "cel.profile.unknown_type": "a descriptor set has no message of the type a variable names",
     # chain: the middleware chain every tool call runs through (spec 011)
+    "chain.arguments_changed": "a step changed the validated arguments in place, so the tool didn't run",
     "chain.audit.not_written": "a call's audit entry isn't written",
     "chain.cache.failed": "the cache step failed, so nothing is stored",
     "chain.dispatch.admin_refused": "an admin command was called as a tool",
