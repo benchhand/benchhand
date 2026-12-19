@@ -18,6 +18,7 @@ each such distribution. Any other failure is spec 010's ``provider-environment-f
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -56,13 +57,22 @@ class LockAbiMismatch(EnvironmentBuildFailure):
 
 
 def install_packages(  # noqa: PLR0913 - one install's inputs, each keyword-only
-    lock: FreecadLock, tags: PythonTags, site: Path, *, uv: str, bounds: Bounds, cwd: Path
+    lock: FreecadLock,
+    tags: PythonTags,
+    site: Path,
+    *,
+    uv: str,
+    bounds: Bounds,
+    cwd: Path,
+    held_fds: Sequence[int] = (),
 ) -> None:
     """Install ``lock``'s packages into ``site`` for the Python ``tags`` describe. A lock without packages
-    installs nothing."""
+    installs nothing. ``held_fds`` stay open until the installer's group is gone, as for the builder's own tools."""
     if not lock.packages:
         return
-    code, output = _run(lock.installer_requirements(), tags, site, uv=uv, bounds=bounds, cwd=cwd)
+    code, output = _run(
+        lock.installer_requirements(), tags, site, uv=uv, bounds=bounds, cwd=cwd, held_fds=held_fds
+    )
     if code == 0:
         return
     mismatched = [package.name for package in lock.packages if _has_no_wheel(package, tags, uv, bounds, cwd)]
@@ -87,7 +97,15 @@ def installer_command(
 
 
 def _run(  # noqa: PLR0913 - one installer run's inputs
-    text: str, tags: PythonTags, site: Path, *, uv: str, bounds: Bounds, cwd: Path, dry_run: bool = False
+    text: str,
+    tags: PythonTags,
+    site: Path,
+    *,
+    uv: str,
+    bounds: Bounds,
+    cwd: Path,
+    dry_run: bool = False,
+    held_fds: Sequence[int] = (),
 ) -> tuple[int, bytes]:
     with tempfile.TemporaryDirectory(prefix="benchhand-freecad-install-") as scratch:
         requirements = Path(scratch, "requirements.txt")
@@ -100,6 +118,7 @@ def _run(  # noqa: PLR0913 - one installer run's inputs
                 bounds=bounds,
                 tail_bytes=DIAGNOSIS_TAIL_BYTES if dry_run else TAIL_BYTES,
                 env=tags.installer_target().env,
+                held_fds=held_fds,
             )
         except OSError as error:
             raise EnvironmentBuildFailure(f"can't run {uv!r}: {error}", state="finished") from None

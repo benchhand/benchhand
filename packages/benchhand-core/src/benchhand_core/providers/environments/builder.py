@@ -40,6 +40,11 @@ Each download ends by the earlier of its own time limit and the build's. A manif
 in case fails before anything is built. A download that fails or mismatches is a failed build; one past the byte cap
 or the time limit, or cancelled, leaves the state ``stopped`` (FR-075).
 
+Build steps (spec 015, FR-059): a ``freecad`` environment's key is made by spec 015, and its build adds steps of
+its own, a ``BuildSteps`` the resolved build carries. They run inside the partial folder after the files are
+downloaded and before the marker, under the build's lock, deadline and cancel (``StepContext``). A step that raises
+fails the build, which removes its partial folder and writes no marker.
+
 Not here: the checks of a lock's path and sha256 (T022). The caller reads the lock
 once, checks it and gives its text.
 """
@@ -58,7 +63,7 @@ from collections.abc import Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
 
@@ -68,6 +73,7 @@ from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, Pr
 from benchhand_core.providers.environments.downloads import DownloadFailed, DownloadOverCap, download_pinned
 from benchhand_core.providers.environments.key import (
     EnvironmentKey,
+    FreecadKeyInputs,
     PinnedFileRef,
     ResolvedDistribution,
     environment_key,
@@ -162,6 +168,33 @@ class BuiltEnvironment:
 
 
 @dataclass(frozen=True)
+class StepContext:
+    """What a build step runs under: the ``uv`` the builder found, the folder tools start in, the build's bounds
+    (its deadline and cancel) and the deadline itself on the monotonic clock."""
+
+    uv: str
+    cwd: Path
+    bounds: Bounds
+    held_fds: tuple[int, ...] = ()
+    """The build lock's descriptor: a tool a step starts keeps it open until its group is gone, as the builder's own."""
+
+    @property
+    def cancel(self) -> threading.Event:
+        return self.bounds.cancel
+
+    @property
+    def due(self) -> float:
+        return self.bounds.due
+
+
+class BuildSteps(Protocol):
+    """The steps a kind adds to a build: called with the partial folder, before its marker is written. A failure is
+    an ``EnvironmentBuildFailure``; ``ToolStopped`` ends the build as a stopped one."""
+
+    def __call__(self, partial: Path, context: StepContext) -> None: ...
+
+
+@dataclass(frozen=True)
 class ResolvedBuild:
     """A request resolved to its environment key: the resolved set as the text ``uv pip sync`` reads, the same set
     parsed into ``distributions``, and the interpreter. ``build_resolved`` builds it."""
@@ -174,6 +207,8 @@ class ResolvedBuild:
     files: tuple[PinnedFile, ...] = ()
     files_only: bool = False
     """A ``freecad`` environment: a folder for the pinned files and the marker, with no uv environment in it."""
+    steps: BuildSteps | None = None
+    """The steps of spec 015's build, run in the folder after the files."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -279,6 +314,28 @@ class EnvironmentBuilder:
         except ValueError as error:
             raise EnvironmentBuildFailure(f"the files can't be keyed: {error}", state="finished") from None
         return ResolvedBuild(request, key, "", "", (), request.files, files_only=True)
+
+    @staticmethod
+    def resolve_freecad(  # noqa: PLR0913 - the request and spec 015's inputs, each keyword-only
+        request: BuildRequest,
+        *,
+        freecad_version: str,
+        platform: str,
+        packages: tuple[ResolvedDistribution, ...],
+        inputs: FreecadKeyInputs,
+        steps: BuildSteps,
+    ) -> ResolvedBuild:
+        """The key and steps of a ``freecad`` environment of spec 015: spec 010's key over FreeCAD's version and
+        platform, the lock's packages and the pinned files, with ``inputs`` added (FR-024, FR-059). It runs no
+        process. Raises ``EnvironmentBuildFailure``."""
+        _refuse_aliases(request.files)
+        try:
+            key = environment_key(freecad_version, platform, packages, request.file_refs(), freecad=inputs)
+        except ValueError as error:
+            raise EnvironmentBuildFailure(
+                f"the environment can't be keyed: {error}", state="finished"
+            ) from None
+        return ResolvedBuild(request, key, "", "", packages, request.files, files_only=True, steps=steps)
 
     def found(self, resolved: ResolvedBuild) -> BuiltEnvironment | None:
         """The finished folder of ``resolved`` when the cache holds one, found without its lock, or None. Builds
@@ -426,6 +483,9 @@ class EnvironmentBuilder:
         else:
             self._sync(plan, partial, call, envs)
         self._download(plan, partial, call)
+        if plan.steps is not None:
+            held = () if call.lock_fd is None else (call.lock_fd,)
+            plan.steps(partial, StepContext(self.uv, partial.parent, call.bounds(), held))
         write_marker(partial, plan.key)  # last: a folder without it isn't finished
 
     def _sync(self, plan: ResolvedBuild, partial: Path, call: _Call, envs: Path) -> None:
