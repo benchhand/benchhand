@@ -491,6 +491,8 @@ _OWN: Mapping[str, str] = {
     "infra.provider.declaration_mismatch": "the provider's declaration of its hooks differs from its manifest's",
     "infra.provider.environment_failed": "the provider's environment can't be made ready, so it isn't started",
     "infra.provider.exited": "the provider's process ended, or its connection closed, before the call finished",
+    "infra.provider.inputs_unopened": "the call didn't open the provider's settings and manifest files through the step interface, so the provider isn't started",
+    "infra.provider.manifest_changed": "a settings or manifest file differs from the one discovery validated, so the call is refused until a restart",
     "infra.provider.manifest_invalid": "a provider's manifest breaks the manifest schema, so the provider stays out of use",
     "infra.provider.outside_root": "a provider's manifest lies outside the root it may be read from, so it isn't read or started",
     "infra.provider.output_invalid": "a provider's output, such as an artifact it lists, fails the host's checks",
