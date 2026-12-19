@@ -16,7 +16,6 @@ import base64
 import dataclasses
 import errno
 import faulthandler
-import hashlib
 import itertools
 import json
 import logging
@@ -32,7 +31,6 @@ import sys
 import tempfile
 import threading
 import time
-import zipfile
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
@@ -95,13 +93,11 @@ from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
 from benchhand_core.providers.process import Cancellation
 from job_support import wait_until
 
+from .wheel_support import FIXTURES, FakeUv, lock_for, make_wheel, sha
+
 WHEEL_A = "a" * 64
 WHEEL_B = "b" * 64
 WHEEL_C = "c" * 64
-
-
-def sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def manifest_toml(
@@ -585,7 +581,6 @@ def test_key_builtin_lock_rule_accepts_a_uv_manifest_with_a_lock_and_a_system_ma
 # ---------------------------------------------------------------------------------------------------------------
 # The build lifecycle (bead bhn-mol-psm3.2): real `uv`, offline, over wheels of synthetic packages.
 
-FIXTURES = Path(__file__).parent.parent / "fixtures"
 BUILT_PROVIDER = FIXTURES / "built_provider.py"
 BUILD_IN_PROCESS = FIXTURES / "build_in_process.py"
 WAIT_SECONDS = 60.0
@@ -602,80 +597,6 @@ HOLDER = (
 """Holds the flock of a build lock until its standard input ends: another server building the key."""
 
 
-def make_wheel(folder: Path, name: str, version: str) -> None:
-    """A wheel of a synthetic package whose module reports its version and whose console script `synth-tool` prints it, as `<name>-<version>-py3-none-any.whl`."""
-    dist = f"{name}-{version}.dist-info"
-    files = {
-        f"{name}/__init__.py": f"__version__ = '{version}'\n\n\ndef main():\n    print('{name} {version}')\n",
-        f"{dist}/entry_points.txt": f"[console_scripts]\nsynth-tool = {name}:main\n",
-        f"{dist}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
-        f"{dist}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-    }
-    record = ""
-    for member, text in files.items():
-        digest = base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=").decode()
-        record += f"{member},sha256={digest},{len(text.encode())}\n"
-    with zipfile.ZipFile(folder / f"{name}-{version}-py3-none-any.whl", "w") as archive:
-        for member, text in files.items():
-            archive.writestr(member, text)
-        archive.writestr(f"{dist}/RECORD", record + f"{dist}/RECORD,,\n")
-
-
-def wheel_sha(folder: Path, version: str) -> str:
-    return sha((folder / f"synthpkg-{version}-py3-none-any.whl").read_bytes())
-
-
-@pytest.fixture
-def wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A folder with the wheel of `synthpkg` 1.0, which is `uv`'s only source: offline, no index, no config."""
-    folder = tmp_path / "wheels"
-    folder.mkdir()
-    make_wheel(folder, "synthpkg", "1.0")
-    for name in [name for name in os.environ if name.startswith("UV_")]:
-        monkeypatch.delenv(name)
-    monkeypatch.setenv("UV_OFFLINE", "1")
-    monkeypatch.setenv("UV_FIND_LINKS", str(folder))
-    monkeypatch.setenv("UV_NO_CONFIG", "1")
-    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
-    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
-    return folder
-
-
-@dataclass
-class FakeUv:
-    """The stand-in for `uv` (`fixtures/fake_uv.py`): its path, and what it saw."""
-
-    path: Path
-    log: Path
-    pids: Path
-    set: Callable[..., None]
-
-    def commands(self) -> list[str]:
-        return self.log.read_text().splitlines() if self.log.exists() else []
-
-    def processes(self) -> list[int]:
-        return [int(line) for line in self.pids.read_text().split()] if self.pids.exists() else []
-
-
-@pytest.fixture
-def fake_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheels: Path) -> FakeUv:
-    real = shutil.which("uv")
-    assert real is not None, "the build tests need uv"
-    script = tmp_path / "fake-uv"
-    script.write_text(f"#!{sys.executable}\n" + (FIXTURES / "fake_uv.py").read_text())
-    script.chmod(0o755)
-    log, pids = tmp_path / "uv-commands.log", tmp_path / "uv-pids.log"
-    monkeypatch.setenv("FAKE_UV_REAL", real)
-    monkeypatch.setenv("FAKE_UV_LOG", str(log))
-    monkeypatch.setenv("FAKE_UV_PIDS", str(pids))
-
-    def setter(**variables: str) -> None:
-        for name, value in variables.items():
-            monkeypatch.setenv(name, value)
-
-    return FakeUv(script, log, pids, setter)
-
-
 def builder_in(tmp_path: Path, uv: str | Path | None = None, **options: Any) -> EnvironmentBuilder:
     return EnvironmentBuilder(str(uv or shutil.which("uv")), tmp_path / "cache", **options)
 
@@ -687,15 +608,6 @@ def request(
     files: tuple[PinnedFile, ...] = (),
 ) -> BuildRequest:
     return BuildRequest(provider, ">=3.12", dependencies, lock, files)
-
-
-def lock_for(wheels: Path, version: str) -> str:
-    """A lock of `synthpkg` at `version`, with its wheel's sha256, the folder as find-links and an index that is
-    never reached."""
-    return (
-        f"--index-url https://index.test/simple\n--find-links {wheels}\n"
-        f"synthpkg=={version} \\\n    --hash=sha256:{wheel_sha(wheels, version)}\n"
-    )
 
 
 def partial_folders(builder: EnvironmentBuilder) -> list[Path]:

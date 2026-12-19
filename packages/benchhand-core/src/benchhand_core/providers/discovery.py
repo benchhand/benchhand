@@ -16,8 +16,8 @@ provider and starts none of them:
   loaded: ``importlib.util.find_spec`` on ``pkg.sub`` would import ``pkg``, so it isn't used (FR-040, FR-042).
 
 Each manifest is validated before anything starts. One that fails stays out with ``infra.provider.manifest_invalid``
-naming the manifest and the schema path of the broken rule (FR-001). No hash of provider code or of a manifest is
-computed here (FR-046).
+naming the manifest and the schema path of the broken rule (FR-001). No hash of provider code is computed here
+(FR-046); the sha256 of the manifest bytes it validated is kept for the call's file report (FR-066).
 
 Precedence (FR-043, A-7): a manifest listed twice by its resolved path is one provider; then the built-in provider
 wins over the settings one, and that over an entry point, and every other provider of the name is refused with
@@ -66,7 +66,7 @@ from benchhand_core.config.providers import (
 )
 from benchhand_core.providers.calls import HookOutcome, failed, missing_hook
 from benchhand_core.providers.diagnostics import ProviderFailure, host_failure, provider_failure
-from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, load_manifest
+from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, read_manifest
 
 ENTRY_POINT_GROUP = "benchhand.providers"
 """The entry-point group an installed package registers its provider under."""
@@ -110,6 +110,9 @@ class DiscoveredProvider:
     findings: tuple[Finding, ...] = ()
     """The findings about this manifest itself, such as a repeated ``cli`` name; ``Discovery.findings`` lists them
     too."""
+    sha256: str = ""
+    """The sha256 of the manifest bytes that discovery validated (FR-066): the one read of the file, which a call's
+    opener compares its own bytes with."""
 
     @property
     def name(self) -> str:
@@ -253,14 +256,16 @@ class _Scan:
     ) -> None:
         """Read and validate the manifest at ``real``, an already resolved path, and open nothing else."""
         try:
-            manifest = load_manifest(real)
+            manifest, digest = read_manifest(real)
         except ManifestInvalid as invalid:
             self._invalid(label, invalid)
         except (OSError, ValueError):
             self._invalid(label, ManifestInvalid([ManifestProblem("can't be read")]))
         else:
             cli = tuple(manifest.cli or ())
-            self.candidates.append(DiscoveredProvider(manifest, source, label, real, cli, location, holder))
+            self.candidates.append(
+                DiscoveredProvider(manifest, source, label, real, cli, location, holder, sha256=digest)
+            )
 
     def _invalid(self, label: str, invalid: ManifestInvalid) -> None:
         for problem in invalid.problems:

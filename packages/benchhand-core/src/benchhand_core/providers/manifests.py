@@ -13,6 +13,7 @@ can't state uniqueness by a field (FR-071).
 
 from __future__ import annotations
 
+import hashlib
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,12 +96,19 @@ def _repeated_file_names(manifest: ProviderManifest) -> list[str]:
     return repeated
 
 
-def load_manifest(path: Path) -> ProviderManifest:
-    """The validated manifest at ``path``, or a ``ManifestInvalid`` that says why not (FR-001). A pinned file name
-    that appears twice in one manifest refuses the manifest (FR-071, data-model.md)."""
-    manifest = _validate(_parse(_read_bytes(path)))
+def read_manifest(path: Path) -> tuple[ProviderManifest, str]:
+    """The validated manifest at ``path`` and the sha256 of the exact bytes that were validated, read once, or a
+    ``ManifestInvalid`` that says why not (FR-001, FR-066). A pinned file name that appears twice in one manifest
+    refuses the manifest (FR-071, data-model.md)."""
+    raw = _read_bytes(path)
+    manifest = _validate(_parse(raw))
     repeated = _repeated_file_names(manifest)
     if repeated:
         names = ", ".join(repeated)
         raise _invalid(f"/environment/files: the pinned file name {names} appears more than once")
-    return manifest
+    return manifest, hashlib.sha256(raw).hexdigest()
+
+
+def load_manifest(path: Path) -> ProviderManifest:
+    """The validated manifest at ``path``, or a ``ManifestInvalid`` that says why not (FR-001)."""
+    return read_manifest(path)[0]

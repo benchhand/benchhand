@@ -686,7 +686,7 @@ def test_a_link_out_of_the_root_after_load_is_followed_not_refused(
     assert len(attempts) == 1
 
 
-def test_no_hash_is_computed_before_a_spawn(
+def test_discovery_hashes_only_the_manifest_bytes_and_no_hash_is_computed_before_a_spawn(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     attempts = spawns(monkeypatch)
@@ -700,10 +700,16 @@ def test_no_hash_is_computed_before_a_spawn(
     pinned = (
         f'[providers]\nmanifests = [{{ path = "beta/benchhand-provider.toml", sha256 = "{"1" * 64}" }}]\n'
     )
-    loaded = load(tmp_path, pinned)  # the loader hashes the file it reads; discovery hashes nothing
+    loaded = load(tmp_path, pinned)  # the loader hashes the file it reads
+    found = discover_loaded(
+        tmp_path, site, loaded
+    )  # discovery hashes the manifest bytes it validated (FR-066)
+    expected = {
+        provider.name: hashlib.sha256(provider.path.read_bytes()).hexdigest() for provider in found.providers
+    }
     for algorithm in ("sha256", "sha1", "md5", "sha512", "blake2b", "new", "file_digest"):
         monkeypatch.setattr(hashlib, algorithm, forbidden)
-    found = discover_loaded(tmp_path, site, loaded)
+    assert {provider.name: provider.sha256 for provider in found.providers} == expected
     assert names(found) == ["alpha", "beta", "gamma"]
     for provider in found.providers:
         result = launch(provider)
@@ -1036,7 +1042,7 @@ def test_inspect_then_host_close_leaves_no_provider_process_running(
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")
-def test_host_lease_on_a_uv_provider_starts_nothing_and_its_calls_are_unknown(
+def test_host_lease_on_a_uv_provider_with_no_builder_starts_nothing_and_its_calls_are_unknown(
     tmp_path: Path, site: Path
 ) -> None:
     user = install_synthetic_providers(tmp_path, site)
@@ -1046,7 +1052,9 @@ def test_host_lease_on_a_uv_provider_starts_nothing_and_its_calls_are_unknown(
         assert outcome.coverage == "unknown"
         assert outcome.failure is not None
         assert outcome.failure.code == "infra.provider.environment_failed"
-        assert outcome.failure.message == "the host can't start a uv provider yet, so beta isn't started"
+        assert outcome.failure.message == (
+            "beta is a uv provider and this host has no environment builder, so it isn't started"
+        )
     finally:
         host.close()
 
@@ -1238,14 +1246,16 @@ def test_host_lease_after_close_runs_no_discovery(tmp_path: Path, site: Path) ->
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")
-def test_host_lease_on_a_uv_provider_starts_no_thread(tmp_path: Path, site: Path) -> None:
+def test_host_lease_on_a_uv_provider_with_no_builder_leaves_no_thread_after_the_close(
+    tmp_path: Path, site: Path
+) -> None:
     host = host_of(tmp_path, site, install_synthetic_providers(tmp_path, site))
     host.discover()
     before = set(threading.enumerate())
     lease = host.lease("beta")
     started = set(threading.enumerate()) - before
     host.close()
-    assert started == set()
+    assert wait_until(lambda: not any(thread.is_alive() for thread in started), WAIT_SECONDS)
     assert (lease.identity, lease.failure.code) == (None, "infra.provider.environment_failed")  # type: ignore[union-attr]
 
 

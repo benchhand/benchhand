@@ -31,16 +31,27 @@ match, and checks them again before every launch: a failure, a cache folder the 
 search and the download (FR-074), and the host's close cancels a download under way: the start then spawns
 nothing. The addons and the lock are installed into that folder by spec 015's build.
 
-A ``uv`` provider isn't started yet: its lease holds no provider, and its calls are UNKNOWN with
-``infra.provider.environment_failed``, starting nothing, not even a timer thread.
+A ``uv`` provider runs its command's program from its built environment's ``bin`` folder. The start builds the
+environment with the builder, from the manifest's lock when it names one, and the launch check runs first. The lock's
+bytes come from the tool's opener (``lease(name, inputs=...)``), never from a path the host opens: bytes that don't
+match the manifest's lock sha256 fail the start before any ``uv`` command and before ``initialize`` (FR-066, FR-076).
+A program that isn't in the environment, or a host with no builder, fails the start with
+``provider-environment-failed``. The host's close cancels a build under way.
+
+The files a call reads (FR-066, critique C4): ``input_files()`` lists every ``benchhand.toml`` and manifest discovery
+read, each under its named root with the sha256 of the bytes validated, and with providers named it adds the lock a
+start reads. ``open_inputs(report, ...)`` opens them through spec 011's step interface, once, and refuses a settings
+or manifest file that changed since discovery with ``infra.provider.manifest_changed``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
@@ -81,6 +92,15 @@ from benchhand_core.providers.environments.freecad import (
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution, pinned_files
 from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE, provider_files_variables
 from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
+from benchhand_core.providers.inputs import (
+    InputFile,
+    InputRoots,
+    OpenedInputs,
+    lock_file,
+    manifest_file,
+    open_inputs,
+    settings_file,
+)
 from benchhand_core.providers.inspection import Inspection, inspect_discovery
 from benchhand_core.providers.process import Cancellation
 from benchhand_core.providers.residency import (
@@ -90,6 +110,9 @@ from benchhand_core.providers.residency import (
     closed_failure,
     hand_off_close,
 )
+
+if TYPE_CHECKING:
+    from benchhand_core.middleware.step import ToolReport
 
 
 @dataclass(frozen=True)
@@ -124,8 +147,9 @@ class ProviderHost:
     ``loaded`` is spec 009's loader output, ``project_root`` the folder a provider runs in. ``warmer`` gives the
     environment states the inspection reports; without one every environment reads ``missing``. ``builtin_root``
     and ``roots`` go to ``discover()``. ``freecad`` finds the interpreter of a ``freecad`` provider, and ``builder``
-    builds its files-only environment; without a builder a ``freecad`` provider that lists files isn't started.
-    One lock guards the discovery, the managed providers and the close."""
+    builds its files-only environment; without a builder a ``freecad`` provider that lists files isn't started, and
+    a ``uv`` provider isn't started. ``input_roots`` are the folders of the named roots the call's context names, which
+    place the files of ``input_files``. One lock guards the discovery, the managed providers and the close."""
 
     def __init__(  # noqa: PLR0913 - the loader output, the project and the three discovery inputs, each named
         self,
@@ -137,7 +161,9 @@ class ProviderHost:
         roots: Sequence[Path] | None = None,
         freecad: FreeCADPython | None = None,
         builder: EnvironmentBuilder | None = None,
+        input_roots: InputRoots | None = None,
     ) -> None:
+        self._input_roots = input_roots or InputRoots(project=project_root)
         self._freecad: FreeCADPython = freecad or NoFreeCAD()
         self._builder = builder
         self._loaded = loaded
@@ -170,9 +196,10 @@ class ProviderHost:
             return EnvironmentState(name, "missing", "unavailable")
         return self._warmer.state(name)
 
-    def lease(self, name: str) -> ProviderLease:
-        """A lease on the runnable provider ``name``, starting its process when none is up. Never raises; after the
-        close it runs no discovery."""
+    def lease(self, name: str, *, inputs: OpenedInputs | None = None) -> ProviderLease:
+        """A lease on the runnable provider ``name``, starting its process when none is up. ``inputs`` are the bytes
+        the tool opened for the provider's files (``open_inputs``): the start of a ``uv`` provider with a lock takes
+        the lock from them. Never raises; after the close it runs no discovery."""
         with self._lock:
             if self._closed:
                 return ProviderLease(None, None, closed_failure(name))
@@ -183,16 +210,49 @@ class ProviderHost:
             managed = self._managed.get(name)
             if managed is None:
                 provider = next((each for each in discovery.providers if each.name == name), None)
-                refusal = _not_runnable(discovery, name) if provider is None else _unstartable(provider)
-                if provider is None or refusal is not None:
-                    return ProviderLease(None, None, refusal)
+                if provider is None:
+                    return ProviderLease(None, None, _not_runnable(discovery, name))
                 closing = threading.Event()
-                start = _starter(
-                    provider, self._project_root, _Preparation(self._freecad, self._builder, closing)
+                preparation = _Preparation(
+                    self._freecad,
+                    self._builder,
+                    closing,
+                    inputs or OpenedInputs(),
+                    lock_file(provider, self._input_roots),
                 )
+                start = _starter(provider, self._project_root, preparation)
                 managed = ManagedProvider(provider.manifest, start, closing=closing, policy=self._policy)
                 self._managed[name] = managed
         return managed.lease()
+
+    def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
+        """The files the host read, each under its project path or named root with the sha256 of the bytes it
+        validated (FR-066). With no ``providers``: every ``benchhand.toml`` the loader read and every manifest
+        discovery validated, runnable or not. With names: the settings files and the manifests of those runnable
+        providers, and the lock of each ``uv`` provider among them that a start still has to read, which is one with
+        no process managed yet. A name that isn't runnable adds nothing. The list holds what the host read so far,
+        whatever a call does next, so a call that fails before negotiation reports it all."""
+        discovery = self.discover()
+        files = [settings_file(read, self._input_roots) for read in self._loaded.reads]
+        if providers is None:
+            every = (*discovery.providers, *discovery.unselected, *discovery.refused)
+            files += [manifest_file(each, self._input_roots) for each in every]
+            return _distinct_files(files)
+        with self._lock:
+            started = set(self._managed)
+        for each in (provider for provider in discovery.providers if provider.name in providers):
+            files.append(manifest_file(each, self._input_roots))
+            lock = None if each.name in started else lock_file(each, self._input_roots)
+            files += [] if lock is None else [lock]
+        return _distinct_files(files)
+
+    def open_inputs(self, report: ToolReport, providers: Sequence[str] | None = None) -> OpenedInputs:
+        """Open ``input_files(providers)`` through ``report``, spec 011's step interface, which reports each as a tool
+        input with the digest of the bytes it opens, and keep the bytes: the start of a provider takes them and opens
+        no path again. Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file
+        that differs from the one discovery validated, and the opener's ``InputOutsideRoots`` for a file outside every
+        root."""
+        return open_inputs(report, self.input_files(providers))
 
     def preflight(self, name: str) -> Preflight:
         """The environment key and the pinned distributions of the runnable provider ``name``, from its manifest and
@@ -249,31 +309,31 @@ def _not_runnable(discovery: Discovery, name: str) -> ProviderFailure:
     return provider_failure(HOOK_MISSING, f"no runnable provider is named {name}")
 
 
-def _unstartable(provider: DiscoveredProvider) -> ProviderFailure | None:
-    """Why the host can't start ``provider`` at all, or None for a ``system`` or ``freecad`` provider, which it can."""
-    kind = provider.manifest.environment.kind
-    if kind in ("system", "freecad"):
-        return None
-    # STUB(bhn-5lyd-uv): the uv kind starts once the host builds and finds its environment.
-    return host_failure(
-        PROVIDER_ENVIRONMENT_FAILED,
-        f"the host can't start a {kind} provider yet, so {provider.name} isn't started",
-    )
+def _distinct_files(files: Sequence[InputFile]) -> tuple[InputFile, ...]:
+    """``files`` in order, each file once by its path."""
+    seen: dict[Path, InputFile] = {}
+    for file in files:
+        seen.setdefault(file.real, file)
+    return tuple(seen.values())
 
 
 @dataclass(frozen=True)
 class _Preparation:
-    """What a ``freecad`` start needs before its spawn: the locator, the builder of its files, and the event the
-    provider's close sets, which cancels a build under way and any spawn after it."""
+    """What a start needs before its spawn: the locator of a ``freecad`` provider, the builder of its environment,
+    the event the provider's close sets, which cancels a build under way and any spawn after it, and the bytes the
+    tool opened, with the lock they should hold for a ``uv`` provider."""
 
     freecad: FreeCADPython
     builder: EnvironmentBuilder | None
     closing: threading.Event
+    inputs: OpenedInputs
+    lock: InputFile | None
 
 
 def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Preparation) -> Starter:
-    """How the host starts ``provider``: a ``system`` provider's command as written, found on ``PATH``, or a
-    ``freecad`` provider's under the interpreter of a supported FreeCAD."""
+    """How the host starts ``provider``: a ``system`` provider's command as written, found on ``PATH``, a
+    ``freecad`` provider's under the interpreter of a supported FreeCAD, or a ``uv`` provider's from its built
+    environment."""
 
     def start(
         *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
@@ -283,8 +343,11 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
             {},
             None,
         )
-        if provider.manifest.environment.kind == "freecad":
+        kind = provider.manifest.environment.kind
+        if kind == "freecad":
             prepared = _freecad_launch(provider, preparation)
+        elif kind == "uv":
+            prepared = _uv_launch(provider, preparation)
         if (
             preparation.closing.is_set()
         ):  # the close came while the start prepared, or cancelled it: spawn nothing
@@ -353,3 +416,98 @@ def _files_environment(
             f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
             f"{error.strerror or error}",
         )
+
+
+def _uv_launch(
+    provider: DiscoveredProvider, preparation: _Preparation
+) -> tuple[list[str], dict[str, str], None] | ProviderFailure:
+    """The command and the host-set variables of a ``uv`` provider's launch, or why it can't launch. As for a
+    ``freecad`` provider, nothing is built for a platform that can't run providers or a provider the launch check
+    refuses (FR-074). The environment is built from the manifest's lock when it names one (FR-030, FR-076)."""
+    if (refusal := platform_refusal() or check_launch(provider)) is not None:
+        return refusal
+    built = _uv_environment(provider, preparation)
+    if isinstance(built, ProviderFailure):
+        return built
+    command = _environment_command(provider, built)
+    if isinstance(command, ProviderFailure):
+        return command
+    variables = {ENV_KEY_VARIABLE: built.key.digest}
+    variables.update(provider_files_variables(built.path, pinned_files(provider.manifest)))
+    return command, variables, None
+
+
+def _uv_environment(
+    provider: DiscoveredProvider, preparation: _Preparation
+) -> BuiltEnvironment | ProviderFailure:
+    """The finished environment of a ``uv`` provider, built from the lock's bytes when it has a lock: the lock is
+    checked against its sha256 before the builder runs any ``uv`` command, and the builder gets its text, never its
+    path. The provider's close cancels the build."""
+    builder, environment = preparation.builder, provider.manifest.environment
+    if builder is None:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"{provider.name} is a uv provider and this host has no environment builder, so it isn't started",
+        )
+    lock = _lock_text(provider, preparation)
+    if isinstance(lock, ProviderFailure):
+        return lock
+    request = BuildRequest(
+        provider.name,
+        getattr(environment, "requires_python", ""),
+        tuple(getattr(environment, "dependencies", ())),
+        lock,
+        tuple(getattr(environment, "files", None) or ()),
+    )
+    try:
+        return builder.build(request, cancel=preparation.closing)
+    except EnvironmentBuildFailure as failure:
+        return failure
+    except OSError as error:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
+            f"{error.strerror or error}",
+        )
+
+
+def _lock_text(provider: DiscoveredProvider, preparation: _Preparation) -> str | None | ProviderFailure:
+    """The text of the lock's bytes the tool opened, or None for a provider with no lock, or the failure of a lock
+    that wasn't opened, doesn't match its sha256 or isn't text. The file is never read here (FR-066)."""
+    lock = preparation.lock
+    if lock is None:
+        return None
+    data = preparation.inputs.get(lock)
+    if data is None:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the lock of {provider.name} wasn't opened through the step interface for this call, so it isn't started",
+        )
+    if hashlib.sha256(data).hexdigest() != lock.sha256:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the lock of the manifest {provider.name} doesn't hash to its sha256, so nothing is built",
+        )
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED, f"the lock of the manifest {provider.name} isn't UTF-8 text"
+        )
+
+
+def _environment_command(
+    provider: DiscoveredProvider, built: BuiltEnvironment
+) -> list[str] | ProviderFailure:
+    """The manifest's command with its program taken from the environment's ``bin`` folder. The program is a bare
+    name there, ``python`` or an installed script; one that isn't is refused, so a ``uv`` provider never runs
+    under a program the build didn't make."""
+    program, *arguments = provider.manifest.command
+    found = built.path / "bin" / program
+    if "/" in program or not found.is_file():
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the command of {provider.name} must name a program in its environment's bin folder, "
+            "such as python or an installed script, so it isn't started",
+        )
+    return [str(found), *arguments]
