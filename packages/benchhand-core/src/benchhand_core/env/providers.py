@@ -32,11 +32,13 @@ the change, the plan is refused, and a step neither starts a warm-up nor reports
 A reason, a fact and a fix hold fixed text, finding codes and manifest names: never a host path, and never the
 text a failed build or a provider gave. A manifest's location, which a settings file may give as an absolute path,
 is shown as a safe label (``Places``): project-relative under the project, ``~/…`` under the home folder, else the
-file's name alone (FR-065)."""
+file's name alone (FR-065). A name collision's message is the doctor's own, from the provider's name and the kinds
+of its sources, never their locations, and every message fact has each absolute path in it made safe the same way."""
 
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
@@ -53,7 +55,7 @@ from benchhand_core.env.checks import CheckSource, provider_id_segments
 from benchhand_core.env.probe import Probe
 from benchhand_core.env.setup import SetupContext, StepDone, StepFailed, StepOutcome
 from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.discovery import NAME_COLLISION, Discovery, select_fix
+from benchhand_core.providers.discovery import NAME_COLLISION, Discovery, Source, select_fix
 from benchhand_core.providers.environments.builder import BUILD_TIMEOUT_SECONDS
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
@@ -127,6 +129,14 @@ _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
 _FINISHED = ("ready", "prebuilt")
 _SETTINGS_LABEL = "providers.manifests "
 """How discovery labels a manifest a settings file lists: this, then the location as the file gives it."""
+_ABSOLUTE = re.compile(r"(?<![\w.~/])/[^\s,;:'\"`()\[\]{}<>]+")
+"""An absolute path in a message: a ``/`` that starts no relative path or ``~/…``, up to a space or punctuation."""
+_SOURCE_KINDS = {
+    Source.BUILTIN: "built-in",
+    Source.SETTINGS: "user-listed",
+    Source.ENTRY_POINT: "entry point",
+}
+"""How a name collision's message names each kind of source, in the order of precedence."""
 
 
 @dataclass(frozen=True)
@@ -143,6 +153,11 @@ class Places:
         relative location, and a label of another source, is kept as it is."""
         prefix = _SETTINGS_LABEL if value.startswith(_SETTINGS_LABEL) else ""
         return prefix + self._path(value[len(prefix) :])
+
+    def text(self, message: str) -> str:
+        """``message`` with each absolute path in it made safe as ``label`` makes a location: the last line of
+        defence for a path a finding's message quotes."""
+        return _ABSOLUTE.sub(lambda match: self._path(match.group()), message)
 
     def _path(self, location: str) -> str:
         if not os.path.isabs(location):
@@ -197,17 +212,33 @@ def _code_facts(findings: Sequence[Finding]) -> list[DoctorFact]:
     return [DoctorFact(name="code", value=finding.code) for finding in findings]
 
 
-def _manifest_facts(findings: Sequence[Finding], label: str, places: Places) -> list[DoctorFact]:
+def _collision_message(name: str, used: Source, sources: Sequence[Source]) -> str:
+    """The doctor's message of a name collision that ``used`` won: the provider's name and the kinds of its sources,
+    never their locations (FR-065)."""
+    kinds = ", ".join(_SOURCE_KINDS[each] for each in sorted(sources, key=list(Source).index))
+    return (
+        f"the provider name {name} is used by more than one source ({kinds}): "
+        f"the {_SOURCE_KINDS[used]} one is used and the others are refused"
+    )
+
+
+def _manifest_facts(
+    findings: Sequence[Finding], label: str, places: Places, collision: str | None = None
+) -> list[DoctorFact]:
     """The facts of each finding of a manifest, in the findings' order: its ``code``, its ``message`` (the
     explanation), the manifest's safe ``location`` (its label made safe by ``places``, never a host path, FR-065)
-    and its ``action``. A message that quotes the label quotes the safe one. The check's one ``fix`` is the most
+    and its ``action``. A message that quotes the label quotes the safe one; a name collision's is ``collision``,
+    the doctor's own; and any absolute path left in a message is made safe too. The check's one ``fix`` is the most
     severe finding's action, so a less severe finding's action stays here."""
     safe = places.label(label)
     facts: list[DoctorFact] = []
     for finding in findings:
+        message = finding.message.replace(label, safe)
+        if finding.code == NAME_COLLISION and collision is not None:
+            message = collision
         facts += [
             DoctorFact(name="code", value=finding.code),
-            DoctorFact(name="message", value=finding.message.replace(label, safe)),
+            DoctorFact(name="message", value=places.text(message)),
             DoctorFact(name="location", value=safe),
         ]
         if finding.action:
@@ -274,22 +305,23 @@ class ProviderManifestCheck(_Provider):
             return [self._unlisted()]
         runnable = next((each for each in entries if each.authorization == "runnable"), None)
         if runnable is not None:
-            return [self._runnable(runnable)]
+            return [self._runnable(runnable, [each.source for each in entries])]
         unselected = next((each for each in entries if each.authorization == "unselected"), None)
         if unselected is not None:
             return [self._unselected()]
         return [self._refused(entries)]
 
-    def _runnable(self, entry: ProviderInspection) -> DoctorCheck:
+    def _runnable(self, entry: ProviderInspection, sources: Sequence[Source]) -> DoctorCheck:
         findings = [each for each in entry.findings if each.severity is not Severity.info]
         if entry.cli and self._name in self._reserved:
             findings.append(_reserved_finding(self._name))
         findings = _by_severity(findings)
+        collision = _collision_message(self._name, entry.source, sources)
         facts = [
             DoctorFact(name="version", value=entry.version),
             DoctorFact(name="source", value=entry.source.value),
             DoctorFact(name="kinds", value=", ".join(entry.kinds)),
-            *_manifest_facts(findings, entry.label, self._places),
+            *_manifest_facts(findings, entry.label, self._places, collision),
         ]
         if not findings:
             return self._check(CheckStatus.pass_, facts=facts)

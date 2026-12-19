@@ -23,6 +23,7 @@ import yaml
 from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
 from benchhand_core.middleware import findings as codes
+from benchhand_core.providers import builtin as builtin_providers
 from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
 from provider_world import manifest_text
@@ -323,6 +324,73 @@ def test_doctor_stamp_changes_with_a_manifests_version(
     assert {**entry, "sha256": before_digest} in before
     assert {**entry, "sha256": _sha(listed.read_bytes())} in after
     assert before != after
+
+
+def test_a_second_doctor_call_after_a_manifest_changed_carries_no_stamp(
+    tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-058: discovery runs once per session, so after a listed manifest's version changed, a second doctor call on
+    the same edge reads new bytes that discovery never validated. Its provider check reports the change, and the call
+    carries no stamp rather than credit the old manifest's digest."""
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
+    )
+    monkeypatch.chdir(_project(tmp_path / "project"))
+    _manifests(tmp_path, user_config_dir, "1.2.3")
+    edge = make_edge(["doctor"])
+    assert edge.providers is not None
+    try:
+        first = edge.call("env.doctor", b"{}")
+        _manifests(tmp_path, user_config_dir, "1.2.4")
+        second = edge.call("env.doctor", b"{}")
+    finally:
+        edge.providers.close()
+
+    assert first.provenance is not None
+    assert "listed/benchhand-provider.toml" in [item.path for item in first.provenance.inputs]
+    assert second.provenance is None
+    assert codes.PROVENANCE_NOT_STAMPED in [finding.code for finding in second.findings]
+    assert second.payload is not None
+    check = _checks(second.payload)["provider.manifest.listed"]
+    facts = {fact["name"]: fact["value"] for fact in check["facts"]}
+    assert (check["status"], facts["code"]) == ("fail", "infra.provider.manifest_changed")
+
+
+def test_a_collision_message_names_no_losing_absolute_pin(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """FR-065: a built-in provider wins over a user-listed one of the same name, pinned by an absolute path under
+    the home folder. The collision's message names the kinds of the sources, and ``doctor --json`` holds no part of
+    the home folder's path anywhere."""
+    home = Path.home()  # the test's own, set by ``private_user_state``
+    builtin = tmp_path / "builtin"
+    (builtin / "dup").mkdir(parents=True)
+    (builtin / "dup" / "benchhand-provider.toml").write_text(manifest_text("dup"), encoding="utf-8")
+    monkeypatch.setattr(builtin_providers, "__file__", str(builtin / "__init__.py"))
+    pinned = home / "pins" / "dup" / "benchhand-provider.toml"
+    pinned.parent.mkdir(parents=True)
+    pinned.write_text(manifest_text("dup"), encoding="utf-8")
+    pin = json.dumps(str(pinned))
+    (user_config_dir / CONFIG_FILE).write_text(
+        f'[providers]\nmanifests = [{{ path = {pin}, sha256 = "{"0" * 64}" }}]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(_project(tmp_path / "project"))
+
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+
+    check = _checks(json.loads(out)["payload"])["provider.manifest.dup"]
+    facts = {fact["name"]: fact["value"] for fact in check["facts"]}
+    assert (check["status"], facts["source"], facts["code"]) == ("warn", "builtin", "provider.name_collision")
+    assert facts["message"] == (
+        "the provider name dup is used by more than one source (built-in, user-listed): "
+        "the built-in one is used and the others are refused"
+    )
+    assert str(home) not in out
+    assert str(home.resolve()) not in out
 
 
 def test_doctor_reads_product_yaml_under_the_record_yaml_limit(

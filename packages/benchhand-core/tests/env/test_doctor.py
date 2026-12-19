@@ -59,7 +59,7 @@ from benchhand_core.env import (
 )
 from benchhand_core.env import probe as probe_module
 from benchhand_core.env.probe import probe_environment
-from benchhand_core.env.providers import ProviderEnvironmentCheck, provider_checks
+from benchhand_core.env.providers import Places, ProviderEnvironmentCheck, provider_checks
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.providers.environments import builder as builder_module
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
@@ -1534,3 +1534,21 @@ def test_doctor_a_link_switched_after_discovery_fails_each_provider_check_with_m
     for name in PROVIDER_CHECKS:
         assert (checks[name].status, facts_of(checks[name])) == (F, {"code": CHANGED}), name
     assert report.status is DoctorStatus.fail
+
+
+def test_places_makes_every_absolute_path_in_a_message_safe(tmp_path: Path) -> None:
+    """FR-065: the last line of defence of a message fact. Each absolute path in a message is shown as a location
+    is: project-relative under the project, ``~/…`` under the home folder, else the file's name alone; a relative
+    path and a ``~/…`` one are kept."""
+    home = tmp_path / "home"
+    project = home / "work" / "project"
+    places = Places(project, home)
+    message = (
+        f"used by built-in dup, providers.manifests {home}/pins/dup/benchhand-provider.toml, "
+        f"{project}/design/a.toml and /opt/x/b.toml: keep pin/c.toml and ~/d.toml"
+    )
+    assert places.text(message) == (
+        "used by built-in dup, providers.manifests ~/pins/dup/benchhand-provider.toml, "
+        "design/a.toml and b.toml: keep pin/c.toml and ~/d.toml"
+    )
+    assert str(tmp_path) not in places.text(message)
