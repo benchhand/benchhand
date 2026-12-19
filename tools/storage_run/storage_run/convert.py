@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from benchhand_core.record import documents
-from benchhand_core.record.migrate import Migration, migrate
+from benchhand_core.record.migrate import Migration, MigrationStatus, migrate
 from benchhand_core.record.migrate.inventory import is_sealed
 
 
@@ -31,15 +31,17 @@ def _sealed_history(source_hw: Path) -> Callable[[str, list[str]], set[str]]:
     return ignore
 
 
-def convert_prototype(source_hw: Path, root: Path) -> Migration:
+def convert_prototype(source_hw: Path, root: Path, *, write_refused: bool = False) -> Migration:
     """Write the prototype record at `source_hw`, with the changes of migrate's dry run, to `root`/design, and return
-    the dry run. The changes are written whatever its status: a caller that needs a record that migrates cleanly
-    checks the status. Sealed history (versions/, checks/, releases/) is not copied."""
+    the dry run. A dry run that refuses writes nothing, unless `write_refused` asks for its changes anyway. Sealed
+    history (versions/, checks/, releases/) is not copied."""
     design = root / documents.DESIGN
     with tempfile.TemporaryDirectory(prefix="benchhand-convert-") as scratch:
         proto = Path(scratch)
         shutil.copytree(source_hw, proto / documents.LEGACY)
         result = migrate(proto)
+        if result.status is MigrationStatus.refused and not write_refused:
+            return result
         legacy = proto / documents.LEGACY
         shutil.copytree(legacy, design, ignore=_sealed_history(legacy))
     for change in result.changes:

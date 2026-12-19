@@ -7,18 +7,42 @@ order, each with its expected outcome, and the stop at the first step that isn't
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import shutil
+import subprocess
+from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from storage_run import run as storage_run
 from storage_run.cli import main
-from storage_run.run import STEPS, run
+from storage_run.convert import convert_prototype
+from storage_run.run import run
 
 LAMP_ARM_HW = Path(__file__).resolve().parents[1] / "reference" / "examples" / "lamp-arm" / "hw"
+ORDER = (
+    "repository",
+    "setup",
+    "build",
+    "result-1",
+    "result-2",
+    "seal",
+    "verify",
+    "edit",
+    "verify-after-edit",
+    "commit",
+    "clone",
+    "verify-clone",
+    "git-status",
+)
+"""The steps after the first, in the order the gate needs: a verification after the edit, of the edited record."""
+VERSION = ".benchhand/sealed/versions/v1"
+BINARY = f"{VERSION}/build/parts/storage-run.stl"
 
 
 @pytest.fixture(autouse=True)
@@ -27,13 +51,16 @@ def _no_outer_git(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)  # a developer's own git settings must not leak in
 
 
-def make_record(tmp_path: Path) -> Path:
-    """A current-version record: the product contract's first valid example and one more file."""
+def make_record(tmp_path: Path, storage: dict[str, str] | None = None) -> Path:
+    """A current-version record: the product contract's first valid example, with `storage` as its storage
+    choices, and one more file."""
     record = tmp_path / "record"
     (record / "parts").mkdir(parents=True)
     text = (files("benchhand_contracts") / "examples/record/product.examples.json").read_text()
     product = json.loads(text)["cases"][0]["valid"][0]
     product.pop("storage", None)
+    if storage:
+        product["storage"] = storage
     (record / "product.yaml").write_text(yaml.safe_dump(product, sort_keys=False), encoding="utf-8")
     (record / "parts" / "bracket.yaml").write_text("id: bracket\n", encoding="utf-8")
     return record
@@ -43,16 +70,21 @@ def test_every_step_runs_in_order_and_gives_its_expected_outcome(tmp_path: Path)
     result = run(make_record(tmp_path), tmp_path / "work", convert_record=False)
     found = {step.name: step.outcome for step in result.steps}
 
-    assert [step.name for step in result.steps] == ["copy", *STEPS]
+    assert [step.name for step in result.steps] == ["copy", *ORDER]
     assert [step.name for step in result.steps if not step.expected] == []
     assert result.stopped_at is None
+    assert found["repository"].endswith(" on main")
     assert found["seal"].startswith("v1, ")
     assert ", 2 carried, 0 not carried, staging removed 1, " in found["seal"]
+    assert found["seal"].endswith("; published as staged: yes")
     for name in ("verify", "verify-after-edit"):
         assert found[name].startswith("status ok, verdict pass, bundles [pass, pass, pass], findings none")
         assert found[name].endswith("; storage findings none")
     assert found["edit"] == "one record file changed; its sealed snapshot unchanged: True"
-    assert "0 of 1 generated binaries, 0 outside sealed/" in found["commit"]
+    assert found["commit"] == (
+        "committed; git tracks 12 paths under .benchhand/: 2 of 2 record snapshot files, 7 of 7 other sealed "
+        "text files, 0 of 1 generated binaries under ignored, 0 outside sealed/ and the managed files"
+    )
     assert found["verify-clone"].startswith(
         "status ok, verdict not_assessed, bundles [not_assessed, pass, pass], findings version.bytes_absent"
     )
@@ -66,7 +98,7 @@ def test_a_seal_that_carries_one_result_instead_of_two_stops_the_run_at_the_seal
         patch.setitem(storage_run.ACTIONS, "result-2", lambda _state: (True, "not written"))
         result = run(make_record(tmp_path), tmp_path / "work", convert_record=False)
 
-    assert [step.name for step in result.steps] == ["copy", *STEPS[: STEPS.index("seal") + 1]]
+    assert [step.name for step in result.steps] == ["copy", *ORDER[: ORDER.index("seal") + 1]]
     assert result.stopped_at == "seal"
     assert ", 1 carried, " in result.steps[-1].outcome
 
@@ -90,7 +122,7 @@ def test_a_verify_that_does_not_pass_stops_the_run(tmp_path: Path) -> None:
     assert "verdict fail" in result.steps[-1].outcome
 
 
-def test_a_record_whose_own_gitignore_hides_snapshot_files_fails_the_clone_verification(
+def test_a_record_whose_own_gitignore_hides_snapshot_files_stops_the_run_at_the_commit(
     tmp_path: Path,
 ) -> None:
     record = make_record(tmp_path)
@@ -100,10 +132,210 @@ def test_a_record_whose_own_gitignore_hides_snapshot_files_fails_the_clone_verif
 
     result = run(record, tmp_path / "work", convert_record=False)
 
+    assert result.stopped_at == "commit"
+    assert ": 3 of 4 record snapshot files, " in result.steps[-1].outcome
+    assert result.steps[-1].outcome.endswith("; 1 record snapshot files untracked")
+
+
+def _git(folder: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True)
+
+
+def test_a_generated_binary_tracked_under_ignored_stops_the_run_at_the_commit(tmp_path: Path) -> None:
+    original = storage_run.ACTIONS["commit"]
+
+    def track_the_binary_then_commit(state: storage_run.Run) -> storage_run.Outcome:
+        _git(state.project, "add", "-f", BINARY)
+        return original(state)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(storage_run.ACTIONS, "commit", track_the_binary_then_commit)
+        result = run(make_record(tmp_path), tmp_path / "work", convert_record=False)
+
+    assert result.stopped_at == "commit"
+    assert ", 1 of 1 generated binaries under ignored, " in result.steps[-1].outcome
+    assert result.steps[-1].outcome.endswith("; 1 generated binaries tracked under ignored")
+
+
+def test_a_generated_binary_in_the_clone_under_ignored_fails_the_clone_verification(tmp_path: Path) -> None:
+    original = storage_run.ACTIONS["clone"]
+
+    def clone_with_the_binary(state: storage_run.Run) -> storage_run.Outcome:
+        cloned = original(state)
+        (state.clone / BINARY).parent.mkdir(parents=True)
+        shutil.copyfile(state.project / BINARY, state.clone / BINARY)
+        return cloned
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(storage_run.ACTIONS, "clone", clone_with_the_binary)
+        result = run(make_record(tmp_path), tmp_path / "work", convert_record=False)
+
+    assert result.stopped_at == "verify-clone"
+    assert result.steps[-1].outcome.startswith("status ok, verdict pass, bundles [pass, pass, pass], ")
+    assert result.steps[-1].outcome.endswith("; storage findings none")
+
+
+def _rewrite(path: Path, data: bytes) -> None:
+    path.unlink()
+    path.write_bytes(data)
+
+
+def _drop_a_record_file(root: Path) -> None:
+    folder = root / VERSION
+    (folder / "record/parts/bracket.yaml").unlink()
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    del manifest["files"]["record/parts/bracket.yaml"]
+    _rewrite(folder / "manifest.json", json.dumps(manifest).encode())
+
+
+def _change_a_carried_result(root: Path) -> None:
+    folder = root / ".benchhand/sealed/checks/v1/storage-run-a"
+    changed = json.dumps({"subject": "storage-run-a", "status": "fail"}).encode()
+    _rewrite(folder / "result.json", changed)
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    manifest["files"]["result.json"] = hashlib.sha256(changed).hexdigest()
+    _rewrite(folder / "manifest.json", json.dumps(manifest).encode())
+
+
+@pytest.mark.parametrize(
+    ("damage", "difference"),
+    [
+        (_drop_a_record_file, "the version manifest differs from the staged inventory on 1 paths"),
+        (
+            _change_a_carried_result,
+            "checks/storage-run-a differs from its staged result: 1 listed and 1 published",
+        ),
+    ],
+)
+def test_a_seal_that_publishes_other_than_what_was_staged_stops_the_run_at_the_seal(
+    tmp_path: Path, damage: Callable[[Path], None], difference: str
+) -> None:
+    original = storage_run.seal
+
+    def seal_then_damage(layout: storage_run.ProjectLayout) -> object:
+        outcome = original(layout)
+        damage(layout.root)
+        return outcome
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(storage_run, "seal", seal_then_damage)
+        result = run(make_record(tmp_path), tmp_path / "work", convert_record=False)
+
+    assert result.stopped_at == "seal"
+    assert f"; published as staged: {difference}" in result.steps[-1].outcome
+
+
+def _verify_with(
+    change: Callable[[storage_run.Envelope], storage_run.Envelope], call: str
+) -> Callable[..., object]:
+    original = storage_run._verify
+
+    def verify(root: Path, call_id: str) -> tuple[storage_run.Envelope, float]:
+        shown, seconds = original(root, call_id)
+        return (change(shown) if call_id == call else shown), seconds
+
+    return verify
+
+
+def _version_bundle_passes(shown: storage_run.Envelope) -> storage_run.Envelope:
+    payload = dict(shown.payload or {})
+    payload["bundles"] = [{**bundle, "verdict": "pass"} for bundle in payload["bundles"]]
+    return shown.model_copy(update={"payload": payload})
+
+
+def _absent_finding_dropped(shown: storage_run.Envelope) -> storage_run.Envelope:
+    payload = {**(shown.payload or {}), "findings": []}
+    return shown.model_copy(update={"payload": payload, "findings": []})
+
+
+@pytest.mark.parametrize(
+    ("change", "difference"),
+    [
+        (
+            _version_bundle_passes,
+            "the envelope's bundles or their verdicts differ from the storage service's",
+        ),
+        (_absent_finding_dropped, "the envelope's findings differ from the storage service's"),
+    ],
+)
+def test_a_clone_verification_whose_envelope_disagrees_with_the_storage_service_stops_the_run(
+    tmp_path: Path, change: Callable[[storage_run.Envelope], storage_run.Envelope], difference: str
+) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(storage_run, "_verify", _verify_with(change, "verify-clone"))
+        result = run(make_record(tmp_path), tmp_path / "work", convert_record=False)
+
+    assert result.stopped_at == "verify-clone"
+    assert result.steps[-1].outcome.startswith("status ok, verdict not_assessed, ")
+    assert result.steps[-1].outcome.endswith(f"; {difference}")
+
+
+def make_large_record(tmp_path: Path) -> Path:
+    """A record whose verification's provenance stamp is over the result bound, so the chain cuts the reply."""
+    record = make_record(tmp_path)
+    (record / "notes").mkdir()
+    for number in range(150):
+        (record / "notes" / f"note-{number:03d}.txt").write_text(f"{number}\n", encoding="utf-8")
+    return record
+
+
+def test_a_cut_reply_is_judged_by_the_storage_service_and_its_truncation_counts(tmp_path: Path) -> None:
+    result = run(make_large_record(tmp_path), tmp_path / "work", convert_record=False)
+    found = {step.name: step.outcome for step in result.steps}
+
+    assert result.stopped_at is None
+    assert found["verify-clone"].startswith(
+        "status ok, verdict not_assessed, bundles [], findings chain.provenance.stamp_saved, chain.result.over_bound"
+    )
+    assert found["verify-clone"].endswith("; storage findings version.bytes_absent info in - x1")
+
+
+def _absent_finding_uncounted(shown: storage_run.Envelope) -> storage_run.Envelope:
+    assert shown.truncated is not None
+    counts = shown.truncated.left_out.findings.model_copy(update={"info": 0})
+    left_out = shown.truncated.left_out.model_copy(update={"findings": counts})
+    return shown.model_copy(update={"truncated": shown.truncated.model_copy(update={"left_out": left_out})})
+
+
+def test_a_cut_reply_whose_truncation_counts_disagree_with_the_storage_service_stops_the_run(
+    tmp_path: Path,
+) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(storage_run, "_verify", _verify_with(_absent_finding_uncounted, "verify-clone"))
+        result = run(make_large_record(tmp_path), tmp_path / "work", convert_record=False)
+
     assert result.stopped_at == "verify-clone"
     assert result.steps[-1].outcome.endswith(
-        "; storage findings version.bytes_absent info in - x1, version.file_missing error in drawings x1"
+        "; the cut envelope's truncation counts differ from the storage service's findings"
     )
+
+
+def test_a_staged_result_the_seal_cannot_carry_stops_the_run_at_the_result(tmp_path: Path) -> None:
+    original = storage_run.write_staged_result
+
+    def not_carried(*args: Any, **kwargs: Any) -> object:
+        return dataclasses.replace(original(*args, **kwargs), carried=False)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(storage_run, "write_staged_result", not_carried)
+        result = run(make_record(tmp_path), tmp_path / "work", convert_record=False)
+
+    assert result.stopped_at == "result-1"
+    assert (
+        result.steps[-1].outcome
+        == "staged checks/storage-run-a, carried in the database: False, findings none"
+    )
+
+
+def test_a_record_with_its_own_main_line_runs_every_step_on_that_branch(tmp_path: Path) -> None:
+    result = run(make_record(tmp_path, {"main_line": "trunk"}), tmp_path / "work", convert_record=False)
+
+    assert result.stopped_at is None
+    assert result.steps[1].outcome.endswith(" on the record's main line")
+    branch = subprocess.run(
+        ["git", "-C", str(result.project), "symbolic-ref", "--short", "HEAD"], check=True, capture_output=True
+    )
+    assert branch.stdout.decode().strip() == "trunk"
 
 
 def test_a_prototype_record_without_the_convert_flag_stops_at_setup(tmp_path: Path) -> None:
@@ -120,10 +352,39 @@ def test_a_prototype_record_with_the_convert_flag_runs_every_step(tmp_path: Path
 
     result = run(tmp_path / "hw", tmp_path / "work", convert_record=True)
 
-    assert [step.name for step in result.steps] == ["convert", *STEPS]
+    assert [step.name for step in result.steps] == ["convert", *ORDER]
     assert result.stopped_at is None
     assert result.steps[0].outcome.startswith("migrate ready, ")
     assert result.conversion_refused == ""
+
+
+def _refused_prototype(tmp_path: Path) -> Path:
+    hw = tmp_path / "hw"
+    shutil.copytree(LAMP_ARM_HW, hw)
+    product = hw / "product.yaml"
+    product.write_text(product.read_text().replace("record_version: 2\n", "record_version: 7\n", 1))
+    return hw
+
+
+def test_a_prototype_record_that_migrate_refuses_is_written_only_when_the_caller_opts_in(
+    tmp_path: Path,
+) -> None:
+    hw = _refused_prototype(tmp_path)
+
+    refused = convert_prototype(hw, tmp_path / "plain")
+    written = convert_prototype(hw, tmp_path / "opted-in", write_refused=True)
+
+    assert (refused.status.value, written.status.value) == ("refused", "refused")
+    assert not (tmp_path / "plain").exists()
+    assert (tmp_path / "opted-in" / "design" / "product.yaml").is_file()
+
+
+def test_the_convert_flag_converts_a_record_under_a_migrate_refusal_and_says_so(tmp_path: Path) -> None:
+    result = run(_refused_prototype(tmp_path), tmp_path / "work", convert_record=True)
+
+    assert result.steps[0].name == "convert"
+    assert result.steps[0].outcome.startswith("migrate refused, ")
+    assert result.conversion_refused.startswith("record.version_unsupported ")
 
 
 def test_the_cli_prints_each_step_and_exits_1_at_an_unexpected_outcome(
@@ -147,5 +408,5 @@ def test_the_cli_exits_0_when_every_step_gives_its_expected_outcome(
 
     printed = capsys.readouterr().out.splitlines()
     assert code == 0
-    assert len([line for line in printed if ": ok in " in line]) == 1 + len(STEPS)
-    assert f"all {1 + len(STEPS)} steps gave the expected outcome" in printed
+    assert len([line for line in printed if ": ok in " in line]) == 1 + len(ORDER)
+    assert f"all {1 + len(ORDER)} steps gave the expected outcome" in printed

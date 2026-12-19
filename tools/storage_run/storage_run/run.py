@@ -25,13 +25,13 @@ from benchhand.flags import FLAGS
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_contracts.models.record.product_schema import Product
+from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, build_chain
 from benchhand_core.record import documents
+from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.migrate import Migration, MigrationStatus
-from benchhand_core.record.store import document_from_text
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
@@ -39,8 +39,21 @@ from benchhand_core.storage.project_setup import SetupResult, setup
 from benchhand_core.storage.seal import SealOutcome, seal
 from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
-from benchhand_core.storage.version_verify import verify_version_bundles
+from benchhand_core.storage.verify import BYTES_ABSENT
 
+from .checks import (
+    CHECKS,
+    VERSION,
+    FindingKey,
+    StagedInventory,
+    direct_verification,
+    disagreement,
+    seal_differences,
+    sealed_paths,
+    staged_inventory,
+    storage_choice,
+    tracking_differences,
+)
 from .convert import convert_prototype
 
 IDENTITY = (
@@ -94,6 +107,7 @@ class Run:
     steps: list[Step] = field(default_factory=list)
     conversion_refused: str = ""  # the refusals a convert went ahead under, as `code path` entries
     build_digest: str = ""
+    staged: StagedInventory | None = None  # what the seal must publish, read before it runs
     before_edit: bytes = b""
 
     @property
@@ -184,25 +198,25 @@ def _shown(shown: Envelope, seconds: float) -> str:
     )
 
 
-def storage_findings(root: Path) -> Counter[tuple[str, str, str]]:
-    """The findings of v1's verification by the storage service itself, counted by code, severity and the folder
-    kind of the record path, `-` for another path. A large record's envelope is cut to the chain's fallback result,
-    which holds none of them, so the steps judge these."""
-    layout = ProjectLayout(root)
-    product: Product = document_from_text(documents.PRODUCT, (root / EDITED).read_text(encoding="utf-8"))
-    choice = product.storage.sealed_binaries if product.storage else None
-    found = verify_version_bundles(layout, version="v1", sealed_binaries=choice)
-    return Counter((f.code, f.severity.value, _folder_kind(f.path)) for f in found.findings)
-
-
-def _folder_kind(path: str | None) -> str:
-    _, marker, below = (path or "").partition("/record/")
+def _folder_kind(path: str) -> str:
+    _, marker, below = path.partition("/record/")
     return below.split("/")[0] if marker and "/" in below else "-"
 
 
-def _tally(found: Counter[tuple[str, str, str]]) -> str:
+def _also(differences: list[str]) -> str:
+    """The differences a step found, each after `; `, or nothing."""
+    return "".join(f"; {difference}" for difference in differences if difference)
+
+
+def _tally(found: Counter[FindingKey]) -> str:
+    """The findings counted by code, severity and the folder kind of the record path, `-` for another path."""
+    by_kind: Counter[tuple[str, str, str]] = Counter()
+    for (code, severity, path), n in found.items():
+        by_kind[(code, severity, _folder_kind(path))] += n
     return (
-        ", ".join(f"{code} {severity} in {kind} x{n}" for (code, severity, kind), n in sorted(found.items()))
+        ", ".join(
+            f"{code} {severity} in {kind} x{n}" for (code, severity, kind), n in sorted(by_kind.items())
+        )
         or "none"
     )
 
@@ -216,7 +230,7 @@ def copy(run: Run) -> Outcome:
 
 
 def convert(run: Run) -> Outcome:
-    result: Migration = convert_prototype(run.record_copy, run.project)
+    result: Migration = convert_prototype(run.record_copy, run.project, write_refused=True)
     refusals = [f"{finding.code} {finding.path}" for finding in result.refusals]
     if result.status is MigrationStatus.refused:
         run.conversion_refused = "; ".join(refusals) or "a refusal with no finding"
@@ -226,11 +240,25 @@ def convert(run: Run) -> Outcome:
     )
 
 
+def _main_line(project: Path) -> str:
+    """The record's `storage.main_line`, `main` when it records none or its product record doesn't parse; the setup
+    then refuses that record."""
+    try:
+        data = parse_yaml((project / documents.PRODUCT.path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "main"
+    storage = data.get("storage") if isinstance(data, dict) else None
+    main_line = storage.get("main_line") if isinstance(storage, dict) else None
+    return main_line if isinstance(main_line, str) and main_line else "main"
+
+
 def repository(run: Run) -> Outcome:
-    _git(run.project, "init", "-q", "-b", "main")
+    main_line = _main_line(run.project)
+    _git(run.project, "init", "-q", "-b", main_line)
     _git(run.project, "add", "-A")
     _git(run.project, "commit", "-q", "-m", "the record copy")
-    return True, f"commit {_git(run.project, 'rev-parse', '--short', 'HEAD').strip()} on main"
+    named = "main" if main_line == "main" else "the record's main line"
+    return True, f"commit {_git(run.project, 'rev-parse', '--short', 'HEAD').strip()} on {named}"
 
 
 def setup_step(run: Run) -> Outcome:
@@ -265,33 +293,62 @@ def _result(run: Run, subject: str) -> Outcome:
         files={"result.json": json.dumps({"subject": subject, "status": "pass"}).encode()},
         inputs={EDITED: hashlib.sha256(product).hexdigest()},
     )
-    return result.folder.is_dir(), f"staged checks/{subject}, carried in the database: {result.carried}"
+    carried = result.folder.is_dir() and result.carried
+    return carried, (
+        f"staged checks/{subject}, carried in the database: {result.carried}"
+        f"{'' if carried else f', findings {_codes(result.findings)}'}"
+    )
 
 
 def seal_step(run: Run) -> Outcome:
+    """The seal, judged by what it published: the version manifest must list what was staged, and each carried
+    result must hold the staged result's files and inputs, byte for byte."""
+    run.staged = staged_inventory(run.layout, JOB_ID, SUBJECTS)
     outcome = seal(run.layout)
     if not isinstance(outcome, SealOutcome):
         return False, f"refused: {_codes(outcome.findings)}"
     carried = tuple(entry.subject for entry in outcome.carried)
+    differences = seal_differences(run.project, run.staged, run.build_digest)
     expected = (
         outcome.version == "v1"
         and outcome.build_digest == run.build_digest
         and carried == SUBJECTS
         and not outcome.not_carried
         and outcome.staging_removed == (JOB_ID,)
+        and not differences
     )
     return expected, (
         f"{outcome.version}, manifest {outcome.manifest_sha256[:12]}, {len(carried)} carried, "
         f"{len(outcome.not_carried)} not carried, staging removed {len(outcome.staging_removed)}, "
-        f"{len(outcome.inputs)} inputs read, findings {_codes(outcome.findings)}"
+        f"{len(outcome.inputs)} inputs read, findings {_codes(outcome.findings)}; "
+        f"published as staged: {'; '.join(differences) or 'yes'}"
     )
 
 
-def _passed(root: Path, call_id: str) -> Outcome:
+def _expected_bundles(not_assessed: bool) -> tuple[tuple[str, str], ...]:
+    version = Verdict.not_assessed if not_assessed else Verdict.pass_
+    return ((VERSION, version.value), *((f"{CHECKS}/{subject}", Verdict.pass_.value) for subject in SUBJECTS))
+
+
+def _judged(root: Path, call_id: str, absent: Counter[FindingKey]) -> Outcome:
+    """`version.verify` through the chain, judged by the storage service's own verification: the envelope must
+    agree with it, and it must give exactly the `absent` findings, each bundle's verdict following from them."""
     shown, seconds = _verify(root, call_id)
-    found = storage_findings(root)
-    expected = shown.status is EnvelopeStatus.ok and shown.verdict is Verdict.pass_ and not found
-    return expected, f"{_shown(shown, seconds)}; storage findings {_tally(found)}"
+    direct = direct_verification(root)
+    differs = disagreement(shown, direct)
+    verdict = Verdict.not_assessed if absent else Verdict.pass_
+    expected = (
+        shown.status is EnvelopeStatus.ok
+        and shown.verdict is verdict
+        and not differs
+        and direct.findings == absent
+        and direct.bundles == _expected_bundles(bool(absent))
+    )
+    return expected, f"{_shown(shown, seconds)}; storage findings {_tally(direct.findings)}{_also([differs])}"
+
+
+def _passed(root: Path, call_id: str) -> Outcome:
+    return _judged(root, call_id, Counter())
 
 
 def edit(run: Run) -> Outcome:
@@ -304,44 +361,40 @@ def edit(run: Run) -> Outcome:
 
 
 def commit(run: Run) -> Outcome:
-    """What git offers under `.benchhand/` is sealed text, record snapshots and the managed files only."""
-    offered = [path for path in _porcelain(run.project) if path.startswith(".benchhand/")]
-    stray = [path for path in offered if path not in MANAGED and not path.startswith(".benchhand/sealed/")]
-    snapshots = sum(1 for path in offered if path.startswith(".benchhand/sealed/versions/v1/record/"))
-    binaries = _generated_binaries(run.project)
-    offered_binaries = len(set(offered) & set(binaries))
+    """The commit, judged by what git then tracks under `.benchhand/`: sealed paths and the managed files only;
+    every record snapshot file and all the other sealed text; the generated binaries as the storage choice says."""
     _git(run.project, "add", "-A")
     _git(run.project, "commit", "-q", "-m", "a sealed version")
-    return not stray, (
-        f"git offered {len(offered)} paths under .benchhand/: {snapshots} record snapshot files, "
-        f"{offered_binaries} of {len(binaries)} generated binaries, {len(stray)} outside sealed/ and the "
-        "managed files; committed"
+    tracked = frozenset(
+        path for path in _git(run.project, "ls-files", "-z", "--", ".benchhand").split("\0") if path
     )
-
-
-def _generated_binaries(root: Path) -> list[str]:
-    manifest = json.loads((root / ".benchhand/sealed/versions/v1/manifest.json").read_bytes())
-    return sorted(
-        f".benchhand/sealed/versions/v1/{key}"
-        for key in manifest.get("binaries") or ()
-        if not key.startswith("record/")
+    stray = [path for path in tracked if path not in MANAGED and not path.startswith(".benchhand/sealed/")]
+    sealed = sealed_paths(run.project, SUBJECTS)
+    choice = storage_choice(run.project)
+    differences = tracking_differences(sealed, tracked, choice)
+    return not stray and not differences, (
+        f"committed; git tracks {len(tracked)} paths under .benchhand/: "
+        f"{len(sealed.snapshots & tracked)} of {len(sealed.snapshots)} record snapshot files, "
+        f"{len(sealed.text & tracked)} of {len(sealed.text)} other sealed text files, "
+        f"{len(sealed.binaries & tracked)} of {len(sealed.binaries)} generated binaries under {choice.value}, "
+        f"{len(stray)} outside sealed/ and the managed files"
+        f"{_also(differences)}"
     )
 
 
 def clone(run: Run) -> Outcome:
     _git(run.work, "clone", "-q", str(run.project), str(run.clone))
-    present = (run.clone / ".benchhand/sealed/versions/v1/manifest.json").is_file()
+    present = (run.clone / VERSION / "manifest.json").is_file()
     return present, f"cloned; the sealed manifest is in the clone: {present}"
 
 
 def verify_clone(run: Run) -> Outcome:
-    """Text and record snapshots verify; each absent generated binary is info and not assessed, never a pass."""
-    shown, seconds = _verify(run.clone, "verify-clone")
-    found = storage_findings(run.clone)
-    only_absent = all(key[:2] == ("version.bytes_absent", "info") for key in found)
-    verdict = Verdict.not_assessed if found else Verdict.pass_
-    expected = shown.status is EnvelopeStatus.ok and only_absent and shown.verdict is verdict
-    return expected, f"{_shown(shown, seconds)}; storage findings {_tally(found)}"
+    """Text and record snapshots verify. Under `ignored` each generated binary is absent, exactly one
+    `version.bytes_absent` info on its path, and the verdict is `not_assessed`; under `lfs` and `git` it is a pass."""
+    binaries = sealed_paths(run.clone, SUBJECTS).binaries
+    ignored = storage_choice(run.clone) is SealedBinaries.ignored
+    absent = Counter((BYTES_ABSENT, "info", path) for path in binaries if ignored)
+    return _judged(run.clone, "verify-clone", absent)
 
 
 def git_status(run: Run) -> Outcome:

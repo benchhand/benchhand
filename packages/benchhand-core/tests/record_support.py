@@ -21,7 +21,7 @@ from storage_run.convert import convert_prototype
 
 def convert(source_hw: Path, root: Path) -> Path:
     """Write the prototype record at `source_hw`, converted, to `root`/design; return that folder. Sealed
-    history (versions/, checks/, releases/) is not copied. A record whose dry run refuses fails the test."""
+    history (versions/, checks/, releases/) is not copied. A record whose dry run refuses fails the test before anything is written."""
     result = convert_prototype(source_hw, root)
     assert result.status in (MigrationStatus.ready, MigrationStatus.current), result.refusals
     return root / documents.DESIGN
