@@ -13,6 +13,7 @@ export interface BenchhandConfig {
   chain?: ChainSettings;
   audit?: AuditSettings;
   envelope?: EnvelopeSettings;
+  server?: ServerSettings;
   freecad?: FreecadSettings;
 }
 /**
@@ -241,6 +242,31 @@ export interface EnvelopeSettings {
   handle_max_rows?: number;
 }
 /**
+ * The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040)
+ */
+export interface ServerSettings {
+  /**
+   * The largest request the server reads, in bytes. At start it must be at least the argument bound the chain enforces plus 64 KiB (spec 014, FR-038)
+   */
+  max_request_bytes?: number;
+  /**
+   * The most calls that run at once (spec 014, FR-039)
+   */
+  max_in_flight_calls?: number;
+  /**
+   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+   */
+  max_waiting_calls?: number;
+  /**
+   * How many seconds the server lets running calls finish after the first end signal (spec 014, FR-006)
+   */
+  shutdown_grace_s?: number;
+  /**
+   * How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026)
+   */
+  roots_discovery_timeout_s?: number;
+}
+/**
  * The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026)
  */
 export interface FreecadSettings {
@@ -312,6 +338,31 @@ export interface ChainSettings1 {
    * How many levels the arguments of one call may nest (spec 011, FR-069)
    */
   max_arguments_depth?: number;
+}
+/**
+ * The server table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 014, FR-040)
+ */
+export interface ServerSettings1 {
+  /**
+   * The largest request the server reads, in bytes. At start it must be at least the argument bound the chain enforces plus 64 KiB (spec 014, FR-038)
+   */
+  max_request_bytes?: number;
+  /**
+   * The most calls that run at once (spec 014, FR-039)
+   */
+  max_in_flight_calls?: number;
+  /**
+   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+   */
+  max_waiting_calls?: number;
+  /**
+   * How many seconds the server lets running calls finish after the first end signal (spec 014, FR-006)
+   */
+  shutdown_grace_s?: number;
+  /**
+   * How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026)
+   */
+  roots_discovery_timeout_s?: number;
 }
 /**
  * The freecad table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 015, FR-040; research R12)

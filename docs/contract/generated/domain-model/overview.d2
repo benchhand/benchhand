@@ -1,6 +1,11 @@
 ...@classes
 direction: right
 
+"record/annotations": {
+  class: overview_document
+  label: "annotations"
+  link: "./record/annotations/01-annotations.svg"
+}
 "record/assembly": {
   class: overview_document
   label: "assembly"
@@ -152,10 +157,13 @@ direction: right
   link: "./record/drawing/01-part-drawing.svg"
 }
 
+"record/annotations" -> "record/assembly": "5 refs" { class: reference }
+"record/annotations" -> "record/common": "36 refs" { class: reference }
+"record/annotations" -> "record/part": "2 refs" { class: reference }
 "record/assembly" -> "record/common": "42 refs" { class: reference }
 "record/bom-row" -> "record/common": "2 refs" { class: reference }
 "record/bundle-manifest" -> "record/common": "7 refs" { class: reference }
-"record/change-impact" -> "record/common": "10 refs" { class: reference }
+"record/change-impact" -> "record/common": "13 refs" { class: reference }
 "record/change-impact" -> "record/manufacturing-evidence": "3 refs" { class: reference }
 "record/decision" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/decision" -> "record/common": "31 refs" { class: reference }
@@ -178,7 +186,7 @@ direction: right
 "record/manufacturing-materials" -> "record/common": "26 refs" { class: reference }
 "record/manufacturing-selection" -> "record/common": "58 refs" { class: reference }
 "record/manufacturing-selection" -> "record/part": "2 refs" { class: reference }
-"record/part" -> "record/common": "134 refs" { class: reference }
+"record/part" -> "record/common": "152 refs" { class: reference }
 "record/part" -> "record/drawing": "2 refs" { class: reference }
 "record/policy" -> "record/common": "3 refs" { class: reference }
 "record/product" -> "record/bundle-manifest": "1 ref" { class: reference }

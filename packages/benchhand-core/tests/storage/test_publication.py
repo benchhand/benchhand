@@ -1370,6 +1370,39 @@ def test_a_retry_with_no_new_build_after_a_kill_in_the_removal_answers_no_staged
     _assert_v1_complete(layout)
 
 
+def test_a_retry_with_no_new_build_that_cannot_remove_a_cut_short_removal_keeps_its_cleanup_warning(
+    tmp_path: Path,
+) -> None:
+    """FR-060, bhn-8w8sq: recovery keeps a `.removing-<job-id>/` folder it can't remove and warns
+    `storage.cleanup_failed`; a retry with no new build still answers `version.no_staged_build`, and the warning
+    naming the folder comes with that refusal instead of being lost."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_removing")
+    removing = layout.staging / ".removing-job-1"
+    real = shutil.rmtree
+
+    def failing(path: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(path) == removing:
+            raise OSError(errno.EIO, "injected", str(path))
+        real(path, *args, **kwargs)
+
+    with mock.patch.object(shutil, "rmtree", failing):
+        refused = _refused(seal.seal(layout))
+
+    shown = ".benchhand/staging/.removing-job-1"
+    assert _codes(refused.findings) == ["version.no_staged_build", "storage.cleanup_failed"]
+    assert [(f.severity.value, f.subject, f.path, f.message) for f in refused.findings[1:]] == [
+        (
+            "warning",
+            "staging",
+            shown,
+            f"{shown}, left by a seal that stopped, couldn't be removed (EIO); it stays in staging.",
+        )
+    ]
+    assert os.listdir(layout.staging) == [".removing-job-1"]
+    _assert_v1_complete(layout)
+
+
 def test_recovery_refuses_a_managed_file_linked_outside_the_project_before_it_reads_or_writes(
     tmp_path: Path,
 ) -> None:

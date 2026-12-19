@@ -2010,7 +2010,8 @@ def test_us4_a_hold_whose_cure_temperature_has_no_datasheet_source_is_cure_unsou
 
 def test_a_hold_duration_in_no_time_unit_is_refused_by_validate(lamp_arm: Path) -> None:
     """FR-025 (fail closed): a known duration that is no time, here a temperature, isn't left unknown for validate to
-    pass: it gives the one `intent.schema` error at assembly.yaml, and the message quotes no value."""
+    pass. The contract refuses it first (FR-053): validate gives the one `record.unit_dimension_mismatch` error at
+    assembly.yaml, which names the duration, the unit and the dimension that the field takes."""
 
     def wrong(assembly: dict[str, Any]) -> None:
         cure_hold(DATASHEET_SOURCE)(assembly)
@@ -2019,10 +2020,11 @@ def test_a_hold_duration_in_no_time_unit_is_refused_by_validate(lamp_arm: Path) 
     edit(lamp_arm, "assembly.yaml", wrong)
     findings = [finding for finding in validate(lamp_arm) if finding.code != "record.check_skipped"]
     assert [(finding.code, finding.severity, finding.path) for finding in findings] == [
-        ("intent.schema", Severity.error, "design/assembly.yaml")
+        ("record.unit_dimension_mismatch", Severity.error, "design/assembly.yaml")
     ]
-    assert "duration" in findings[0].message
-    assert "deg_C" not in findings[0].message
+    assert findings[0].message.endswith(
+        "/duration: unit 'deg_C' is a temperature unit, and the field takes time"
+    )
 
 
 def test_a_hold_with_a_reversed_duration_interval_is_a_blocking_finding(lamp_arm: Path) -> None:
@@ -2509,6 +2511,51 @@ def test_a_placed_part_whose_part_yaml_is_refused_gives_the_readers_error_and_no
     assert refusals
     assert {finding.severity for finding in refusals} == {Severity.error}
     assert "assembly.category_ambiguous" not in {finding.code for finding in findings}
+
+
+LOOSE_PN = "LMP-0018"
+
+
+def _place_loose(root: Path, role: str) -> None:
+    """One explicit occurrence `loose` of LOOSE_PN with `role`, in the arm subassembly."""
+
+    def place(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"].append({"id": "loose", "PN": LOOSE_PN, "role": role})
+        assembly["subassemblies"][1]["occurrences"].append("@loose")
+
+    edit(root, "assembly.yaml", place)
+
+
+def _summary(findings: list[Finding]) -> list[tuple[str, str | None, str | None, str | None]]:
+    return [(f.code, f.path, f.pointer, f.subject) for f in findings]
+
+
+@pytest.mark.parametrize("role", ["kit", "tooling", "context"])
+def test_a_non_product_occurrence_with_no_part_record_gives_unknown_part_and_no_category_finding(
+    lamp_arm: Path, role: str
+) -> None:
+    """FR-051: the occurrence gets no category, so validate adds no `assembly.category_ambiguous`; the inventory's
+    finding names the fault."""
+    _place_loose(lamp_arm, role)
+    assert _summary(validate(lamp_arm)) == [
+        ("assembly.unknown_part", "design/assembly.yaml", "/occurrences/3/PN", LOOSE_PN)
+    ]
+
+
+@pytest.mark.parametrize("role", ["kit", "tooling", "context"])
+def test_a_non_product_occurrence_of_an_unread_part_gives_the_readers_error_and_no_category_finding(
+    lamp_arm: Path, role: str
+) -> None:
+    """FR-051: the part.yaml exists but doesn't read, so the occurrence gets no category; the reader's error
+    blocks, beside the inventory's finding."""
+    folder = lamp_arm / "design/parts" / LOOSE_PN
+    folder.mkdir()
+    (folder / "part.yaml").write_text("PN: [\n", encoding="utf-8")
+    _place_loose(lamp_arm, role)
+    assert _summary(validate(lamp_arm)) == [
+        ("record.unreadable", f"design/parts/{LOOSE_PN}/part.yaml", None, None),
+        ("assembly.unknown_part", "design/assembly.yaml", "/occurrences/3/PN", LOOSE_PN),
+    ]
 
 
 def test_the_role_findings_quote_no_identity(lamp_arm: Path) -> None:

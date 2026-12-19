@@ -1,0 +1,21 @@
+...@../../classes
+direction: right
+
+"server_contracts_describe": {
+  class: document
+  label: "contracts-describe  «document»"
+  shape: sql_table
+  "schema_id": "published_schema_id" { constraint: "req" }
+  "field": "string"
+}
+"server_contracts_describe__DescribePayload": {
+  class: owned
+  label: "DescribePayload  «type»"
+  shape: sql_table
+  "schema_id": "published_schema_id" { constraint: "req" }
+  "version": "string" { constraint: "req" }
+  "digest": "sha256" { constraint: "req" }
+  "schema": "object"
+  "values": "any[]"
+}
+

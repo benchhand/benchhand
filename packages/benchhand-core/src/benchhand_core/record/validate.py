@@ -24,6 +24,7 @@ from benchhand_core.record.errors import RecordMissingError, RecordTransactionEr
 from benchhand_core.record.finding import Finding, info
 from benchhand_core.record.model import Requirements, as_json
 from benchhand_core.record.rules import (
+    annotations,
     assembly_steps,
     bom,
     commitments,
@@ -36,7 +37,9 @@ from benchhand_core.record.rules import (
     interfaces,
     nesting,
     policy_scope,
+    print_settings,
     role_checks,
+    service_downgrade,
     stage_documents,
     trials,
     verification,
@@ -48,6 +51,7 @@ from benchhand_core.record.rules.completeness import (
     unread_parts,
 )
 from benchhand_core.record.rules.completeness import check as completeness_check
+from benchhand_core.record.rules.frozen_folder import FrozenFolder
 from benchhand_core.record.rules.margins import check as margins_check
 from benchhand_core.record.rules.retention import check as retention_check
 from benchhand_core.record.rules.stage_documents import StageOutputs
@@ -109,6 +113,7 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     findings.extend(margins_check(read))
     findings.extend(visibility_check(read, placed))
     findings.extend(completeness_check(read, placed, resolved))
+    findings.extend(print_settings.check(read.parts))
     if read.bom is not None:
         findings.extend(bom.check(read.bom, read.parts, placed, read.refused_parts, resolved))
     elif documents.BOM.path in read.refused_paths:
@@ -167,6 +172,12 @@ def validate(
     return [_at_legacy(finding) for finding in validated]
 
 
+def _frozen_folder(root: Path, read: RecordRead, legacy_record: bool) -> FrozenFolder | None:
+    """The folder of the version the freeze names, hashed once for the rules that read it."""
+    frozen = read.product.flow.frozen if read.product is not None else None
+    return None if frozen is None else FrozenFolder(root, frozen.version, legacy_record=legacy_record)
+
+
 def _validated(
     root: Path,
     read: RecordRead,
@@ -196,12 +207,18 @@ def _validated(
     if read.product is not None:
         findings.extend(commitments.check(read.product))
         findings.extend(drawing.check(read.product, read.parts))
+        folder = _frozen_folder(root, read, legacy_record)
         findings.extend(
-            evidence_anchor.check(root, read, legacy_record=legacy_record, from_legacy=from_legacy)
+            evidence_anchor.check(
+                root, read, legacy_record=legacy_record, from_legacy=from_legacy, folder=folder
+            )
         )
+        findings.extend(service_downgrade.check(root, read, legacy_record=legacy_record, folder=folder))
     if read.trials is not None:
         # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
         known = read.decisions.keys() | read.refused_decisions
         findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, known))
+    if read.annotations is not None:
+        findings.extend(annotations.check(read.annotations))
     findings.extend(check_label_collisions(ProjectLayout(root, legacy_record=legacy_record)))
     return findings

@@ -81,6 +81,53 @@ def test_record_common_aliases_give_the_same_verdicts_in_ajv() -> None:
     assert ajv_calls(calls) == [valid for _, _, valid in ALIAS_CASES]
 
 
+PART_ID = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json"
+
+
+def _part_with_thickness(units: str) -> dict[str, Any]:
+    """A part that validated before `x-dimension` was applied: its purchased operation has a thickness of 2, in
+    `units`."""
+    source = {
+        "kind": "datasheet",
+        "reference": "Beneri DIN 471 datasheet",
+        "revision": "undated, retrieved 2026-10-27",
+        "url": "https://www.beneri.com/files/schedetecniche/7f91c971879a15a58dd911afa79f2fba.pdf",
+        "accessed": "2026-10-27",
+    }
+
+    def known(value: Any) -> dict[str, Any]:
+        return {"status": "known", "value": value, "sources": [source], "basis": "measured"}
+
+    cases = json.loads((EXAMPLES / "record/part.examples.json").read_text())["cases"]
+    part = copy.deepcopy(cases[0]["valid"][1])
+    purchase = {
+        "identity": known("M3 A2 washer"),
+        "specification": known("DIN 125"),
+        "ratings": known("none"),
+        "thickness": known({"value": 2, "units": units}),
+    }
+    part["intent"]["route"].append({"id": "buy_washer", "kind": "purchased", "purchase": purchase})
+    return part
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
+    reason="needs node and `pnpm install` in ui/",
+)
+def test_a_thickness_in_newtons_is_one_finding_in_python_and_valid_in_ajv() -> None:
+    """FR-086, critique C1: the Python validator is the authority for `x-dimension`. The generated Ajv validator
+    registers it as an annotation, so a part whose thickness is in N, which validated before the keyword, is still
+    valid there."""
+    in_newtons, in_mm = _part_with_thickness("N"), _part_with_thickness("mm")
+    python = [
+        [(found.pointer, found.schema_path.rpartition("/")[2]) for found in violations(PART_ID, part)]
+        for part in (in_newtons, in_mm)
+    ]
+    assert python == [[("/intent/route/2/purchase/thickness", "x-dimension")], []]
+    module = UI_SHARED / "contracts/record/part.validate.js"
+    assert ajv_verdicts(module, [in_newtons, in_mm]) == [True, True]
+
+
 @pytest.mark.parametrize(
     "fixture",
     sorted((EXAMPLES / "record").glob("*.examples.json")),
@@ -155,9 +202,10 @@ UNSWEPT = frozenset({"if", "then", "else", "not", "dependentSchemas", "examples"
 
 QUANTITY_PROPERTIES = {
     "record/common.schema.json": 5,
-    "record/part.schema.json": 10,
+    "record/part.schema.json": 14,
     "record/product.schema.json": 7,
     "record/manufacturing-capabilities.schema.json": 20,
+    "record/annotations.schema.json": 2,
     "record/assembly.schema.json": 7,
     "record/interfaces.schema.json": 10,
     "record/manufacturing-guideline.schema.json": 4,
@@ -166,7 +214,7 @@ QUANTITY_PROPERTIES = {
     "record/requirements.schema.json": 1,
     "record/selection-assessment.schema.json": 1,
 }
-"""The eleven record contracts that hold a quantity, and how many quantity properties each declares, a list of
+"""The twelve record contracts that hold a quantity, and how many quantity properties each declares, a list of
 quantities or of loads counted once, on its items."""
 
 LOAD = "record/common.schema.json#/$defs/load"
@@ -303,7 +351,7 @@ def test_x_dimension_on_every_quantity_property_of_the_ten_record_contracts() ->
 
 
 def test_x_dimension_sits_only_on_a_quantity_property() -> None:
-    """No contract declares `x-dimension` anywhere else, the eleven contracts' quantity definitions included."""
+    """No contract declares `x-dimension` anywhere else, the twelve contracts' quantity definitions included."""
     declared = {
         f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
     }
@@ -387,6 +435,12 @@ def test_x_dimension_allows_a_quantity_that_validates_today(file: str, pointer: 
     the record service's validator (bead bhn-gi0j) won't refuse them; a length still fits."""
     assert violations(f"{RECORD_COMMON_ID}#/$defs/quantity", quantity) == []
     assert {X_UNITS["units"][quantity["units"]]["dimension"], "length"} <= _declared(file, pointer)
+
+
+def test_x_dimension_of_the_infill_percentage_is_ratio() -> None:
+    """FR-069: an FDM operation's infill percentage, and a modifier's, is a single-value quantity of dimension ratio."""
+    found = dict(_quantity_properties("record/part.schema.json"))
+    assert found["/$defs/infill/properties/percentage"] == "ratio"
 
 
 def test_x_dimension_sweep_fails_on_a_list_of_loads_without_items_x_dimension() -> None:
