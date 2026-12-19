@@ -105,8 +105,11 @@ _OWN: Mapping[str, str] = {
     "part.parameter_out_of_range": "a design parameter's default lies outside its min to max",
     "part.parameter_range_reversed": "a design parameter's min is above its max",
     "part.print_modifier_duplicate": "two modifier regions of an FDM operation's print settings share an id",
+    "part.print_setting_out_of_range": "an FDM print setting's infill percentage lies outside 0 to 100 percent",
     "part.step_changed": "a part's STEP file changed since its fidelity was recorded",
     "part.step_missing": "a part's fidelity needs a STEP file, and the part has none",
+    "part.support_on_cosmetic_face": "an approved pose's support contact lies on a cosmetic face that no trade-off names",
+    "part.tradeoff_dangling": "a support trade-off names no cosmetic surface of the part, or no contact region on it",
     "part.tradeoff_duplicate": "two support trade-offs of an operation name one surface and one contact region",
     # profile: recording the project profile
     "profile.answer_conflict": "a project-start question is both answered and accepted as its default",
