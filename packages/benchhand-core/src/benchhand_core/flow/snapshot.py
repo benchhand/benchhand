@@ -79,15 +79,11 @@ class Sealed:
     geometry: Mapping[str, str | None] = field(default_factory=dict)
 
 
-# The code prefix of migrate's own findings: in a snapshot that doesn't read, each one names a rule that refused to
-# upgrade one of its documents, at its path and pointer (`reader.SnapshotUpgradeError`).
-_UPGRADE_GAP = "migrate."
-
-
 @dataclass(frozen=True)
 class Unread:
     """Why a sealed version holds no snapshot values (`reason`), and the findings of each upgrade gap of its
-    prototype snapshot, the migrate rule's own, with its path under the version folder; none for any other reason."""
+    prototype snapshot, with its path under the version folder: each migrate rule finding that refused a document, or
+    the typed read failure of one when no rule refused it (`NoSide.upgrade_gaps`); none for any other reason."""
 
     reason: str
     gaps: tuple[Finding, ...] = ()
@@ -135,8 +131,7 @@ def read_sealed(
     side = version_side(root, record, version, legacy_record=legacy_record)
     label = label_of(version)
     if isinstance(side, NoSide):
-        gaps = tuple(found for found in side.findings if found.code.startswith(_UPGRADE_GAP))
-        return Unread(_no_side(label, side), gaps)
+        return Unread(_no_side(label, side), side.upgrade_gaps)
     scope = side_scope(side.record, side)
     fingerprints = {(item.kind, item.id): item.fingerprint for item in scope.items}
     return Sealed(label, record_values(side.record), fingerprints, dict(side.geometry))

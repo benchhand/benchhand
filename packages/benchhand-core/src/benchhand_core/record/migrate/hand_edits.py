@@ -18,6 +18,7 @@ from typing import Any
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.migrate.rule import Rewrite
+from benchhand_core.record.rules.interfaces import FITS
 
 FIT_LIMITS = "migrate.fit_limits_mm"
 BENCH_SUB_BUILD = "migrate.bench_sub_build"
@@ -83,11 +84,21 @@ def _fit_action(fit: Mapping[str, Any]) -> str:
     )
 
 
+def fits(interface: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """The fits of an interface's `limits` that are mappings, by field name: only the fit fields the contract names
+    (press_fit, running_fit, locating_fit). Any other key of `limits` is an extension field, which the record
+    holds as it is written, so neither the rule nor a sealed read touches it."""
+    limits = interface.get("limits")
+    for name in FITS if isinstance(limits, dict) else ():
+        fit = limits.get(name)
+        if isinstance(fit, dict):
+            yield name, fit
+
+
 def _fit_findings(path: str, data: Any) -> Iterator[Finding]:
     for index, interface in _mappings(data.get("interfaces") if isinstance(data, dict) else None):
-        limits = interface.get("limits")
-        for name, fit in limits.items() if isinstance(limits, dict) else ():
-            if isinstance(fit, dict) and "limits_mm" in fit:
+        for name, fit in fits(interface):
+            if "limits_mm" in fit:
                 yield error(
                     FIT_LIMITS,
                     path,

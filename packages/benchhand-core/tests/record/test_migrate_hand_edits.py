@@ -83,6 +83,22 @@ def test_limits_mm_is_refused_by_a_finding_that_names_the_hand_edit(tmp_path: Pa
     assert migrate(root).status == MigrationStatus.ready  # the documented hand edit clears the refusal
 
 
+def test_limits_mm_in_an_extension_field_of_limits_is_no_fit_and_migrates_as_it_is(tmp_path: Path) -> None:
+    """Only press_fit, running_fit and locating_fit are fits (contracts/record/interfaces.tsp): an extension field
+    of limits is held as it is written, so the rule neither refuses it nor asks for a note."""
+    root = _project(tmp_path)
+    interfaces = root / "hw" / "interfaces.yaml"
+    text = interfaces.read_text(encoding="utf-8")
+    rotation = "      rotation_deg: [-10, 80]\n"
+    assert text.count(rotation) == 1
+    interfaces.write_text(
+        text.replace(rotation, f"{rotation}      inspection: {{limits_mm: {{hole: [5.05, 5.15]}}}}\n"),
+        encoding="utf-8",
+    )
+    result = migrate(root)
+    assert (result.status, result.refusals) == (MigrationStatus.ready, ())
+
+
 def test_a_bench_step_without_sub_build_is_refused_and_one_with_it_is_not(tmp_path: Path) -> None:
     root = _project(tmp_path)
     _overlay(root, "assembly-bench-sub-build", "assembly.yaml")

@@ -30,7 +30,7 @@ from benchhand_core.record.documents import LEGACY
 from benchhand_core.record.errors import RECORD_VERSION, SOURCE_VERSIONS
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.formats import FormatError, parse_yaml
-from benchhand_core.record.migrate.hand_edits import limits_note
+from benchhand_core.record.migrate.hand_edits import fits, limits_note
 from benchhand_core.record.migrate.rules import rewrite
 
 _INTERFACES = "interfaces.yaml"
@@ -61,9 +61,9 @@ def snapshot_is_source_form(product_text: str) -> bool:
         return False
 
 
-def _fold_fit(fit: Any) -> bool:
+def _fold_fit(fit: dict[str, Any]) -> bool:
     """Move the limits_mm of `fit` into its note, as the hand edit of `migrate.fit_limits_mm` does; whether it did."""
-    note = limits_note(fit) if isinstance(fit, dict) and "limits_mm" in fit else None
+    note = limits_note(fit) if "limits_mm" in fit else None
     if note is None:
         return False
     del fit["limits_mm"]
@@ -73,14 +73,14 @@ def _fold_fit(fit: Any) -> bool:
 
 def fold_fit_limits(text: str) -> str:
     """The text of a sealed interfaces.yaml with each fit's limits_mm moved into its note (`limits_note`); the text
-    as it is when no fit has one that the note can carry. FormatError when it isn't YAML. Only a read uses it: the
-    result is parsed, never written."""
+    as it is when no fit has one that the note can carry. Only the fit fields of `limits` are fits (`fits`): an
+    extension field is read as the snapshot holds it, and the record's own check of the snapshot decides whether it
+    reads. FormatError when it isn't YAML. Only a read uses it: the result is parsed, never written."""
     data = parse_yaml(text)
     interfaces = data.get("interfaces") if isinstance(data, dict) else None
     folded = False
     for interface in interfaces if isinstance(interfaces, list) else ():
-        limits = interface.get("limits") if isinstance(interface, dict) else None
-        for fit in limits.values() if isinstance(limits, dict) else ():
+        for _, fit in fits(interface) if isinstance(interface, dict) else ():
             folded = _fold_fit(fit) or folded
     if not folded:
         return text

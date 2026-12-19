@@ -566,3 +566,18 @@ def test_a_sealed_limits_mm_its_note_cant_carry_stays_an_upgrade_gap() -> None:
     assert [(gap.code, gap.path, gap.pointer) for gap in refused.value.gaps] == [
         ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/0/limits/running_fit/limits_mm")
     ]
+
+
+def test_a_sealed_extension_field_that_holds_limits_mm_is_read_as_it_is() -> None:
+    """An extension field of limits is no fit (contracts/record/interfaces.tsp): it keeps its limits_mm, and no note
+    is made from it."""
+    text = (FIT_LIMITS_HW / "interfaces.yaml").read_text(encoding="utf-8")
+    fit = "      running_fit:\n"
+    text = text.replace(fit, f"      inspection: {{limits_mm: {{hole: [5.05, 5.15]}}}}\n{fit}", 1)
+
+    interfaces = parse_yaml(upgrade_snapshot_document("interfaces.yaml", text))["interfaces"]
+
+    assert interfaces[0]["limits"]["inspection"] == {"limits_mm": {"hole": [5.05, 5.15]}}
+    assert (
+        interfaces[0]["limits"]["running_fit"]["note"] == "limits_mm hole 5.05/5.15, shaft 4.97/4.99 (DR-004)"
+    )
