@@ -737,7 +737,9 @@ def test_an_end_edit_of_the_cited_interface_stales_the_places_order_evidence(
     assert _assessed(root)[ident] == ("stale", ["EV-001 relied on interface that changed"])
 
 
-def test_a_pair_only_edit_of_the_cited_interface_stales_the_places_order_evidence(built: tuple[Path, str]) -> None:
+def test_a_pair_only_edit_of_the_cited_interface_stales_the_places_order_evidence(
+    built: tuple[Path, str],
+) -> None:
     """IF-003 is a valid clearance interface before and after: only `pair` changes. Neither pair names an occurrence
     a step operates, so the interface reaches the order row through the projection alone, not through a member's
     inputs."""
