@@ -1227,7 +1227,9 @@ def test_mount_an_installed_provider_under_a_distinct_platlib_is_mounted_and_its
     monkeypatch.syspath_prepend(str(platlib))
     real = sysconfig.get_paths
     monkeypatch.setattr(
-        sysconfig, "get_paths", lambda *a, **k: {**real(*a, **k), "purelib": str(purelib), "platlib": str(platlib)}
+        sysconfig,
+        "get_paths",
+        lambda *a, **k: {**real(*a, **k), "purelib": str(purelib), "platlib": str(platlib)},
     )
     at(where)
     assert Host.current().provider_dirs == (purelib.resolve(), platlib.resolve())
