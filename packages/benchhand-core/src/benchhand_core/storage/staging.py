@@ -252,7 +252,14 @@ class BuildWriter:
         for item in reversed(missing):
             with contextlib.suppress(FileExistsError):
                 item.mkdir()
-            sync_folder(item.parent)
+            try:
+                sync_folder(item.parent)
+            except OSError:
+                # A folder whose entry isn't durable is taken away again, so a retried write creates and syncs it
+                # anew instead of finding it and skipping the sync.
+                with contextlib.suppress(OSError):
+                    item.rmdir()
+                raise
 
     def _destination(self, relative: str) -> Path:
         try:

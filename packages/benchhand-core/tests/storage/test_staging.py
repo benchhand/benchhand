@@ -1316,3 +1316,31 @@ def test_result_a_second_payload_for_the_same_subject_is_refused_and_the_first_s
     assert (first.folder / "report.json").read_bytes() == CHECK_REPORT
     assert rows(layout) == [(FIXED_DIGEST, "checks", "LMP-0001", CHECK_MANIFEST_SHA, "job-1")]
     assert listing(layout.staging) == ["job-1"]
+
+
+def test_a_folder_whose_parent_sync_failed_is_made_and_synced_again_by_a_retried_write(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder made below `build/` whose parent then failed to sync is taken away again, so the retried write
+    makes it anew and syncs its parent before `build.json` can vouch for it."""
+    writer = BuildWriter.start(layout, "job-1")
+    real = staging.sync_folder
+    synced: list[str] = []
+    failed: list[bool] = []
+
+    def flaky(folder: Path) -> None:
+        if folder == writer.build_dir and not failed:
+            failed.append(True)
+            raise OSError(errno.EIO, "input/output error")
+        synced.append(folder.name)
+        real(folder)
+
+    monkeypatch.setattr(staging, "sync_folder", flaky)
+
+    with pytest.raises(OSError, match="input/output error"):
+        writer.write_output("models/lamp/product.step", b"step")
+    assert not (writer.build_dir / "models").exists()
+
+    writer.write_output("models/lamp/product.step", b"step")
+
+    assert synced[:2] == ["build", "models"]
