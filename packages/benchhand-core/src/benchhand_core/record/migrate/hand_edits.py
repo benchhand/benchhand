@@ -21,6 +21,9 @@ from benchhand_core.record.migrate.rule import Rewrite
 FIT_LIMITS = "migrate.fit_limits_mm"
 BENCH_SUB_BUILD = "migrate.bench_sub_build"
 RETAINED_BY_SCALAR = "migrate.retained_by_scalar"
+# The refusals that leave the file's text as it was, so the dry run still validates the copy and reports what the
+# validator finds beside them.
+HAND_EDIT_CODES = frozenset({FIT_LIMITS, BENCH_SUB_BUILD, RETAINED_BY_SCALAR})
 
 
 def _mappings(value: Any) -> Iterator[tuple[int, dict[str, Any]]]:
@@ -78,7 +81,8 @@ def bench_sub_build(path: str, text: str) -> Rewrite:
 
 
 def retained_by_scalar(path: str, text: str) -> Rewrite:
-    """A step whose `retained_by` is one step id, not a list of them, is refused, one finding per step."""
+    """A `place` step whose `retained_by` is one step id, not a list of them, is refused, one finding per step.
+    Only a place step carries `retained_by`, so the list form is advice for no other kind."""
     findings = tuple(
         error(
             RETAINED_BY_SCALAR,
@@ -87,9 +91,10 @@ def retained_by_scalar(path: str, text: str) -> Rewrite:
             "list of step ids or an open fact",
             pointer=f"/operations/{index}/retained_by",
             subject=str(step["id"]) if isinstance(step.get("id"), str) else None,
-            action=f"Write retained_by as a list: retained_by: [{step['retained_by'][:60]}]. Then migrate again.",
+            action="Wrap the existing retained_by value in brackets, unchanged, to make it a list of one step id: "
+            "retained_by: [<the value>]. Then migrate again.",
         )
         for index, step in _operations(text)
-        if isinstance(step.get("retained_by"), str)
+        if step.get("kind") == "place" and isinstance(step.get("retained_by"), str)
     )
     return Rewrite(text, findings)

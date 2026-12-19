@@ -13,6 +13,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.migrate import RULES, MigrationStatus, migrate
 
 from .conftest import LAMP_ARM_HW
@@ -24,6 +25,8 @@ WITH_LIMITS = (
     "running_fit: {fit: 5 f7, limits_mm: {hole: [5.05, 5.15], shaft: [4.97, 4.99], decision: DR-004}, "
     "hole: {PN: LMP-0008, feature: bore}"
 )
+NOTE_END = "diametral clearance 0.060/0.172 (cad-fits STK-101, DR-004)"
+LIMITS_NOTE = "limits_mm hole 5.05 to 5.15, shaft 4.97 to 4.99, decision DR-004"
 
 
 def _project(tmp_path: Path) -> Path:
@@ -41,7 +44,8 @@ def _overlay(root: Path, rule_id: str, name: str) -> list[str]:
 def _refusals(root: Path) -> list[str]:
     result = migrate(root)
     assert result.status == MigrationStatus.refused
-    assert result.remaining == ()  # refused by a rule, before the copy was validated
+    # the rule's finding stands for the file's own schema errors: nothing else refuses
+    assert all(finding.severity != "error" for finding in result.remaining)
     assert all(finding.action for finding in result.refusals)
     return [f"error {f.code} {f.path} {f.pointer or ''}".rstrip() for f in result.refusals]
 
@@ -77,8 +81,16 @@ def test_limits_mm_is_refused_by_a_finding_that_names_the_hand_edit(tmp_path: Pa
         "Copy the hole and shaft limits and the decision id from limits_mm into this fit's note, then delete "
         "the limits_mm key; the fit keeps its fit text. Then migrate again."
     )
-    interfaces.write_text(interfaces.read_text(encoding="utf-8").replace(WITH_LIMITS, RUNNING_FIT, 1))
+    # the documented hand edit: the limits and the decision id go into the fit's note, limits_mm is deleted
+    edited = interfaces.read_text(encoding="utf-8").replace(WITH_LIMITS, RUNNING_FIT, 1)
+    assert NOTE_END in edited
+    interfaces.write_text(edited.replace(NOTE_END, f"{NOTE_END}; {LIMITS_NOTE}", 1), encoding="utf-8")
     assert migrate(root).status == MigrationStatus.ready  # the documented hand edit clears the refusal
+    fit = parse_yaml(interfaces.read_text(encoding="utf-8"))["interfaces"][0]["limits"]["running_fit"]
+    assert "limits_mm" not in fit
+    assert fit["fit"] == "5 f7"
+    assert fit["note"].endswith(f"{NOTE_END}; {LIMITS_NOTE}")
+    assert all(kept in fit["note"] for kept in ("5.05", "5.15", "4.97", "4.99", "DR-004"))
 
 
 def test_a_bench_step_without_sub_build_is_refused_and_one_with_it_is_not(tmp_path: Path) -> None:
@@ -101,7 +113,57 @@ def test_a_scalar_retained_by_is_refused_with_its_list_form(tmp_path: Path) -> N
         "/operations/0/retained_by",
         "place-pin",
     )
-    assert refusal.action == "Write retained_by as a list: retained_by: [ring-base]. Then migrate again."
+    assert refusal.action == (
+        "Wrap the existing retained_by value in brackets, unchanged, to make it a list of one step id: "
+        "retained_by: [<the value>]. Then migrate again."
+    )
+
+
+LONG_ID = "place-the-pin-before-the-ring-so-that-the-ring-seats-on-the-pin-journal"
+
+
+def test_a_scalar_retained_by_names_no_id_and_is_refused_on_a_place_step_only(tmp_path: Path) -> None:
+    """The advice copies no id (a long id was cut at 60 characters, `on` read as a bool once unquoted), and a
+    kind that carries no retained_by gets no list advice."""
+    root = _project(tmp_path)
+    assembly = root / "hw" / "assembly.yaml"
+    shutil.copy(FIXTURES / "assembly-place-retained-by" / "before" / "hw" / "assembly.yaml", assembly)
+    text = assembly.read_text(encoding="utf-8")
+    assert len(LONG_ID) > 60
+    edited = text.replace("retained_by: ring-base", f"retained_by: {LONG_ID}", 1)
+    edited = edited.replace(
+        '    instructions: ["Seat the ring in its groove."]', f"    retained_by: {LONG_ID}", 1
+    )
+    assert edited.count(f"retained_by: {LONG_ID}") == 2
+    assembly.write_text(edited, encoding="utf-8")
+    [refusal] = migrate(root).refusals
+    assert (refusal.code, refusal.pointer, refusal.subject) == (
+        "migrate.retained_by_scalar",
+        "/operations/0/retained_by",
+        "place-pin",
+    )
+    assert LONG_ID not in (refusal.action or "")
+    assert "[<the value>]" in (refusal.action or "")
+
+
+def test_one_dry_run_reports_a_rule_refusal_and_every_unretained_place_step(tmp_path: Path) -> None:
+    """The test project's two forms at once: limits_mm in interfaces.yaml, and place steps with no
+    retained_by in an assembly that reads."""
+    root = _project(tmp_path)
+    _overlay(root, "fit-limits-mm", "interfaces.yaml")
+    assembly = root / "hw" / "assembly.yaml"
+    text = assembly.read_text(encoding="utf-8").replace("kind: press_fit", "kind: place")
+    assembly.write_text(text.replace("kind: heat_set", "kind: place"), encoding="utf-8")
+    result = migrate(root)
+    assert result.status == MigrationStatus.refused
+    assert [(f.code, f.path, f.pointer) for f in result.refusals] == [
+        ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/0/limits/running_fit/limits_mm"),
+        ("migrate.fit_limits_mm", "hw/interfaces.yaml", "/interfaces/1/limits/locating_fit/limits_mm"),
+        *(
+            ("assembly.place_unretained", "design/assembly.yaml", f"/operations/{n}")
+            for n in (0, 1, 2, 3, 5, 7)
+        ),
+    ]
 
 
 def test_a_deprecated_decision_without_a_replacement_is_refused_naming_the_statuses_to_pick(

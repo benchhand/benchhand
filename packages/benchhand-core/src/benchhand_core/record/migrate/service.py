@@ -43,6 +43,7 @@ from benchhand_core.record.errors import (
 from benchhand_core.record.finding import Finding, Severity, error, info
 from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.migrate import inventory as scanning
+from benchhand_core.record.migrate.hand_edits import HAND_EDIT_CODES
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
 from benchhand_core.record.rules import run_limits
@@ -231,6 +232,9 @@ def _frozen_anchor(product: Any) -> Finding | None:
 class _Plan:
     migration: Migration
     inventory: Inventory
+    validate: bool = (
+        False  # the migrated copy can be validated: a plan that is ready, or refused by hand edits only
+    )
 
 
 def _plan(root: Path, from_version: int, product: Any) -> _Plan:
@@ -254,7 +258,8 @@ def _plan(root: Path, from_version: int, product: Any) -> _Plan:
             changes.append(change)
     findings.extend(_layout_findings(inventory, changes))
     status = MigrationStatus.refused if _blocking(findings) else MigrationStatus.ready
-    return _Plan(Migration(status, from_version, tuple(changes), tuple(findings)), inventory)
+    hand_edits_only = all(f.code in HAND_EDIT_CODES for f in findings if f.severity == Severity.error)
+    return _Plan(Migration(status, from_version, tuple(changes), tuple(findings)), inventory, hand_edits_only)
 
 
 @dataclass(frozen=True)
@@ -326,14 +331,26 @@ def _cleanup_failed(failure: OSError, fix: str) -> Finding:
     )
 
 
+def _unjudged(plan: _Plan, remaining: tuple[Finding, ...]) -> tuple[Finding, ...]:
+    """`remaining` without the schema errors of a file that a hand-edit rule refused: the rule's finding names the
+    item and its fix, and the same item as a schema error names none. The other findings stay."""
+    refused = {
+        scanning.copied(finding.path)
+        for finding in plan.migration.findings
+        if finding.code in HAND_EDIT_CODES
+    }
+    return tuple(f for f in remaining if not (f.code == "record.schema" and f.path in refused))
+
+
 def _checked(root: Path, from_version: int, product: Any, profile: _ProfileFlow) -> _Plan:
     """The plan, with the validation of its migrated copy in `remaining`."""
     plan = _plan(root, from_version, product)
-    if plan.migration.status == MigrationStatus.refused:
+    if not plan.validate:
         return plan
     remaining, notes = _validate_copy(root, plan.inventory, plan.migration.changes, profile)
+    remaining = _unjudged(plan, remaining)
     findings = (*plan.migration.findings, *notes)
-    refused = _blocking(remaining) or _blocking(notes)
+    refused = plan.migration.status == MigrationStatus.refused or _blocking(remaining) or _blocking(notes)
     status = MigrationStatus.refused if refused else MigrationStatus.ready
     return _Plan(
         replace(plan.migration, status=status, findings=findings, remaining=remaining), plan.inventory
