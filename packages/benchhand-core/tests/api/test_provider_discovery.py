@@ -1989,7 +1989,8 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The frame waits 0.8 s for its first byte, released before its 1.5 s cutoff. Made at the call it would carry
-    # about 1.5 s; made at the write it carries no more than 0.7 s.
+    # about 1.5 s; made at the write it carries no more than 0.7 s. The bound sits halfway, so a slow runner's
+    # extra few milliseconds can't fail it.
     held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=0.8)
     host = seam_host(tmp_path, site, project=SHORT)
     try:
@@ -2002,20 +2003,25 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
     assert held.writing.is_set()
     assert outcome.coverage == "pass", outcome.failure
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
-    assert 0 < budget <= 0.7
+    assert 0 < budget < 1.1
 
 
 def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_the_retry(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The pipe takes nothing of the frame for 0.8 s, then room comes, before the 1.5 s cutoff.
+    # The pipe takes nothing of the frame for 0.8 s, then room comes, before the 1.5 s cutoff. The frame is made
+    # again before each try, so its budget is no more than what the call had left at its first try, less the time
+    # up to the last try that found the pipe full. Made at the first try, it would be about 0.8 s over that. The
+    # bound is read off the same clock, so a slow runner moves it with the budget.
     take = connection_module._write_nonblocking
     began: list[float] = []
+    last_full: list[float] = []
 
     def full_for_a_while(stream: Any, view: memoryview) -> int:
         if b'"/project/out/budgeted"' in bytes(view):
             began.append(began[0] if began else time.monotonic())
             if time.monotonic() - began[0] < 0.8:
+                last_full.append(time.monotonic())
                 return 0
         return take(stream, view)
 
@@ -2031,4 +2037,5 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
     assert outcome.coverage == "pass", outcome.failure
     assert len(began) > 1  # it tried again
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
-    assert 0 < budget <= 0.7
+    assert last_full
+    assert 0 < budget < began[0] + (6.0 - HEADROOM) - last_full[-1]
