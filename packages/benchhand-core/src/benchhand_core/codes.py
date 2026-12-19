@@ -416,6 +416,8 @@ _OWN: Mapping[str, str] = {
     "waiver.forbidden": "an obligation forbids waivers",
     "waiver.scope": "a waiver names another subject than the one it waives",
     "waiver.unapproved": "a waiver's decision is missing or isn't the user's approval",
+    # freecad: the FreeCAD runtime (spec 015)
+    "freecad.lock_abi_mismatch": "a FreeCAD provider's lock pins a distribution with no wheel that FreeCAD's Python accepts",
     # guide: the guide tool
     "guide.fragment_invalid": "a guide fragment or tool-notes path is outside the guide folder, or its heading is missing",
     "guide.role_unknown": "the flow names no such role",

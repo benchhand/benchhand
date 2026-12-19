@@ -485,15 +485,25 @@ def _with_admin_access(access: str) -> dict[str, Any]:
     return manifest
 
 
+def test_the_freecad_lock_covers_the_providers_own_compiled_wheels_and_the_addon_archives() -> None:
+    """Spec 015, ruling D1 and FR-046: the description of the freecad branch's lock, patch 1.2.2."""
+    freecad = _manifest_schema()["properties"]["environment"]["oneOf"][1]["properties"]
+    assert freecad["lock"]["description"] == (
+        "The hashed lock of the packages FreeCAD's Python needs, the addons' and the provider's own, compiled "
+        "wheels included, for FreeCAD's bundled Python (cp311 for FreeCAD 1.1.4), and of each addon's commit "
+        "archive: a requirements file with a hash for every entry"
+    )
+
+
 def _freecad_with_files(files: list[dict[str, Any]]) -> dict[str, Any]:
     manifest = _manifest_example("cad-app-freecad")
     manifest["environment"]["files"] = files
     return manifest
 
 
-def test_the_manifest_contract_is_at_1_2_1_with_its_shapes_by_reference() -> None:
+def test_the_manifest_contract_is_at_1_2_2_with_its_shapes_by_reference() -> None:
     published = _manifest_schema()
-    assert published["x-version"] == "1.2.1"
+    assert published["x-version"] == "1.2.2"
     assert published["$defs"]["HttpsUrl"] == {"$ref": "../common/url.schema.json#/$defs/https_url"}
     uv = published["properties"]["environment"]["oneOf"][0]["properties"]
     assert uv["lock"]["$ref"] == "#/$defs/EnvironmentLock"
