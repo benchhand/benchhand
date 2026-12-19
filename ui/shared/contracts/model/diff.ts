@@ -152,3 +152,10 @@ export interface DiffErrorRow {
    */
   message: string;
 }
+/**
+ * The arguments of model.diff: the two sealed versions to compare, a the earlier and b the later (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
+ */
+export interface DiffInput {
+  a: DiffVersion;
+  b: DiffVersion;
+}

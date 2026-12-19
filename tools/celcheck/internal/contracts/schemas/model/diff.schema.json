@@ -148,6 +148,29 @@
     }
   ],
   "$defs": {
+    "DiffInput": {
+      "description": "The arguments of model.diff: the two sealed versions to compare, a the earlier and b the later (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "a",
+        "b"
+      ],
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/DiffVersion"
+        },
+        "b": {
+          "$ref": "#/$defs/DiffVersion"
+        }
+      },
+      "examples": [
+        {
+          "a": "v3",
+          "b": "v4"
+        }
+      ]
+    },
     "DiffVersion": {
       "description": "A built version label of at most 16 characters: Records.Common.version, bounded",
       "type": "string",
