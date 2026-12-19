@@ -43,6 +43,7 @@ from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware import BoundTool, CallState, Chain, ChainSlots, Envelope
 from benchhand_core.middleware.chain import _steps_for
+from benchhand_core.middleware.containment import InputOutsideRoots
 from benchhand_core.middleware.step import INPUT_DEF, NO_PROVIDER_RAN, CallContext, Surface, ToolReport
 from benchhand_core.providers import InputRoots, PinnedDistribution, ProviderHost
 from benchhand_core.providers.calls import start_provider
@@ -2775,3 +2776,162 @@ def test_a_cold_rebuild_after_an_idle_shutdown_reads_the_lock_its_own_call_opene
     assert fake_uv.commands().count("pip sync") == syncs + 1  # built again, from this call's bytes
     report.freeze()
     assert lock_entry in named(report.inputs)  # the call that rebuilt reports the lock it read
+
+
+# ----------------------------------------------- a shared lock, one resolution for containment and open, a moved link
+
+
+def shared_lock_world(tmp_path: Path, site: Path, wheels: Path, **options: Any) -> tuple[str, ProviderHost]:
+    """Two ``uv`` providers that pin one lock: ``outer`` names the lock of the package ``inner`` nested in its folder."""
+    lock = lock_for(wheels, "1.0")
+    outer = tmp_path / "user" / "outer"
+    inner = outer / "inner"
+    (inner / "locks").mkdir(parents=True)
+    (inner / LOCK_PATH).write_text(lock)
+    pin = f'{UV}\n[environment.lock]\npath = "{{path}}"\nsha256 = "{sha(lock.encode())}"\n'
+    write_manifest(outer, "outer", environment=pin.format(path=f"inner/{LOCK_PATH}"), command=UV_PROGRAM)
+    write_manifest(inner, "inner", environment=pin.format(path=LOCK_PATH), command=UV_PROGRAM)
+    listing = listed("outer/benchhand-provider.toml", "outer/inner/benchhand-provider.toml")
+    return lock, host_of(tmp_path, site, listing, **options)
+
+
+def test_two_providers_pinning_one_lock_both_keep_it_and_the_file_is_read_once(
+    tmp_path: Path, site: Path, wheels: Path
+) -> None:
+    lock, host = shared_lock_world(tmp_path, site, wheels)
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["outer", "inner"])
+    report.freeze()
+    entry = ("user-config", f"outer/inner/{LOCK_PATH}", sha(lock.encode()))
+    assert named(report.inputs).count(entry) == 1  # deduplicated: read once
+    assert [(file.owner, file.kind) for file in opened.files if file.kind == "lock"] == [
+        ("outer", "lock"),
+        ("inner", "lock"),
+    ]
+    for name in ("outer", "inner"):
+        found = opened.lock_of(name)
+        assert found is not None
+        assert found[1] == lock.encode()
+
+
+def test_two_providers_pinning_one_lock_both_start(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    _, host = shared_lock_world(tmp_path, site, wheels, builder=builder)
+    (tmp_path / "project" / "out").mkdir(exist_ok=True)
+    params = {
+        "projectRoot": str(tmp_path / "project"),
+        "outDir": str(tmp_path / "project" / "out"),
+        "input": {},
+    }
+    try:
+        opened = host.open_inputs(report_of(tmp_path, site), ["outer", "inner"])
+        outcomes = []
+        for name in ("outer", "inner"):
+            with host.lease(name, inputs=opened) as lease:
+                outcomes.append(
+                    (name, lease.failure, lease.call("solver/solve", params).result(WAIT_SECONDS))
+                )
+    finally:
+        host.close()
+    assert [(name, failure) for name, failure, _ in outcomes] == [("outer", None), ("inner", None)]
+    assert [outcome.coverage for _, _, outcome in outcomes] == ["pass", "pass"]
+
+
+def test_a_nested_owner_whose_lock_is_outside_its_package_gets_its_own_refusal_after_a_valid_outer_owner(
+    tmp_path: Path, site: Path, wheels: Path
+) -> None:
+    lock = lock_for(wheels, "1.0")
+    outer = tmp_path / "user" / "outer"
+    inner = outer / "inner"
+    (outer / "locks").mkdir(parents=True)
+    inner.mkdir()
+    (outer / LOCK_PATH).write_text(lock)
+    (inner / "locks").mkdir()
+    (inner / LOCK_PATH).symlink_to(outer / LOCK_PATH)  # the same file, outside inner's package
+    pin = f'{UV}\n[environment.lock]\npath = "{LOCK_PATH}"\nsha256 = "{sha(lock.encode())}"\n'
+    write_manifest(outer, "outer", environment=pin, command=UV_PROGRAM)  # valid, and visited first
+    write_manifest(inner, "inner", environment=pin, command=UV_PROGRAM)
+    host = host_of(
+        tmp_path, site, listed("outer/benchhand-provider.toml", "outer/inner/benchhand-provider.toml")
+    )
+    with pytest.raises(ProviderFailure) as refused:
+        host.open_inputs(report_of(tmp_path, site), ["outer", "inner"])
+    assert (refused.value.code, refused.value.message) == (
+        "infra.provider.environment_failed",
+        "the lock of inner resolves outside its provider's package, so it isn't read and nothing is built",
+    )
+
+
+class SwappingReport:
+    """A call's report that runs ``swap`` just before it opens a file: the folder of the lock changes after the host
+    chose and checked the path, as an ordinary concurrent edit would."""
+
+    def __init__(self, report: ToolReport, swap: Any) -> None:
+        self.report = report
+        self.swap = swap
+
+    def open_input(self, path: Any, **options: Any) -> Any:
+        self.swap()
+        return self.report.open_input(path, **options)
+
+
+def test_a_lock_folder_linked_out_of_the_package_between_the_check_and_the_open_is_refused_by_the_opener(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    lock, lock_path = built_in_world(tmp_path, site, wheels)
+    host = host_of(tmp_path, site, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache"))
+    outside = (
+        tmp_path / "project" / "locks"
+    )  # an allowed root, but not alpha's package, holding the same bytes
+    outside.mkdir()
+    (outside / "requirements.txt").write_text(lock)
+
+    def swap() -> None:
+        if not lock_path.parent.is_symlink():  # the host resolved a folder; the opener now finds a link out
+            shutil.rmtree(lock_path.parent)
+            lock_path.parent.symlink_to(outside)
+
+    report = report_of(tmp_path, site)
+    try:
+        with pytest.raises(InputOutsideRoots):
+            host.open_inputs(SwappingReport(report, swap), ["alpha"])  # type: ignore[arg-type]
+    finally:
+        host.close()
+    report.freeze()
+    assert [row for row in named(report.inputs) if row[1].endswith("requirements.txt")] == []
+    assert [finding.code for finding in report.refusals] == ["chain.provenance.input_outside_roots"]
+
+
+def test_a_settings_symlink_retargeted_after_discovery_is_refused_as_manifest_changed(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
+    project = tmp_path / "project"
+    project.mkdir(exist_ok=True)
+    (project / "first.toml").write_text(selecting("alpha"))
+    (project / "second.toml").write_text(selecting("alpha"))  # the same bytes: only the target differs
+    (project / "benchhand.toml").symlink_to("first.toml")
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, None, builder=builder)
+    opened = host.open_inputs(report_of(tmp_path, site), ["alpha"])  # the call opens its files
+    (project / "benchhand.toml").unlink()
+    (project / "benchhand.toml").symlink_to("second.toml")
+    spawned = spawns(monkeypatch)
+    try:
+        with pytest.raises(ProviderFailure) as refused:
+            host.open_inputs(report_of(tmp_path, site), ["alpha"])
+        lease = host.lease("alpha", inputs=opened)
+    finally:
+        host.close()
+    changed = (
+        "infra.provider.manifest_changed",
+        "a benchhand.toml resolves elsewhere since discovery read it, so the call is refused; "
+        "restart to pick up the change",
+    )
+    assert (refused.value.code, refused.value.message) == changed
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == changed
+    assert fake_uv.commands() == []
+    assert spawned == []

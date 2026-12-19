@@ -81,6 +81,11 @@ direction: right
   label: "manufacturing-selection"
   link: "./record/manufacturing-selection/01-manufacturing-selection.svg"
 }
+"record/part-build": {
+  class: overview_document
+  label: "part-build"
+  link: "./record/part-build/01-part-build.svg"
+}
 "record/part": {
   class: overview_document
   label: "part"
@@ -183,6 +188,7 @@ direction: right
 "record/manufacturing-selection" -> "record/part": "2 refs" { class: reference }
 "record/part" -> "record/common": "152 refs" { class: reference }
 "record/part" -> "record/drawing": "2 refs" { class: reference }
+"record/part-build" -> "record/common": "4 refs" { class: reference }
 "record/policy" -> "record/common": "3 refs" { class: reference }
 "record/product" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/product" -> "record/common": "76 refs" { class: reference }

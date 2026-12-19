@@ -377,7 +377,9 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "schemas/common/runtime.schema.json",
         "schemas/common/url.schema.json",
         "schemas/flow/rules.schema.json",
+        "schemas/model/diff.schema.json",
         "schemas/provider/protocol.schema.json",
+        "schemas/record/common.schema.json",
         "scope_slots.go",
     ]
     for rel_path in (name for name in files if name.startswith("schemas/")):

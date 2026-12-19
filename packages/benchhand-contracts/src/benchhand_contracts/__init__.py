@@ -34,6 +34,9 @@ The stable API:
 - ``AuditEntry`` is the model of the packaged schema ``schemas/tool/audit.schema.json``, checked the same way.
   Its ``AuditSettings`` needs no check of its own, so it is the generated
   ``benchhand_contracts.models.tool.audit_schema.AuditSettings``.
+- ``kernel_tree_bounds(tree)`` returns why a kernel export tree breaks its depth or node bound, the
+  ``x-max-depth`` and ``x-max-nodes`` annotations of ``provider/protocol.schema.json``'s ``ExportTreeNode``, or
+  None. JSON Schema can't count either, so the host calls it before dispatch and the provider on receipt.
 
 The schemas ship as package data in ``benchhand_contracts/schemas`` and the conformance fixtures in
 ``benchhand_contracts/examples``, so an installed wheel needs no repository checkout.
@@ -44,6 +47,7 @@ from .checked import ContractRefusal, SchemaCheckedModel
 from .envelope import Envelope
 from .evidence_assessment import EvidenceAssessment
 from .finding import Finding
+from .kernel_tree import kernel_tree_bounds
 from .provenance import ProvenanceStamp
 from .provider_manifest import ProviderManifest
 from .seal_intent import SealIntent
@@ -63,6 +67,7 @@ __all__ = [
     "SealIntent",
     "UnknownSchemaError",
     "VerificationRow",
+    "kernel_tree_bounds",
     "schema_at",
     "validate",
     "violations",

@@ -6,6 +6,7 @@ specs:
   - record-validation
   - selection-change-impact
   - freecad-runtime
+  - build-kernel-interface
   - mcp-server
 not_yet_specced: []
 speckit:

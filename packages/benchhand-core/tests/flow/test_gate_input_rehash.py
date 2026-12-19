@@ -547,8 +547,8 @@ def test_an_approval_call_reads_each_snapshot_file_of_its_version_once(
     """The gates, the evidence digest and the snapshot the approval binds share one check of the version folder:
     each run of the steps opens the file once. Two calls run them, the first refused as view_stale and then the
     replay, and the preflight runs them once more to judge the refusal's next action with an approval of the gate
-    view it names (`vetted_actions`): three in all. The version is the prototype's under hw/, which the call reads
-    through the folder it checked once."""
+    view it names (`vetted_gate_actions`): three in all. The version is the prototype's under hw/, which the call
+    reads through the folder it checked once."""
     _at(lamp_arm, "intent")
     build_legacy(lamp_arm)
     opened = _opens(monkeypatch, lamp_arm / "hw/versions/v1/record/requirements.yaml")
