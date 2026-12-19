@@ -20,6 +20,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand_core.cel.rules_compile import rules_compile_body
 from benchhand_core.config.tools import config_get_body, config_list_body, config_set_body
+from benchhand_core.env.tools import env_doctor_body
 from benchhand_core.kernel.tools import sdk_describe_body
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
@@ -141,7 +142,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.list": config_list_body,
         "config.set": config_set_body,
         "contracts.describe": _placeholder("contracts.describe"),  # STUB(bhn-o6zcf)
-        "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
+        "env.doctor": env_doctor_body,
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
         "evidence.assess": _not_built("evidence.assess"),  # STUB(bhn-f9nh)
         "evidence.digest": _not_built("evidence.digest"),  # STUB(bhn-f9nh)
