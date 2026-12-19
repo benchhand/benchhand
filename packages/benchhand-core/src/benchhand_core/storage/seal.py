@@ -182,7 +182,8 @@ class SealOutcome:
 @dataclass(frozen=True)
 class SealRefused:
     """A seal that published no version, or whose version stands with steps left (`version.seal_incomplete`): the
-    error findings that say so, then any warning of the recovery before it."""
+    error findings that say so. A `version.no_staged_build` refusal also carries every warning of the recovery
+    before it; other refusals may not."""
 
     findings: tuple[Finding, ...]
 
