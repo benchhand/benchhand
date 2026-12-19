@@ -37,8 +37,8 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import (
     RECORD_VERSION,
     SOURCE_VERSIONS,
+    RecordError,
     RecordMissingError,
-    RecordTooLargeError,
 )
 from benchhand_core.record.finding import Finding, Severity, error, info
 from benchhand_core.record.formats import FormatError, parse_yaml
@@ -53,7 +53,7 @@ from benchhand_core.record.rules.stage_documents import (
     shipped_flow,
     stage_outputs,
 )
-from benchhand_core.record.store import read_bounded
+from benchhand_core.record.store import project_file, read_bounded
 from benchhand_core.record.validate import validate
 
 # The prototype product.yaml under hw/, the one file whose record_version picks the rules.
@@ -166,10 +166,10 @@ def source_version(root: Path) -> tuple[int | None, Any, tuple[Finding, ...]]:
         missing = RecordMissingError(documents.LEGACY, f"the project has no {documents.LEGACY}/ directory")
         return None, None, tuple(missing.findings())
     try:
-        data = parse_yaml(read_bounded(root / path, path).decode("utf-8"))
+        data = parse_yaml(read_bounded(project_file(root, path), path).decode("utf-8"))
     except FileNotFoundError:
         return None, None, tuple(RecordMissingError(path).findings())
-    except RecordTooLargeError as refusal:
+    except RecordError as refusal:  # past its byte bound, or resolving outside the project
         return None, None, tuple(refusal.findings())
     except (OSError, UnicodeDecodeError, FormatError) as failure:
         return None, None, (_unreadable(path, f"cannot read: {failure}"),)
@@ -184,8 +184,8 @@ def source_version(root: Path) -> tuple[int | None, Any, tuple[Finding, ...]]:
 
 def _migrate_file(root: Path, path: str) -> tuple[FileChange | None, list[Finding]]:
     try:
-        before = read_bounded(root / path, path).decode("utf-8")
-    except RecordTooLargeError as refusal:
+        before = read_bounded(project_file(root, path), path).decode("utf-8")
+    except RecordError as refusal:  # past its byte bound, or resolving outside the project
         return None, refusal.findings()
     except (OSError, UnicodeDecodeError) as failure:
         return None, [_unreadable(path, f"cannot read: {failure}")]
@@ -307,7 +307,7 @@ def _validate_copy(
         return tuple(validate(copy, stage_outputs=profile.outputs, edges=profile.edges)), notes
     except ScanError as failure:
         return (), [failure.finding()]
-    except RecordTooLargeError as refusal:
+    except RecordError as refusal:  # past its byte bound, or resolving outside the project
         return (), refusal.findings()
     finally:
         try:

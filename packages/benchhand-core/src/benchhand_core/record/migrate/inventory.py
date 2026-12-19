@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.record.store import read_bounded
+from benchhand_core.record.store import project_file, read_bounded
 
 # Version snapshots, check bundles and releases are sealed: their bytes are what a digest or a seal states,
 # so no rule rewrites them, even when they hold v2 forms.
@@ -137,19 +137,18 @@ def scan(root: Path, folder: str = documents.LEGACY) -> tuple[Inventory, list[Fi
 
 def copy_for_validation(root: Path, inventory: Inventory, target: Path) -> None:
     """Copy every file of `inventory` outside sealed history to `target`, a fresh project root, each from
-    hw/ to its place under design/ (`copied`). A symbolic link (whose target is inside the project) becomes a
-    link to its resolved target. A record YAML file is read bounded (`read_bounded`), so one past
-    `record.yaml_max_bytes` gives RecordTooLargeError unread; any other file, which may be a large binary the
-    record cites, is streamed."""
+    hw/ to its place under design/ (`copied`). Each is resolved inside the project first, as the record reader
+    resolves it (`project_file`): one that resolves outside it now, though the scan found it inside, gives
+    `record.path_refused`. A symbolic link becomes a copy of the file it resolves to, so the copy holds no link
+    out of itself. A record YAML file is read bounded (`read_bounded`), so one past `record.yaml_max_bytes` gives
+    RecordTooLargeError unread; any other file, which may be a large binary the record cites, is streamed."""
     (target / documents.DESIGN).mkdir(parents=True)
     for relative in [*inventory.readable(), *sorted(inventory.links - set(inventory.files))]:
         if is_sealed(relative):
             continue
-        source, copy = root / relative, target / copied(relative)
+        source, copy = project_file(root, relative), target / copied(relative)
         copy.parent.mkdir(parents=True, exist_ok=True)
-        if relative in inventory.links:
-            copy.symlink_to(source.resolve())
-        elif relative.endswith(".yaml"):
+        if relative.endswith(".yaml"):
             copy.write_bytes(read_bounded(source, relative))
         else:
             shutil.copyfile(source, copy)

@@ -114,7 +114,7 @@ _OWN: Mapping[str, str] = {
     "record.evidence_anchor_unassessed": "a record's evidence anchor has no assessment to compare with",
     "record.missing": "a required record file is missing",
     "record.no_parts": "the record has no part where its stage needs one",
-    "record.path_refused": "a record file can't be written where it is: it is a link, or another file has its name",
+    "record.path_refused": "a record file can't be read or written where it is: it resolves outside the project, it is a link, or another file has its name",
     "record.read_inconsistent": "the record changed while it was read, so the read is not consistent",
     "record.recovery_conflict": "an interrupted update can't be completed, because a file changed since",
     "record.schema": "a record document breaks its contract at the pointer shown",
