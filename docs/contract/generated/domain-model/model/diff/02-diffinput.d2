@@ -5,7 +5,13 @@ direction: right
   class: owned
   label: "DiffInput  «type»"
   shape: sql_table
-  "a": "DiffVersion" { constraint: "req" }
-  "b": "DiffVersion" { constraint: "req" }
+  "a": "DiffVersionSelector" { constraint: "req" }
+  "b": "DiffVersionSelector" { constraint: "req" }
+}
+"stub__model_diff__DiffStagedBuildRef": {
+  class: stub
+  label: "DiffStagedBuildRef"
+  link: "./01-diff.svg"
 }
 
+"model_diff__DiffInput" -> "stub__model_diff__DiffStagedBuildRef": "a, b [0..1]" { class: composition }

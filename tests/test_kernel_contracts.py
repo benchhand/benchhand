@@ -175,15 +175,15 @@ def _fixture(stem: str) -> list[dict[str, Any]]:
 # ---- versions and the versioning doc --------------------------------------------------------------------
 
 
-def test_the_protocol_is_at_1_5_0_and_the_three_new_contracts_are_provisional_at_0_1_0() -> None:
+def test_the_protocol_is_at_1_5_0_and_the_three_new_contracts_are_provisional() -> None:
     assert (_protocol()["x-version"], _protocol()["x-protocol-version"]) == ("1.5.0", 1)
-    for rel_path in (
-        "record/part-build.schema.json",
-        "kernel/settings.schema.json",
-        "model/diff.schema.json",
+    for rel_path, version in (
+        ("record/part-build.schema.json", "0.1.0"),
+        ("kernel/settings.schema.json", "0.1.0"),
+        ("model/diff.schema.json", "0.2.0"),
     ):
         schema = _schema(rel_path)
-        assert (schema["x-version"], schema["x-status"]) == ("0.1.0", "provisional")
+        assert (schema["x-version"], schema["x-status"]) == (version, "provisional")
 
 
 def test_the_versioning_doc_lists_the_protocol_bump_and_the_three_new_contracts() -> None:
@@ -1187,9 +1187,10 @@ def test_the_registry_holds_the_nine_kernel_and_sdk_descriptors_with_their_bundl
     entries = _registry_entries()
     for name, (input_id, payload_id) in TOOL_CONTRACTS.items():
         entry = entries[name]
+        version = "0.2.0" if name == "model.diff" else "0.1.0"
         assert (entry["input"], entry["payload"]) == (
-            {"id": input_id, "version": "0.1.0"},
-            {"id": payload_id, "version": "0.1.0"},
+            {"id": input_id, "version": version},
+            {"id": payload_id, "version": version},
         ), name
         assert (entry["input_schema"], entry["output_schema"]) == (
             f"{name}.input.schema.json",
@@ -1197,8 +1198,8 @@ def test_the_registry_holds_the_nine_kernel_and_sdk_descriptors_with_their_bundl
         )
         bundled_input = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
         bundled_output = json.loads(TOOLS_FOLDER.joinpath(entry["output_schema"]).read_text())
-        assert bundled_input["x-contract"] == {"id": input_id, "version": "0.1.0"}
-        assert bundled_output["x-payload"] == {"id": payload_id, "version": "0.1.0"}
+        assert bundled_input["x-contract"] == {"id": input_id, "version": version}
+        assert bundled_output["x-payload"] == {"id": payload_id, "version": version}
         assert entry["descriptor"]["phase"] == 4
         assert entry["descriptor"]["stage_gate_class"] == "none"
 
@@ -1379,11 +1380,54 @@ def test_model_export_takes_a_sealed_label_or_a_staged_job_id(version: Any, vali
     assert (violations(EXPORT, {"version": version, "formats": ["stl"]}) == []) is valid
 
 
-def test_model_diff_takes_two_version_labels_and_nothing_else() -> None:
-    assert violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3", "b": "v4"}) == []
+VERSIONS = [
+    ("v4", True),
+    ({"staged": "build-01JDQ4"}, True),
+    ("latest", False),
+    ("v0", False),
+    ("v" + "1" * 16, False),
+    ({"staged": "../x"}, False),
+    ({"staged": "-build"}, False),
+    ({"staged": "b" * 65}, False),
+    ({"staged": ""}, False),
+    ({"staged": "build-01JDQ4", "label": "v4"}, False),
+    ({"sealed": "v4"}, False),
+    ({}, False),
+    (4, False),
+]
+"""Version selectors, each with whether model.diff and model.export accept it: a sealed label, a staged build by its
+job id, and malformed labels of either kind."""
+
+
+@pytest.mark.parametrize(("version", "valid"), VERSIONS)
+def test_model_diff_takes_a_sealed_label_or_a_staged_job_id_for_each_side(version: Any, valid: bool) -> None:
+    assert (violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3", "b": version}) == []) is valid
+    assert (violations(f"{DIFF}#/$defs/DiffInput", {"a": version, "b": "v3"}) == []) is valid
+
+
+def test_model_diff_takes_two_versions_and_nothing_else() -> None:
+    assert violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3", "b": {"staged": "build-01JDQ4"}}) == []
     assert violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3"})
-    assert violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3", "b": {"staged": "build-01JDQ4"}})
     assert violations(f"{DIFF}#/$defs/DiffInput", {"a": "v3", "b": "v4", "budget_s": 5})
+
+
+def test_a_diff_result_names_a_staged_side_as_the_call_named_it() -> None:
+    result = {"a": "v3", "b": {"staged": "build-01JDQ4"}, "parts": [], "budget_s": 0, "complete": True}
+    assert violations(DIFF, result) == []
+    assert violations(DIFF, {**result, "b": {"staged": "../x"}})
+
+
+@pytest.mark.parametrize(("version", "valid"), [(v, ok) for v, ok in VERSIONS if isinstance(v, dict)])
+def test_the_diff_staged_build_ref_accepts_what_model_exports_does(version: Any, valid: bool) -> None:
+    assert (violations(f"{DIFF}#/$defs/DiffStagedBuildRef", version) == []) is valid
+    assert (violations(f"{EXPORT}#/$defs/StagedBuildRef", version) == []) is valid
+
+
+def test_the_diff_job_id_is_the_jobs_job_id() -> None:
+    copy_of = {
+        k: v for k, v in _schema("model/diff.schema.json")["$defs"]["DiffJobId"].items() if k != "description"
+    }
+    assert copy_of == _schema("jobs/job.schema.json")["$defs"]["JobId"]
 
 
 def test_sdk_describe_takes_no_argument_and_lists_each_functions_kernels() -> None:
@@ -1466,3 +1510,7 @@ def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
             "provisional",
         )
     assert "`model/diff.schema.json` 0.1.0 also holds `DiffInput`" in doc
+    assert (
+        "`model/diff.schema.json` 0.2.0 lets `model.diff` compare a staged build as well as a sealed version"
+        in doc
+    )

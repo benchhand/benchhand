@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 
@@ -108,22 +108,18 @@ class DiffErrorMethod(Enum):
     approximate = "approximate"
 
 
-class DiffInput(ContractModel):
+class DiffStagedBuildRef(ContractModel):
     """
-    The arguments of model.diff: the two sealed versions to compare, a the earlier and b the later (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
+    A staged build, by the job id that names its folder under .benchhand/staging/. It is model/export's StagedBuildRef, written out because model/diff can't refer to model/export or jobs/job: each reaches model/diff through provider/protocol, and a cycle of contracts breaks the generated models. tests/test_kernel_contracts.py checks that the two accept the same values
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    a: Annotated[str, Field(max_length=16, pattern="^v[1-9][0-9]*$")]
+    staged: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
     """
-    A built version label of at most 16 characters: Records.Common.version, bounded
-    """
-    b: Annotated[str, Field(max_length=16, pattern="^v[1-9][0-9]*$")]
-    """
-    A built version label of at most 16 characters: Records.Common.version, bounded
+    A job id, as jobs/job's JobId: a letter or digit, then up to 63 letters, digits, _ or -
     """
 
 
@@ -209,13 +205,13 @@ class VersionDiffResult(ContractModel):
         title="benchhand version diff result, provisional",
         populate_by_name=True,
     )
-    a: Annotated[str, Field(max_length=16, pattern="^v[1-9][0-9]*$")]
+    a: DiffStagedBuildRef | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
     """
-    The earlier version
+    The earlier version, as the call named it
     """
-    b: Annotated[str, Field(max_length=16, pattern="^v[1-9][0-9]*$")]
+    b: DiffStagedBuildRef | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
     """
-    The later version
+    The later version, as the call named it
     """
     parts: Annotated[
         list[
@@ -238,4 +234,23 @@ class VersionDiffResult(ContractModel):
     complete: bool
     """
     false when any row is approximate, unknown or an error, and true otherwise
+    """
+
+
+class DiffInput(ContractModel):
+    """
+    The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: DiffStagedBuildRef | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+    """
+    A version model.diff compares: a sealed version by its label, or a staged build by its job id, as model/export's VersionSelector names it (FR-065)
+    """
+    b: DiffStagedBuildRef | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+    """
+    A version model.diff compares: a sealed version by its label, or a staged build by its job id, as model/export's VersionSelector names it (FR-065)
     """

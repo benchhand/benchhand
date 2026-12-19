@@ -441,7 +441,7 @@
       "descriptor": {
         "name": "model.diff",
         "title": "Compare two versions",
-        "description": "Compares two sealed versions part by part and returns one row per part in either version. A part whose STEP data sections hash equal is unchanged without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition under the time budget. A part the budget doesn't reach is approximate, with its voxel pitch, or unknown, never unchanged; a part whose comparison fails is an error row, and the diff goes on. Measures only and gives no verdict.",
+        "description": "Compares two versions part by part, each a sealed version or a staged build by its job id, and returns one row per part in either version. A part whose STEP data sections hash equal is unchanged without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition under the time budget. A part the budget doesn't reach is approximate, with its voxel pitch, or unknown, never unchanged; a part whose comparison fails is an error row, and the diff goes on. Measures only and gives no verdict.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync-or-job",
@@ -456,11 +456,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json#/$defs/DiffInput",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "model.diff.input.schema.json",
       "output_schema": "model.diff.output.schema.json"

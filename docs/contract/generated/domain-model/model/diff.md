@@ -6,7 +6,7 @@ Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the pay
 
 ## Diagrams
 
-9 types in 2 diagrams.
+10 types in 2 diagrams.
 
 ### 1. `diff`
 
@@ -16,6 +16,8 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| diff | composition via `a` | DiffStagedBuildRef | 0..1 |
+| diff | composition via `b` | DiffStagedBuildRef | 0..1 |
 | DiffRow | inheritance (the source is the parent) | DiffUnchangedRow | — |
 | DiffRow | inheritance (the source is the parent) | DiffExactRow | — |
 | DiffRow | inheritance (the source is the parent) | DiffApproximateRow | — |
@@ -28,7 +30,12 @@ Relationships in diagram 1:
 
 ![Diagram 2 of model/diff, DiffInput: the table below lists its relationships](diff/02-diffinput.svg)
 
-Diagram 2 has no relationships.
+Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| DiffInput | composition via `a` | DiffStagedBuildRef | 0..1 |
+| DiffInput | composition via `b` | DiffStagedBuildRef | 0..1 |
 
 ## Types
 
@@ -38,8 +45,8 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `a` | `DiffVersion` | yes | The earlier version |
-| `b` | `DiffVersion` | yes | The later version |
+| `a` | `DiffVersionSelector` | yes | The earlier version, as the call named it |
+| `b` | `DiffVersionSelector` | yes | The later version, as the call named it |
 | `parts` | `DiffRow[0..10000]` | yes | One row per part in either version, ordered by part number: at most 10,000, twice spec 006's budget of 5,000 occurrences |
 | `budget_s` | `number` | yes | The budget in force for the exact partition, in seconds, at most kernel.diff_time_budget_s's ceiling of 480 |
 | `complete` | `boolean` | yes | false when any row is approximate, unknown or an error, and true otherwise |
@@ -132,16 +139,26 @@ A part whose comparison failed; the diff went on
 | `method` | `DiffErrorMethod = hash\|exact\|approximate` | yes |  |
 | `message` | `string` | yes | The failure, as text, of 1 to 4,000 characters |
 
+### `DiffStagedBuildRef`
+
+In diagram 1.
+
+A staged build, by the job id that names its folder under .benchhand/staging/. It is model/export's StagedBuildRef, written out because model/diff can't refer to model/export or jobs/job: each reaches model/diff through provider/protocol, and a cycle of contracts breaks the generated models. tests/test_kernel_contracts.py checks that the two accept the same values
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `staged` | `DiffJobId` | yes |  |
+
 ### `DiffInput`
 
 In diagram 2.
 
-The arguments of model.diff: the two sealed versions to compare, a the earlier and b the later (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
+The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `a` | `DiffVersion` | yes |  |
-| `b` | `DiffVersion` | yes |  |
+| `a` | `DiffVersionSelector` | yes |  |
+| `b` | `DiffVersionSelector` | yes |  |
 
 ## Enums
 
