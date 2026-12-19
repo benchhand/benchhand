@@ -10,34 +10,46 @@ of ``benchhand_core.tools`` or the MCP middleware imports it.
 
 ``install_offered`` is setup's path: it installs the one version ``freecad-versions.toml`` offers for the host's
 platform, the newest ``supported`` one with a download there (FR-014). ``install_pinned`` is the compatibility suite's
-path (FR-054): it installs the pinned archive of one entry, a ``supported`` or a ``candidate`` one, with consent and
-without the setup offer. Both take ``consent`` and fetch nothing, and open no connection, without it (FR-013). The
-outcome is ``Installed``, ``AlreadyInstalled`` or ``Failed`` with a finding; the step doesn't raise for a refusal.
+path (FR-054): it installs the archive that one entry, a ``supported`` or a ``candidate`` one, pins for the host's
+platform, with consent and without the setup offer. The download is always the entry's own, so the bytes are checked
+against that entry's sha256 (FR-015). Both take ``consent`` and fetch nothing, and open no connection, without it
+(FR-013). The outcome is ``Installed``, ``AlreadyInstalled``, ``Unconfirmed`` or ``Failed`` with a finding; the step
+doesn't raise for a refusal.
 
 A run, under one deadline of ``DOWNLOAD_TIMEOUT_S`` that the extraction shares (FR-017):
 
 1. take an exclusive lock on ``<root>/.<version>.lock``, waiting until the deadline, so that a second installer of one
    version finds the first one's install and changes nothing (FR-065); remove the abandoned staging folders whose
-   version lock no other installer holds;
+   version lock no other installer holds. A lock file is opened without following a link and must be a regular file,
+   so a link there, dangling or not, creates nothing where it points: for this version it is
+   ``freecad.install_conflict``, and an abandoned staging folder behind one stays, with a note;
 2. a ``<root>/<version>`` folder with a valid ``install.json`` of the same version and sha256 is ``AlreadyInstalled``,
    with no transfer; any other folder, or a link, there is ``freecad.install_conflict`` and stays as it was;
 3. stage in ``<root>/.staging-<version>-<random>``, inside the managed root so that the one rename stays on the
-   destination's filesystem: stream the download through sha256, held to ``DOWNLOAD_MAX_BYTES``, and refuse it unless it
-   has the listed sha256, before anything is unpacked (FR-015); unpack the tree into ``install/`` by the archive's kind
-   under the extraction caps (FR-016, FR-064); find ``freecadcmd`` in it; write ``install.json`` last, by the atomic
-   write;
-4. look at the destination again, rename ``install/`` to ``<root>/<version>`` once and sync the root (FR-065).
+   destination's filesystem: stream the download through sha256, held to ``DOWNLOAD_MAX_BYTES`` and the deadline as
+   the bytes arrive, and refuse it unless it has the listed sha256, before anything is unpacked (FR-015); unpack the
+   tree into ``install/`` by the archive's kind under the extraction caps (FR-016, FR-064); find ``freecadcmd`` in it,
+   a file the lookup can run (``lookup.runnable``); sync every file and folder of the tree; write ``install.json``
+   last, by the atomic write;
+4. rename ``install/`` to ``<root>/<version>`` once by the no-replace rename, which refuses anything there by then, an
+   empty folder included, and sync the root (FR-065). A sync that fails after the rename is ``Unconfirmed``: the
+   install is in place, but it may not survive a system crash.
 
-A failure or an interrupt removes its staging and touches no install. The step never writes into a FreeCAD it didn't
-install and never removes an install (FR-018): a version already installed is never replaced.
+A failure or an interrupt removes its staging and touches no install. A staging folder the extraction left unreadable
+is made the owner's again and removed; one that still can't be removed is reported in the outcome's ``notes`` as
+``freecad.staging_left``. The step never writes into a FreeCAD it didn't install and never removes an install
+(FR-018): a version already installed is never replaced.
 
-The default transport is ``https`` through the standard library, which follows ``https_proxy`` and refuses a redirect
-that isn't to ``https``. A test passes a local transport, a callable that opens a stream for a url.
+The default transport is spec 010's bounded HTTPS stream (``downloads.open_https``): each socket operation waits at
+most a second before the deadline is checked again, redirects are followed by hand, to ``https`` only, without reading
+their bodies, and ``https_proxy`` is followed. A test passes a local transport, a callable that opens a stream for a
+url and a deadline.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import hashlib
 import http.client
@@ -48,14 +60,13 @@ import secrets
 import shutil
 import stat
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, Protocol
+from urllib.parse import urlsplit
 
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.env.freecad_install_schema import FreecadInstall
@@ -70,34 +81,39 @@ from pydantic import ValidationError
 from benchhand_core.env import limits as env_limits
 from benchhand_core.freecad import findings
 from benchhand_core.freecad.host import Host
-from benchhand_core.freecad.lookup import INSTALL_RECORD, INSTALL_SCHEMA_ID, read_record
+from benchhand_core.freecad.lookup import INSTALL_RECORD, INSTALL_SCHEMA_ID, read_record, runnable
 from benchhand_core.freecad.unpack import (
     FREECAD_EXTRACT_REFUSED,
     ExtractRefused,
     extract_appimage,
     extract_dmg,
 )
-from benchhand_core.freecad.versions import VersionList, shipped
-from benchhand_core.storage.atomic import sync_folder, write_atomic
+from benchhand_core.freecad.versions import VersionList, download_for, shipped
+from benchhand_core.providers.environments.downloads import DownloadFailed, open_https
+from benchhand_core.providers.environments.runner import ToolStopped
+from benchhand_core.storage.atomic import sync_file, sync_folder, write_atomic
+from benchhand_core.storage.bundles import rename_noreplace
 from benchhand_core.storage.inside import PathOutsideRootError, inside
 
 DOWNLOAD_DIGEST_MISMATCH: Final = "freecad.download_digest_mismatch"
 DOWNLOAD_LIMIT: Final = "freecad.download_limit"
 DOWNLOAD_FAILED: Final = "freecad.download_failed"
+INSTALL_UNCONFIRMED: Final = "freecad.install_unconfirmed"
+STAGING_LEFT: Final = "freecad.staging_left"
 DECLINED: Final = "setup.freecad_declined"
 
 STAGING_PREFIX = ".staging-"
 TREE_FOLDER = "install"
 """The folder of the staging folder that holds the unpacked install, the one that is renamed to ``<version>``."""
 BLOCK_BYTES = 1 << 20
-NETWORK_STEP_S = 30.0
-"""The longest one network operation of the default transport waits, in seconds. The deadline is checked between
-reads."""
 LOCK_POLL_S = 0.05
-USER_AGENT = "benchhand"
 
 _STAGING = re.compile(rf"^{re.escape(STAGING_PREFIX)}(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-[0-9a-f]{{16}}$")
 _INSTALLABLE = (FreecadVersionStatus.supported, FreecadVersionStatus.candidate)
+_LOCK_OPEN = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+_NOT_A_FILE = frozenset({errno.ELOOP, errno.EMLINK, errno.EISDIR, errno.ENXIO})
+"""What opening a lock gives for a link (``ELOOP``, ``EMLINK`` on some systems), a folder or a socket."""
+_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 
 
 class Readable(Protocol):
@@ -105,15 +121,18 @@ class Readable(Protocol):
 
 
 Transport = Callable[[str, float], AbstractContextManager[Readable]]
-"""Opens ``url`` for reading, each network operation waiting at most the given seconds. A test passes a local one."""
+"""Opens ``url`` for reading, bounded by the deadline it is given, a ``time.monotonic()`` value. A test passes a
+local one."""
 
 
 @dataclass(frozen=True)
 class Installed:
-    """A version this run installed: its record and its folder."""
+    """A version this run installed and synced: its record and its folder. ``notes`` hold a staging folder that
+    couldn't be removed."""
 
     record: FreecadInstall
     folder: Path
+    notes: tuple[Finding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -122,16 +141,31 @@ class AlreadyInstalled:
 
     record: FreecadInstall
     folder: Path
+    notes: tuple[Finding, ...] = ()
+
+
+@dataclass(frozen=True)
+class Unconfirmed:
+    """A version this run published, whose durability is unconfirmed: the rename put it in place, but the sync of
+    the managed root after it failed, so a system crash may lose it. Not a success; ``finding``,
+    ``freecad.install_unconfirmed``, says why."""
+
+    record: FreecadInstall
+    folder: Path
+    finding: Finding
+    notes: tuple[Finding, ...] = ()
 
 
 @dataclass(frozen=True)
 class Failed:
-    """A step that installed nothing, with the finding that says why. Its staging is removed."""
+    """A step that installed nothing, with the finding that says why. Its staging is removed, or ``notes`` say it
+    was left."""
 
     finding: Finding
+    notes: tuple[Finding, ...] = ()
 
 
-InstallResult = Installed | AlreadyInstalled | Failed
+InstallResult = Installed | AlreadyInstalled | Unconfirmed | Failed
 
 
 class _Stopped(Exception):
@@ -140,6 +174,10 @@ class _Stopped(Exception):
     def __init__(self, finding: Finding) -> None:
         super().__init__(finding.message)
         self.finding = finding
+
+
+class _NotALock(Exception):
+    """A lock path that is a link or isn't a regular file."""
 
 
 @dataclass(frozen=True)
@@ -172,20 +210,18 @@ def install_offered(
 
 
 def install_pinned(
-    host: Host,
-    entry: FreecadVersion,
-    download: FreecadPlatform,
-    *,
-    consent: bool,
-    transport: Transport | None = None,
+    host: Host, entry: FreecadVersion, *, consent: bool, transport: Transport | None = None
 ) -> InstallResult:
-    """The compatibility suite's path (FR-054): install ``download``, the archive that ``entry`` pins for this
-    host's platform, whether ``entry`` is ``supported`` or a ``candidate``. It is not setup's offer, and no CLI command
-    or MCP tool calls it. A ``deprecated`` or ``removed`` entry, and a download for another platform, are refused."""
+    """The compatibility suite's path (FR-054): install the archive that ``entry`` pins for this host's platform,
+    whether ``entry`` is ``supported`` or a ``candidate``, checked against ``entry``'s sha256. It is not setup's
+    offer, and no CLI command or MCP tool calls it. A ``deprecated`` or ``removed`` entry, and one without a download
+    for this platform, are refused."""
     if entry.status not in _INSTALLABLE:
         return Failed(_not_installable(entry, f"is {entry.status.value}"))
-    if download.name is not host.platform:
-        return Failed(_not_installable(entry, f"has a download for {download.name.value}, not this platform"))
+    download = download_for(entry, host.platform) if host.platform is not None else None
+    if download is None:
+        named = host.platform.value if host.platform is not None else "this machine"
+        return Failed(_not_installable(entry, f"has no download for {named}"))
     return _install(host, entry.version, download, consent, transport)
 
 
@@ -224,14 +260,17 @@ def _install(
         )
     plan = _Plan(host, version, download, fetch_https if transport is None else transport)
     deadline = time.monotonic() + env_limits.DOWNLOAD_TIMEOUT_S
+    notes: list[Finding] = []
+    result: InstallResult
     try:
-        return _run(plan, deadline)
+        result = _run(plan, deadline, notes)
     except _Stopped as refusal:
-        return Failed(refusal.finding)
+        result = Failed(refusal.finding)
     except ExtractRefused as refusal:
-        return Failed(_refused(plan, refusal))
+        result = Failed(_refused(plan, refusal))
     except (OSError, http.client.HTTPException) as failure:
-        return Failed(_failure(plan, failure, deadline))
+        result = Failed(_failure(plan, failure, deadline))
+    return replace(result, notes=tuple(notes)) if notes else result
 
 
 def _refused(plan: _Plan, refusal: ExtractRefused) -> Finding:
@@ -243,14 +282,17 @@ def _refused(plan: _Plan, refusal: ExtractRefused) -> Finding:
     )
 
 
+def _reason(failure: Exception) -> str:
+    return getattr(failure, "strerror", None) or str(failure) or type(failure).__name__
+
+
 def _failure(plan: _Plan, failure: Exception, deadline: float) -> Finding:
     if time.monotonic() >= deadline:
         return _deadline_passed(plan)
-    reason = getattr(failure, "strerror", None) or str(failure) or type(failure).__name__
     return findings.error(
         DOWNLOAD_FAILED,
         str(plan.final),
-        f"FreeCAD {plan.version} wasn't installed: {reason}",
+        f"FreeCAD {plan.version} wasn't installed: {_reason(failure)}",
         action="check the network and the managed folder, then run `benchhand setup` again",
     )
 
@@ -264,27 +306,46 @@ def _deadline_passed(plan: _Plan) -> Finding:
     )
 
 
-def _run(plan: _Plan, deadline: float) -> InstallResult:
+def _run(plan: _Plan, deadline: float, notes: list[Finding]) -> InstallResult:
     plan.root.mkdir(parents=True, exist_ok=True)
     with _version_lock(plan, deadline):
-        _remove_abandoned(plan.root, own=plan.version)
+        _remove_abandoned(plan.root, plan.version, notes)
         if (existing := _existing(plan)) is not None:
             return AlreadyInstalled(existing, plan.final)
         staging = plan.root / f"{STAGING_PREFIX}{plan.version}-{secrets.token_hex(8)}"
         staging.mkdir(mode=0o700)
         try:
             record = _stage(plan, staging, deadline)
-            _publish(staging / TREE_FOLDER, plan)
+            return _publish(staging, record, plan)
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
-    return Installed(record, plan.final)
+            _remove_owned(staging, notes)
 
 
-# The version lock and the abandoned staging.
+# The version lock, the abandoned staging and its removal.
 
 
 def _lock_path(root: Path, version: str) -> Path:
     return root / f".{version}.lock"
+
+
+def _open_lock(path: Path) -> int:
+    """The lock file ``path``, made when it is missing. It is opened without following a link, so a link there,
+    dangling or not, makes nothing where it points; a link, or anything but a regular file, raises ``_NotALock``."""
+    try:
+        descriptor = os.open(path, _LOCK_OPEN, 0o600)
+    except OSError as failure:
+        if failure.errno in _NOT_A_FILE:
+            raise _NotALock(str(path)) from None
+        raise
+    try:
+        regular = stat.S_ISREG(os.fstat(descriptor).st_mode)
+    except BaseException:
+        os.close(descriptor)
+        raise
+    if not regular:
+        os.close(descriptor)
+        raise _NotALock(str(path))
+    return descriptor
 
 
 def _take(descriptor: int, deadline: float) -> bool:
@@ -301,37 +362,97 @@ def _take(descriptor: int, deadline: float) -> bool:
 
 
 @contextlib.contextmanager
-def _locked(path: Path, deadline: float) -> Iterator[bool]:
-    """Hold the lock file ``path`` while the block runs; gives whether it was taken by ``deadline``."""
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+def _version_lock(plan: _Plan, deadline: float) -> Iterator[None]:
+    path = _lock_path(plan.root, plan.version)
     try:
-        yield _take(descriptor, deadline)
+        descriptor = _open_lock(path)
+    except _NotALock:
+        raise _Stopped(_lock_refused(path)) from None
+    try:
+        if not _take(descriptor, deadline):
+            raise _Stopped(_deadline_passed(plan))
+        yield
     finally:
         os.close(descriptor)  # releases the lock, and so does the end of a killed process
 
 
-@contextlib.contextmanager
-def _version_lock(plan: _Plan, deadline: float) -> Iterator[None]:
-    with _locked(_lock_path(plan.root, plan.version), deadline) as taken:
-        if not taken:
-            raise _Stopped(_deadline_passed(plan))
-        yield
+def _lock_refused(path: Path) -> Finding:
+    return findings.error(
+        findings.INSTALL_CONFLICT,
+        str(path),
+        f"{path} is a link or not a regular file, so it can't be the version lock; FreeCAD wasn't installed and "
+        "the path was left as it is",
+        action="remove it yourself, then run `benchhand setup` again",
+    )
 
 
-def _remove_abandoned(root: Path, *, own: str) -> None:
+def _remove_abandoned(root: Path, own: str, notes: list[Finding]) -> None:
     """Remove the staging folders of installers that are gone: those whose version lock nobody holds. ``own`` is held
     by the caller. It touches nothing else, an install included."""
     for entry in sorted(root.iterdir()):
         found = _STAGING.match(entry.name)
         if found is None:
             continue
-        version = found["version"]
-        if version == own:
-            shutil.rmtree(entry, ignore_errors=True)
+        if found["version"] == own:
+            _remove_owned(entry, notes)
+        else:
+            _remove_if_free(entry, _lock_path(root, found["version"]), notes)
+
+
+def _remove_if_free(staging: Path, lock: Path, notes: list[Finding]) -> None:
+    """Remove ``staging`` when nobody holds its version's ``lock``. A lock that is a link or not a regular file
+    leaves it, with a note."""
+    try:
+        descriptor = _open_lock(lock)
+    except _NotALock:
+        notes.append(_left(staging, f"its version lock {lock.name} is a link or not a regular file"))
+        return
+    try:
+        if _take(descriptor, time.monotonic()):
+            _remove_owned(staging, notes)
+    finally:
+        os.close(descriptor)
+
+
+def _remove_owned(folder: Path, notes: list[Finding]) -> None:
+    """Remove the staging ``folder``. When that fails, as it does for a folder an AppImage's extraction left
+    unreadable or unwritable, every folder of it is made the owner's to read, write and enter, and the removal is
+    tried once more. A folder that still can't be removed is noted in ``notes``, never passed over."""
+    try:
+        shutil.rmtree(folder)
+    except OSError:
+        pass
+    else:
+        return
+    try:
+        _make_writable(folder)
+        shutil.rmtree(folder)
+    except OSError as failure:
+        if os.path.lexists(folder):
+            notes.append(_left(folder, f"it couldn't be removed ({_reason(failure)})"))
+
+
+def _make_writable(top: Path) -> None:
+    """Give the owner read, write and search permission on every folder under ``top``, from the top down, so the
+    folders below one that was locked can be listed. Links are never followed."""
+    pending = [top]
+    while pending:
+        folder = pending.pop()
+        mode = folder.lstat().st_mode
+        if not stat.S_ISDIR(mode):
             continue
-        with _locked(_lock_path(root, version), time.monotonic()) as taken:
-            if taken:
-                shutil.rmtree(entry, ignore_errors=True)
+        folder.chmod(stat.S_IMODE(mode) | stat.S_IRWXU)
+        with os.scandir(folder) as listing:
+            pending.extend(Path(item.path) for item in listing if item.is_dir(follow_symlinks=False))
+
+
+def _left(folder: Path, why: str) -> Finding:
+    return findings.warning(
+        STAGING_LEFT,
+        str(folder),
+        f"the staging folder {folder} was left: {why}",
+        action="remove the folder yourself; no install depends on it",
+    )
 
 
 # The destination.
@@ -365,17 +486,46 @@ def _existing(plan: _Plan) -> FreecadInstall | None:
     return record
 
 
-def _publish(tree: Path, plan: _Plan) -> None:
-    """The one rename of the finished tree to ``<root>/<version>``, after a look at the destination once more, then a
-    sync of the root. Whatever is there by then, even a link made during the transfer, refuses the publication."""
-    if os.path.lexists(plan.final):
-        raise _conflict(plan.final, "appeared while the install was staged")
-    os.rename(tree, plan.final)
-    with contextlib.suppress(OSError):  # the install is in place; only its durability is unconfirmed
+def _publish(staging: Path, record: FreecadInstall, plan: _Plan) -> Installed | Unconfirmed:
+    """The one no-replace rename of the finished tree to ``<root>/<version>``, then a sync of the root. Whatever is
+    there by then, an empty folder or a link made during the transfer included, refuses the publication and stays.
+    A sync that fails after the rename gives ``Unconfirmed``: the install is in place, its durability is not."""
+    try:
+        _rename_new(staging, TREE_FOLDER, plan.root, plan.version)
+    except FileExistsError:
+        raise _conflict(plan.final, "appeared while the install was staged") from None
+    try:
         sync_folder(plan.root)
+    except OSError as failure:
+        return Unconfirmed(record, plan.final, _unsynced(plan, failure))
+    return Installed(record, plan.final)
 
 
-# Staging: transfer, unpack, record.
+def _rename_new(source: Path, name: str, target: Path, new_name: str) -> None:
+    """Rename ``source/name`` to ``target/new_name``, never over anything there: ``FileExistsError`` for that."""
+    source_fd = os.open(source, _FOLDER)
+    try:
+        target_fd = os.open(target, _FOLDER)
+        try:
+            rename_noreplace(source_fd, name, target_fd, new_name)
+        finally:
+            os.close(target_fd)
+    finally:
+        os.close(source_fd)
+
+
+def _unsynced(plan: _Plan, failure: OSError) -> Finding:
+    return findings.error(
+        INSTALL_UNCONFIRMED,
+        str(plan.final),
+        f"FreeCAD {plan.version} was published at {plan.final}, but the managed folder couldn't be synced after it "
+        f"({_reason(failure)}), so the install may not survive a system crash",
+        action="check the disk of the managed folder; if FreeCAD is missing after a restart, run `benchhand setup` "
+        "again",
+    )
+
+
+# Staging: transfer, unpack, sync, record.
 
 
 def _stage(plan: _Plan, staging: Path, deadline: float) -> FreecadInstall:
@@ -385,14 +535,11 @@ def _stage(plan: _Plan, staging: Path, deadline: float) -> FreecadInstall:
     tree.mkdir()
     _unpack(plan.download, archive, tree, deadline)
     record = _record(plan, _freecadcmd(tree))
+    _sync_tree(plan, tree, deadline)
     write_atomic(
         tree / INSTALL_RECORD, (json.dumps(record.model_dump(mode="json"), indent=2) + "\n").encode()
     )
     return record
-
-
-def _step_timeout(deadline: float) -> float:
-    return max(min(deadline - time.monotonic(), NETWORK_STEP_S), 0.001)
 
 
 def _transfer(plan: _Plan, archive: Path, deadline: float) -> None:
@@ -402,7 +549,7 @@ def _transfer(plan: _Plan, archive: Path, deadline: float) -> None:
     received = 0
     if time.monotonic() >= deadline:
         raise _Stopped(_deadline_passed(plan))
-    with plan.transport(plan.download.url, _step_timeout(deadline)) as source, archive.open("xb") as out:
+    with plan.transport(plan.download.url, deadline) as source, archive.open("xb") as out:
         while block := source.read(BLOCK_BYTES):
             received += len(block)
             if received > env_limits.DOWNLOAD_MAX_BYTES:
@@ -443,25 +590,53 @@ def _unpack(download: FreecadPlatform, archive: Path, tree: Path, deadline: floa
 
 def _freecadcmd(tree: Path) -> str:
     """The path of ``freecadcmd`` in the unpacked ``tree``, relative to it with ``/`` separators: a file called
-    ``freecadcmd`` in a folder called ``bin``, nearest the top, that stays inside the tree once its links are followed.
-    That is ``Contents/Resources/bin`` of an app bundle and ``usr/bin`` of an AppImage."""
-    found = sorted(
-        (
-            Path(folder) / name
-            for folder, _folders, names in os.walk(tree)
-            if Path(folder).name == "bin"
-            for name in names
-            if name.lower() == "freecadcmd"
-        ),
-        key=lambda path: len(path.parts),
-    )
-    for command in found:
+    ``freecadcmd`` in a folder called ``bin``, nearest the top, that stays inside the tree once its links are followed
+    and that the lookup can run (``lookup.runnable``), so that a recorded install is one the lookup selects. That is
+    ``Contents/Resources/bin`` of an app bundle and ``usr/bin`` of an AppImage."""
+    why = "it holds no bin/freecadcmd"
+    for command in _bin_commands(tree):
         relative = command.relative_to(tree).as_posix()
-        with contextlib.suppress(PathOutsideRootError, OSError):
-            if inside(tree, relative).is_file():
-                return relative
-    why = "its freecadcmd leaves the install folder" if found else "it holds no bin/freecadcmd"
+        try:
+            inside(tree, relative)
+        except PathOutsideRootError:
+            why = "its freecadcmd leaves the install folder"
+            continue
+        except OSError:
+            continue
+        if runnable(tree / relative):
+            return relative
+        why = "its freecadcmd is not an executable file"
     raise ExtractRefused(f"the archive unpacked, but {why}; its layout is not one benchhand knows")
+
+
+def _bin_commands(tree: Path) -> list[Path]:
+    """Every file called ``freecadcmd``, in any case, in a folder called ``bin`` under ``tree``, nearest first."""
+    found = [
+        Path(folder) / name
+        for folder, _folders, names in os.walk(tree)
+        if Path(folder).name == "bin"
+        for name in names
+        if name.lower() == "freecadcmd"
+    ]
+    return sorted(found, key=lambda path: len(path.parts))
+
+
+def _sync_tree(plan: _Plan, tree: Path, deadline: float) -> None:
+    """Flush every file and folder of the unpacked ``tree`` to disk before its record is written, so that after a
+    system crash a record never outlives the files it describes. A link is a name in its folder, which the folder's
+    sync covers. A folder that can't be listed fails the step."""
+    for folder, _folders, names in os.walk(tree, onerror=_raise):
+        if time.monotonic() >= deadline:
+            raise _Stopped(_deadline_passed(plan))
+        for name in names:
+            path = Path(folder, name)
+            if not path.is_symlink():
+                sync_file(path)
+        sync_folder(Path(folder))
+
+
+def _raise(failure: OSError) -> None:
+    raise failure
 
 
 def _record(plan: _Plan, freecadcmd: str) -> FreecadInstall:
@@ -485,26 +660,17 @@ def _record(plan: _Plan, freecadcmd: str) -> FreecadInstall:
 # The default transport.
 
 
-class _HttpsOnly(urllib.request.HTTPRedirectHandler):
-    def redirect_request(  # noqa: PLR0913 - the signature of the stdlib hook
-        self,
-        req: urllib.request.Request,
-        fp: object,
-        code: int,
-        msg: str,
-        headers: object,
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        if not newurl.lower().startswith("https://"):
-            raise urllib.error.URLError("the download was redirected to a url that isn't https")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)  # type: ignore[arg-type]
-
-
-def fetch_https(url: str, timeout_s: float) -> AbstractContextManager[Readable]:
-    """The default transport: ``url`` over https, which follows ``https_proxy`` and refuses a redirect to anything
-    else. ``OSError`` for a failure."""
-    if not url.lower().startswith("https://"):
-        raise urllib.error.URLError("refusing to download a url that isn't https")
-    opener = urllib.request.build_opener(_HttpsOnly)
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310 - https checked above
-    return contextlib.closing(opener.open(request, timeout=timeout_s))
+@contextlib.contextmanager
+def fetch_https(url: str, deadline: float) -> Iterator[Readable]:
+    """The default transport: ``url`` over https by ``downloads.open_https``, each socket operation bounded so that
+    a server that stalls or trickles ends at ``deadline``, redirects followed to https only without reading their
+    bodies, and ``https_proxy`` followed. A url that isn't https is refused before any connection. Every failure is
+    an ``OSError``, a ``TimeoutError`` once the deadline passes; the messages name the file, never its url."""
+    name = PurePosixPath(urlsplit(url).path).name or "the FreeCAD download"
+    try:
+        with open_https(url, name=name, due=deadline) as response:
+            yield response
+    except ToolStopped as stopped:
+        raise TimeoutError(stopped.reason) from None
+    except DownloadFailed as failed:
+        raise OSError(str(failed)) from None

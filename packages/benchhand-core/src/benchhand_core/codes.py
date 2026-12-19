@@ -164,7 +164,7 @@ _OWN: Mapping[str, str] = {
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "freecad.absent": "no supported FreeCAD is found: no override, no managed install and none on PATH",
-    "freecad.install_conflict": "a managed FreeCAD version folder has no valid install record, or its executable leads out of its install",
+    "freecad.install_conflict": "a managed FreeCAD version folder has no valid install record, its executable leads out of its install, or its version lock is a link or not a regular file",
     "freecad.unsupported_version": "the FreeCAD found is a version this release doesn't support",
     "freecad.unusable_override": "FREECADCMD or BENCHHAND_FREECAD_ROOT names no executable FreeCAD that can be probed",
     "freecad.version_deprecated": "the FreeCAD selected is a deprecated version; it still runs",
@@ -468,7 +468,9 @@ _OWN: Mapping[str, str] = {
     "freecad.download_digest_mismatch": "a FreeCAD download doesn't hash to the sha256 the version list pins, so nothing of it was unpacked",
     "freecad.download_failed": "a FreeCAD download couldn't be fetched or installed, and its staging was removed",
     "freecad.download_limit": "a FreeCAD download passed the fixed time or byte limit of the download step, or the step waited past its deadline for another installer",
+    "freecad.install_unconfirmed": "a FreeCAD download was published in the managed folder, but the folder couldn't be synced after it, so the install may not survive a system crash",
     "freecad.lock_abi_mismatch": "a FreeCAD provider's lock pins a distribution with no wheel that FreeCAD's Python accepts",
+    "freecad.staging_left": "a staging folder of the FreeCAD download step couldn't be removed, or its version lock is a link, so it was left",
     "freecad.version_list_invalid": "the FreeCAD version list breaks its contract or lists a version or a platform twice, so it offers nothing",
     # guide: the guide tool
     "guide.fragment_invalid": "a guide fragment or tool-notes path is outside the guide folder, or its heading is missing",

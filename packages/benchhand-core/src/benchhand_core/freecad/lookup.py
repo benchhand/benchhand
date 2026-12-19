@@ -203,7 +203,7 @@ def _explicit(judge: _Judge, override: str, allow_unsupported: bool) -> LookupRe
             "names no executable file on PATH",
         )
     candidate = Candidate(path, FreecadLookupSource.environment)
-    if not _runnable(path):
+    if not runnable(path):
         return _unusable(
             judge, candidate, "does not exist" if not path.exists() else "is not an executable file"
         )
@@ -282,7 +282,9 @@ def version_read_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return {name: value for name, value in allowed.items() if not name.startswith(("PYTHON", "FREECAD"))}
 
 
-def _runnable(path: Path) -> bool:
+def runnable(path: Path) -> bool:
+    """Whether ``path`` is a file this process may run: the test of every candidate, which the download step also
+    applies to the ``freecadcmd`` it records."""
     return path.is_file() and os.access(path, os.X_OK)
 
 
@@ -319,7 +321,7 @@ def _managed(host: Host, notes: list[Finding]) -> Iterator[Path]:
         command = folder / record.freecadcmd
         if _leads_out(folder, record.freecadcmd):
             notes.append(findings.install_outside(str(folder), record.freecadcmd))
-        elif _runnable(command):
+        elif runnable(command):
             yield command
 
 
@@ -339,7 +341,7 @@ def read_record(folder: Path) -> FreecadInstall | None:
 
 
 def _leads_out(folder: Path, relative: str) -> bool:
-    """Whether ``relative`` resolves outside ``folder``. One that can't be resolved is left to ``_runnable``."""
+    """Whether ``relative`` resolves outside ``folder``. One that can't be resolved is left to ``runnable``."""
     try:
         inside(folder, relative)
     except PathOutsideRootError:
@@ -359,10 +361,10 @@ def _macos_app(host: Host) -> Iterator[Path]:
     if host.system != "macos":
         return
     for folder in host.applications:
-        if _runnable(folder / MACOS_APP_COMMAND):
+        if runnable(folder / MACOS_APP_COMMAND):
             yield folder / MACOS_APP_COMMAND
 
 
 def _appimage(host: Host) -> Iterator[Path]:
-    if _runnable(host.home / APPIMAGE_LINK):
+    if runnable(host.home / APPIMAGE_LINK):
         yield host.home / APPIMAGE_LINK
