@@ -581,3 +581,28 @@ def test_a_sealed_extension_field_that_holds_limits_mm_is_read_as_it_is() -> Non
     assert (
         interfaces[0]["limits"]["running_fit"]["note"] == "limits_mm hole 5.05/5.15, shaft 4.97/4.99 (DR-004)"
     )
+
+
+def test_a_sealed_extension_field_that_aliases_a_fit_keeps_what_it_held() -> None:
+    """A YAML alias makes the extension field and the fit one mapping: the fit is read with its note, and the
+    extension keeps its limits_mm and gets no note it never held."""
+    text = (FIT_LIMITS_HW / "interfaces.yaml").read_text(encoding="utf-8")
+    fit = "      running_fit:\n"
+    assert text.count(fit) == 1
+    text = text.replace(fit, "      running_fit: &fit\n", 1)
+    text = text.replace("  - id: IF-002\n", "      inspection: *fit\n  - id: IF-002\n", 1)
+
+    limits = parse_yaml(upgrade_snapshot_document("interfaces.yaml", text))["interfaces"][0]["limits"]
+
+    assert limits["inspection"] == {
+        "fit": "pin journal in the bushing bore",
+        "limits_mm": {"hole": [5.05, 5.15], "shaft": [4.97, 4.99], "decision": "DR-004"},
+        "hole": {"PN": "LMP-0008", "feature": "bore"},
+        "shaft": {"PN": "LMP-0005", "feature": "journal"},
+    }
+    assert limits["running_fit"] == {
+        "fit": "pin journal in the bushing bore",
+        "hole": {"PN": "LMP-0008", "feature": "bore"},
+        "shaft": {"PN": "LMP-0005", "feature": "journal"},
+        "note": "limits_mm hole 5.05/5.15, shaft 4.97/4.99 (DR-004)",
+    }

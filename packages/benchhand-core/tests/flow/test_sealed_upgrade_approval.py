@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Stage
@@ -97,11 +98,12 @@ def _assembly_sealed_as(root: Path, old: str, new: str) -> None:
     _reseal(root)
 
 
-def _inspection_sealed_with_limits_mm(root: Path, now: str) -> None:
-    """v1 sealed with IF-001's extension field `inspection` holding limits_mm, while the record now holds `now`."""
+def _inspection_sealed_with_limits_mm(root: Path, now: str, sealed_as: str = INSPECTION) -> None:
+    """v1 sealed with IF-001's extension field `inspection` holding limits_mm (`sealed_as`), while the record now
+    holds `now`."""
     _replace(root / INTERFACES, IF_001_ROTATION, IF_001_ROTATION + now)
     sealed = _built_as_prototype(root) / "interfaces.yaml"
-    _replace(sealed, IF_001_ROTATION + now, IF_001_ROTATION + INSPECTION)
+    _replace(sealed, IF_001_ROTATION + now, IF_001_ROTATION + sealed_as)
     _reseal(root)
 
 
@@ -228,6 +230,30 @@ def test_an_approval_on_a_version_whose_extension_field_holds_limits_mm_is_not_c
     """The sealed extension isn't converted into the note the fit hand edit writes, so a record that holds that
     note instead doesn't agree with the version."""
     _inspection_sealed_with_limits_mm(lamp_arm, INSPECTION_AS_NOTE)
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert [(f.code, f.pointer, f.subject) for f in result.findings] == [
+        ("approval.evidence_unavailable", "/version", None),
+        ("approval.evidence_unavailable", "/version", "interface:IF-001"),
+    ]
+    assert _project(lamp_arm) == before
+
+
+@pytest.mark.parametrize(
+    ("sealed_as", "now"),
+    [("false", "0"), ("1", "1.0")],
+    ids=["false-is-not-0", "1-is-not-1.0"],
+)
+def test_an_approval_on_a_version_whose_extension_value_is_another_json_type_now_is_refused(
+    lamp_arm: Path, intent_flow: LoadedFlow, sealed_as: str, now: str
+) -> None:
+    """Python's equality holds `false` as `0` and `1` as `1.0`; the record's values are JSON, where each pair is two
+    values, so the version doesn't hold the value the approval would record (FR-066)."""
+    held = "      inspection: {{limits_mm: {{enabled: {}}}}}\n"
+    _inspection_sealed_with_limits_mm(lamp_arm, held.format(now), held.format(sealed_as))
     before = _project(lamp_arm)
 
     result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())

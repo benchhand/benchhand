@@ -19,8 +19,8 @@ A snapshot gives each item's value (`record_values`) and its fingerprint, formed
 and a later diff reads the values of the decision's version, so the two must agree: `unsealed_items` names each
 item of an approval's scope whose value the version's snapshot holds otherwise than the record now, which the
 decision writer refuses (`decision_request`), and the gate view uses a snapshot's values for an item only where the
-snapshot fingerprints it as its baseline decision recorded (`gate_view`). The approval compares values, not
-fingerprints: a file the item relies on that changed since the build is the evidence digest's (FR-068). A part's
+snapshot fingerprints it as its baseline decision recorded (`gate_view`). The approval compares values, each of the same
+JSON type (`false` is not `0`), not fingerprints: a file the item relies on that changed since the build is the evidence digest's (FR-068). A part's
 model source is the exception: its sha256 as the approval scope read it is compared with the `source_sha256` the
 version's manifest records, whether or not any evidence cites it, since the snapshot holds no copy of it.
 
@@ -152,6 +152,18 @@ def sealed_record(root: Path, record: Record, version: str, *, legacy_record: bo
     return None if isinstance(side, NoSide) else side.record
 
 
+def _same_value(left: Any, right: Any) -> bool:
+    """Whether two values are the same JSON value of the same type, through every mapping and list: `false` is not
+    `0`, and `1` is not `1.0`, as Python's equality holds them."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same_value(left[key], right[key]) for key in left)
+    if isinstance(left, list | tuple):
+        return len(left) == len(right) and all(map(_same_value, left, right))
+    return bool(left == right)
+
+
 def _model_moved(sealed: Sealed, scope: ItemScope, key: Key) -> bool:
     """Whether `key` is a part whose model source, as the scope's fingerprint read it, isn't the one `sealed`
     built: a part item the scope holds no model state for counts as moved (fail closed)."""
@@ -168,5 +180,6 @@ def unsealed_items(sealed: Sealed, record: Record, scope: ItemScope) -> tuple[Ke
     return tuple(
         key
         for key in keys
-        if sealed.values.get(key, ABSENT) != now.get(key, ABSENT) or _model_moved(sealed, scope, key)
+        if not _same_value(sealed.values.get(key, ABSENT), now.get(key, ABSENT))
+        or _model_moved(sealed, scope, key)
     )
