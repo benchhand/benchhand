@@ -12,12 +12,17 @@
 - :mod:`benchhand_sdk.fonts`: ``font_path``, the pinned font of a part's text (FR-027).
 - :mod:`benchhand_sdk.warnings`: ``carry_warnings``, the SDK's warnings in a part's result (FR-046).
 
-The names below are the stable imports. No module loads a kernel when it is imported: OCP, CadQuery and build123d
+The names below are the stable imports; the modules are imported as ``benchhand_sdk.<module>``. No module loads a kernel when it is imported: OCP, CadQuery and build123d
 load only when an edit runs, from the environment the model runs in. The printed-thread helper,
 ``benchhand_sdk.threads``, is the one module that needs a kernel to import, and it is build123d's only (FR-048).
 """
 
-from . import components, fillets, fonts, holes, safe, warnings
+from . import components as components
+from . import fillets as fillets
+from . import fonts as fonts
+from . import holes as holes
+from . import safe as safe
+from . import warnings as warnings
 from .components import BindingError, bind
 from .fillets import fillet_edge
 from .fonts import FontError, font_path
@@ -32,15 +37,9 @@ __all__ = [
     "SafeEditError",
     "bind",
     "carry_warnings",
-    "components",
     "fillet_edge",
-    "fillets",
     "font_path",
-    "fonts",
-    "holes",
-    "safe",
     "safe_cut",
     "safe_fuse",
     "safe_intersect",
-    "warnings",
 ]

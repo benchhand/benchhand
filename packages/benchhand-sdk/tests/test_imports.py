@@ -48,6 +48,7 @@ PUBLIC = """
 import sys
 import benchhand_sdk
 print(",".join(benchhand_sdk.__all__))
+print(",".join(name for name in ("components", "fillets", "fonts", "holes", "safe", "warnings") if hasattr(benchhand_sdk, name)))
 print(",".join(sorted(root for root in ("OCP", "cadquery", "build123d") if root in sys.modules)))
 """
 
@@ -57,7 +58,7 @@ def test_the_public_names_import_from_the_package_without_a_kernel() -> None:
         [sys.executable, "-c", PUBLIC], capture_output=True, text=True, timeout=60, check=False
     )
     assert done.returncode == 0, done.stderr[-2000:]
-    names, loaded = done.stdout.splitlines()
+    names, modules, loaded = done.stdout.splitlines()
     assert names.split(",") == [
         "BindingError",
         "FontError",
@@ -65,16 +66,11 @@ def test_the_public_names_import_from_the_package_without_a_kernel() -> None:
         "SafeEditError",
         "bind",
         "carry_warnings",
-        "components",
         "fillet_edge",
-        "fillets",
         "font_path",
-        "fonts",
-        "holes",
-        "safe",
         "safe_cut",
         "safe_fuse",
         "safe_intersect",
-        "warnings",
     ]
+    assert modules == "components,fillets,fonts,holes,safe,warnings"
     assert loaded == ""
