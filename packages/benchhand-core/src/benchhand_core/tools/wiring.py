@@ -29,6 +29,7 @@ from benchhand_core.record.rules import run_limits
 from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
 from benchhand_core.tools.recheck_verify import recheck_verify_body
+from benchhand_core.tools.record_read import record_read_body
 from benchhand_core.tools.record_write_decision import record_write_decision_body
 from benchhand_core.tools.result_retrieve import result_retrieve_body
 from benchhand_core.tools.version_verify import version_verify_body
@@ -95,6 +96,9 @@ source (``recheck.stamp.pinned_assessment``)."""
 _recheck_verify = built_factory(recheck_verify_body)
 """Spec 013's ``recheck.verify`` body."""
 
+_record_read = built_factory(record_read_body)
+"""The ``record.read`` body, the baseline tool of spec 014's record resources (bhn-1co8s)."""
+
 _record_write_decision = built_factory(record_write_decision_body)
 """Spec 012's ``record.write_decision`` body."""
 
@@ -132,6 +136,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "provider.cli_admin": _placeholder("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
         "recheck.stamp": _recheck_stamp,
         "recheck.verify": _recheck_verify,
+        "record.read": _record_read,
         "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)
         "record.write_decision": _record_write_decision,
         "result.retrieve": _result_retrieve,

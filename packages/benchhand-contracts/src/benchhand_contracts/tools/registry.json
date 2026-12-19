@@ -546,6 +546,33 @@
     },
     {
       "descriptor": {
+        "name": "record.read",
+        "title": "Read a record file",
+        "description": "Returns the text of one file of the project's record, named by its project-relative path under design/, such as design/product.yaml. Refuses a path outside design/. Gives an error, and no text, for a design/ that is itself a link, for a path that a link leads out of design/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the record's size bound. Returns the text as written and doesn't check it against its contract; record.validate does. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/read.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "record.read.input.schema.json",
+      "output_schema": "record.read.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "record.validate",
         "title": "Validate the record",
         "description": "Checks the project's record against its contracts and the cross-document rules, and returns the findings. Needs a project with a record. Changes nothing.",
