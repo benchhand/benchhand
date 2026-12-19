@@ -37,6 +37,7 @@ from benchhand_core.providers.discovery import (
     select_fix,
     unauthorized_fix,
 )
+from benchhand_core.providers.environments.key import pinned_files
 from benchhand_core.providers.environments.warmer import EnvironmentState
 
 Authorization = Literal["runnable", "unselected", "refused"]
@@ -62,6 +63,11 @@ class ProviderInspection:
     kinds: tuple[str, ...]
     hooks: tuple[str, ...]
     environment: EnvironmentState
+    environment_kind: str
+    """The manifest's ``environment.kind``: ``uv``, ``freecad`` or ``system``."""
+    builds_environment: bool
+    """Whether the host builds an environment for it: a ``uv`` provider, or a ``freecad`` one that lists pinned
+    files. A ``system`` provider, and a ``freecad`` one with no files, have none to build."""
     needs: Needs
     cli: tuple[CliItem, ...]
     findings: tuple[Finding, ...]
@@ -118,6 +124,8 @@ def _inspected(
         kinds=tuple(kind.value for kind in manifest.kinds),
         hooks=tuple(f"{hook.kind.value}/{hook.id}" for hook in manifest.hooks),
         environment=state_of(provider.name),
+        environment_kind=manifest.environment.kind,
+        builds_environment=manifest.environment.kind == "uv" or bool(pinned_files(manifest)),
         needs=manifest.needs,
         cli=provider.cli,
         findings=tuple(findings),

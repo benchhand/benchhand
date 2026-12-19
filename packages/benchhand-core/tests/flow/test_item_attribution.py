@@ -31,7 +31,7 @@ from benchhand_core.flow.transition import (
     item_next_actions_for,
     next_actions_for,
 )
-from record.evidence.conftest import build_legacy as build
+from record.evidence.conftest import build
 
 from .test_next_actions import _provisional_layout
 from .test_transition import PRODUCT, _bundle, _decide, _derived_checks, _packet, _record, _state, _Synthetic
@@ -83,6 +83,15 @@ def three_parts(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     and no full check yet."""
     _cut(lamp_arm)
     _provisional_layout(lamp_arm)
+    _derived_checks(monkeypatch, ["assembly"])
+    return lamp_arm
+
+
+@pytest.fixture
+def three_parts_full(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """As `three_parts`, but v1 lists its full check as carried, so the one `_held_detail` seals is credited."""
+    _cut(lamp_arm)
+    _provisional_layout(lamp_arm, ("assembly", "full"))
     _derived_checks(monkeypatch, ["assembly"])
     return lamp_arm
 
@@ -196,13 +205,13 @@ def test_a_gate_recorded_on_a_version_concerns_only_the_parts_that_version_holds
 
 
 def _held_detail(root: Path, flow: LoadedFlow) -> TransitionState:
-    """At detail, the parts gate passed its full check on v1, but the sweep leaves an interval unproved, so the
-    preflight refuses its human step. The detail gate went provisional on v2 with no evidence digest, and v2's
-    failed full check voids it in a VOID the engine can't record, which holds it: a refusal puts its question
-    first."""
+    """The record of `three_parts_full` at detail: the parts gate passed its full check on v1, but the sweep
+    leaves an interval unproved, so the preflight refuses its human step. The detail gate went provisional on v2
+    with no evidence digest, and v2's failed full check voids it in a VOID the engine can't record, which holds
+    it: a refusal puts its question first. v2 lists both its checks as carried."""
     _decide(root, 14, "parts", "provisional", transition={"from": "parts", "to": "detail"})
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), _manifest_sha256(root, "v1"))
-    sha = build(root, "v2")
+    sha = build(root, "v2", carried=("assembly", "full"))
     _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), sha)
     _decide(
         root,
@@ -219,10 +228,10 @@ def _held_detail(root: Path, flow: LoadedFlow) -> TransitionState:
 
 
 def test_a_refusal_gives_each_prerequisite_the_items_of_its_own_gate(
-    three_parts: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+    three_parts_full: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The held detail gate's question is the detail gate's: it concerns the made part only, never the bought one.
-    state = _held_detail(three_parts, intent_flow)
+    state = _held_detail(three_parts_full, intent_flow)
     gates = {gate.id: gate.state for gate in derived_gates_for(state, "v1")}
     assert (gates["parts"], gates["detail"]) == ("full_passed", "void")
     found = [(f.action.reason or "", f.item) for f in item_next_actions_for(state, "v1")]
@@ -241,12 +250,12 @@ def test_a_refusal_gives_each_prerequisite_the_items_of_its_own_gate(
 
 
 def test_a_held_gate_question_concerns_only_the_parts_its_version_holds(
-    three_parts: Path, intent_flow: LoadedFlow
+    three_parts_full: Path, intent_flow: LoadedFlow
 ) -> None:
     # A made part added after v2 was built isn't in v2, so the detail gate's hold on v2 doesn't concern it: not as
     # the gate's own question, nor as the prerequisite the refused versionless step detail to bom gives.
-    state = _held_detail(three_parts, intent_flow)
-    _add_part(three_parts)
+    state = _held_detail(three_parts_full, intent_flow)
+    _add_part(three_parts_full)
     found = [(f.action.reason or "", f.item) for f in item_next_actions_for(state)]
     assert [item for reason, item in found if "gate detail stays void" in reason] == [MADE]
 
@@ -265,7 +274,9 @@ def test_a_stage_question_concerns_the_parts_the_record_holds_now(
 
 
 def _manifest_sha256(root: Path, version: str) -> str:
-    return hashlib.sha256((root / "hw" / "versions" / version / "manifest.json").read_bytes()).hexdigest()
+    return hashlib.sha256(
+        (root / ".benchhand/sealed/versions" / version / "manifest.json").read_bytes()
+    ).hexdigest()
 
 
 def _candidate(ident: str) -> dict[str, object]:

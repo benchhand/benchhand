@@ -17,7 +17,8 @@ reports it as a tool input and hashes the bytes it hands out. ``open_inputs`` do
 and keeps the bytes with the file they came from: the host and the builder use them and open no path again. A
 settings or manifest file whose bytes differ from the discovery's is refused with ``infra.provider.manifest_changed``,
 and so is a settings or manifest path that had no file at discovery and has one now, or had one and has none
-(``presence_changed``; analyze.md); a lock over ``MAX_INPUT_BYTES`` is refused unread past the cap. The lock's bytes are judged against its sha256 by the
+(``presence_changed``; analyze.md), and a configured settings or manifest path that leads to another file now, such as
+a switched link (``target_changed``); a lock over ``MAX_INPUT_BYTES`` is refused unread past the cap. The lock's bytes are judged against its sha256 by the
 build (FR-076), which runs before any ``uv`` command.
 
 ``check_opened`` is the lease's gate: a lease is given only for opened bytes of the settings files and the
@@ -267,20 +268,69 @@ def entry_present(path: Path) -> bool | None:
     return True
 
 
-def presence_changed(looked: Iterable[tuple[Path, bool, str]]) -> ProviderFailure | None:
-    """The refusal of a call when a settings or manifest path discovery looked at, given with whether an entry was
-    there and what a failure calls it, now has a file where it had none, or has none where it had one:
-    ``infra.provider.manifest_changed``. Only the presence is compared; ``retargeted`` compares a link's target. A path whose presence
-    the system won't tell now is refused too, since the call can't show it is unchanged (fail closed). None when
-    nothing appeared or went."""
-    for path, present, subject in looked:
-        now = entry_present(path)
+Look = tuple[Path, bool, str, bool]
+"""A path discovery looked at: the path, whether it was present, what a failure calls it, and whether presence is
+``is_file`` (a candidate discovery selects by that predicate) rather than the entry's presence by ``lstat``."""
+
+
+def presence_changed(looked: Iterable[Look]) -> ProviderFailure | None:
+    """The refusal of a call when a settings or manifest path discovery looked at, given as a ``Look``, now has a
+    file where it had none, or has none where it had one: ``infra.provider.manifest_changed``. Presence is judged as
+    discovery judged it: ``is_file`` for a candidate it selects by that, else the entry by ``lstat``, never a link's
+    target. A path whose entry the system won't tell now is refused too, since the call can't show it is unchanged
+    (fail closed). None when nothing appeared or went."""
+    for path, present, subject, by_file in looked:
+        now = path.is_file() if by_file else entry_present(path)
         if now != present:
             why = "can't be checked" if now is None else "is gone" if present else "appeared"
             return host_failure(
                 MANIFEST_CHANGED,
                 f"{subject} {why} since discovery looked for it, so the call is refused; restart to pick up the change",
             )
+    return None
+
+
+def target_changed(links: Iterable[tuple[Path, Path, str]]) -> ProviderFailure | None:
+    """The refusal of a call when a configured settings or manifest path, given with the file discovery resolved it
+    to and read and what a failure calls it, now leads to another file, such as a link switched to another target:
+    ``infra.provider.manifest_changed``, before the old target's bytes are judged. The path is resolved as discovery
+    resolved it, links followed; one that can't be resolved now is refused too (fail closed). Nothing is reloaded.
+    None when each path still leads to the file read."""
+    for configured, target, subject in links:
+        try:
+            now: Path | None = Path(os.path.realpath(configured))
+        except (OSError, ValueError):
+            now = None
+        if now != target:
+            return host_failure(
+                MANIFEST_CHANGED,
+                f"{subject} leads to another file than the one discovery read, so the call is refused; "
+                "restart to pick up the change",
+            )
+    return None
+
+
+def settings_target_changed(reads: Iterable[ConfigRead]) -> ProviderFailure | None:
+    """``target_changed`` for each ``benchhand.toml`` the loader read: its configured path and the file it read."""
+    return target_changed((read.file, read.resolved, "a benchhand.toml") for read in reads)
+
+
+def check_unchanged(files: Iterable[InputFile]) -> ProviderFailure | None:
+    """Why the settings and manifest files among ``files`` no longer show what discovery validated, or None when
+    each still holds the bytes discovery read: the per-call input check of a caller that isn't a tool call, such
+    as the doctor or setup, which has no step interface to open them through. Each is read to its end, at most
+    ``MAX_INPUT_BYTES`` and once; one that is gone, can't be read, is over the cap or hashes otherwise is
+    ``infra.provider.manifest_changed`` (fail closed). A lock is left to its build, which checks its sha256."""
+    for file in files:
+        if file.kind == "lock":
+            continue
+        try:
+            with file.real.open("rb") as stream:
+                data = stream.read(MAX_INPUT_BYTES + 1)
+        except (OSError, ValueError):
+            return _changed(file, "is gone or unreadable")
+        if len(data) > MAX_INPUT_BYTES or hashlib.sha256(data).hexdigest() != file.sha256:
+            return _changed(file, "changed")
     return None
 
 
@@ -306,18 +356,4 @@ def check_opened(
             )
         if len(data) > MAX_INPUT_BYTES or hashlib.sha256(data).hexdigest() != file.sha256:
             return _changed(file, "changed")
-    return None
-
-
-def retargeted(reads: Iterable[tuple[Path, Path, str]]) -> ProviderFailure | None:
-    """The refusal of a call when a settings file discovery read, given with the path it resolved then and what a
-    failure calls it, now resolves to another path: a link retargeted since: ``infra.provider.manifest_changed``.
-    The bytes read at the old path would still match, so only the target shows it. None when each resolves as it did."""
-    for file, resolved, subject in reads:
-        if Path(os.path.realpath(file)) != resolved:
-            return host_failure(
-                MANIFEST_CHANGED,
-                f"{subject} resolves elsewhere since discovery read it, so the call is refused; "
-                "restart to pick up the change",
-            )
     return None

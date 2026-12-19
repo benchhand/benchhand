@@ -358,10 +358,15 @@ class GateDecision(ContractModel):
     The built version the gate decided on
     """
     evidence: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]] | None, Field(min_length=1)
+        list[
+            Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+            | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
+        ]
+        | None,
+        Field(min_length=1),
     ] = None
     """
-    The result files the gate decided on
+    The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths
     """
     supersedes: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(min_length=1)

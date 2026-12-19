@@ -409,12 +409,19 @@
           "$ref": "common.schema.json#/$defs/version"
         },
         "evidence": {
-          "description": "The result files the gate decided on",
+          "description": "The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
           "items": {
-            "$ref": "common.schema.json#/$defs/project_path"
+            "anyOf": [
+              {
+                "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+              },
+              {
+                "$ref": "common.schema.json#/$defs/project_path"
+              }
+            ]
           }
         },
         "supersedes": {

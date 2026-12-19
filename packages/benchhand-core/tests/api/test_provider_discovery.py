@@ -666,7 +666,7 @@ def test_an_entry_point_manifest_is_resolved_once_and_that_target_is_read(
             type(self).calls += 1
             return inside.resolve() if type(self).calls == 1 else outside
 
-    monkeypatch.setattr(discovery_module, "_registered_manifest", lambda _point: Flipping(inside))
+    monkeypatch.setattr(discovery_module, "_registered_manifest", lambda _point, _missed: Flipping(inside))
     found = run(tmp_path, site)
     assert names(found) == ["gamma"]
     assert codes(found) == []
@@ -2778,6 +2778,53 @@ def test_a_cold_rebuild_after_an_idle_shutdown_reads_the_lock_its_own_call_opene
     assert lock_entry in named(report.inputs)  # the call that rebuilt reports the lock it read
 
 
+# --- grp9 r2 P1: the input check refuses a manifest that appeared at a path an entry point's discovery probed ------
+
+
+def test_check_inputs_refuses_a_manifest_created_after_discovery_in_a_nearer_package_of_an_entry_point(
+    tmp_path: Path, site: Path
+) -> None:
+    # The manifest is the parent package's; the module's own folder is the nearer place a fresh discovery takes.
+    register(
+        site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega", environment=UV)
+    )
+    host = host_of(tmp_path, site)
+    assert [(each.name, each.source) for each in host.discover().providers] == [("omega", Source.ENTRY_POINT)]
+    assert host.check_inputs() is None
+    write_manifest(site / "omega_pkg" / "sub", "omega", environment=UV)
+    failure = host.check_inputs()
+    host.close()
+    assert failure is not None
+    assert failure.code == "infra.provider.manifest_changed"
+    assert failure.message == (
+        "the provider manifest entry point omega of omega-dist appeared since discovery looked for it, "
+        "so the call is refused; restart to pick up the change"
+    )
+
+
+def test_check_inputs_refuses_an_entry_point_manifest_link_switched_after_discovery(
+    tmp_path: Path, site: Path
+) -> None:
+    register(site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", None)
+    package = site / "omega_pkg"
+    package.mkdir()
+    (package / "one.toml").write_text(manifest_text("omega"))
+    (package / "benchhand-provider.toml").symlink_to("one.toml")
+    host = host_of(tmp_path, site)
+    assert [(each.name, each.source) for each in host.discover().providers] == [("omega", Source.ENTRY_POINT)]
+    (package / "two.toml").write_text(manifest_text("omega", environment=UV))
+    (package / "staged").symlink_to("two.toml")
+    (package / "staged").replace(package / "benchhand-provider.toml")  # one.toml stays as discovery read it
+    failure = host.check_inputs()
+    host.close()
+    assert failure is not None
+    assert failure.code == "infra.provider.manifest_changed"
+    assert failure.message == (
+        "the provider manifest entry point omega of omega-dist leads to another file than the one discovery "
+        "read, so the call is refused; restart to pick up the change"
+    )
+
+
 # ----------------------------------------------- a shared lock, one resolution for containment and open, a moved link
 
 
@@ -2927,7 +2974,7 @@ def test_a_settings_symlink_retargeted_after_discovery_is_refused_as_manifest_ch
         host.close()
     changed = (
         "infra.provider.manifest_changed",
-        "a benchhand.toml resolves elsewhere since discovery read it, so the call is refused; "
+        "a benchhand.toml leads to another file than the one discovery read, so the call is refused; "
         "restart to pick up the change",
     )
     assert (refused.value.code, refused.value.message) == changed

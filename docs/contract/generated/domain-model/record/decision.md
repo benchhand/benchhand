@@ -50,7 +50,7 @@ A flow gate state. provisional: the fast checks passed and the flow may build on
 | `gate` | `gate_id` | yes |  |
 | `stage` | `stage` | yes | The flow stage the gate belongs to |
 | `version` | `version` | no | The built version the gate decided on |
-| `evidence` | `project_path[1..*]` | no | The result files the gate decided on |
+| `evidence` | `sealed_bundle_path or project_path[1..*]` | no | The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths |
 | `supersedes` | `decisions` | no |  |
 | `approval` | `approval` | no |  |
 | `commits` | `commitment_scope` | no | The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment |

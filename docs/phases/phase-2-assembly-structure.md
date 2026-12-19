@@ -62,7 +62,7 @@ The copy still has findings on other documents: the product record version, the 
 
 The edits follow the kinds design's "Test project outcome" and the three conversions of FR-031. The project had moved on since that design was read, so each edit was found by running validate and reading the finding.
 
-1. **FR-031 `assembly-bench-sub-build`.** Each `bench` step gets its `sub_build`, and every step of its unit joins that unit. A step that installs a finished unit takes the sub-build id as its `part`. Each unit also becomes a subassembly nested in the main one, because the bench rule needs a subassembly of that id.
+1. **FR-031 `assembly-bench-sub-build`** (the conversion row is `assembly-bench-unit`; `assembly-bench-sub-build` is the refusal row; see docs/contract/record-migration.md). Each `bench` step gets its `sub_build`, and every step of its unit joins that unit. A step that installs a finished unit takes the sub-build id as its `part`. Each unit also becomes a subassembly nested in the main one, because the bench rule needs a subassembly of that id.
 2. **FR-031 `assembly-place-retained-by`.** The snapshot had no scalar `retained_by` to convert: each one is a list already.
 3. **FR-031 `assembly-install-place`.** The snapshot had no `install` kind to convert.
 4. **Existing equipment.** The customer-furnished parts are recorded `make_buy: existing`, with a known dimension range, a basis and a source, and without the procurement and intent keys the contract refuses.

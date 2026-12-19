@@ -17,7 +17,8 @@ FR-037, FR-074, FR-075; research R12; critique C5; security review S1 and S6).
   whose last caller leaves leaves the queue; a running job runs on to its end or its own bounds.
 - ``start`` warms the runnable providers of a discovery, the authorized and selected ones (FR-074), and returns at
   once. Its thread feeds one job per provider into the build queue as space opens; its end is signalled once every
-  job has ended. A start while a warm-up runs reuses that one (``WarmStart``). ``state`` starts nothing.
+  job has ended. A start while a warm-up runs reuses that one, and says which providers it covers (``WarmStart``).
+  ``state`` starts nothing.
 - ``close`` refuses later callers, wakes every lease's wait with the closed failure, fails the queued jobs, cancels
   the running ones, and gives and logs the threads still running at its deadline. A job that ends after the close
   reads ``stopped``, even on a found folder. A stopped build removes its partial folder.
@@ -91,10 +92,12 @@ class EnvironmentState:
 
 @dataclass(frozen=True)
 class WarmStart:
-    """A warm-up start: whether it reused the warm-up that was running, and the event set when that one ends."""
+    """A warm-up start: whether it reused the warm-up that was running, the event set when that one ends, and the
+    providers that warm-up covers, which for a reused one may not be the ones this start asked for."""
 
     reused: bool
     ended: threading.Event
+    providers: frozenset[str] = frozenset()
 
 
 @dataclass(eq=False)
@@ -183,6 +186,7 @@ class EnvironmentWarmer:
         self._waiting: dict[str, int] = {}
         self._leases: set[_Lease] = set()
         self._warming: set[str] = set()
+        self._warm_names: frozenset[str] = frozenset()
         self._warm_up: threading.Event | None = None
         self._threads: list[threading.Thread] = []
         self._workers = 0
@@ -196,15 +200,16 @@ class EnvironmentWarmer:
         runs is reused, and nothing more starts."""
         with self._lock:
             if self._warm_up is not None:
-                return WarmStart(True, self._warm_up)
+                return WarmStart(True, self._warm_up, self._warm_names)
             ended = threading.Event()
             if self._closed:
                 ended.set()
                 return WarmStart(False, ended)
             self._warm_up = ended
-            self._warming = {provider.name for provider in discovery.providers}
+            self._warm_names = frozenset(provider.name for provider in discovery.providers)
+            self._warming = set(self._warm_names)
             self._spawn(self._warm, (discovery.providers, ended), "environment-warm-up")
-        return WarmStart(False, ended)
+        return WarmStart(False, ended, self._warm_names)
 
     def _warm(self, providers: tuple[DiscoveredProvider, ...], ended: threading.Event) -> None:
         held: list[_Job] = []
@@ -224,6 +229,7 @@ class EnvironmentWarmer:
                 for job in held:
                     self._let_go(job)
                 self._warming.clear()
+                self._warm_names = frozenset()
                 self._warm_up = None
             ended.set()
 
