@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **99** | 7 | 6 | 73 | 12 | 1 | 77 | 22 |
 
-MCP tools: 113 (52 planned, 55 proposed, 6 dropped). CLI commands: 35 (5 built, 17 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
+MCP tools: 113 (53 planned, 54 proposed, 6 dropped). CLI commands: 35 (5 built, 17 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -593,7 +593,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `record.cite_source` | [standards-parts-data](#standards-parts-data) | write | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `record.migrate` | [record-migrate](#record-migrate) | write | not yet defined | not yet defined | sync | none | no phase | dropped | contract: `docs/contract/record-migration.md:8` | – |
 | `record.propose_coupons` | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `plan section 12b, coupons from the requirement` | – |
-| `record.read` | [record-store](#record-store) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `ADR-0018 readable content` | – |
+| `record.read` | [record-store](#record-store) | read | `record/read.schema.json` | `record/read.schema.json#/$defs/RecordReadPayload` | sync | none | P3 | planned | contract: `contracts/record/read.tsp:18` | – |
 | `record.set_machine_profile` | [machine-profile](#machine-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py write` |
 | `record.set_route` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.validate` | [record-validate](#record-validate) | read | `validation/tools.schema.json#/$defs/RecordValidateInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | sync | none | P3 | planned | contract: `contracts/validation/tools.tsp:23` | `validate.py` |
@@ -628,10 +628,10 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 
 | Capability | Resources | Prompts | Apps | Baseline | Phase | Sources |
 |---|---|---|---|---|---|---|
-| [record-store](#record-store) | `record` | – | – | `record.read` (candidate) | P3 | plan: `docs/design-plan.md:574` |
+| [record-store](#record-store) | `record` | – | – | `record.read` | P3 | plan: `docs/design-plan.md:574` |
 | [gate-policy](#gate-policy) | `policy.*` | – | – | `policy.get` (candidate) | P3 | plan: `docs/design-plan.md:11` |
 | [guide-service](#guide-service) | `guide://stage/<stage>` | `/benchhand:stage` | – | `flow.guide` | P3 | plan: `docs/design-plan.md:320` |
-| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read` (candidate), `contracts.describe` | P3 | plan: `docs/design-plan.md:574` |
+| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read`, `contracts.describe` | P3 | plan: `docs/design-plan.md:574` |
 | [part-sdk](#part-sdk) | `sdk://describe` | – | – | **missing:** no tool returns the SDK signatures that sdk://describe lists. | P4 | plan: `docs/design-plan.md:366` |
 | [viewer](#viewer) | – | – | `ui://benchhand/viewer` | `viewer.show`, `preview.serve` | P5 | plan: `docs/design-plan.md:342` |
 | [rich-interactions](#rich-interactions) | – | – | `gate card`, `ui://benchhand/viewer`, `structured-question form` | `flow.gate_packet` (candidate), `flow.transition`, `viewer.show`, `project.questions` (candidate), `project.record_profile` (candidate) | P5 | plan: `docs/design-plan.md:597`; plan: `docs/design-plan.md:344` |
@@ -763,7 +763,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (114)
+### Missing interfaces (113)
 
 #### Capabilities with no MCP tool (18)
 
@@ -790,7 +790,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (91)
+#### Tools with no contract (90)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -859,7 +859,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `record.check_machine_profile`: input and output
 - `record.cite_source`: input and output
 - `record.propose_coupons`: input and output
-- `record.read`: input and output
 - `record.set_machine_profile`: input and output
 - `record.set_route`: input and output
 - `release.package`: input
@@ -949,7 +948,7 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (86)
+### Proposals awaiting approval (85)
 
 #### Proposed capabilities (12)
 
@@ -966,7 +965,7 @@ None.
 - [concept-overlay](#concept-overlay) (P5): design: `docs/adr/0030-concept-overlay.md:1`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md:12`
 
-#### Proposed tools (55)
+#### Proposed tools (54)
 
 - `bom.rollup` ([bom](#bom), catalogue)
 - `checks.form` ([process-checks](#process-checks), catalogue)
@@ -1006,7 +1005,6 @@ None.
 - `record.check_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `record.cite_source` ([standards-parts-data](#standards-parts-data), study)
 - `record.propose_coupons` ([assembly-steps-and-coupons](#assembly-steps-and-coupons), catalogue): The plan says a tool proposes the coupons and adds them to the calibration print job, and names none.
-- `record.read` ([record-store](#record-store), catalogue): The tool behind the record resources, which Claude Desktop and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014 clarify Q5), typed record operations spec (bhn-32ac).
 - `record.set_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `release.package` ([release-packaging](#release-packaging), catalogue)
 - `render.compare` ([render-output](#render-output), catalogue)
