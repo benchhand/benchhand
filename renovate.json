@@ -6,7 +6,7 @@
     "helpers:pinGitHubActionDigestsToSemver",
     ":semanticCommits",
     ":maintainLockFilesWeekly",
-    "github>srobroek/harness-kit"
+    "github>sjors-agentic/harness-kit"
   ],
   "timezone": "Asia/Dubai",
   "schedule": ["before 6am on monday"],

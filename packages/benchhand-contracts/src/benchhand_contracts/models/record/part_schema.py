@@ -123,6 +123,27 @@ class Manufacture(ContractModel):
     """
 
 
+class ParameterRule(ContractModel):
+    """
+    One rule across a part's design parameters: a condition that must hold, and the message a false condition reports. The condition sees the part's parameters with each default, min and max in its dimension's canonical unit, and may not compare, add or subtract two parameters of different dimensions (spec 002, FR-044). The message is design text: the host bounds it and escapes its control characters, and the finding names the parameters, never their values (FR-049)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    condition: Annotated[
+        str, Field(examples=['version.fast_checks.all(c, c.status == "pass")'], min_length=1)
+    ]
+    """
+    a bool expression over part.parameters, such as part.parameters.boss_diameter.default.value - part.parameters.hole_diameter.default.value >= 4.0 behind its has() guards
+    """
+    message: Annotated[str, Field(min_length=1)]
+    """
+    what a false condition reports
+    """
+
+
 class ParameterRole(Enum):
     """
     editable: the user may change the parameter; derived: the part's script computes it
@@ -1381,4 +1402,10 @@ class Part(ContractModel):
     ) = None
     """
     The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id
+    """
+    parameter_rules: (
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], ParameterRule] | None
+    ) = None
+    """
+    The rules across the part's design parameters, by name (spec 002, FR-044; lead decision 002-Q2), such as a hole that must stay clear of a boss. The flow's load checks each condition in spec 002's design_parameters scope and evaluates it: a false condition is an error finding with the rule's message, and the load goes on. Each name is a semantic_id
     """

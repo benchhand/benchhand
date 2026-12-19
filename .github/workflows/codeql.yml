@@ -1,16 +1,19 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Each action is pinned to a full SHA with its version as a comment,
-# which zizmor and Dependabot read; those lines exceed 80 columns.
+# The shared workflow is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; those
+# lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: codeql
-# CodeQL's default query suite over the languages GitHub's default setup found, run weekly and on demand only; never
-# on pull requests or pushes. Rust is the slowest analysis by far.
+# CodeQL's default query suite over the languages GitHub's default setup found, nightly and on demand only; never on
+# pull requests or pushes (no ruleset waits for it). Rust is the slowest analysis by far. The shared codeql.yml runs
+# Go with autobuild and every other language with build mode none. Always hosted.
 on:
   schedule:
-    - cron: "17 4 * * 3"
+    - cron: "17 4 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -21,26 +24,11 @@ permissions:
   contents: read
 
 jobs:
-  analyze:
-    name: analyze (${{ matrix.language }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  codeql:
+    uses: srobroek/ci-workflows/.github/workflows/codeql.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
     permissions:
       contents: read
       security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [actions, go, javascript-typescript, python, rust]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          languages: ${{ matrix.language }}
-          # CodeQL has no `none` mode for Go.
-          build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          category: "/language:${{ matrix.language }}"
+      actions: read
+    with:
+      languages: '["actions", "go", "javascript-typescript", "python", "rust"]'

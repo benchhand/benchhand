@@ -48,7 +48,9 @@ def test_ci_runs_on_a_merge_queue_entry() -> None:
 
     # A path filter would skip a run that the required `check` waits for.
     assert triggers["merge_group"] is None
-    assert triggers["pull_request"] is None
+    assert set(triggers["pull_request"]) == {"types"}
+    # Every new head gets a `check`, and ready_for_review runs CI again: the shared gate fails on a draft.
+    assert set(triggers["pull_request"]["types"]) == {"opened", "synchronize", "reopened", "ready_for_review"}
     assert "check" in ci["jobs"]
 
 

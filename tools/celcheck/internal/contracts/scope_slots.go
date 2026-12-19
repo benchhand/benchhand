@@ -10,6 +10,7 @@ var ScopeSlots = map[string]ScopeSlot{
 	"flow.reapproval_scope":         ScopeSlot("approval_scope_selector"),
 	"flow.stage_check":              ScopeSlot("stage_check"),
 	"flow.void_scope":               ScopeSlot("void_scope"),
+	"part.design_parameters":        ScopeSlot("design_parameters"),
 	"rule_list.checks_by_iteration": ScopeSlot("checks_by_iteration"),
 	"rule_list.dispatch":            ScopeSlot("dispatch"),
 	"rule_list.fidelity":            ScopeSlot("fidelity"),
