@@ -43,10 +43,17 @@ from benchhand_core.record.errors import (
 from benchhand_core.record.finding import Finding, Severity, error, info
 from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.migrate import inventory as scanning
-from benchhand_core.record.migrate.hand_edits import HAND_EDIT_CODES
+from benchhand_core.record.migrate import legacy_assembly
+from benchhand_core.record.migrate.hand_edits import (
+    BENCH_SUB_BUILD,
+    HAND_EDIT_CODES,
+    RETAINED_BY_SCALAR,
+    explains,
+)
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
 from benchhand_core.record.rules import run_limits
+from benchhand_core.record.rules.assembly_steps import PLACE_UNRETAINED
 from benchhand_core.record.rules.stage_documents import (
     FlowUnreadableError,
     StageOutputs,
@@ -298,27 +305,46 @@ def _validate_copy(
 ) -> tuple[tuple[Finding, ...], list[Finding]]:
     """The validation findings of a real copy of the migrated record, its files under design/ as a future
     apply copies them, against `profile`'s stage outputs and declared edges, and any refusal or cleanup warning about
-    the copy itself."""
-    directory = Path(tempfile.mkdtemp(prefix="benchhand-migrate-"))
+    the copy itself. A copy that can't be made (no room, no permission) is the finding `migrate.copy_failed`."""
     notes: list[Finding] = []
+    directory: Path | None = None
     try:
-        copy = directory / "project"
-        scanning.copy_for_validation(root, inventory, copy)
-        for change in changes:
-            (copy / scanning.copied(change.path)).write_bytes(change.after.encode("utf-8"))
-        incomplete = scanning.copy_complete(inventory, copy)
-        if incomplete is not None:
-            return (), [incomplete]
-        return tuple(validate(copy, stage_outputs=profile.outputs, edges=profile.edges)), notes
+        directory = Path(tempfile.mkdtemp(prefix="benchhand-migrate-"))
+        found = _validated_copy(root, inventory, changes, profile, directory / "project")
     except ScanError as failure:
-        return (), [failure.finding()]
+        found = (), [failure.finding()]
     except RecordTooLargeError as refusal:
-        return (), refusal.findings()
-    finally:
+        found = (), refusal.findings()
+    except OSError as failure:
+        found = (), [_copy_failed(failure)]
+    if directory is not None:
         try:
             shutil.rmtree(directory)
         except OSError as failure:
             notes.append(_cleanup_failed(failure, f"Delete {directory} by hand."))
+    return found[0], [*found[1], *notes]
+
+
+def _validated_copy(
+    root: Path, inventory: Inventory, changes: tuple[FileChange, ...], profile: _ProfileFlow, copy: Path
+) -> tuple[tuple[Finding, ...], list[Finding]]:
+    scanning.copy_for_validation(root, inventory, copy)
+    for change in changes:
+        (copy / scanning.copied(change.path)).write_bytes(change.after.encode("utf-8"))
+    incomplete = scanning.copy_complete(inventory, copy)
+    if incomplete is not None:
+        return (), [incomplete]
+    return tuple(validate(copy, stage_outputs=profile.outputs, edges=profile.edges)), []
+
+
+def _copy_failed(failure: OSError) -> Finding:
+    return error(
+        "migrate.copy_failed",
+        documents.LEGACY,
+        f"cannot make the copy that the dry run validates: {failure.strerror or type(failure).__name__}",
+        action="Free space in the temporary directory or fix its permissions, then migrate again; nothing was "
+        "changed.",
+    )
 
 
 def _cleanup_failed(failure: OSError, fix: str) -> Finding:
@@ -332,14 +358,53 @@ def _cleanup_failed(failure: OSError, fix: str) -> Finding:
 
 
 def _unjudged(plan: _Plan, remaining: tuple[Finding, ...]) -> tuple[Finding, ...]:
-    """`remaining` without the schema errors of a file that a hand-edit rule refused: the rule's finding names the
-    item and its fix, and the same item as a schema error names none. The other findings stay."""
-    refused = {
-        scanning.copied(finding.path)
+    """`remaining` without the findings that a hand-edit finding explains (`explains`): the finding names the item
+    and its fix, and the same violation as a schema error names none. Every other finding stays, a schema error of
+    the same file included."""
+    refusals = [
+        (scanning.copied(finding.path), finding)
         for finding in plan.migration.findings
         if finding.code in HAND_EDIT_CODES and finding.path is not None
-    }
-    return tuple(f for f in remaining if not (f.code == "record.schema" and f.path in refused))
+    ]
+    return tuple(
+        found for found in remaining if not any(explains(refusal, path, found) for path, refusal in refusals)
+    )
+
+
+def _assembly_edit(root: Path, plan: _Plan) -> FileChange | None:
+    """The assembly of `plan` with its refused forms edited as the hand edits would, as a change that only the
+    probe copy takes; None when no refusal is one of those forms, or the text can't be so edited."""
+    path = documents.legacy(documents.ASSEMBLY.path)
+    codes = {finding.code for finding in plan.migration.findings if finding.path == path}
+    if not codes & {BENCH_SUB_BUILD, RETAINED_BY_SCALAR}:
+        return None
+    own = next((change for change in plan.migration.changes if change.path == path), None)
+    try:
+        before = own.after if own is not None else read_bounded(root / path, path).decode("utf-8")
+    except (OSError, UnicodeDecodeError, RecordTooLargeError):
+        return None
+    edited = legacy_assembly.as_edited(before)
+    return None if edited is None else FileChange(path, (), before, edited)
+
+
+def _hidden(
+    root: Path, plan: _Plan, judged: tuple[Finding, ...], profile: _ProfileFlow
+) -> tuple[Finding, ...]:
+    """What the refusals of the assembly's hand edits hide from the validation of the copy: the validator never
+    reads an assembly with a bench step with no `sub_build` or a scalar `retained_by`, so it judges no step of it.
+    A second copy holds the assembly as the hand edits would leave it, and what that copy's validation finds
+    about the steps (the place steps with no `retained_by`, and the schema errors that the refused form masked)
+    is added to `judged`, the findings of the first copy. Nothing else of it is kept: its sub-builds are the
+    dry run's placeholders."""
+    edit = _assembly_edit(root, plan)
+    if edit is None:
+        return ()
+    others = tuple(change for change in plan.migration.changes if change.path != edit.path)
+    found, notes = _validate_copy(root, plan.inventory, (*others, edit), profile)
+    kept = tuple(
+        f for f in _unjudged(plan, found) if f.code in (PLACE_UNRETAINED, "record.schema") and f not in judged
+    )
+    return (*kept, *(note for note in notes if note.severity == Severity.error))
 
 
 def _checked(root: Path, from_version: int, product: Any, profile: _ProfileFlow) -> _Plan:
@@ -349,6 +414,7 @@ def _checked(root: Path, from_version: int, product: Any, profile: _ProfileFlow)
         return plan
     remaining, notes = _validate_copy(root, plan.inventory, plan.migration.changes, profile)
     remaining = _unjudged(plan, remaining)
+    remaining = (*remaining, *_hidden(root, plan, remaining, profile))
     findings = (*plan.migration.findings, *notes)
     refused = plan.migration.status == MigrationStatus.refused or _blocking(remaining) or _blocking(notes)
     status = MigrationStatus.refused if refused else MigrationStatus.ready

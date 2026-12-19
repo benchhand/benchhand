@@ -76,6 +76,7 @@ _OWN: Mapping[str, str] = {
     # migrate: the migration of a prototype record (hw/) to the current record
     "migrate.bench_sub_build": "a bench step names no sub-build, which record version 3 requires",
     "migrate.cleanup_failed": "the migration is done, but a file it replaced couldn't be removed",
+    "migrate.copy_failed": "the migration couldn't make the temporary copy that its dry run validates",
     "migrate.csv_number_spacing": "the migration removed white space around numbers of a CSV file",
     "migrate.csv_number_unreadable": "a CSV cell that was a number to the prototype isn't one the record reads",
     "migrate.current": "the record is already at the current record version, so there is nothing to migrate",

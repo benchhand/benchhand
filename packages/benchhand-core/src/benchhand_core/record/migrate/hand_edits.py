@@ -14,16 +14,59 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+
 from benchhand_core.record.finding import Finding, error
-from benchhand_core.record.formats import parse_yaml
+from benchhand_core.record.formats import FormatError, compose_yaml, parse_yaml
 from benchhand_core.record.migrate.rule import Rewrite
+from benchhand_core.record.migrate.yaml_edit import value_of
 
 FIT_LIMITS = "migrate.fit_limits_mm"
 BENCH_SUB_BUILD = "migrate.bench_sub_build"
 RETAINED_BY_SCALAR = "migrate.retained_by_scalar"
+DEPRECATED_STATUS = "migrate.deprecated_status"
 # The refusals that leave the file's text as it was, so the dry run still validates the copy and reports what the
 # validator finds beside them.
-HAND_EDIT_CODES = frozenset({FIT_LIMITS, BENCH_SUB_BUILD, RETAINED_BY_SCALAR})
+HAND_EDIT_CODES = frozenset({FIT_LIMITS, BENCH_SUB_BUILD, RETAINED_BY_SCALAR, DEPRECATED_STATUS})
+
+_SUB_BUILD_REQUIRED = "'sub_build' is a required property"
+BLOCK_STYLES = ("|", ">")
+
+
+def _parent(pointer: str | None) -> str | None:
+    return None if pointer is None else pointer.rpartition("/")[0]
+
+
+def _explains_schema(refusal: Finding, schema: Finding) -> bool:
+    """Whether `schema`, a schema error on the refused file, is the violation that `refusal` names."""
+    if schema.code != "record.schema" or schema.pointer is None or refusal.pointer is None:
+        return False
+    if refusal.code == FIT_LIMITS:  # the schema names the fit that holds the key, not the key
+        return schema.pointer == _parent(refusal.pointer) and "additionalProperties" in schema.message
+    if refusal.code == BENCH_SUB_BUILD:
+        return schema.pointer == refusal.pointer and _SUB_BUILD_REQUIRED in schema.message
+    return refusal.code == RETAINED_BY_SCALAR and schema.pointer == refusal.pointer
+
+
+def _explains_decision(refusal: Finding, found: Finding, path: str) -> bool:
+    """A deprecated decision's file is left as written, so every schema error of it is the prototype form that the
+    refusal names, and a reference to it is to a decision the copy can't read."""
+    if found.code == "record.schema":
+        return found.path == path
+    return (
+        found.code == "decision.reference"
+        and refusal.subject is not None
+        and found.subject == refusal.subject
+    )
+
+
+def explains(refusal: Finding, path: str, found: Finding) -> bool:
+    """Whether `found`, a finding on the migrated copy, is the same violation that the hand-edit `refusal` names
+    and fixes, so that the refusal stands for it. `path` is the file of `refusal` in the copy. A finding at the same
+    file and place that says something else is another violation."""
+    if refusal.code == DEPRECATED_STATUS:
+        return _explains_decision(refusal, found, path)
+    return found.path == path and _explains_schema(refusal, found)
 
 
 def _mappings(value: Any) -> Iterator[tuple[int, dict[str, Any]]]:
@@ -80,9 +123,39 @@ def bench_sub_build(path: str, text: str) -> Rewrite:
     return Rewrite(text, findings)
 
 
+BRACKET_ADVICE = (
+    "Wrap the existing retained_by value in brackets, unchanged, to make it a list of one step id: "
+    "retained_by: [<the value>]. Then migrate again."
+)
+BLOCK_ADVICE = (
+    "The retained_by value is a YAML block scalar (> or |), which brackets can't wrap. Replace the whole block "
+    'scalar with its id written as a quoted flow scalar inside brackets: retained_by: ["<the id>"]. Copy the id '
+    "character for character, without the line break that the block scalar ends with. Then migrate again."
+)
+
+
+def _block_scalar_steps(text: str) -> frozenset[int]:
+    """The indexes of the operations whose `retained_by` is written as a block scalar (`>-`, `|`, ...)."""
+    try:
+        root = compose_yaml(text).root
+    except FormatError:
+        return frozenset()
+    steps = value_of(root, "operations") if isinstance(root, MappingNode) else None
+    if not isinstance(steps, SequenceNode):
+        return frozenset()
+    found = set()
+    for index, step in enumerate(steps.value):
+        node = value_of(step, "retained_by") if isinstance(step, MappingNode) else None
+        if isinstance(node, ScalarNode) and node.style in BLOCK_STYLES:
+            found.add(index)
+    return frozenset(found)
+
+
 def retained_by_scalar(path: str, text: str) -> Rewrite:
     """A `place` step whose `retained_by` is one step id, not a list of them, is refused, one finding per step.
-    Only a place step carries `retained_by`, so the list form is advice for no other kind."""
+    Only a place step carries `retained_by`, so the list form is advice for no other kind. A step id written as a
+    block scalar gets advice that keeps its characters, since brackets can't wrap it."""
+    block = _block_scalar_steps(text)
     findings = tuple(
         error(
             RETAINED_BY_SCALAR,
@@ -91,8 +164,7 @@ def retained_by_scalar(path: str, text: str) -> Rewrite:
             "list of step ids or an open fact",
             pointer=f"/operations/{index}/retained_by",
             subject=str(step["id"]) if isinstance(step.get("id"), str) else None,
-            action="Wrap the existing retained_by value in brackets, unchanged, to make it a list of one step id: "
-            "retained_by: [<the value>]. Then migrate again.",
+            action=BLOCK_ADVICE if index in block else BRACKET_ADVICE,
         )
         for index, step in _operations(text)
         if step.get("kind") == "place" and isinstance(step.get("retained_by"), str)
