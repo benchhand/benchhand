@@ -205,6 +205,14 @@ def test_a_start_that_waits_past_writer_wait_ms_answers_busy_and_spawns_nothing(
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: list[Any]
 ) -> None:
     writer_limits(monkeypatch, writer_wait_ms=WRITER_WAIT_MS)
+    waits: list[int] = []
+
+    class RecordingDatabase(JobsStateDatabase):
+        def connect(self, wait_ms: int) -> sqlite3.Connection:
+            waits.append(wait_ms)
+            return super().connect(wait_ms)
+
+    monkeypatch.setattr(service_module, "JobsStateDatabase", RecordingDatabase)
     service = open_service(project, services)
     with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as other:
         other.execute("BEGIN IMMEDIATE")  # another connection holds the writer
@@ -214,8 +222,10 @@ def test_a_start_that_waits_past_writer_wait_ms_answers_busy_and_spawns_nothing(
         other.execute("ROLLBACK")
 
     assert (busy.code, busy.status) == ("jobs.journal_busy", EnvelopeStatus.error)
-    # The configured wait was used: not an immediate refusal, and well under the 5,000 ms default.
-    assert WRITER_WAIT_MS / 1000 * 0.8 <= waited < 3.0
+    # The configured wait was used, not the 5,000 ms default: the journal asked SQLite to wait for it, and the start
+    # did wait. A load can only lengthen the wait, so only its lower bound is a fact of the code.
+    assert waits == [WRITER_WAIT_MS]
+    assert WRITER_WAIT_MS / 1000 * 0.8 <= waited
     assert (spawns, rows(project), service.list_jobs()) == ([], {}, [])
     assert service.journal_off_reason is None  # a lock is contention, not a failure
     retried = start_job(service, keyed(SLEEP))  # the same call, once the writer is free
