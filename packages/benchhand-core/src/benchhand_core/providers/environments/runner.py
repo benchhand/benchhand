@@ -13,7 +13,7 @@ tool wrote: a tool that floods its output or a callback that blocks can't hold t
 from __future__ import annotations
 
 import os
-import select
+import selectors
 import subprocess
 import threading
 import time
@@ -158,9 +158,10 @@ def _drain_to_end(stream: IO[bytes], tail: _Tail) -> None:
     """Read ``stream`` into ``tail`` on this thread until it ends, for at most ``READER_JOIN_SECONDS``: for a stream
     whose reader never started."""
     due = time.monotonic() + READER_JOIN_SECONDS
-    with suppress(OSError, ValueError):  # the pipe was closed already
+    with suppress(OSError, ValueError), selectors.DefaultSelector() as selector:  # the pipe was closed already
         descriptor = stream.fileno()
-        while (left := due - time.monotonic()) > 0 and select.select([descriptor], [], [], left)[0]:
+        selector.register(descriptor, selectors.EVENT_READ)  # unlike select(), no limit on the descriptor's number
+        while (left := due - time.monotonic()) > 0 and selector.select(left):
             if not (chunk := os.read(descriptor, READ_BYTES)):
                 return
             tail.add(chunk)
