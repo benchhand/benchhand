@@ -497,7 +497,7 @@ def test_discovery_from_installed_wheels_lists_the_manifest_without_importing_th
     assert UV is not None
     env = _clean_env()
     dist, venv = tmp_path / "dist", tmp_path / "venv"
-    for name in ("benchhand-contracts", "benchhand-provider", "benchhand-core"):
+    for name in ("benchhand-contracts", "benchhand-provider", "benchhand-sdk", "benchhand-core"):
         _run(
             UV,
             "build",

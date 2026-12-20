@@ -85,7 +85,7 @@ from benchhand_core.middleware import (
     NamedRoot,
     stampable,
 )
-from benchhand_core.middleware.containment import contained_name
+from benchhand_core.middleware.containment import contained_name, named_path
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.record import contracts
 from benchhand_core.record.errors import RecordError
@@ -613,14 +613,16 @@ def _declared_packaged(report: ToolReport) -> Iterator[None]:
     seen: set[tuple[Path, str]] = set()
     with observing_packaged(lambda path, sha256: seen.add((path, sha256))):
         yield
-    package = report.context.package_root
-    if package is None:
+    tops = [folder.resolve() for folder in report.context.package_roots]
+    if not tops:
         return  # nothing is stamped under the package root, and the start's report holds the refusal
-    top = package.resolve()
     held = {(item.path, item.sha256) for item in report.inputs if item.root is NamedRoot.package}
     for path, sha256 in sorted(seen):
         real = path.resolve()
-        name = real.relative_to(top).as_posix() if real.is_relative_to(top) else real.name
+        top = next((top for top in tops if real.is_relative_to(top)), None)
+        if top is None:  # outside every declared root: the basename is for the diagnostic only
+            raise InputNotReserved(real.name)
+        name = named_path(NamedRoot.package, top, real)
         if (name, sha256) not in held:
             raise InputNotReserved(name)
 

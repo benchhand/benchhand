@@ -2855,6 +2855,11 @@ UPPER_LINK, ARM = ("/operations/1", "place_upper_link"), ("/operations/10", "pla
             set(),
             id="FR-016: the lamp arm's descriptive interface leaves the place unknown, no error",
         ),
+        pytest.param(
+            step_edit("place_arm", interface="IF-999"),
+            {("assembly.place_interface_unknown", *ARM)},
+            id="FR-016: a cited interface id that interfaces.yaml doesn't list",
+        ),
     ],
 )
 def test_us2_validate_on_placed_parts(

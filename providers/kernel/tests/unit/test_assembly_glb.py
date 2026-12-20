@@ -1,0 +1,208 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The kernel-free half of the assemble stage (spec 016, FR-021, FR-023, FR-058; bead bhn-cpd): the GLB container
+and its node check (IR-158), the placement and identity rules of a leaf, and the merge of part GLBs into the GLB of
+a tree. No kernel is installed or needed."""
+
+from __future__ import annotations
+
+import math
+import struct
+from typing import Any
+
+import pytest
+from benchhand_kernel import assembly_glb, glb, placement
+
+IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+
+def part_glb() -> tuple[dict[str, Any], bytes]:
+    points = struct.pack("<9f", 0, 0, 0, 0.001, 0, 0, 0, 0.001, 0)
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "faces", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}],
+        "buffers": [{"byteLength": 36}],
+    }
+    return document, points
+
+
+def test_a_glb_packs_to_the_same_bytes_and_unpacks_to_what_went_in() -> None:
+    document, binary = part_glb()
+
+    packed = glb.pack(document, binary)
+
+    assert packed == glb.pack(dict(reversed(list(document.items()))), binary)
+    assert len(packed) % 4 == 0
+    assert glb.unpack(packed) == (document, binary)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"", b"glTF" + b"\0" * 30, glb.pack(part_glb()[0], b"")[:-4]],
+)
+def test_bytes_that_are_not_a_glb_are_refused(data: bytes) -> None:
+    with pytest.raises(glb.GlbError):
+        glb.unpack(data)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d["nodes"][0].update(mesh=3), "node 0 (faces) names mesh 3, which doesn't exist"),
+        (lambda d: d["meshes"][0].update(primitives=[]), "node 0 (faces): mesh 0 has no primitive"),
+        (lambda d: d["nodes"][0].pop("mesh"), "node 0 (faces) has no mesh"),
+        (
+            lambda d: d["accessors"][0].update(count=100),
+            "mesh 0 primitive 0: accessor 0 runs past its buffer view",
+        ),
+        (
+            lambda d: d["bufferViews"][0].update(byteLength=24),
+            "mesh 0 primitive 0: accessor 0 runs past its buffer view",
+        ),
+        (
+            lambda d: d["bufferViews"][0].update(byteStride=16),
+            "mesh 0 primitive 0: accessor 0 runs past its buffer view",
+        ),
+        (
+            lambda d: d["bufferViews"][0].update(byteOffset=4),
+            "mesh 0 primitive 0: accessor 0: its buffer view runs past the binary chunk",
+        ),
+        (
+            lambda d: d["bufferViews"][0].pop("byteLength"),
+            "mesh 0 primitive 0: accessor 0: its buffer view has no byte offset or no length",
+        ),
+    ],
+)
+def test_a_node_without_a_mesh_or_with_an_empty_or_broken_one_fails_the_node_check(
+    change: Any, message: str
+) -> None:
+    document, binary = part_glb()
+    change(document)
+
+    with pytest.raises(glb.GlbError, match=message.replace("(", r"\(").replace(")", r"\)")):
+        glb.check_nodes(document, len(binary))
+
+
+def test_a_byte_stride_under_the_element_width_is_refused_though_the_overlapping_elements_fit() -> None:
+    """Three float32 ``VEC3`` positions, 12 bytes each, with a stride of 4 span 20 bytes, which fit a 24-byte view
+    and chunk. The elements overlap, so the stride is refused, by the node check and by the merge that copies it."""
+    document, binary = part_glb()
+    document["bufferViews"][0].update(byteLength=24, byteStride=4)
+    document["buffers"][0]["byteLength"] = 24
+    binary = binary[:24]
+    root = {
+        "key": "product",
+        "label": "one",
+        "hidden": False,
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY}],
+    }
+
+    with pytest.raises(
+        glb.GlbError, match="accessor 0's elements overlap: its buffer view's byte stride is under 12"
+    ):
+        glb.check_nodes(document, len(binary))
+    with pytest.raises(glb.GlbError, match="byte stride is under 12"):
+        assembly_glb.assemble_glb(root, {"LMP-0001": (document, binary)})
+
+
+def test_an_empty_group_node_passes_the_node_check_and_an_empty_part_node_does_not() -> None:
+    document, binary = part_glb()
+    document["nodes"].append({"name": "[Purchased]", "extras": {"benchhand": {"kind": "group"}}})
+    glb.check_nodes(document, len(binary))
+
+    del document["nodes"][1]["extras"]
+    with pytest.raises(glb.GlbError, match="has no mesh"):
+        glb.check_nodes(document, len(binary))
+
+
+@pytest.mark.parametrize(
+    ("leaf", "who"),
+    [
+        ({"pn": "LMP-0001", "occurrence": "arm"}, "LMP-0001@arm"),
+        ({"pn": "LMP-0001", "occurrence": "lmp-0001"}, "LMP-0001"),
+    ],
+)
+def test_an_explicit_occurrence_is_pn_at_occurrence_and_an_implicit_one_is_the_part_number(
+    leaf: dict[str, str], who: str
+) -> None:
+    assert placement.identity(leaf) == who
+
+
+@pytest.mark.parametrize(
+    ("matrix", "message"),
+    [
+        ([2.0, *IDENTITY[1:]], "isn't a rotation: it scales or shears"),
+        (
+            [-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            "mirrors the part",
+        ),
+        ([*IDENTITY[:15], 2.0], "has a last row other than 0 0 0 1"),
+        ([*IDENTITY[:3], math.inf, *IDENTITY[4:]], "isn't 16 finite numbers"),
+    ],
+)
+def test_a_placement_that_is_not_a_rotation_and_a_translation_is_refused(
+    matrix: list[float], message: str
+) -> None:
+    with pytest.raises(placement.PlacementError, match=message):
+        placement.rigid(matrix, "X")
+
+
+def test_a_quarter_turn_about_z_and_a_move_become_the_gltf_matrix_in_metres_with_y_up() -> None:
+    rotation, translation = placement.rigid(
+        [0.0, -1.0, 0.0, 10.0, 1.0, 0.0, 0.0, 20.0, 0.0, 0.0, 1.0, 30.0, 0.0, 0.0, 0.0, 1.0], "X"
+    )
+
+    assert assembly_glb.to_gltf(rotation, translation) == [
+        0.0, 0.0, -1.0, 0.0,  # noqa: E501
+        0.0, 1.0, 0.0, 0.0,
+        1.0, 0.0, 0.0, 0.0,
+        0.01, 0.03, -0.02, 1.0,
+    ]  # fmt: skip
+
+
+def test_a_tree_merges_its_parts_into_nodes_that_share_each_parts_mesh() -> None:
+    root = {
+        "key": "product",
+        "label": "twice",
+        "hidden": False,
+        "children": [
+            {"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY},
+            {"occurrence": "two", "pn": "LMP-0001", "placement": [*IDENTITY[:3], 10.0, *IDENTITY[4:]]},
+        ],
+    }
+
+    merged = glb.unpack(assembly_glb.assemble_glb(root, {"LMP-0001": part_glb()}))
+    document, binary = merged
+
+    glb.check_nodes(document, len(binary))
+    assert [each["name"] for each in document["nodes"] if "mesh" not in each] == [
+        "LMP-0001@one",
+        "LMP-0001@two",
+        "twice",
+    ]
+    assert len(document["meshes"]) == 1
+    assert [each.get("mesh") for each in document["nodes"] if "mesh" in each] == [0, 0]
+    assert "matrix" not in document["nodes"][1]
+    assert document["nodes"][3]["matrix"][12] == 0.01
+
+
+def test_a_tree_with_no_leaf_gives_groups_and_declares_no_buffer() -> None:
+    """glTF 2.0 allows no buffer of zero bytes, so a GLB of groups alone declares none and has no binary chunk."""
+    root = {"key": "product", "label": "bare", "hidden": False, "children": []}
+
+    data = assembly_glb.assemble_glb(root, {})
+    document, binary = glb.unpack(data)
+
+    assert binary == b""
+    assert not {"buffers", "bufferViews", "accessors", "meshes"} & set(document)
+    assert document["nodes"] == [
+        {"name": "bare", "extras": {"benchhand": {"kind": "group", "key": "product", "hidden": False}}}
+    ]
+    glb.check_nodes(document, 0)

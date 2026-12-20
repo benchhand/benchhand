@@ -1101,8 +1101,9 @@ class JobService:
 
     def rerun_call(self, job_id: str) -> ReRunCall:
         """The next action of an interrupted job (FR-012): the call that started it, its tool with the arguments
-        it recorded, the kind and the idempotency key included. Raises JobError for a job that isn't interrupted,
-        and what `status` raises."""
+        it recorded, the kind and the idempotency key included, or for a build's child its parent's recorded
+        `model.build` call (`recovery.rerun_call`). Raises JobError for a job that isn't interrupted, and what
+        `status` raises."""
         with self._locked():
             job, entry = self._asked(job_id)
         if job is not None:
@@ -1131,6 +1132,18 @@ class JobService:
         with self._locked():
             self.reap()
             return [_handle_of(job) for job in self._jobs.values()]
+
+    def own_row(self, job_id: str) -> JobJournalEntry:
+        """The row of a job this service started in this session, reaped first, as a copy: its tool, kind, status
+        and the arguments it was journaled with. Raises UnknownJob for any other id, a job of another service
+        included."""
+        with self._locked():
+            self._catch_up()
+            self._reap_job(job_id)
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise UnknownJob(f"no job {job_id!r} of this service")
+            return job.entry.model_copy(deep=True)
 
     def result(self, job_id: str) -> Path:
         """The result file of a job that succeeded and wrote it. A file over ``RESULT_MAX_BYTES`` is refused with
