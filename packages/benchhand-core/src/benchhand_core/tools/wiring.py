@@ -181,6 +181,9 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "model.measure": _not_built("model.measure"),  # STUB(bhn-ktmb)
         "model.section": _not_built("model.section"),  # STUB(bhn-ktmb)
         "project.open": _placeholder("project.open"),  # STUB(bhn-mzzfr)
+        "project.check_profile": _placeholder("project.check_profile"),  # STUB(bhn-6bia)
+        "project.questions": _placeholder("project.questions"),  # STUB(bhn-6bia)
+        "project.record_profile": _placeholder("project.record_profile"),  # STUB(bhn-6bia)
         "provider.cli": _provider_cli("provider.cli"),
         "provider.cli_admin": _provider_cli("provider.cli_admin"),
         "recheck.stamp": _recheck_stamp,

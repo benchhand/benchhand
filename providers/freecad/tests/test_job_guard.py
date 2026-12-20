@@ -58,13 +58,41 @@ STAND_IN = textwrap.dedent(
             [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(600)"]
         )
         note("helper", str(helper.pid))
+    if mode in ("slow-helper", "exit-slow-helper"):
+        helper = subprocess.Popen([sys.executable, "-c", os.environ["STAND_IN_HELPER"]])
+        while not os.path.exists(os.path.join(folder, "helper-ready")):
+            time.sleep(0.01)
+        note("helper", str(helper.pid))
     note("ready", "1")
+    if mode == "exit-slow-helper":
+        sys.exit(0)
     while True:
         time.sleep(0.1)
     """
 )
 """``plain`` dies of ``SIGTERM``. ``ignore-term`` records it and keeps running. ``hang`` also keeps a helper that
-ignores ``SIGTERM`` and holds the stand-in's stdout and stderr pipes, as a FreeCAD stuck before ``job_main.py`` might."""
+ignores ``SIGTERM`` and holds the stand-in's stdout and stderr pipes, as a FreeCAD stuck before ``job_main.py`` might.
+``slow-helper`` dies of ``SIGTERM`` at once, and keeps a helper whose ``SIGTERM`` handler takes half a second to
+finish, then notes ``helper-done``. ``exit-slow-helper`` starts that helper and then exits on its own."""
+
+SLOW_HELPER = textwrap.dedent(
+    """
+    import os, signal, time
+
+    folder = os.environ["STAND_IN_DIR"]
+
+    def on_term(_number, _frame):
+        time.sleep(0.5)  # a cleanup that takes a while, well inside the grace
+        with open(os.path.join(folder, "helper-done"), "w") as handle:
+            handle.write("1")
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, on_term)
+    open(os.path.join(folder, "helper-ready"), "w").close()
+    while True:
+        time.sleep(0.1)
+    """
+)
 
 PROVIDER = textwrap.dedent(
     """
@@ -159,6 +187,7 @@ def jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[
         folder.mkdir()
         monkeypatch.setenv("STAND_IN_DIR", str(folder))
         monkeypatch.setenv("STAND_IN_MODE", mode)
+        monkeypatch.setenv("STAND_IN_HELPER", SLOW_HELPER)
         job = Job(folder)
         made.append(job)
         return job
@@ -252,7 +281,7 @@ def test_guard_stop_request(jobs: Callable[[str, str], Job], stand_in: Path) -> 
     assert job.note("term") == "1"
     assert waited >= job_guard.GRACE_SECONDS
     assert status == -signal.SIGKILL
-    assert job.survivors() == []
+    job.assert_group_gone()
 
 
 def test_guard_stop_request_ends_a_job_that_exits_on_term_at_once(
@@ -264,7 +293,37 @@ def test_guard_stop_request_ends_a_job_that_exits_on_term_at_once(
     job.stop()
 
     assert time.monotonic() - began < job_guard.GRACE_SECONDS
-    assert job.survivors() == []
+    job.assert_group_gone()
+
+
+def test_guard_stop_request_gives_a_helper_the_grace_after_its_parent_exits_on_term(
+    jobs: Callable[[str, str], Job], stand_in: Path
+) -> None:
+    """FR-066: the stand-in dies of TERM at once, and its helper's TERM handler needs half a second: the group gets
+    KILL only after the helper has finished, within the grace."""
+    job = jobs("stop-helper", "slow-helper")
+    start(job, stand_in)
+    began = time.monotonic()
+    job.stop()
+    waited = time.monotonic() - began
+
+    assert job.note("helper-done") == "1"
+    assert waited < job_guard.GRACE_SECONDS
+    job.assert_group_gone()
+
+
+def test_a_job_that_exits_on_its_own_gives_its_helper_the_grace(
+    jobs: Callable[[str, str], Job], stand_in: Path
+) -> None:
+    """The natural-exit path of FR-066: the stand-in exits by itself, leaving a helper whose TERM handler needs half a
+    second. The watchdog's TERM, grace and KILL let the helper finish, and the group is gone after."""
+    job = jobs("exit-helper", "exit-slow-helper")
+    start(job, stand_in)
+    assert job.process is not None
+
+    assert job.process.wait(timeout=WAIT) == -signal.SIGKILL
+    assert job.note("helper-done") == "1"
+    job.assert_group_gone()
 
 
 def test_guard_start_failure(tmp_path: Path) -> None:
@@ -299,7 +358,7 @@ def test_pipe_write_end_not_inherited(jobs: Callable[[str, str], Job], stand_in:
 
     job.close_writer()
     assert job.process.wait(timeout=GONE_WITHIN) == -signal.SIGKILL
-    assert job.survivors() == []
+    job.assert_group_gone()
 
 
 def test_stopping_one_job_leaves_a_sibling_running(jobs: Callable[[str, str], Job], stand_in: Path) -> None:
@@ -310,7 +369,7 @@ def test_stopping_one_job_leaves_a_sibling_running(jobs: Callable[[str, str], Jo
 
     first.stop()
 
-    assert first.survivors() == []
+    first.assert_group_gone()
     assert len(sibling.survivors()) == 2
 
 

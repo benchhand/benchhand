@@ -1,0 +1,938 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json",
+  "title": "benchhand project.record_profile arguments and spec 005's profile tool payloads, provisional",
+  "description": "Provisional: the arguments of project.record_profile (spec 005, FR-002 to FR-007, FR-077, FR-082 and FR-087). answers holds, for each field that applies, the value the user gave or accepted_default true; a field the call leaves out is neither. Each value takes its field's own product contract, an enum, a boolean or a number, so the input holds no free text. decision is the new decision's id; without it the transaction takes the next free DR-###. A refusal is an error whose first finding is the skipped option, an answer to a field that doesn't apply (profile.option_skipped, FR-004), then one finding per field neither answered nor accepted (profile.answer_missing) or both (profile.answer_conflict), each at the field's pointer; nothing is written. Its x-tool-result holds an example refusal, which the tool's bundled output schema carries. The payload is RecordedProfile. The $defs hold the payloads of the three profile tools and the arguments of the two that take none",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "answers"
+  ],
+  "properties": {
+    "answers": {
+      "$ref": "#/$defs/ProfileAnswers"
+    },
+    "decision": {
+      "description": "The new decision's id, which must not exist yet. Absent takes the next free DR-###",
+      "$ref": "../record/common.schema.json#/$defs/decision"
+    }
+  },
+  "examples": [
+    {
+      "answers": {
+        "fea": {
+          "value": {
+            "enabled": false
+          }
+        },
+        "stack_up": {
+          "accepted_default": true
+        },
+        "critique": {
+          "value": "light"
+        },
+        "storage": {
+          "sealed_binaries": {
+            "value": "lfs"
+          }
+        }
+      }
+    },
+    {
+      "answers": {
+        "fea": {
+          "accepted_default": true
+        },
+        "stack_up": {
+          "accepted_default": true
+        },
+        "critique": {
+          "accepted_default": true
+        },
+        "processes": {
+          "fdm": {
+            "orientation": {
+              "value": "propose"
+            },
+            "supports": {
+              "value": "free"
+            },
+            "overhang_deg": {
+              "value": 45
+            },
+            "bridge_mm": {
+              "value": 10
+            },
+            "min_wall_mm": {
+              "value": 1.2
+            },
+            "min_feature_mm": {
+              "accepted_default": true
+            },
+            "warp": {
+              "accepted_default": true
+            },
+            "cosmetic_faces": {
+              "value": true
+            },
+            "print_in_place": {
+              "value": true
+            },
+            "pip_clearance_mm": {
+              "xy": {
+                "value": 0.3
+              },
+              "z": {
+                "accepted_default": true
+              }
+            }
+          }
+        },
+        "storage": {
+          "sealed_binaries": {
+            "accepted_default": true
+          }
+        }
+      },
+      "decision": "DR-007"
+    }
+  ],
+  "$defs": {
+    "ProfileAnswers": {
+      "description": "The answers, by the profile field each fills, nested as the product record nests them: flow.profile's fields at the top, processes.fdm's below processes, and storage.sealed_binaries below storage",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fea": {
+          "$ref": "#/$defs/ProfileFeaAnswer"
+        },
+        "stack_up": {
+          "$ref": "#/$defs/ProfileStackUpAnswer"
+        },
+        "critique": {
+          "$ref": "#/$defs/ProfileCritiqueAnswer"
+        },
+        "processes": {
+          "$ref": "#/$defs/ProfileProcessAnswers"
+        },
+        "storage": {
+          "$ref": "#/$defs/ProfileStorageAnswers"
+        }
+      }
+    },
+    "ProfileProcessAnswers": {
+      "description": "The answers that fill flow.profile.processes",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fdm": {
+          "$ref": "#/$defs/ProfileFdmAnswers"
+        }
+      }
+    },
+    "ProfileFdmAnswers": {
+      "description": "The answers that fill flow.profile.processes.fdm, which apply only when the product plans an FDM process; the print-in-place clearances only while print_in_place is true",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "orientation": {
+          "$ref": "#/$defs/ProfileOrientationAnswer"
+        },
+        "supports": {
+          "$ref": "#/$defs/ProfileSupportsAnswer"
+        },
+        "overhang_deg": {
+          "$ref": "#/$defs/ProfileOverhangAnswer"
+        },
+        "bridge_mm": {
+          "$ref": "#/$defs/ProfileLimitAnswer"
+        },
+        "min_wall_mm": {
+          "$ref": "#/$defs/ProfileLimitAnswer"
+        },
+        "min_feature_mm": {
+          "$ref": "#/$defs/ProfileLimitAnswer"
+        },
+        "warp": {
+          "$ref": "#/$defs/ProfileWarpAnswer"
+        },
+        "cosmetic_faces": {
+          "$ref": "#/$defs/ProfileBooleanAnswer"
+        },
+        "print_in_place": {
+          "$ref": "#/$defs/ProfileBooleanAnswer"
+        },
+        "pip_clearance_mm": {
+          "$ref": "#/$defs/ProfileClearanceAnswers"
+        }
+      }
+    },
+    "ProfileClearanceAnswers": {
+      "description": "The answers that fill flow.profile.processes.fdm.pip_clearance_mm",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "xy": {
+          "$ref": "#/$defs/ProfileClearanceAnswer"
+        },
+        "z": {
+          "$ref": "#/$defs/ProfileClearanceAnswer"
+        }
+      }
+    },
+    "ProfileStorageAnswers": {
+      "description": "The answers that fill the product's storage",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sealed_binaries": {
+          "$ref": "#/$defs/ProfileSealedBinariesAnswer"
+        }
+      }
+    },
+    "ProfileFeaAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/$defs/fea"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileStackUpAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/$defs/profile/properties/stack_up"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileCritiqueAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/$defs/profile/properties/critique"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileOrientationAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/$defs/fdm_profile/properties/orientation"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileSupportsAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/$defs/fdm_profile/properties/supports"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileOverhangAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/$defs/fdm_profile/properties/overhang_deg"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileLimitAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/$defs/limit"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileWarpAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/$defs/fdm_profile/properties/warp"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileBooleanAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "type": "boolean"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileClearanceAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/$defs/clearance"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileSealedBinariesAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "../record/product.schema.json#/properties/storage/properties/sealed_binaries"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "ProfileField": {
+      "description": "A profile field, by its key in flow.profile.asked: its path below flow.profile, and storage/sealed_binaries for the storage answer",
+      "enum": [
+        "fea",
+        "stack_up",
+        "critique",
+        "processes/fdm/supports",
+        "processes/fdm/overhang_deg",
+        "processes/fdm/bridge_mm",
+        "processes/fdm/min_wall_mm",
+        "processes/fdm/min_feature_mm",
+        "processes/fdm/warp",
+        "processes/fdm/orientation",
+        "processes/fdm/cosmetic_faces",
+        "processes/fdm/print_in_place",
+        "processes/fdm/pip_clearance_mm/xy",
+        "processes/fdm/pip_clearance_mm/z",
+        "storage/sealed_binaries"
+      ]
+    },
+    "ProfileAsked": {
+      "description": "How a field was settled, as flow.profile.asked records it: user answered, or asked-accepted-default accepted the default",
+      "enum": [
+        "user",
+        "asked-accepted-default"
+      ]
+    },
+    "ProfileAskedEntries": {
+      "description": "Each field the recording wrote, by its key in flow.profile.asked, with its asked entry",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/ProfileField"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ProfileAsked"
+      }
+    },
+    "RecordedProfile": {
+      "description": "The payload of project.record_profile: the decision written, and each field written with its asked entry, as flow.profile.asked now holds them",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision",
+        "asked"
+      ],
+      "properties": {
+        "decision": {
+          "$ref": "../record/common.schema.json#/$defs/decision"
+        },
+        "asked": {
+          "$ref": "#/$defs/ProfileAskedEntries"
+        }
+      },
+      "examples": [
+        {
+          "decision": "DR-004",
+          "asked": {
+            "fea": "user",
+            "stack_up": "asked-accepted-default",
+            "critique": "user",
+            "storage/sealed_binaries": "user"
+          }
+        }
+      ]
+    },
+    "ProfileNotApplicable": {
+      "description": "Why a question or a field doesn't apply: fdm_not_planned, the product plans no FDM process at intent, as a part's process or on a part's route; print_in_place_not_offered, the profile doesn't offer print-in-place, so its clearances don't apply",
+      "enum": [
+        "fdm_not_planned",
+        "print_in_place_not_offered"
+      ]
+    },
+    "ProjectQuestionsInput": {
+      "description": "The arguments of project.questions, which takes none. The payload is ProfileQuestions",
+      "type": "object",
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "ProfileQuestions": {
+      "description": "The payload of project.questions: every project-start question, in order (spec 005, FR-001, FR-004, FR-077)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "questions"
+      ],
+      "properties": {
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileQuestion"
+          }
+        }
+      },
+      "examples": [
+        {
+          "questions": [
+            {
+              "number": 1,
+              "wording": "Must any part carry a load where breaking or bending would matter? Should I simulate it?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "fea",
+                  "default": {
+                    "enabled": true,
+                    "mode": "accurate"
+                  },
+                  "applies": true
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "wording": "Which fits must not jam or rattle with real, imperfect parts: only the critical ones, all of them, or none?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "stack_up",
+                  "default": "auto",
+                  "applies": true
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "wording": "How much review before release: full, a quick re-check of retainers, mounts and walls, or none?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "critique",
+                  "default": "full",
+                  "applies": true
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "wording": "Which printer, nozzle and filament? What is the bed size?",
+              "applies": false,
+              "reason": "fdm_not_planned",
+              "fields": []
+            },
+            {
+              "number": 5,
+              "wording": "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and smallest-feature limits?",
+              "applies": false,
+              "reason": "fdm_not_planned",
+              "fields": [
+                {
+                  "field": "processes/fdm/supports",
+                  "default": "allowed",
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                },
+                {
+                  "field": "processes/fdm/overhang_deg",
+                  "default": "calibrated",
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                },
+                {
+                  "field": "processes/fdm/bridge_mm",
+                  "default": "calibrated",
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                },
+                {
+                  "field": "processes/fdm/min_wall_mm",
+                  "default": "calibrated",
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                },
+                {
+                  "field": "processes/fdm/min_feature_mm",
+                  "default": "calibrated",
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                },
+                {
+                  "field": "processes/fdm/warp",
+                  "default": "calibrated",
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "wording": "Will you pick the print orientation, or should I propose options? Which faces must stay clean?",
+              "applies": false,
+              "reason": "fdm_not_planned",
+              "fields": [
+                {
+                  "field": "processes/fdm/orientation",
+                  "default": "user",
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                },
+                {
+                  "field": "processes/fdm/cosmetic_faces",
+                  "default": false,
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "wording": "Would you like hinges or joints printed already assembled where that fits?",
+              "applies": false,
+              "reason": "fdm_not_planned",
+              "fields": [
+                {
+                  "field": "processes/fdm/print_in_place",
+                  "default": false,
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                },
+                {
+                  "field": "processes/fdm/pip_clearance_mm/xy",
+                  "default": "calibrated",
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                },
+                {
+                  "field": "processes/fdm/pip_clearance_mm/z",
+                  "default": "calibrated",
+                  "applies": false,
+                  "reason": "fdm_not_planned"
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "wording": "How should sealed generated binaries (STEP, GLB, renders) be tracked: out of git, in Git LFS, or in plain git?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "storage/sealed_binaries",
+                  "default": "ignored",
+                  "applies": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "questions": [
+            {
+              "number": 1,
+              "wording": "Must any part carry a load where breaking or bending would matter? Should I simulate it?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "fea",
+                  "default": {
+                    "enabled": true,
+                    "mode": "accurate"
+                  },
+                  "applies": true
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "wording": "Which fits must not jam or rattle with real, imperfect parts: only the critical ones, all of them, or none?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "stack_up",
+                  "default": "auto",
+                  "applies": true
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "wording": "How much review before release: full, a quick re-check of retainers, mounts and walls, or none?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "critique",
+                  "default": "full",
+                  "applies": true
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "wording": "Which printer, nozzle and filament? What is the bed size?",
+              "applies": true,
+              "fields": []
+            },
+            {
+              "number": 5,
+              "wording": "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and smallest-feature limits?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "processes/fdm/supports",
+                  "default": "allowed",
+                  "applies": true
+                },
+                {
+                  "field": "processes/fdm/overhang_deg",
+                  "default": "calibrated",
+                  "applies": true
+                },
+                {
+                  "field": "processes/fdm/bridge_mm",
+                  "default": "calibrated",
+                  "applies": true
+                },
+                {
+                  "field": "processes/fdm/min_wall_mm",
+                  "default": "calibrated",
+                  "applies": true
+                },
+                {
+                  "field": "processes/fdm/min_feature_mm",
+                  "default": "calibrated",
+                  "applies": true
+                },
+                {
+                  "field": "processes/fdm/warp",
+                  "default": "calibrated",
+                  "applies": true
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "wording": "Will you pick the print orientation, or should I propose options? Which faces must stay clean?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "processes/fdm/orientation",
+                  "default": "user",
+                  "applies": true
+                },
+                {
+                  "field": "processes/fdm/cosmetic_faces",
+                  "default": false,
+                  "applies": true
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "wording": "Would you like hinges or joints printed already assembled where that fits?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "processes/fdm/print_in_place",
+                  "default": false,
+                  "applies": true
+                },
+                {
+                  "field": "processes/fdm/pip_clearance_mm/xy",
+                  "default": "calibrated",
+                  "applies": false,
+                  "reason": "print_in_place_not_offered"
+                },
+                {
+                  "field": "processes/fdm/pip_clearance_mm/z",
+                  "default": "calibrated",
+                  "applies": false,
+                  "reason": "print_in_place_not_offered"
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "wording": "How should sealed generated binaries (STEP, GLB, renders) be tracked: out of git, in Git LFS, or in plain git?",
+              "applies": true,
+              "fields": [
+                {
+                  "field": "storage/sealed_binaries",
+                  "default": "ignored",
+                  "applies": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "ProfileQuestion": {
+      "description": "One project-start question: its number, its wording, the fields its answer fills and whether it applies to the project, with the reason when it doesn't. A question that fills no product field, such as the printer question, has no fields",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "wording",
+        "applies",
+        "fields"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "wording": {
+          "type": "string",
+          "minLength": 1
+        },
+        "applies": {
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "#/$defs/ProfileNotApplicable"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileQuestionField"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "applies": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    },
+    "ProfileQuestionField": {
+      "description": "One field a question's answer fills: its key, the default the product contract gives it, and whether it applies, with the reason when it doesn't. A field of a question that doesn't apply doesn't apply either",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "default",
+        "applies"
+      ],
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/ProfileField"
+        },
+        "default": {
+          "description": "The field's default, from the product contract"
+        },
+        "applies": {
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "#/$defs/ProfileNotApplicable"
+        }
+      },
+      "if": {
+        "properties": {
+          "applies": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    },
+    "ProjectCheckProfileInput": {
+      "description": "The arguments of project.check_profile, which takes none: the project is the call context's. The payload is ProfileCheck. Its x-tool-result rule holds an ok result to an envelope verdict, equal to the payload's verdict when the payload is there, and to its payload, unless the result is the chain's fallback for a result over its bound: that keeps the verdict and leaves the payload out, and carries truncated and the fallback's synthetic chain.result.over_bound finding",
+      "type": "object",
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "ProfileCheck": {
+      "description": "The payload of project.check_profile (spec 005, FR-008, FR-009, FR-077): the profile findings, in spec 008's finding order. verdict is fail when a finding has severity error and pass otherwise; the result is ok, and the envelope's verdict is this verdict (spec 008, FR-034)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "findings"
+      ],
+      "properties": {
+        "verdict": {
+          "$ref": "#/$defs/ProfileVerdict"
+        },
+        "findings": {
+          "description": "In spec 008's order",
+          "type": "array",
+          "items": {
+            "$ref": "../common/finding.schema.json"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "findings": {
+            "contains": {
+              "properties": {
+                "severity": {
+                  "const": "error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "verdict": {
+            "const": "fail"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "verdict": {
+            "const": "pass"
+          }
+        }
+      },
+      "examples": [
+        {
+          "verdict": "pass",
+          "findings": []
+        },
+        {
+          "verdict": "fail",
+          "findings": [
+            {
+              "code": "profile.not_asked",
+              "severity": "error",
+              "path": "design/product.yaml",
+              "pointer": "/flow/profile/asked/critique",
+              "message": "/flow/profile/critique has no flow.profile.asked entry: its question was never asked"
+            }
+          ]
+        },
+        {
+          "verdict": "pass",
+          "findings": [
+            {
+              "code": "profile.storage_superseded",
+              "severity": "warning",
+              "path": "design/product.yaml",
+              "pointer": "/storage/results_in_git",
+              "message": "the product holds storage.results_in_git and no storage.sealed_binaries: spec 003's storage.sealed_binaries supersedes the yes or no, so absent it reads as ignored",
+              "action": "Answer the storage question again, which records storage.sealed_binaries."
+            }
+          ]
+        }
+      ]
+    },
+    "ProfileVerdict": {
+      "enum": [
+        "pass",
+        "fail"
+      ]
+    }
+  }
+}

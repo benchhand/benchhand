@@ -1,0 +1,424 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The runner's result rules on their own (spec 015, FR-028, FR-029, FR-067, FR-068; research R11).
+
+The prototype's runner cases, ported (``reference/skills/cad-motion/tests/test_freecad_assembly.py``): the two
+orderings where a job ends between the runner's reads use a job whose ``poll()`` writes the result and reports the
+exit, as the prototype's did, because a real process can't be made to hit that window every time. The interrupted
+write runs ``job_main`` in a child process that is killed in the middle of writing its result.
+
+The exit's cleanup (``end_jobs``) runs real jobs, whose watchdogs a loaded runner may not reap at once: the tests
+make that happen every time by keeping ``SIGKILL`` from their groups, and kill the groups themselves afterwards.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import textwrap
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+from benchhand_cad_app_freecad import job_main, runner
+from benchhand_cad_app_freecad.runner import (
+    RESULT_MAX_BYTES,
+    await_result,
+    job_environment,
+    job_folders,
+    read_result,
+    site_folder,
+)
+from benchhand_contracts.models.provider.freecad_job_schema import JobResult
+from benchhand_contracts.models.provider.protocol_schema import HookParamsBase
+from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
+
+RUN = "race-run"
+VALID: dict[str, Any] = {
+    "run_id": RUN,
+    "status": "ok",
+    "result": {"coverage": {"status": "pass"}, "artifacts": []},
+}
+
+
+def never_cancelled(_seconds: float) -> bool:
+    return False
+
+
+class ExitsAfterFirstRead:
+    """A job that writes its complete result and exits between the runner's first read and its first poll: the
+    ordering a fast FreeCAD job hits under load."""
+
+    def __init__(self, write: Callable[[], None]) -> None:
+        self.write = write
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        if self.returncode is None:
+            self.write()
+            self.returncode = 0
+        return self.returncode
+
+
+def run_with_exit_after_first_read(folder: Path, before: bytes | None) -> JobResult | str:
+    """``await_result`` against that job; ``before`` is what the result path holds at the first read."""
+    path = folder / "result.json"
+    if before is not None:
+        path.write_bytes(before)
+    job = ExitsAfterFirstRead(lambda: path.write_text(json.dumps(VALID)))
+    return await_result(job, lambda: read_result(path, folder, RUN), never_cancelled)
+
+
+def test_result_written_at_exit_is_read_again(tmp_path: Path) -> None:
+    found = run_with_exit_after_first_read(tmp_path.resolve(), None)
+    assert isinstance(found, JobResult)
+    assert found.model_dump(mode="json", exclude_none=True) == VALID
+
+
+def test_partial_result_is_read_again_after_exit(tmp_path: Path) -> None:
+    found = run_with_exit_after_first_read(tmp_path.resolve(), b'{"run_id": "race-')
+    assert isinstance(found, JobResult)
+    assert found.model_dump(mode="json", exclude_none=True) == VALID
+
+
+def test_a_result_still_invalid_after_exit_is_refused_with_the_reason(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    path = folder / "result.json"
+    job = ExitsAfterFirstRead(lambda: path.write_text('{"run_id": "race-'))
+    assert await_result(job, lambda: read_result(path, folder, RUN), never_cancelled) == (
+        "the result isn't complete JSON"
+    )
+
+
+@pytest.mark.parametrize(
+    ("written", "problem"),
+    [
+        ({**VALID, "run_id": "old"}, "the result is another run's (old), not this run's (race-run)"),
+        ({**VALID, "status": "failed"}, "the result breaks provider/freecad-job"),
+        ({"run_id": RUN, "status": "ok"}, "the result breaks provider/freecad-job"),
+        ({**VALID, "elapsed_ms": 12}, "the result breaks provider/freecad-job"),
+    ],
+)
+def test_read_result_refuses_a_stale_or_invalid_result(tmp_path: Path, written: Any, problem: str) -> None:
+    folder = tmp_path.resolve()
+    (folder / "result.json").write_text(json.dumps(written))
+    found = read_result(folder / "result.json", folder, RUN)
+    assert isinstance(found, str)
+    assert found.startswith(problem)
+
+
+def test_read_result_accepts_a_complete_result_of_this_run(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    (folder / "result.json").write_text(json.dumps(VALID))
+    found = read_result(folder / "result.json", folder, RUN)
+    assert isinstance(found, JobResult)
+    assert found.run_id == RUN
+
+
+def test_read_result_refuses_a_link_out_of_the_scratch_folder(tmp_path: Path) -> None:
+    folder, outside = (tmp_path / "scratch").resolve(), tmp_path / "outside.json"
+    folder.mkdir()
+    outside.write_text(json.dumps(VALID))
+    (folder / "result.json").symlink_to(outside)
+    assert read_result(folder / "result.json", folder, RUN) == "the result is a link, not a regular file"
+
+
+def test_read_result_refuses_a_result_path_outside_the_scratch_folder(tmp_path: Path) -> None:
+    folder = (tmp_path / "scratch").resolve()
+    folder.mkdir()
+    (tmp_path / "result.json").write_text(json.dumps(VALID))
+    found = read_result(tmp_path / "result.json", folder, RUN)
+    assert found == f"the result path {tmp_path / 'result.json'} isn't inside the call's scratch folder"
+
+
+def test_read_result_refuses_a_fifo_without_blocking(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    os.mkfifo(folder / "result.json")
+    assert read_result(folder / "result.json", folder, RUN) == "the result isn't a regular file"
+
+
+def test_read_result_refuses_a_result_over_the_cap(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    body = json.dumps(VALID).encode()
+    (folder / "result.json").write_bytes(body + b" " * (RESULT_MAX_BYTES + 1 - len(body)))
+    assert read_result(folder / "result.json", folder, RUN) == f"the result is over {RESULT_MAX_BYTES} bytes"
+
+
+INTERRUPTED = textwrap.dedent(
+    """
+    import os, signal, sys
+    from benchhand_cad_app_freecad import job_main
+    from benchhand_contracts.models.provider.protocol_schema import HookResultBase
+
+    def stop_mid_write(fd):
+        os.kill(os.getpid(), signal.SIGKILL)  # the job ends with its bytes written but not yet renamed
+
+    os.fsync = stop_mid_write
+    sys.exit(job_main.main(lambda spec: HookResultBase.model_validate(
+        {"coverage": {"status": "pass"}, "artifacts": []})))
+    """
+)
+
+
+def test_interrupted_job_leaves_no_partial_result(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    spec = {
+        "run_id": RUN,
+        "hook": "cad-app/drawing",
+        "params": {"projectRoot": str(folder), "outDir": str(folder / "out"), "input": {}},
+        "result_path": str(folder / "result.json"),
+    }
+    (folder / "spec.json").write_text(json.dumps(spec))
+    done = subprocess.run(
+        [sys.executable, "-c", INTERRUPTED],
+        env={**os.environ, job_main.JOB_SPEC_VARIABLE: str(folder / "spec.json")},
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert done.returncode == -9, done.stderr
+    assert not (folder / "result.json").exists()
+    assert [
+        path.name for path in folder.iterdir() if path.name.startswith(".result.")
+    ] != []  # it was mid-write
+
+
+def test_job_main_writes_the_bodys_result_for_the_specs_run(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    spec = {
+        "run_id": RUN,
+        "hook": "cad-app/drawing",
+        "params": {"projectRoot": str(folder), "outDir": str(folder / "out"), "input": {}},
+        "result_path": str(folder / "result.json"),
+    }
+    (folder / "spec.json").write_text(json.dumps(spec))
+    status = job_main.main(
+        lambda _spec: job_main.HookResultBase.model_validate(
+            {"coverage": {"status": "pass"}, "artifacts": []}
+        ),
+        {job_main.JOB_SPEC_VARIABLE: str(folder / "spec.json")},
+    )
+    assert status == 0
+    assert json.loads((folder / "result.json").read_text()) == VALID
+    assert sorted(path.name for path in folder.iterdir()) == ["result.json", "spec.json"]
+
+
+def test_job_main_without_a_spec_writes_nothing_and_exits_non_zero(tmp_path: Path) -> None:
+    assert job_main.main(lambda _spec: pytest.fail("the body ran"), {}) == job_main.EXIT_NO_SPEC
+
+
+def test_job_environment_drops_every_python_and_freecad_variable_of_the_provider(tmp_path: Path) -> None:
+    """FR-067: the provider's own environment, as spec 010 gave it, less ``PYTHON*`` and ``FREECAD*``, then the
+    job's own values."""
+    folders = job_folders(tmp_path, site_folder())
+    provider = {
+        "PATH": "/usr/bin",
+        "HOME": "/home/ada",
+        "BENCHHAND_ENV_KEY": "k",
+        "PYTHONPATH": "/server/site",
+        "PYTHONHOME": "/server",
+        "PYTHONSTARTUP": "/server/startup.py",
+        "FREECADCMD": "/opt/freecad/bin/freecadcmd",
+        "FREECAD_USER_HOME": "/home/ada/.FreeCAD",
+        "FREECAD_USER_DATA": "/home/ada/.local/share/FreeCAD",
+    }
+
+    assert job_environment(provider, folders, tmp_path / "spec.json") == {
+        "PATH": "/usr/bin",
+        "HOME": "/home/ada",
+        "BENCHHAND_ENV_KEY": "k",
+        "PYTHONPATH": str(site_folder()),
+        "FREECAD_USER_HOME": str(tmp_path / "user"),
+        "FREECAD_USER_DATA": str(tmp_path / "data"),
+        "FREECAD_USER_TEMP": str(tmp_path / "temp"),
+        "TMPDIR": str(tmp_path / "temp"),
+        "BENCHHAND_FREECAD_JOB_SPEC": str(tmp_path / "spec.json"),
+        "QT_QPA_PLATFORM": "offscreen",
+    }
+
+
+def test_job_folders_of_a_built_environment_copy_the_user_template_and_link_mod(tmp_path: Path) -> None:
+    """FR-069: in a built ``freecad`` environment the job's user folder starts from ``user/`` and its data folder's
+    ``Mod`` is ``Mod/``; the environment itself isn't written."""
+    environment = tmp_path / "env"
+    (environment / "site").mkdir(parents=True)
+    (environment / "user").mkdir()
+    (environment / "user" / "user.cfg").write_text("<FCParameters/>\n")
+    (environment / "Mod" / "SheetMetal").mkdir(parents=True)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+
+    folders = job_folders(scratch, environment / "site")
+
+    assert (folders["FREECAD_USER_HOME"] / "user.cfg").read_text() == "<FCParameters/>\n"
+    assert (folders["FREECAD_USER_DATA"] / "Mod").resolve() == (environment / "Mod").resolve()
+    assert sorted(path.name for path in environment.rglob("*")) == [
+        "Mod",
+        "SheetMetal",
+        "site",
+        "user",
+        "user.cfg",
+    ]
+
+
+SLEEPS = [sys.executable, "-c", "import time; time.sleep(60)"]
+"""A job that runs until its group is ended."""
+
+
+def params_in(folder: Path) -> HookParamsBase:
+    return HookParamsBase.model_validate(
+        {"projectRoot": str(folder), "outDir": str(folder / "out"), "input": {}}
+    )
+
+
+@pytest.fixture
+def scratch_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The provider's temp folder, where the runner makes each call's scratch folder."""
+    folder = tmp_path / "tmp"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+@pytest.mark.parametrize("starting", [False, True], ids=["idle", "a start in progress"])
+def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_reaped(
+    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], starting: bool
+) -> None:
+    """Four running jobs whose watchdogs aren't reaped in time, while another call's start holds the lock or not:
+    every group is signalled before the first reap, and the wait for the lock, the reaps and the removals share one
+    deadline, so the exit cleanup ends within the host's exit timer (spec 010 FR-022). Each scratch folder is removed
+    or named on stderr: under load the removals may not fit what is left of the deadline, which the test below proves
+    with a controlled clock."""
+    events: list[tuple[str, int]] = []
+    kill, reap = runner._kill_group, runner._Job.reap
+    monkeypatch.setattr(runner, "_kill_group", lambda pid: events.append(("signal", pid)))
+
+    def reaps(job: runner._Job, deadline: float) -> None:
+        events.append(("reap", job._process.pid))
+        reap(job, deadline)
+
+    monkeypatch.setattr(runner._Job, "reap", reaps)
+    jobs = runner._Jobs()
+    started = [jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))[1] for _ in range(4)]
+    release = threading.Event()
+    if starting:
+        held = threading.Event()
+        threading.Thread(target=_hold, args=(jobs, held, release), daemon=True).start()
+        held.wait()
+    try:
+        began = time.monotonic()
+        jobs.end_all()
+        took = time.monotonic() - began
+    finally:
+        release.set()
+        for job in started:
+            kill(job._process.pid)
+            job.stop()
+
+    assert took < KIT_EXIT_SECONDS
+    kinds = [kind for kind, _ in events]
+    assert "reap" in kinds and "signal" not in kinds[kinds.index("reap") :]
+    signalled = sorted(pid for kind, pid in events if kind == "signal")
+    assert signalled == sorted(job._process.pid for job in started)
+    named = capsys.readouterr().err
+    assert all(not job.folder.exists() or str(job.folder) in named for job in started)
+
+
+class _Ending:
+    """A running job for ``_Jobs.end_all`` that records its calls and, reaped, uses up the reaps' time."""
+
+    def __init__(self, folder: Path, events: list[tuple[str, str]], now: list[float]) -> None:
+        self.folder, self._events, self._now = folder, events, now
+
+    def kill(self) -> None:
+        self._events.append(("signal", self.folder.name))
+
+    def reap(self, deadline: float) -> None:
+        self._events.append(("reap", self.folder.name))
+        self._now[0] = deadline
+
+
+def test_end_jobs_keeps_the_last_part_of_its_deadline_for_the_removals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With a controlled clock: every job is signalled, then reaped until the deadline less ``REMOVE_SECONDS``; the
+    removals still run after that, and the folder whose turn comes once the deadline has passed is left and named."""
+    now, events = [0.0], list[tuple[str, str]]()
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def removes(folder: Path) -> bool:
+        events.append(("remove", folder.name))
+        now[0] = runner.EXIT_SECONDS  # this removal uses up the rest of the deadline
+        return True
+
+    monkeypatch.setattr(runner, "remove_scratch", removes)
+    jobs = runner._Jobs()
+    jobs._running.extend(cast(runner._Job, _Ending(tmp_path / name, events, now)) for name in ("a", "b"))
+    jobs.end_all()
+
+    assert events == [("signal", "a"), ("signal", "b"), ("reap", "a"), ("reap", "b"), ("remove", "a")]
+    assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {tmp_path / 'b'}\n"
+
+
+def _hold(jobs: runner._Jobs, held: threading.Event, release: threading.Event) -> None:
+    with jobs._lock:
+        held.set()
+        release.wait()
+
+
+def test_end_jobs_names_the_folders_it_leaves(
+    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """When the deadline passes before the removals, the folders stay and one stderr line names them."""
+    monkeypatch.setattr(runner, "EXIT_SECONDS", 0.0)
+    jobs = runner._Jobs()
+    started = [jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))[1] for _ in range(2)]
+    try:
+        jobs.end_all()
+    finally:
+        for job in started:
+            job.stop()
+
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1
+    assert all(str(job.folder) in lines[0] for job in started)
+
+
+@pytest.mark.parametrize("ending", ["finish", "end_jobs"])
+def test_a_read_only_folder_copied_from_the_user_template_goes_with_the_scratch_folder(
+    tmp_path: Path, scratch_in: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """A read-only folder holding a file in the user template is copied with its mode (FR-069); the scratch folder
+    is still removed whole, when the call ends and at the exit (FR-068)."""
+    environment = tmp_path / "env"
+    (environment / "site").mkdir(parents=True)
+    (environment / "Mod").mkdir()
+    locked = environment / "user" / "locked"
+    locked.mkdir(parents=True)
+    (locked / "user.cfg").write_text("<FCParameters/>\n")
+    locked.chmod(0o555)
+    monkeypatch.setattr(runner, "site_folder", lambda: environment / "site")
+    jobs = runner._Jobs()
+    try:
+        _, job = jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))
+        assert stat.S_IMODE((job.folder / "user" / "locked").stat().st_mode) == 0o555
+        if ending == "finish":
+            jobs.finish(job)
+        else:
+            jobs.end_all()
+            job.stop()
+    finally:
+        locked.chmod(0o755)
+
+    assert list(scratch_in.iterdir()) == []
