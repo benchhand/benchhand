@@ -51,16 +51,18 @@ RESULT = f"{SEALED}/checks/v1/cad/result.json"
 # version 3. The values were computed on origin/main before the seam (c543c4309), so they show no stored digest
 # moved, and the evidence and assessment digests again once the case sealed v1 and its packet under
 # .benchhand/sealed/, which the reader credits only as a carried check (bhn-nshgn), and once more when the packet's
-# manifest recorded the path, kind and version a carried check's must name (bhn-nshgn, review r1).
-EVIDENCE_SHA256 = "7eb96f1417feed7edf8d3c02dbb9a1d5fa61ebe68510b0fc11078516d6fcc1a5"
+# manifest recorded the path, kind and version a carried check's must name (bhn-nshgn, review r1), and once more
+# when the built case's packet stopped contradicting itself, since a refused packet refuses the digest (bhn-f9nh).
+EVIDENCE_SHA256 = "e6870fc93aa19efae5c594115b2495db4d0f7f0b41f6c8622072435f82b69886"
 EXPECTED_SHA256 = "8266cfbe60bde1f0ade1df93a299799df533bd44b596a7af5226d5cf1682c42b"
-ASSESSMENT_SHA256 = "214e35e9e52d57c613521aa26eb4ee227bcc115fddbff6e0429240c8842ab41d"
+ASSESSMENT_SHA256 = "679d997ff0f23ffd18a0c04fb39144c4a86bf98be1d0fc8a4a5f591572041c13"
 MODEL_SHA256 = "3a835e20d2d8b05e11bdd6a43f05253d38f257f3f86b158d61b4e47c821e4cca"
 # The shipped guideline sets of the prototype, at release.toml reference_commit.
 SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
 # The assessment with a folder named extra.yaml among the project's guideline sets, computed on main (c543c4309), with joint texts fixed and the status causes added (bhn-mol-t0l.3),
-# and again with the case sealed under .benchhand/sealed/ and its packet's manifest naming its path (bhn-nshgn).
-GUIDELINE_FOLDER_ASSESSMENT_SHA256 = "652bdc5a002bf99434693884429bfd5818f7a8bc47f77fd069d3295ad672119f"
+# and again with the case sealed under .benchhand/sealed/ and its packet's manifest naming its path (bhn-nshgn), and
+# with the built case's packet consistent (bhn-f9nh).
+GUIDELINE_FOLDER_ASSESSMENT_SHA256 = "084c28ed053f7b5e4c230635e8bfa0d71adf99ae9324aedf9160d815bbe24be1"
 
 
 @pytest.fixture

@@ -17,7 +17,9 @@ classes, so every class reads as unknown and every obligation stays in scope. Th
 the finding names it.
 
 The loaded table stays private to this module. `shipped()` hands out a detached copy, so no caller can change a
-later answer.
+later answer. Each use tells the packaged-read observer the table's file and the sha256 of the bytes it was parsed
+from, kept with the cached table, so a tool reports the bytes it judged by without reading the file again
+(spec 007, FR-045).
 
 Stated limit (bhn-dwdc): the shipped table is trusted as part of the installed package. A table that is corrupted
 but still schema-valid can drop a class's families, and so take obligations out of scope, as long as it keeps every
@@ -28,10 +30,13 @@ wiring waits on it. Under the single-user model (spec 003 FR-063), changing inst
 from __future__ import annotations
 
 import functools
+import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from importlib.resources import files
+from importlib.resources.abc import Traversable
+from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Obligation, ServiceClass
@@ -44,6 +49,7 @@ from pydantic import ValidationError
 from benchhand_core.record import contracts
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import FormatError, parse_yaml
+from benchhand_core.storage.observed import note_packaged
 
 __all__ = [
     "CONTRACT",
@@ -57,6 +63,7 @@ __all__ = [
     "read_table",
     "service_classes",
     "shipped",
+    "table_resource",
 ]
 
 CONTRACT = "service-scope"
@@ -84,6 +91,8 @@ class ScopeTable:
 
     table: ServiceScopeTable | None
     findings: tuple[Finding, ...] = ()
+    # the file the table was read from and the sha256 of the bytes parsed, None for a table not read from a file
+    source: tuple[Path, str] | None = field(default=None, compare=False)
 
     @property
     def classes(self) -> tuple[str, ...]:
@@ -158,29 +167,45 @@ def read_table(raw: bytes) -> ScopeTable:
     return ScopeTable(table) if _keeps_classes(table) else _refused("/classes")
 
 
+def table_resource() -> Traversable:
+    """The shipped table's file in the installed package, which a tool reports as its input (FR-045)."""
+    return files("benchhand_core.record.evidence") / "data" / TABLE_FILE
+
+
 @functools.cache
 def _loaded() -> ScopeTable:
-    """The shipped table, read and checked once per process; never handed out."""
+    """The shipped table, read and checked once per process, with the sha256 of the bytes it was parsed from;
+    never handed out."""
+    resource = table_resource()
     try:
-        raw = (files("benchhand_core.record.evidence") / "data" / TABLE_FILE).read_bytes()
+        raw = resource.read_bytes()
     except OSError:
         return _refused()
-    return read_table(raw)
+    return replace(read_table(raw), source=(Path(str(resource)), hashlib.sha256(raw).hexdigest()))
+
+
+def _table() -> ScopeTable:
+    """The loaded table, its read told to the packaged-read observer on each use (FR-045): one read and one digest
+    a process, the digest of the bytes the table was parsed from."""
+    table = _loaded()
+    if table.source is not None:
+        note_packaged(*table.source)
+    return table
 
 
 def shipped() -> ScopeTable:
     """A detached copy of the shipped table, with its findings."""
-    return _loaded().snapshot()
+    return _table().snapshot()
 
 
 def service_classes() -> tuple[str, ...]:
     """The service classes of the shipped table: every consumer's class list (FR-033)."""
-    return _loaded().classes
+    return _table().classes
 
 
 def policy(service_class: str | None) -> ServiceClassPolicy | None:
     """A copy of the shipped table's policy of `service_class`; None for an unknown or absent class."""
-    return _loaded().policy(service_class)
+    return _table().policy(service_class)
 
 
 def in_scope(obligation: Obligation | Mapping[str, Any], service_class: str | None) -> bool:
@@ -191,4 +216,4 @@ def in_scope(obligation: Obligation | Mapping[str, Any], service_class: str | No
         family, level = obligation.family, _value(obligation.level)
     else:
         family, level = str(obligation["family"]), _value(obligation["level"])
-    return _loaded().in_scope(family, level, service_class)
+    return _table().in_scope(family, level, service_class)

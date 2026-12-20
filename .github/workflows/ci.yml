@@ -101,7 +101,7 @@ jobs:
   # the selector cannot see, so a routed shard can wait for a slot.
   select-tests-1:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions: {}
     with:
       class: heavy
@@ -111,7 +111,7 @@ jobs:
 
   select-tests-2:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions: {}
     with:
       class: heavy
@@ -121,7 +121,7 @@ jobs:
 
   select-tests-3:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions: {}
     with:
       class: heavy
@@ -131,7 +131,7 @@ jobs:
 
   select-tests-4:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions: {}
     with:
       class: heavy
@@ -141,7 +141,7 @@ jobs:
 
   select-tests-5:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions: {}
     with:
       class: heavy
@@ -151,7 +151,7 @@ jobs:
 
   select-tests-6:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions: {}
     with:
       class: heavy
@@ -350,7 +350,7 @@ jobs:
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-light:
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions: {}
     with:
       class: light
@@ -461,7 +461,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, lint, tests, shards, wheels, provider-conformance, fuzz]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
