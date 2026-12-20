@@ -241,9 +241,13 @@ def test_a_selector_is_a_best_effort_call_that_may_read_the_queue(selector: str)
     # The selector reads the merge queue with the caller's token, to keep a merge group with a fork PR off the pool.
     assert job["permissions"] == {"contents": "read", "pull-requests": "read"}
     assert job.get("needs") == ("fast-gate" if heavy else None)
-    assert job["secrets"] == {"app-private-key": "${{ secrets.RUNNER_SELECT_APP_KEY }}"}
-    # One idle runner per job: each heavy selector serves one shard, and the light class is `lint` alone.
-    assert job["with"] == {"class": "heavy" if heavy else "light", "min-idle": 1}
+    # v1.8.0 ignores the App key and `min-idle`: the selectors pass neither.
+    assert "secrets" not in job
+    # A fixed split by job key: each heavy selector serves one shard with its own bucket, and the light class is `lint` alone.
+    assert job["with"] == {
+        "class": "heavy" if heavy else "light",
+        "job-key": selector.removeprefix("select-"),
+    }
     if heavy:
         assert job["if"] == TESTS_SELECTOR_IF
     else:
