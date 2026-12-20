@@ -228,7 +228,8 @@ def printing(lamp_arm: Path) -> Path:
 @pytest.fixture
 def defective(printing: Path) -> Path:
     """`printing` with the critique's `asked` entry removed, FEA off and an authored FEA case, which FEA off
-    conflicts with: two findings, `profile.not_asked` and `profile.conflict`."""
+    conflicts with. The edit comes after the recording, so the decision the profile cites approved other answers:
+    three findings, `profile.decision_stale`, `profile.not_asked` and `profile.conflict`."""
     (printing / CASE).parent.mkdir(parents=True)
     (printing / CASE).write_text("step: bracket.step\nloads: []\n", encoding="utf-8")
 
@@ -356,6 +357,7 @@ def test_project_check_profile_on_a_defective_record_is_ok_with_the_verdict_fail
 ) -> None:
     expected = order_findings(check_profile(defective))
     assert [(found.code, found.pointer) for found in expected] == [
+        ("profile.decision_stale", "/flow/profile/decision"),
         ("profile.not_asked", "/flow/profile/asked/critique"),
         ("profile.conflict", None),
     ]
