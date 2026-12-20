@@ -10,6 +10,7 @@ before the binding and the item states are computed."""
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,9 @@ from benchhand_core.flow.evidence_binding import BindingState, current_evidence_
 from benchhand_core.flow.item_states import Selector, current_item_states
 from benchhand_core.flow.transition import transition
 from benchhand_core.record.model import Record
+from benchhand_core.storage.baseline import check_freeze_precondition
+from benchhand_core.storage.layout import ProjectLayout
+from record.evidence.conftest import build, seal
 
 from .test_approval_scope import DECISIONS, INSERT, UNSCOPED, _approve_intent, _ready, _record
 from .test_decision_request import hybrid as hybrid  # noqa: F401 - the fixture
@@ -303,27 +307,30 @@ def test_the_design_freeze_decision_clears_the_evidence_blocker_its_step_listed_
     _at_freeze(lamp_arm)
     control = tmp_path / "control"
     shutil.copytree(lamp_arm, control)
-    approved = _approve(_state(control, holding), version="v1", request=_approval_request())
+    # The freeze names v2, sealed under `.benchhand/sealed/`: spec 003's freeze precondition finds no other version.
+    build(control, "v2")
+    approved = _approve(_state(control, holding), version="v2", request=_approval_request())
     assert (approved.status, approved.stage.value if approved.stage else None) == (
         EnvelopeStatus.ok,
         "release",
     )
 
     _flip_a_byte(lamp_arm / INSERT)
+    build(lamp_arm, "v2")
 
-    hidden = _approve(_state(lamp_arm, stubbed), version="v1", request=_approval_request())
+    hidden = _approve(_state(lamp_arm, stubbed), version="v2", request=_approval_request())
 
     # The stubbed requirements refuse the step first: this path never reaches the freeze check there.
     assert hidden.status is EnvelopeStatus.refused
     assert hidden.reason and "the human step of gate design_freeze doesn't hold" in hidden.reason
     assert [f.code for f in hidden.findings] == []
 
-    shown = transition(_state(lamp_arm, holding), version="v1", request=_approval_request())
+    shown = transition(_state(lamp_arm, holding), version="v2", request=_approval_request())
     assert shown.gate_view is not None
     assert [b.decision for b in shown.gate_view.evidence_blockers] == ["DR-011"]
     before = _project(lamp_arm)
 
-    passed = _approve(_state(lamp_arm, holding), version="v1", request=_approval_request())
+    passed = _approve(_state(lamp_arm, holding), version="v2", request=_approval_request())
 
     # The blocker is DR-011's digest, which no longer matches. The freeze decision records the current one (FR-061).
     assert (passed.status, passed.decision_id) == (EnvelopeStatus.ok, "DR-012")
@@ -362,5 +369,77 @@ def test_the_design_freeze_is_refused_while_any_label_collides_and_writes_nothin
     assert result.reason is not None and result.reason.startswith("version.label_collision: ")
     assert [(found.code, found.subject) for found in result.findings] == [("version.label_collision", "v2")]
     assert result.next_actions
+    assert _project(lamp_arm) == before
+    assert _stage_of(lamp_arm) == "design_freeze"
+
+
+ASSEMBLY_STEP = "build/assembly.step"
+
+
+def _assembly_binary(root: Path, label: str) -> Path:
+    """Seal `label` with one manifest-listed assembly binary, as a build that exports the assembly does; returns the
+    binary, whose bytes the freeze precondition then finds present."""
+    build(root, label)
+    folder = root / f".benchhand/sealed/versions/{label}"
+    binary = folder / ASSEMBLY_STEP
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    binary.write_bytes(b"ISO-10303-21;\n")
+    published = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    seal(
+        folder, **{key: value for key, value in published.items() if key != "files"}, binaries=[ASSEMBLY_STEP]
+    )
+    assert check_freeze_precondition(ProjectLayout(root.resolve()), label) == ()
+    return binary
+
+
+def test_the_design_freeze_is_refused_while_a_sealed_binary_is_absent_and_writes_nothing(
+    lamp_arm: Path, intent_flow: LoadedFlow, flow_folder: Path, tmp_path: Path
+) -> None:
+    """Spec 003, FR-037: a freeze is refused while a cited artifact's bytes are absent. An ordinary clone that misses
+    only the assembly binary v2's manifest lists still reads v2 as sealed, and the freeze gate's approval would hold;
+    the freeze precondition refuses it with `objects.absent` naming the binary, no decision is written and the stage
+    stays. With the binary present the same freeze passes."""
+    _approved(lamp_arm, intent_flow)
+    _edited_flow(flow_folder, *GATED_EDGES)
+    holding = _edited_flow(flow_folder, (FREEZE_REQUIRES, "        - answer.approved\n"))
+    _at_freeze(lamp_arm)
+    binary = _assembly_binary(lamp_arm, "v2")
+    control = tmp_path / "control"
+    shutil.copytree(lamp_arm, control)
+    passed = _approve(_state(control, holding), version="v2", request=_approval_request())
+    assert (passed.status, _stage_of(control)) == (EnvelopeStatus.ok, "release")
+    binary.unlink()
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, holding), version="v2", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert result.stage is not None and result.stage.value == "design_freeze"
+    assert result.reason is not None and result.reason.startswith("objects.absent: ")
+    absent = f".benchhand/sealed/versions/v2/{ASSEMBLY_STEP}"
+    assert [(found.code, found.path) for found in result.findings] == [("objects.absent", absent)]
+    assert result.next_actions
+    assert _project(lamp_arm) == before
+    assert _stage_of(lamp_arm) == "design_freeze"
+    assert not list((lamp_arm / "design/decisions").glob("DR-012-*"))
+
+
+def test_the_design_freeze_on_a_prototype_version_is_refused_as_not_sealed_and_writes_nothing(
+    lamp_arm: Path, intent_flow: LoadedFlow, flow_folder: Path
+) -> None:
+    """v1 lies only in the prototype's `hw/versions/`, which spec 003's freeze precondition doesn't read: the freeze
+    can't show its binaries present, so it is refused with `version.not_sealed` and nothing is written."""
+    _approved(lamp_arm, intent_flow)
+    _edited_flow(flow_folder, *GATED_EDGES)
+    holding = _edited_flow(flow_folder, (FREEZE_REQUIRES, "        - answer.approved\n"))
+    _at_freeze(lamp_arm)
+    assert not (lamp_arm / ".benchhand/sealed/versions/v1").exists()
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, holding), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert result.reason is not None and result.reason.startswith("version.not_sealed: ")
+    assert [(found.code, found.subject) for found in result.findings] == [("version.not_sealed", "v1")]
     assert _project(lamp_arm) == before
     assert _stage_of(lamp_arm) == "design_freeze"

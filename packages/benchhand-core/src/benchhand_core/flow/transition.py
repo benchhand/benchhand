@@ -53,8 +53,11 @@ returns None to go on, or the result that ends the call:
 8. `_check_requirements`: the edge's guard and the gate step's requirements hold, or the call is refused. A VOID
    the user names has no step requirements: it withdraws the gate's provisional decision, which needs the user's
    approval and nothing else (FR-017);
-9. `_check_freeze`: the design freeze edge only: while any label of the project collides, the freeze is refused
-   with each label's `version.label_collision` (spec 003, FR-024). Then the freeze check runs after the entries the
+9. `_check_freeze`: the design freeze edge only: spec 003's freeze precondition (FR-024, FR-037). While any label
+   of the project collides, the freeze is refused with each label's `version.label_collision`; else the version the
+   step names must be sealed with every file its manifest cites present: an absent one refuses with `objects.absent`,
+   and any other finding with its own code. A prototype folder under `hw/versions/` isn't sealed, so a freeze on it
+   is refused (`version.not_sealed`). Then the freeze check runs after the entries the
    decision of the step confirms, and what remains, an entry the decision doesn't confirm, refuses the call with one
    `approval.unconfirmed` finding each (spec 012, FR-036, FR-061, FR-064). The decision records the current evidence
    digest, which clears an evidence blocker it listed. A freeze edge through no gate, which a caller's flow may
@@ -199,7 +202,8 @@ from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, refuse_too_large
 from benchhand_core.record.selection.refresh import RefreshPlan
 from benchhand_core.record.store import next_decision_id, read_text
-from benchhand_core.storage.labels import check_label_collisions
+from benchhand_core.storage.baseline import check_freeze_precondition
+from benchhand_core.storage.labels import LABEL_COLLISION, check_label_collisions
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.parts import NOT_SEALED
 
@@ -1443,13 +1447,35 @@ def _check_freeze(call: TransitionState) -> FlowResult | None:
 
 
 def _collided(call: TransitionState, edge: FlowEdge) -> FlowResult | None:
-    """Refuse the freeze while any label of the project collides, whichever version the freeze names (spec 003,
-    FR-024: "the next seal and the next freeze MUST be refused until the collision is resolved"): one
-    `version.label_collision` finding names each label's seals, and nothing is written."""
+    """Refuse the freeze on spec 003's freeze precondition (FR-024, FR-037, `check_freeze_precondition`): while any
+    label of the project collides, whichever version the freeze names, one `version.label_collision` finding names
+    each label's seals; else, when the step names a version, while a file its manifest cites is absent
+    (`objects.absent`, one finding each), it isn't sealed (`version.not_sealed`) or it doesn't verify (the
+    verification's own finding). Nothing is written. A freeze that names no version, an ungated one, cites no
+    artifact, so only the collision check applies."""
     layout = ProjectLayout(root_path(call.boundary.root), legacy_record=call.legacy_record)
-    collisions = check_label_collisions(layout)
-    if not collisions:
+    version = call.request.version
+    found = check_freeze_precondition(layout, version) if version else tuple(check_label_collisions(layout))
+    if not found:
         return None
+    if found[0].code == LABEL_COLLISION:
+        return _refused_collision(call, edge, found)
+    named = ", ".join(sorted({finding.path or finding.subject or "" for finding in found}))
+    reason = (
+        f"{found[0].code}: the freeze precondition of {version} fails on {named}, so the edge {_describe(edge)} "
+        "is refused"
+    )
+    action = EnvelopeNextAction(
+        tool=GUIDE_TOOL,
+        reason=f"Ask the user to fetch the binaries of {version}, or build and seal it again, then repeat the freeze.",
+        needs_user=True,
+    )
+    return _refused(call, reason, [action], found)
+
+
+def _refused_collision(call: TransitionState, edge: FlowEdge, collisions: Sequence[Finding]) -> FlowResult:
+    """The freeze refused while a label collides (spec 003, FR-024: "the next seal and the next freeze MUST be
+    refused until the collision is resolved")."""
     named = ", ".join(found.subject or "" for found in collisions)
     reason = (
         f"version.label_collision: {named} has more than one seal, so the edge {_describe(edge)} is refused until "
