@@ -44,7 +44,7 @@ from benchhand_core.record.store import (
 from benchhand_core.record.validate import validate
 
 from record.annotation_support import sourced
-from record.profile.conftest import _recorded
+from record.profile.conftest import _recorded, approve_answers
 
 ANNOTATIONS = documents.ANNOTATIONS.path
 PRODUCT = documents.PRODUCT.path
@@ -94,7 +94,9 @@ def _write(root: Path, document: dict[str, Any]) -> None:
 
 def _printing_parts(root: Path, count: int) -> None:
     """`root` with exactly `count` part records, each a copy of LMP-0001 under its own number whose FDM operation
-    plans supports, and a profile that asks for support-free printing."""
+    plans supports, and a profile that asks for support-free printing under a decision that approves those answers
+    (record/decision 2.4.0 `subject_digest`; an unapproved edit is one `profile.decision_stale`, covered in
+    test_check)."""
     parts = root / PARTS
     source = yaml.safe_load((parts / "LMP-0001" / "part.yaml").read_text(encoding="utf-8"))
     source["intent"]["route"][0]["supports"] = {
@@ -102,6 +104,13 @@ def _printing_parts(root: Path, count: int) -> None:
         "contact_regions": [{"feature": "underside"}],
         "removal": {"tools": ["flush cutter"], "access": "from below"},
     }
+    product = yaml.safe_load((root / PRODUCT).read_text(encoding="utf-8"))
+    profile = product["flow"]["profile"]
+    profile["processes"]["fdm"]["supports"] = "free"
+    profile["asked"]["processes/fdm/supports"] = "user"
+    (root / PRODUCT).write_text(yaml.safe_dump(product, sort_keys=False), encoding="utf-8")
+    # The edit answers the profile afresh: its decision approves it, so only conflicts remain.
+    approve_answers(root)
     shutil.rmtree(parts)
     for index in range(count):
         number = f"LMP-{index + 1:04d}"
@@ -110,11 +119,6 @@ def _printing_parts(root: Path, count: int) -> None:
         (folder / "part.yaml").write_text(
             yaml.safe_dump({**source, "PN": number}, sort_keys=False), encoding="utf-8"
         )
-    product = yaml.safe_load((root / PRODUCT).read_text(encoding="utf-8"))
-    profile = product["flow"]["profile"]
-    profile["processes"]["fdm"]["supports"] = "free"
-    profile["asked"]["processes/fdm/supports"] = "user"
-    (root / PRODUCT).write_text(yaml.safe_dump(product, sort_keys=False), encoding="utf-8")
 
 
 @pytest.fixture

@@ -13,10 +13,12 @@ tool wrote: a tool that floods its output or a callback that blocks can't hold t
 from __future__ import annotations
 
 import os
+import selectors
 import subprocess
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -26,7 +28,7 @@ from benchhand_core.jobs.process import SupervisedProcess
 POLL_SECONDS = 0.05
 READ_BYTES = 65536
 READER_JOIN_SECONDS = 5.0
-"""How long a kill waits for an output reader: the group is gone, so the pipes end at once."""
+"""How long a kill waits for the end of each output stream: the group is gone, so the pipes end at once."""
 
 ProgressCallback = Callable[[str], None]
 
@@ -115,16 +117,19 @@ def _read(stream: IO[bytes], tail: _Tail, progress: ProgressCallback | None) -> 
     _report(lines.rest(), progress)
 
 
+def _streams(process: SupervisedProcess) -> list[IO[bytes]]:
+    return [stream for stream in (process.stdout, process.stderr) if stream is not None]
+
+
 def _start_readers(
     process: SupervisedProcess,
     tail: _Tail,
     progress: ProgressCallback | None,
-    readers: list[threading.Thread],
+    readers: dict[int, threading.Thread],
 ) -> None:
-    """Start a reader for each of the tool's streams, adding each to ``readers`` as it starts, so a start that
-    fails leaves the ones already running for the caller to join."""
-    streams = [stream for stream in (process.stdout, process.stderr) if stream is not None]
-    for stream in streams:
+    """Start a reader for each of the tool's streams, adding each to ``readers`` by its stream's ``id`` as it starts,
+    so a start that fails leaves the ones already running for the caller to join."""
+    for stream in _streams(process):
         reader = threading.Thread(
             target=_read, args=(stream, tail, progress), daemon=True, name="build-output"
         )
@@ -132,7 +137,7 @@ def _start_readers(
             reader.start()
         except RuntimeError as error:  # "can't start new thread"
             raise OSError(f"can't start a reader of the tool's output: {error}") from None
-        readers.append(reader)
+        readers[id(stream)] = reader
 
 
 def _await(process: SupervisedProcess, bounds: Bounds) -> int:
@@ -149,11 +154,31 @@ def _await(process: SupervisedProcess, bounds: Bounds) -> int:
         raise ToolStopped(reason, b"")
 
 
-def _end(process: SupervisedProcess, readers: list[threading.Thread]) -> None:
-    """End the tool's group, which is a no-op once it has ended, and wait a bounded time for the readers."""
+def _drain_to_end(stream: IO[bytes], tail: _Tail) -> None:
+    """Read ``stream`` into ``tail`` on this thread until it ends, for at most ``READER_JOIN_SECONDS``: for a stream
+    whose reader never started."""
+    due = time.monotonic() + READER_JOIN_SECONDS
+    # Unlike select.select, a selector has no limit on the descriptor's number.
+    with suppress(OSError, ValueError), selectors.DefaultSelector() as selector:  # closed already
+        descriptor = stream.fileno()
+        selector.register(descriptor, selectors.EVENT_READ)
+        while (left := due - time.monotonic()) > 0 and selector.select(left):
+            if not (chunk := os.read(descriptor, READ_BYTES)):
+                return
+            tail.add(chunk)
+
+
+def _end(process: SupervisedProcess, readers: dict[int, threading.Thread], tail: _Tail) -> None:
+    """End the tool's group, which is a no-op once it has ended, and wait a bounded time for the end of its output.
+    The end of a stream is the end of every process of the group that holds it: until then a killed process may still
+    finish a write to the build's folder. So a stream with no reader, whose start failed, is read to its end here."""
     process.kill()
-    for reader in readers:
-        reader.join(READER_JOIN_SECONDS)
+    for stream in _streams(process):
+        reader = readers.get(id(stream))
+        if reader is None:
+            _drain_to_end(stream, tail)
+        else:
+            reader.join(READER_JOIN_SECONDS)
 
 
 def run_tool(  # noqa: PLR0913 - one tool's inputs, each keyword-only
@@ -183,13 +208,13 @@ def run_tool(  # noqa: PLR0913 - one tool's inputs, each keyword-only
         held_fds=held_fds,
     )
     tail = _Tail(tail_bytes)
-    readers: list[threading.Thread] = []
+    readers: dict[int, threading.Thread] = {}
     try:
         _start_readers(process, tail, progress, readers)
         code = _await(process, bounds)
     except ToolStopped as stopped:
-        _end(process, readers)
+        _end(process, readers, tail)
         raise ToolStopped(stopped.reason, tail.value()) from None
     finally:
-        _end(process, readers)  # the group of any other way out
+        _end(process, readers, tail)  # the group of any other way out
     return code, tail.value()

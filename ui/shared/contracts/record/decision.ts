@@ -108,6 +108,10 @@ export type People = [Title, ...Title[]];
  * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
  */
 export type Decisions2 = [string, ...string[]];
+/**
+ * The record field a decision approves as a whole: product.flow.profile, the project's flow profile in design/product.yaml
+ */
+export type DecisionSubject = "product.flow.profile";
 
 /**
  * Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030)
@@ -236,6 +240,14 @@ export interface DesignDecision {
   policy?: PolicyScope;
   accepts_unproved_intervals?: IntervalAcceptance;
   recheck?: RecheckScope;
+  /**
+   * What the decision approves, when it approves one record field as a whole. product.flow.profile marks the decision that holds the project's profile answers (spec 005, FR-005); only an accepted decision with it gives the settings of the profile that cites it any credit (spec 001, data-model.md, RecordFacts flow.profile). A decision without it, such as an unrelated accepted one, approves no profile, and one with it but no subject_digest approves no answers
+   */
+  subject?: "product.flow.profile";
+  /**
+   * The sha256 of the canonical JSON (sorted keys, no whitespace, UTF-8) of the answers the decision approves: for the subject product.flow.profile, the flow.profile mapping of design/product.yaml without its decision field. The profile recording writes it beside the subject. A decision approves its subject only while the record's value has this digest, so a profile edited after the decision, or an old citation kept beside the answers of a later recording, gives no setting credit (profile.decision_stale; spec 001, data-model.md, RecordFacts flow.profile)
+   */
+  subject_digest?: string;
 }
 /**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result

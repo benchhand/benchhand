@@ -1,4 +1,4 @@
-# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
 #
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   supply-chain:
-    uses: srobroek/ci-workflows/.github/workflows/supply-chain.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
     with:

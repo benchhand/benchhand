@@ -20,6 +20,7 @@ import itertools
 import json
 import logging
 import os
+import resource
 import selectors
 import shutil
 import signal
@@ -1200,6 +1201,90 @@ def test_build_tool_a_stopped_tools_output_is_taken_after_its_readers_have_drain
     with pytest.raises(ToolStopped) as stopped:
         run_tool([sys.executable, "-c", script], cwd=tmp_path, bounds=bounds, tail_bytes=4096, progress=stall)
     assert stopped.value.output == b"first\nsecond\n"
+
+
+# Holds the tool's output from a session of its own, so the kill of the tool's group leaves it running, and ends once
+# the supervisor has been reaped, when the kill has returned: argv is the supervisor's pid, the file it creates once
+# it runs, and the file it creates just before it ends.
+OUTPUT_HOLDER = """
+import os, sys, time
+open(sys.argv[2] + ".tmp", "w").close()
+os.replace(sys.argv[2] + ".tmp", sys.argv[2])
+while True:
+    try:
+        os.kill(int(sys.argv[1]), 0)
+    except ProcessLookupError:
+        break
+    time.sleep(0.01)
+open(sys.argv[3], "w").close()
+"""
+
+
+def _run_tool_whose_reader_fails_to_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Run a tool whose output a killed process may still hold, with its readers unable to start: the file that
+    process creates once it has let go of the output."""
+    running_file, ended = tmp_path / "holder-runs", tmp_path / "holder-ended"
+    tool = (
+        "import os, subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', sys.argv[1], str(os.getppid()), *sys.argv[2:]], "
+        "start_new_session=True)\n"
+        "time.sleep(600)\n"
+    )
+    start = threading.Thread.start
+
+    def failing_start(thread: threading.Thread) -> None:
+        if thread.name == "build-output":
+            assert wait_until(running_file.exists, 30.0)
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", failing_start)
+    bounds = Bounds(time.monotonic() + WAIT_SECONDS, threading.Event())
+    command = [sys.executable, "-c", tool, OUTPUT_HOLDER, str(running_file), str(ended)]
+    with pytest.raises(OSError, match="can't start a reader of the tool's output"):
+        run_tool(command, cwd=tmp_path, bounds=bounds, tail_bytes=4096)
+    return ended
+
+
+@pytest.mark.usefixtures("wheels")  # lets the test start a process
+def test_build_tool_whose_reader_fails_to_start_returns_only_once_its_output_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kill returns before every holder of the output is gone: a killed process may still finish its last write.
+    The end of the output is the end of them all, so the tool's run waits for it, here on the thread that runs it."""
+    ended = _run_tool_whose_reader_fails_to_start(tmp_path, monkeypatch)
+    assert ended.exists(), "the run returned while a process still held the tool's output"
+
+
+@pytest.fixture
+def descriptors_past_select_limit() -> Iterator[None]:
+    """Hold every descriptor below ``FD_SETSIZE`` (1024) open, so the pipes made next are numbered above it, where
+    ``select.select`` raises ``ValueError``."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    needed = 1024 + 256  # the pipes of the run and its supervisor
+    if hard != resource.RLIM_INFINITY and hard < needed:
+        pytest.skip(f"the hard descriptor limit ({hard}) is below {needed}")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, needed), hard))
+    held: list[int] = []
+    try:
+        with open(os.devnull, "rb") as null:
+            while (descriptor := os.dup(null.fileno())) < 1024:
+                held.append(descriptor)
+            held.append(descriptor)
+        yield
+    finally:
+        for descriptor in held:
+            os.close(descriptor)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+@pytest.mark.usefixtures("wheels", "descriptors_past_select_limit")
+def test_build_tool_output_numbered_past_the_select_limit_is_still_read_to_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A descriptor at or above ``FD_SETSIZE`` isn't taken for a closed pipe: the run still waits for its end."""
+    ended = _run_tool_whose_reader_fails_to_start(tmp_path, monkeypatch)
+    assert ended.exists(), "the run returned while a process still held the tool's output"
 
 
 @pytest.mark.usefixtures("wheels")  # lets the test start a process
@@ -3412,7 +3497,7 @@ def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two opt
         roots=[],
         freecad=freecad,
         builder=builder,
-        input_roots=InputRoots(project=project, user_config=user, package=tmp_path / "builtin"),
+        input_roots=InputRoots(project=project, user_config=user, package=(tmp_path / "builtin",)),
     )
 
 

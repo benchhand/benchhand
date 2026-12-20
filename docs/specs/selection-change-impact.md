@@ -21,7 +21,7 @@ issues:
       test: test_a_proposed_catalogue_candidate_is_judged_on_its_own_evidence_and_not_reported_missing
     - id: IR-067
       block: SI-2
-      test: test_a_printed_translucent_diffuser_stays_a_candidate_and_a_printed_see_through_window_does_not
+      test: test_a_printed_see_through_window_is_not_failed_and_a_translucent_diffuser_has_no_result
     - id: IR-068
       block: SI-2
       test: test_a_requirement_on_an_occurrence_keeps_its_requirement
@@ -168,7 +168,7 @@ Each requirement below condenses the FRs of the Spec Kit spec that its source li
 |---|---|---|---|
 | IR-065 | port-fix | SI-2 | `test_one_shops_approval_is_not_credited_to_another_shop` |
 | IR-066 | port-fix | SI-2 | `test_a_proposed_catalogue_candidate_is_judged_on_its_own_evidence_and_not_reported_missing` |
-| IR-067 | port-fix | SI-2 | `test_a_printed_translucent_diffuser_stays_a_candidate_and_a_printed_see_through_window_does_not` |
+| IR-067 | port-fix | SI-2 | `test_a_printed_see_through_window_is_not_failed_and_a_translucent_diffuser_has_no_result` |
 | IR-068 | design-input | SI-2 | `test_a_requirement_on_an_occurrence_keeps_its_requirement` |
 | IR-069 | port-fix | SI-2 | `test_authored_passes_do_not_override_computed_failures_or_weaker_criteria` |
 | IR-070 | port-fix | SI-2 | `test_a_requirement_covered_only_by_a_rejected_alternative_is_open` |

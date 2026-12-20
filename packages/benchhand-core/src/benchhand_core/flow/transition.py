@@ -33,7 +33,13 @@ returns None to go on, or the result that ends the call:
    evidence digest, takes no step at all, on any version: its provisional step, its human step and a VOID the user
    names are refused with `flow.transition.void_unrecorded` naming the gate, by the gate's identity and never by the
    state a step would leave it in. No refusal recommends such a step: its next action asks the user;
-7. `_check_approval`: the gate step the call takes, by the gate's kind (research R9). A single human gate needs the
+7. `_check_storage`: the design freeze edge only: spec 003's freeze precondition (FR-024, FR-037), before the approval and
+   the requirements are judged, so no earlier refusal can mask it. While any label of the project collides, the freeze
+   is refused with each label's `version.label_collision`; else the version the step names must be sealed with every
+   file its manifest cites present: an absent one refuses with `objects.absent` naming the file, whatever the
+   approval reader or a requirement would say of it, and any other finding with its own code. A prototype folder
+   under `hw/versions/` isn't sealed, so a freeze on it is refused (`version.not_sealed`). Any other edge goes on;
+8. `_check_approval`: the gate step the call takes, by the gate's kind (research R9). A single human gate needs the
    user's approval unless the policy says none is needed, when the engine records the decision with channel `auto`
    (FR-009, FR-011). An empty, blank or declined answer records nothing and leaves the gate open (FR-012). The
    decision records the approval scope, every item the record holds with its fingerprint, and an item that can't be
@@ -50,24 +56,20 @@ returns None to go on, or the result that ends the call:
    one whose manifest or outputs don't verify, is refused with the reader's own code (`version.label_collision`),
    and a staged-only or unsealed label forms no digest, so `approval.evidence_unavailable` refuses it (003 FR-016,
    FR-024);
-8. `_check_requirements`: the edge's guard and the gate step's requirements hold, or the call is refused. A VOID
+9. `_check_requirements`: the edge's guard and the gate step's requirements hold, or the call is refused. A VOID
    the user names has no step requirements: it withdraws the gate's provisional decision, which needs the user's
    approval and nothing else (FR-017);
-9. `_check_freeze`: the design freeze edge only: spec 003's freeze precondition (FR-024, FR-037). While any label
-   of the project collides, the freeze is refused with each label's `version.label_collision`; else the version the
-   step names must be sealed with every file its manifest cites present: an absent one refuses with `objects.absent`,
-   and any other finding with its own code. A prototype folder under `hw/versions/` isn't sealed, so a freeze on it
-   is refused (`version.not_sealed`). Then the freeze check runs after the entries the
+10. `_check_freeze`: the design freeze edge only: the freeze check runs after the entries the
    decision of the step confirms, and what remains, an entry the decision doesn't confirm, refuses the call with one
    `approval.unconfirmed` finding each (spec 012, FR-036, FR-061, FR-064). The decision records the current evidence
    digest, which clears an evidence blocker it listed. A freeze edge through no gate, which a caller's flow may
    declare, has no step and no decision: the check runs on the listing of the record as it reads now with nothing
    confirmed, so any entry, an evidence blocker included, refuses it. Any other edge goes on, so the next person's
    gate is never blocked by a stale earlier approval;
-10. `_check_hidden`: a pending VOID the engine can't record stays pending; a step on another gate whose decision
+11. `_check_hidden`: a pending VOID the engine can't record stays pending; a step on another gate whose decision
     would hide it, or let an approval it withdrew count again, is refused with `flow.transition.void_unrecorded`
     naming its gate;
-11. `_write`: the engine's VOIDs, the decision and the stage, through the write boundary, in one record
+12. `_write`: the engine's VOIDs, the decision and the stage, through the write boundary, in one record
     transaction that orders each decision with its effect (FR-017, FR-018), so a call the reopened state refuses
     writes nothing, the VOIDs included. A plain edge needs no approval and writes no decision (FR-009), and a
     staged gate's human step leaves the stage where its provisional step moved it. A VOID the user names writes
@@ -1474,9 +1476,6 @@ def _check_freeze(call: TransitionState) -> FlowResult | None:
     assert edge is not None
     if (edge.from_, edge.to) != _FREEZE_EDGE or _voiding(call):
         return None
-    collided = _collided(call, edge)
-    if collided is not None:
-        return collided
     remaining = check_freeze(*_freeze_entries(call))
     if not remaining:
         return None
@@ -1485,13 +1484,18 @@ def _check_freeze(call: TransitionState) -> FlowResult | None:
     return _refused(call, reason, [_freeze_action(call, edge)], remaining)
 
 
-def _collided(call: TransitionState, edge: FlowEdge) -> FlowResult | None:
+def _check_storage(call: TransitionState) -> FlowResult | None:
     """Refuse the freeze on spec 003's freeze precondition (FR-024, FR-037, `check_freeze_precondition`): while any
     label of the project collides, whichever version the freeze names, one `version.label_collision` finding names
     each label's seals; else, when the step names a version, while a file its manifest cites is absent
     (`objects.absent`, one finding each), it isn't sealed (`version.not_sealed`) or it doesn't verify (the
     verification's own finding). Nothing is written. A freeze that names no version, an ungated one, cites no
-    artifact, so only the collision check applies."""
+    artifact, so only the collision check applies. It runs before the approval and the requirements, so a missing binary
+    is never masked by the manufacturing-output requirement or by an approval reader's `version.file_missing`."""
+    edge = call.edge
+    assert edge is not None
+    if (edge.from_, edge.to) != _FREEZE_EDGE or _voiding(call):
+        return None
     layout = ProjectLayout(root_path(call.boundary.root), legacy_record=call.legacy_record)
     version = call.request.version
     found = check_freeze_precondition(layout, version) if version else tuple(check_label_collisions(layout))
@@ -1775,6 +1779,7 @@ _PREFLIGHT = (
     _resolve_edge,
     _check_unrecorded,
     _check_destination,
+    _check_storage,
     _check_approval,
     _check_requirements,
     _check_freeze,

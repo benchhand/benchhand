@@ -192,6 +192,7 @@ source = { editable = "packages/benchhand-core" }
 dependencies = [
     { name = "benchhand-contracts" },
     { name = "benchhand-provider" },
+    { name = "benchhand-sdk" },
     { name = "cel-expr-python" },
     { name = "packaging" },
     { name = "platformdirs" },
@@ -206,6 +207,7 @@ dependencies = [
 requires-dist = [
     { name = "benchhand-contracts", editable = "packages/benchhand-contracts" },
     { name = "benchhand-provider", editable = "packages/benchhand-provider" },
+    { name = "benchhand-sdk", editable = "packages/benchhand-sdk" },
     { name = "cel-expr-python", specifier = "==0.1.4" },
     { name = "packaging", specifier = ">=24" },
     { name = "platformdirs", specifier = ">=4.14" },
