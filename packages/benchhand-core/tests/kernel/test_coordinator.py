@@ -53,7 +53,7 @@ from benchhand_core.jobs import (
     start_kind_job,
 )
 from benchhand_core.jobs.journal import JobJournal, StartUndetermined
-from benchhand_core.kernel import build
+from benchhand_core.kernel import build, header
 from benchhand_core.kernel.build import Plan
 from benchhand_core.kernel.coordinator import BuildOrder, Pending, Preflight, Waited, estimate_seconds
 from benchhand_core.kernel.jobs import (
@@ -1358,6 +1358,90 @@ def test_a_build_of_a_subset_of_the_made_parts_builds_and_is_never_sealed_as_a_v
         assert isinstance(outcome, SealOutcome), outcome
         assert outcome.version == "v1"
         assert (layout.sealed_version("v1") / "manifest.json").is_file()
+
+
+def _case_insensitive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """From now on every volume behaves as a case-insensitive one does: a lookup by a name its folder doesn't
+    list finds the entry listed in another case, as ``part.yaml`` opens ``Part.yaml``. A listing still gives
+    each entry's own spelling. Only a lookup that would fail is folded, so nothing else changes."""
+    listdir, opened, lstat, stat = os.listdir, os.open, os.lstat, os.stat
+
+    def folded(path: Any, dir_fd: int | None) -> str | None:
+        if isinstance(path, int):
+            return None
+        text = os.fsdecode(path)
+        parent, name = os.path.split(text)
+        below = os.path.join(os.readlink(f"/proc/self/fd/{dir_fd}"), parent) if dir_fd is not None else parent
+        try:
+            entries = listdir(below or ".")
+        except OSError:
+            return None
+        found = next((each for each in entries if each != name and each.casefold() == name.casefold()), None)
+        return None if found is None else os.path.join(parent, found)
+
+    def folding(call: Any) -> Any:
+        def lookup(path: Any, *args: Any, dir_fd: int | None = None, **kwargs: Any) -> Any:
+            try:
+                return call(path, *args, dir_fd=dir_fd, **kwargs)
+            except FileNotFoundError:
+                other = folded(path, dir_fd)
+                if other is None:
+                    raise
+                return call(other, *args, dir_fd=dir_fd, **kwargs)
+
+        return lookup
+
+    for name, call in (("open", opened), ("lstat", lstat), ("stat", stat)):
+        monkeypatch.setattr(os, name, folding(call))
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="the simulated volume names a folder by /proc")
+def test_a_part_record_spelt_part_yaml_on_a_case_insensitive_volume_is_never_a_made_part_left_out_at_seal(
+    benches: Any, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review P1 on PR #797: on a case-insensitive project and scratch volume, simulated here, ``LMP-0004``'s record
+    is saved as ``Part.yaml``, which a lookup of ``part.yaml`` opens. A made part's record is the entry its folder
+    lists as exactly ``part.yaml``, so the preflight refuses it with ``record.misspelt`` instead of reading it as a
+    made part. A build of the other three parts from the same inputs stages, and the seal refuses it by the same
+    rule: no version leaves out a part the record reader could read. Staging is byte-identical."""
+    _lamp_arm(project)
+    record = project / "design" / "parts" / "LMP-0004" / "part.yaml"
+    record.rename(record.with_name("Part.yaml"))
+    _case_insensitive(monkeypatch)
+    assert (
+        project / "design" / "parts" / "LMP-0004" / "part.yaml"
+    ).is_file()  # the volume opens it by that name
+
+    refused = build.prepare(project, LockEnvironments())
+
+    assert isinstance(refused, build.Refused)
+    assert [each.path for each in refused.findings if each.code == "record.misspelt"] == [
+        "design/parts/LMP-0004/Part.yaml"
+    ]
+    three = tuple(LAMP_ARM_MADE[:3])
+    inputs = snapshot(project)
+    assert "parts/LMP-0004/Part.yaml" in inputs
+    headers = []
+    for pn in three:
+        path = f"design/parts/{pn}/model.py"
+        text = (project / path).read_text(encoding="utf-8")
+        headers.append(header.PartHeader(pn, path, header.parse_header(text, path)))
+    plan = Plan(tuple(headers), header.group_by_kernel(headers), inputs)
+    full = _lamp_arm_order(project, inputs)
+    built = replace(full, requested=three, parts=full.parts[:3])
+    bench = benches()
+
+    answer = bench.start(built, {**BENCH_CALL, "parts": list(three)}, Preflight(plan))
+
+    assert answer.handle.status is JobStatus.succeeded
+    staged = bench.project / ".benchhand" / "staging"
+    before = _files_below(staged)
+    layout = ProjectLayout(bench.project)
+    outcome = seal(layout, environ={})
+    assert isinstance(outcome, SealRefused), outcome
+    assert [each.code for each in outcome.findings] == ["record.misspelt"]
+    assert not layout.sealed_version("v1").exists()
+    assert _files_below(staged) == before
 
 
 def test_a_row_reporting_another_model_source_than_its_plans_earns_no_credit(benches: Any) -> None:

@@ -22,7 +22,9 @@ between (FR-060, FR-061). The steps follow research R6:
    inputs name is read, and parsed once its sha256 is still the input's, and every part it makes needs a part row
    of the build, built or reused, whose `source_sha256` is the input's `model.py`. A build that leaves one out, an
    explicit subset build too, is `version.build_incomplete`: it stays a build, and is never sealed as a version of
-   the whole record.
+   the whole record. An input that spells the parts folder or a part's record in another case, such as
+   `parts/<pn>/Part.yaml`, is `record.misspelt`: the record reader refuses the same entry, by the same rule
+   (`documents.misspelt`), so a part that a case-insensitive volume would read is never left out unseen.
    Then, still before any write, `ignores.check_tracking` asks git about every file the version plans to hold:
    one git ignores is `ignores.shadowed`, one git would convert at checkout is `ignores.converted` (FR-071), and
    the managed files that differ from their content are found, for step 12 (`ignores.stale_managed_files`).
@@ -313,13 +315,41 @@ def _read_input(layout: ProjectLayout, inputs: Mapping[str, str], path: str) -> 
     return data
 
 
+def _misspelt_input(path: str) -> Finding | None:
+    """The `record.misspelt` refusal of the input `path`, a path below `design/` as the walk spelt its entries, when
+    it names the parts folder or a part's record by another spelling, such as `Part.yaml`: the record reader refuses
+    it too (`documents.misspelt`), so no part it would make is left out of the coverage unseen."""
+    folders = PurePosixPath(path).parts
+    if folders and documents.misspelt(folders[0], documents.PARTS_FOLDER):
+        wrong = documents.PARTS_FOLDER
+    elif (
+        len(folders) == 3
+        and folders[0] == documents.PARTS_FOLDER
+        and documents.misspelt(folders[2], documents.PART_FILE)
+    ):
+        wrong = documents.PART_FILE
+    else:
+        return None
+    return _finding(
+        documents.RECORD_MISSPELT,
+        f"{documents.DESIGN}/{path}",
+        f"{documents.DESIGN}/{path} is spelt in another case than {wrong}, so the record's made parts can't be "
+        "known and the build isn't sealed.",
+        f"Rename it to {wrong}, build again, then seal.",
+    )
+
+
 def _made_parts(layout: ProjectLayout, inputs: Mapping[str, str]) -> list[str]:
     """The part folders whose `part.yaml`, as the build's inputs hash it, makes the part, read and parsed now. One
-    that doesn't parse needs a row too, so nothing unread passes as covered."""
+    that doesn't parse needs a row too, so nothing unread passes as covered. An input that spells the parts folder
+    or a part's record otherwise, such as `Part.yaml`, refuses the seal (`record.misspelt`)."""
+    misspelt = next((found for found in map(_misspelt_input, sorted(inputs)) if found is not None), None)
+    if misspelt is not None:
+        raise _Refused(misspelt)
     made: list[str] = []
     for path in sorted(inputs):
         folders = PurePosixPath(path).parts
-        if len(folders) != 3 or folders[0] != "parts" or folders[2] != "part.yaml":
+        if len(folders) != 3 or folders[0] != documents.PARTS_FOLDER or folders[2] != documents.PART_FILE:
             continue
         data = _read_input(layout, inputs, path)
         try:

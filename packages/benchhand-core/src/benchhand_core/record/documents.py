@@ -76,8 +76,24 @@ GUIDELINES_DIR = f"{MANUFACTURING_DIR}/guidelines"
 DECISION_CONTRACT = "decision"
 
 
+PART_FILE = "part.yaml"
+"""A part's record file, below its folder: the entry spelt exactly so, and no other spelling of it."""
+PARTS_FOLDER = "parts"
+"""The parts folder, below ``design/``: the entry spelt exactly so."""
+RECORD_MISSPELT = "record.misspelt"
+
+
+def misspelt(name: str, canonical: str) -> bool:
+    """Whether the directory entry ``name`` is another spelling of the record name ``canonical``, such as
+    ``Part.yaml`` for ``part.yaml``: one a case-insensitive volume opens by the canonical name. The one membership
+    rule of a part's record, which the record reader and the seal both apply to the entry's own spelling, as its
+    folder lists it: only ``part.yaml`` in ``parts/`` is a part's record, and a misspelt one is refused with
+    ``record.misspelt`` wherever it is found, never read and never left out unseen."""
+    return name != canonical and name.casefold() == canonical.casefold()
+
+
 def part(pn: str) -> DocumentSpec:
-    return DocumentSpec(f"{PARTS_DIR}/{pn}/part.yaml", "part", "yaml", Part)
+    return DocumentSpec(f"{PARTS_DIR}/{pn}/{PART_FILE}", "part", "yaml", Part)
 
 
 def manufacturing(name: str) -> DocumentSpec:

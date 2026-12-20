@@ -75,7 +75,7 @@ import secrets
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import TracebackType
 from typing import Any
 
@@ -704,20 +704,52 @@ def _part_folders(root: Path, directory: Path, at: str) -> tuple[list[str], list
     return sorted(names), refused
 
 
-def _part_files(directory: Path, names: list[str]) -> list[str]:
-    """The part folders `names` of `directory` that hold a part.yaml, by no read of a part: the one set a pass
-    counts and reads. A folder whose part.yaml can't be probed is kept, so its read gives its named finding."""
-    return [name for name in names if _may_hold_part(directory / name / "part.yaml")]
+def _misspelt(path: str, canonical: str) -> RecordReadError:
+    """The refusal of the entry `path`, another spelling of `canonical` (`documents.misspelt`)."""
+    message = f"{path} is spelt in another case than {canonical}, so it isn't read as the record"
+    return RecordReadError(path, message, code=documents.RECORD_MISSPELT)
 
 
-def _may_hold_part(path: Path) -> bool:
-    """Whether `path` is present, or can't be probed; False only when it is plainly absent."""
+def _part_files(directory: Path, names: list[str]) -> tuple[list[str], list[RecordError]]:
+    """The part folders `names` of `directory` whose listing holds the entry spelt exactly part.yaml, by no read of
+    a part: the one set a pass counts and reads; and the refusal of each other spelling of it, such as
+    `Part.yaml`, which a case-insensitive volume would open as the record (`documents.misspelt`). A folder that
+    can't be listed is kept, so its read gives its named finding."""
+    kept: list[str] = []
+    refused: list[RecordError] = []
+    for name in names:
+        try:
+            entries = os.listdir(directory / name)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            kept.append(name)
+            continue
+        if documents.PART_FILE in entries:
+            kept.append(name)
+        refused.extend(
+            _misspelt(f"{documents.PARTS_DIR}/{name}/{entry}", documents.PART_FILE)
+            for entry in sorted(entries)
+            if documents.misspelt(entry, documents.PART_FILE)
+        )
+    return kept, refused
+
+
+def _misspelt_folder(root: Path, at: str) -> RecordReadError | None:
+    """The refusal of the parts folder, read at `at`, when its parent's listing holds it only by another spelling,
+    such as `Parts`, which a case-insensitive volume would open as it; None when it is spelt exactly, or when the
+    parent can't be listed, so the read gives its own finding."""
+    where = PurePosixPath(at)
     try:
-        os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
+        entries = os.listdir(root / where.parent)
     except OSError:
-        return True
+        return None
+    if where.name in entries:
+        return None
+    other = next((entry for entry in sorted(entries) if documents.misspelt(entry, where.name)), None)
+    if other is None:
+        return None
+    return _misspelt(f"{documents.DESIGN}/{other}", documents.PARTS_FOLDER)
     return True
 
 
@@ -799,6 +831,10 @@ class _Reader:
             self.read.verification = [row.model for row in matrix.rows if row.model is not None]
 
     def parts(self) -> None:
+        misspelt = _misspelt_folder(self.root, self.at(documents.PARTS_DIR))
+        if misspelt is not None:
+            self.read.errors.append(misspelt)
+            return
         if not (self.root / self.at(documents.PARTS_DIR)).is_dir():
             self.read.errors.append(RecordMissingError(documents.PARTS_DIR, "parts directory is missing"))
             return
@@ -807,7 +843,8 @@ class _Reader:
             return
         directory, names = listed
         limit = self.part_files
-        names = _part_files(directory, names)  # one snapshot, counted and read, per pass
+        names, refused = _part_files(directory, names)  # one snapshot, counted and read, per pass
+        self.read.errors.extend(refused)
         if limit is not None and len(names) > limit.value:
             self.keep(RecordWorkLimitError(documents.PARTS_DIR, limit))  # none read
             return

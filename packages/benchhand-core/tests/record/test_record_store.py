@@ -210,6 +210,32 @@ def test_a_part_directory_must_be_named_after_its_pn(lamp_arm: Path) -> None:
     assert "LMP-0001" in read.parts and "LMP-0012" not in read.parts
 
 
+def test_a_part_record_spelt_in_another_case_is_refused_and_never_read_as_the_part(lamp_arm: Path) -> None:
+    """Review P1 on PR #797: a part's record is the entry its folder lists as exactly ``part.yaml``. ``Part.yaml``,
+    which a case-insensitive volume would open by that name, is ``record.misspelt`` and its part isn't read; beside
+    a ``part.yaml`` it is refused all the same. The rule is ``documents.misspelt``, which the seal applies too."""
+    parts = lamp_arm / "design/parts"
+    (parts / "LMP-0003/part.yaml").rename(parts / "LMP-0003/Part.yaml")
+    (parts / "LMP-0004/PART.YAML").write_bytes((parts / "LMP-0004/part.yaml").read_bytes())
+
+    read = store.read_record(lamp_arm)
+
+    misspelt = sorted(error.path for error in read.errors if error.code == "record.misspelt")
+    assert misspelt == ["design/parts/LMP-0003/Part.yaml", "design/parts/LMP-0004/PART.YAML"]
+    assert "LMP-0003" not in read.parts and "LMP-0004" in read.parts
+
+
+def test_a_parts_folder_spelt_in_another_case_is_refused_and_no_part_is_read(lamp_arm: Path) -> None:
+    (lamp_arm / "design/parts").rename(lamp_arm / "design/Parts")
+
+    read = store.read_record(lamp_arm)
+
+    assert [(error.path, error.code) for error in read.errors if error.path.startswith("design/")] == [
+        ("design/Parts", "record.misspelt")
+    ]
+    assert read.parts == {}
+
+
 def _refused_listing(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
     """From now on the system refuses to list `folder` (EACCES)."""
     listing = os.scandir

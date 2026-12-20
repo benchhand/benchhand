@@ -148,6 +148,7 @@ _OWN: Mapping[str, str] = {
     "record.error": "a record document can't be read or written, with no more specific code",
     "record.evidence_anchor": "a record's evidence anchor doesn't match the evidence it names",
     "record.evidence_anchor_unassessed": "a record's evidence anchor has no assessment to compare with",
+    "record.misspelt": "a record file or folder is spelt in another case than its name, such as Part.yaml for part.yaml, so it isn't read as the record",
     "record.missing": "a required record file is missing",
     "record.no_parts": "the record has no part where its stage needs one",
     "record.path_outside": (
