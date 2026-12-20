@@ -1501,7 +1501,7 @@
     requirement: In every flow test that leaves a step open, the
       first next action is that step's call, with `needs_user` true
       exactly when the step needs the user.
-  bound_sha256: 34aa2a1f9a0c50d9a5227099af6a5345e1d2a5ed23b4a1163a5d4fc49e5bae6c
+  bound_sha256: 31ef9f1a3030472e0a9f83463309a1ef2743023af934631477a9878d0ad67e2c
 
 - id: S001-SC-008
   kind: simple
