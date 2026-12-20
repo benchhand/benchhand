@@ -636,9 +636,11 @@ class Connection:
 
     def _check_queued(self, waiter: _Waiter) -> None:
         """A request that waits is judged now, so that its failure is its caller's at once and not a surprise
-        when a slot frees. The id is a stand-in: the real one is assigned when it is sent."""
+        when a slot frees. The id is a stand-in: the real one is assigned when it is sent. A request with a reply
+        headroom is checked against its schema only: its send budget isn't known until it is sent, so its size
+        is checked on the frame made at its write (`_fresh_frame`)."""
         try:
-            self._encode(self._request_message(1, waiter, waiter.seconds))
+            self._encode(self._request_message(1, waiter, waiter.seconds), sized=waiter.headroom is None)
         except ProviderFailure:
             self._withdraw(waiter, None)
             self._disarm(waiter)
@@ -1065,7 +1067,13 @@ class Connection:
         self._write("Notification", {"jsonrpc": "2.0", "method": method}, None)
 
     def _answer(self, message: dict[str, Any], envelope: str) -> None:
-        self._write(envelope, message, None)
+        """Answer the provider. Once a frame was cut short the connection is already ending for that, so the
+        answer is skipped, under the write lock, and no second end is begun."""
+        body = self._body(envelope, message, None)
+        with self._write_lock:
+            if self._cut_short:
+                return
+            self._write_locked(body)
 
     def _encode(self, message: dict[str, Any], *, sized: bool = True) -> bytes:
         """The checked body of a request, within the negotiated limit unless not `sized`."""
