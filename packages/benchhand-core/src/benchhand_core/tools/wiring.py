@@ -21,6 +21,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.cel.rules_compile import rules_compile_body
 from benchhand_core.config.tools import config_get_body, config_list_body, config_set_body
 from benchhand_core.env.tools import env_doctor_body
+from benchhand_core.kernel.tools import sdk_describe_body
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
@@ -148,6 +149,10 @@ _version_verify = built_factory(version_verify_body)
 """Spec 003's ``version.verify`` body. It reads the project root from each call."""
 
 
+_sdk_describe = built_factory(sdk_describe_body)
+"""Spec 016's ``sdk.describe`` body, ``part-sdk``'s baseline tool. It reads the SDK's signature listing."""
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "config.get": config_get_body,
@@ -166,7 +171,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
         # Spec 016's kernel tools: each model.* tool is behind the flag kernel-tools. STUB(bhn-ktmb): each body
-        # lands with its K-block; sdk.describe's with K2.
+        # lands with its K-block.
         "model.build": _not_built("model.build"),  # STUB(bhn-ktmb)
         "model.diff": _not_built("model.diff"),  # STUB(bhn-ktmb)
         "model.export": _not_built("model.export"),  # STUB(bhn-ktmb)
@@ -188,7 +193,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "record.write_decision": _record_write_decision,
         "result.retrieve": _result_retrieve,
         "rules.compile": _rules_compile,
-        "sdk.describe": _not_built("sdk.describe"),  # STUB(bhn-ktmb)
+        "sdk.describe": _sdk_describe,
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
         "version.seal": _placeholder("version.seal"),  # STUB(bhn-mol-9jv.4)

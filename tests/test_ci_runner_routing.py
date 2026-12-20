@@ -22,16 +22,23 @@ ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 JOBS: dict[str, Any] = CI["jobs"]
 
-SELECT_RUNNER = "srobroek/ci-workflows/.github/workflows/select-runner.yml@"
-CI_GATE = "srobroek/ci-workflows/.github/workflows/ci-gate.yml@"
-PLAN = "srobroek/ci-workflows/.github/workflows/plan.yml@"
-NIGHTLY_SINCE = "srobroek/ci-workflows/.github/workflows/nightly-since.yml@"
+SELECT_RUNNER = "sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@"
+CI_GATE = "sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@"
+PLAN = "sjors-agentic/ci-workflows/.github/workflows/plan.yml@"
+NIGHTLY_SINCE = "sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@"
 # The heavy selectors never run on a pull request, and on other events only while POOL_TESTS is 'true'.
-TESTS_SELECTOR_IF = "${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}"
+# They start after the fast stage passed (ci-workflows v1.6.0 stages).
+TESTS_SELECTOR_IF = (
+    "${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' "
+    "&& github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}"
+)
 # The jobs the gate checks, each with its plan key.
 GATED = ("lint", "tests", "shards", "wheels", "provider-conformance", "fuzz")
 # Planned only outside pull requests.
 FULL_ONLY = {"shards", "wheels"}
+# The fast stage: `fast-gate` checks these, and every other gated job waits for its verdict.
+FAST = {"lint", "wheels", "shards"}
+FAST_GATE_PASSED = "needs.fast-gate.outputs.verdict == 'pass'"
 # Planned only when the heavy tier runs (docs/tooling.md); every other gated job runs on every event.
 HEAVY_ONLY = {"provider-conformance"}
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
@@ -124,6 +131,7 @@ def test_the_plan_step_reads_the_event_and_writes_the_outputs_the_job_publishes(
         "splits": "${{ steps.plan.outputs.splits }}",
         "matrix": "${{ steps.plan.outputs.matrix }}",
         "heavy": "${{ steps.plan.outputs.heavy }}",
+        "stages": "${{ steps.plan.outputs.stages }}",
     }
     assert job["runs-on"] == "ubuntu-latest"
     assert job["permissions"] == {}
@@ -218,7 +226,7 @@ def test_each_shard_has_exactly_one_heavy_selector(tmp_path: Path) -> None:
     heavy = {f"select-tests-{group}" for group in range(1, splits(tmp_path) + 1)}
 
     assert selectors() == heavy | {"select-light"}
-    assert set(JOBS["test-shard"]["needs"]) == heavy | {"changes"}
+    assert set(JOBS["test-shard"]["needs"]) == heavy | {"changes", "fast-gate"}
     assert JOBS["test-shard"]["runs-on"] == (
         "${{ fromJSON(needs[format('select-tests-{0}', matrix.group)].outputs.runs-on || '\"ubuntu-latest\"') }}"
     )
@@ -232,10 +240,14 @@ def test_a_selector_is_a_best_effort_call_that_may_read_the_queue(selector: str)
     assert job["uses"].startswith(SELECT_RUNNER)
     # The selector reads the merge queue with the caller's token, to keep a merge group with a fork PR off the pool.
     assert job["permissions"] == {"contents": "read", "pull-requests": "read"}
-    assert "needs" not in job
-    assert job["secrets"] == {"app-private-key": "${{ secrets.RUNNER_SELECT_APP_KEY }}"}
-    # One idle runner per job: each heavy selector serves one shard, and the light class is `lint` alone.
-    assert job["with"] == {"class": "heavy" if heavy else "light", "min-idle": 1}
+    assert job.get("needs") == ("fast-gate" if heavy else None)
+    # v1.8.0 ignores the App key and `min-idle`: the selectors pass neither.
+    assert "secrets" not in job
+    # A fixed split by job key: each heavy selector serves one shard with its own bucket, and the light class is `lint` alone.
+    assert job["with"] == {
+        "class": "heavy" if heavy else "light",
+        "job-key": selector.removeprefix("select-"),
+    }
     if heavy:
         assert job["if"] == TESTS_SELECTOR_IF
     else:
@@ -247,9 +259,9 @@ def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
     calls = {
         name: job["uses"]
         for name, job in JOBS.items()
-        if str(job.get("uses", "")).startswith("srobroek/ci-workflows/")
+        if str(job.get("uses", "")).startswith("sjors-agentic/ci-workflows/")
     }
-    assert set(calls) == selectors() | {"ci-gate", "tier", "since"}
+    assert set(calls) == selectors() | {"ci-gate", "fast-gate", "tier", "since"}
 
     # Every workflow in the repository, not only ci.yml, calls the same release.
     uses = [
@@ -257,7 +269,7 @@ def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
         for job in (yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"] or {}).values()
     ]
-    shas = {call.rsplit("@", 1)[1] for call in uses if call.startswith("srobroek/ci-workflows/")}
+    shas = {call.rsplit("@", 1)[1] for call in uses if call.startswith("sjors-agentic/ci-workflows/")}
     assert len(shas) == 1, shas
     (sha,) = shas
     assert len(sha) == 40
@@ -274,9 +286,12 @@ def test_lint_runs_whatever_the_light_selector_did_and_falls_back_to_hosted() ->
 def test_a_gated_job_runs_whatever_its_selector_did_and_follows_the_plan(job: str) -> None:
     key = f"['{job}']" if "-" in job else f".{job}"
 
-    # `!cancelled()` keeps a job running when its selector was skipped or failed.
+    stage = "" if job in FAST else f"{FAST_GATE_PASSED} && "
+    # `!cancelled()` keeps a job running when its selector was skipped or failed. A slow job also waits for the
+    # fast stage's verdict.
     assert JOBS[job]["if"] == (
-        f"${{{{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan){key} }}}}"
+        f"${{{{ !cancelled() && {stage}needs.changes.result == 'success' "
+        f"&& fromJSON(needs.changes.outputs.plan){key} }}}}"
     )
 
 
@@ -285,7 +300,7 @@ def test_the_jobs_that_stay_hosted_have_no_selector(job: str) -> None:
     # fuzz runs hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every
     # merge-queue run (#667). provider-conformance with the kernel suites stays hosted (#711).
     assert JOBS[job]["runs-on"] == "ubuntu-latest"
-    assert JOBS[job]["needs"] == "changes"
+    assert JOBS[job]["needs"] == ("changes" if job in FAST else ["changes", "fast-gate"])
 
 
 def test_the_shared_gate_needs_the_plan_and_every_gated_job_and_no_selector() -> None:
@@ -293,13 +308,42 @@ def test_the_shared_gate_needs_the_plan_and_every_gated_job_and_no_selector() ->
 
     assert gate["uses"].startswith(CI_GATE)
     assert gate["if"] == "${{ always() }}"
-    assert gate["needs"] == ["changes", *GATED]
+    assert gate["needs"] == ["changes", "fast-gate", *GATED]
     assert gate["permissions"] == {}
     assert gate["with"] == {
         "needs": "${{ toJSON(needs) }}",
         "plan": "${{ needs.changes.outputs.plan }}",
         "planner": "changes",
+        "stages": "${{ needs.changes.outputs.stages }}",
+        "stage-gate": "fast-gate",
     }
+
+
+def test_the_fast_gate_checks_the_fast_jobs_only_and_the_stages_cover_every_plan_key(tmp_path: Path) -> None:
+    fast_gate = JOBS["fast-gate"]
+    outputs = run_plan(tmp_path, "merge_group")
+    stages = json.loads(outputs["stages"])
+
+    assert fast_gate["uses"].startswith(CI_GATE)
+    assert fast_gate["if"] == "${{ always() }}"
+    assert set(fast_gate["needs"]) == FAST | {"changes"}
+    assert fast_gate["permissions"] == {}
+    assert fast_gate["with"] == {
+        "needs": "${{ toJSON(needs) }}",
+        "plan": "${{ needs.changes.outputs.plan }}",
+        "planner": "changes",
+        "stage": "fast",
+        "stages": "${{ needs.changes.outputs.stages }}",
+    }
+    assert set(stages) == set(json.loads(outputs["plan"])) == set(GATED)
+    assert {job for job, stage in stages.items() if stage == "fast"} == FAST
+    assert {job for job, stage in stages.items() if stage == "slow"} == set(GATED) - FAST
+
+
+def test_no_shard_cancels_the_others_so_a_lost_runner_leaves_them_to_finish() -> None:
+    # Fail-fast would cancel the other shards during their tests, and the retry plan never retries those.
+    assert JOBS["test-shard"]["strategy"]["fail-fast"] is False
+    assert JOBS["test-retry"]["strategy"]["fail-fast"] is False
 
 
 def test_the_required_check_needs_the_gate_and_no_selector() -> None:
@@ -650,7 +694,7 @@ def test_the_tests_verdict_passes_only_on_a_clean_first_run_or_a_planned_retry_t
 def test_the_gate_checks_the_tests_verdict_not_the_shards() -> None:
     verdict = JOBS["tests"]
 
-    assert verdict["needs"] == ["changes", "test-shard", "test-retry-plan", "test-retry"]
+    assert verdict["needs"] == ["changes", "fast-gate", "test-shard", "test-retry-plan", "test-retry"]
     assert verdict["permissions"] == {}
     assert verdict["runs-on"] == "ubuntu-latest"
     assert "test-shard" not in JOBS["ci-gate"]["needs"]
@@ -660,5 +704,6 @@ def test_the_gate_checks_the_tests_verdict_not_the_shards() -> None:
 def test_the_shards_run_whatever_their_selectors_did_and_follow_the_plan() -> None:
     # `!cancelled()` keeps a shard running when its selector was skipped or failed; the plan key is the verdict's.
     assert JOBS["test-shard"]["if"] == (
-        "${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}"
+        f"${{{{ !cancelled() && {FAST_GATE_PASSED} && needs.changes.result == 'success' "
+        "&& fromJSON(needs.changes.outputs.plan).tests }}"
     )

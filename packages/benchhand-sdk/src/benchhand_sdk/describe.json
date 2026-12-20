@@ -1,0 +1,114 @@
+{
+  "functions": [
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.guards",
+      "name": "mm3",
+      "signature": "(volume: float) -> str",
+      "summary": "A volume as a refusal states it: six significant digits, a half rounded away from zero, once the float noise"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.report",
+      "name": "collected",
+      "signature": "() -> dict[str, Any]",
+      "summary": "The values reported since the last :func:`reset`, as a new dict whose lists are new lists too."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.report",
+      "name": "report",
+      "signature": "(**values: Any) -> None",
+      "summary": "Keep ``values`` for the part being built. ``ValueError`` for a name or value the record can't hold, or when"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.report",
+      "name": "reset",
+      "signature": "() -> None",
+      "summary": "Forget every reported value. The kernel provider's worker calls it between parts."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.safe",
+      "name": "safe_cut",
+      "signature": "(source: Any, *tools: Any, require_change: bool = False, expected_net_mm3: float | None = None, tolerance_mm3: float | None = None) -> Any",
+      "summary": "``source`` less every one of ``tools``, in one Boolean. The opt-in guard requires a change and a net removal"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.safe",
+      "name": "safe_fuse",
+      "signature": "(source: Any, *others: Any, single_solid: bool = False, require_change: bool = False, expected_net_mm3: float | None = None, tolerance_mm3: float | None = None) -> Any",
+      "summary": "The union of ``source`` and every one of ``others``, in one Boolean. The opt-in guard requires one solid, a"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.safe",
+      "name": "safe_intersect",
+      "signature": "(source: Any, *others: Any) -> Any",
+      "summary": "The space ``source`` and every one of ``others`` share: one Boolean per other input, each step checked."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "clear",
+      "signature": "() -> None",
+      "summary": ""
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "collecting",
+      "signature": "() -> Iterator[list[str]]",
+      "summary": "A buffer of the warnings recorded while the block runs, apart from the run's history: :func:`clear` and the"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "record",
+      "signature": "(texts: Iterable[str]) -> None",
+      "summary": "Keep ``texts``, in order, up to :data:`LIMIT` in all for the run, and up to :data:`EDIT_LIMIT` in each open"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "recorded",
+      "signature": "() -> tuple[str, ...]",
+      "summary": "Every warning kept since the last :func:`clear`."
+    }
+  ]
+}
