@@ -16593,8 +16593,8 @@
         "file": "specs/010-provider-runtime/spec.md",
         "line": 122,
         "ref": "US2 scenario 5",
-        "text_sha256": "d20f29e666cf6f1b90cf3c26b7f7b72b0c5f72c63386c301617c0e189d2fd29b",
-        "text": "**Given** a provider that hangs, doesn't read its input and has started a child process, **When** the server process is killed outright, **Then** the provider and its child have both ended 10 s later.",
+        "text_sha256": "e22d5c4487b9bb0ad48dbeded6cc66c6fc72c7ea495e6935434dd0e849ea84df",
+        "text": "**Given** a provider that hangs, doesn't read its input and has started a child process, **When** the server process is killed outright, **Then** the provider and its child have both ended once the supervisor's TERM, grace period and KILL (FR-024) have run.",
         "spec": "010"
       },
       "report_only": false
@@ -18283,8 +18283,8 @@
         "file": "specs/010-provider-runtime/spec.md",
         "line": 422,
         "ref": "SC-002",
-        "text_sha256": "35856925a1d655ee00b3bc1202ae1d67b26493f92a44dc38a8d64597ed04b364",
-        "text": "**SC-002**: For each fault in the kit's host half, the host reaches the reaction that the protocol states when the fault's timer ends, and the server stays up. *Amended 2026-12-20 (bhn-92cn8).* The earlier text allowed the fault's timer plus 1 s. The timer is the protocol's and stays; the 1 s was an estimate of the host's own overhead, and no duration beyond the timer is part of the criterion.",
+        "text_sha256": "cc722d61a0176a79731b9613d46f33799f895587cd4f1ab2557238734d944382",
+        "text": "**SC-002**: For each fault in the kit's host half, the host reaches the reaction that the protocol states, and the server stays up. Each reaction has the trigger the protocol gives it: a malformed frame, stray bytes on standard output and an exit in the middle of a request are handled when the host detects them (FR-003, FR-023); a hang on `initialize` or on a hook, when its timer ends (FR-019, FR-020); an ignored cancel, when the cancel grace period ends (FR-020, FR-021). *Amended 2026-12-20 (bhn-92cn8).* The earlier text allowed the fault's timer plus 1 s. The timers are the protocol's and stay, and a fault with no timer has none added; the 1 s was an estimate of the host's own overhead, and no duration beyond the protocol's timers is part of the criterion.",
         "spec": "010"
       },
       "report_only": false
@@ -18387,8 +18387,8 @@
         "file": "specs/010-provider-runtime/spec.md",
         "line": 433,
         "ref": "SC-010",
-        "text_sha256": "dcbae04a179597ec27851f3c830b4602fd6b152baa20e1db9dd9b926c577280e",
-        "text": "**SC-010**: Cancelling a provider-backed job ends it `cancelled`: before the cancel grace period ends, with no kill, when the provider honours the cancel, and when the grace period ends, by the kill of FR-020, when it ignores it. *Amended 2026-12-20 (bhn-92cn8).* The earlier text said \"within the cancel grace period plus 1 s\" for both. The grace period is the timer; the 1 s was an estimate of the host's own overhead.",
+        "text_sha256": "79d9186526484f5949d1499a4ae94c3f36362aaa5b427090f6a4e24972f0d9f1",
+        "text": "**SC-010**: Cancelling a provider-backed job sends `$/cancelRequest` for its request and ends the job `cancelled`, both when the provider honours the cancel and when it ignores it. The provider's reply during the cancel grace period ends the request with no kill, and with no reply the host kills the provider's process group when the grace period ends (FR-020, FR-049). The job is `cancelled` once the answer is written and the work is reaped, which follows the reply or the kill; the grace period times the reply and the kill, not the job's status. *Amended 2026-12-20 (bhn-92cn8).* The earlier text said \"within the cancel grace period plus 1 s\" for both. The grace period is the protocol's timer and stays, for the reply and the kill; the 1 s was an estimate of the host's own overhead, and no duration for the job's status is part of the criterion.",
         "spec": "010"
       },
       "report_only": false

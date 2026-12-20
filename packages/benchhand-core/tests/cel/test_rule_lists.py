@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import selectors
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -1428,6 +1430,46 @@ class TestCompileBounds:
         compiler = CountingCompiler()
         load_bundle(host, project.source, compiler=compiler)
         assert compiler.calls == [CompileReason.missing]
+
+    def test_the_tool_is_waited_for_only_the_time_left_of_the_deadline(
+        self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The wait is the time that remains of one deadline, not a fresh allowance. The clock is held, so the time
+        # left is exact: a selector that waited the whole allowance, or a long fixed one, is told so by what it is
+        # asked to wait. Nothing here is timed.
+        select(monkeypatch, fake_tool(tmp_path / "tool", "time.sleep(60)", real=celcheck))
+        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 4.0)
+        now = [1000.0]
+        compiling: list[bool] = []
+        asked: list[float | None] = []
+
+        class Recording(selectors.DefaultSelector):
+            def select(self, timeout: float | None = None) -> list[tuple[selectors.SelectorKey, int]]:
+                if not compiling:
+                    return super().select(timeout)
+                asked.append(timeout)
+                return super().select(0.3)  # the tool stalls: a short real wait, however much is asked
+
+        monkeypatch.setattr(celcompile, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        monkeypatch.setattr(
+            celcompile,
+            "selectors",
+            SimpleNamespace(DefaultSelector=Recording, EVENT_READ=selectors.EVENT_READ),
+        )
+        wait = celcompile._wait  # noqa: SLF001
+
+        def one_second_gone(process: subprocess.Popen[bytes], deadline: float) -> object:
+            if "compile" in cast("list[str]", process.args):
+                now[0] += 1.0  # the host is back at its wait one second into the deadline
+                compiling.append(True)
+            return wait(process, deadline)
+
+        monkeypatch.setattr(celcompile, "_wait", one_second_gone)
+
+        found = only(refused_load(host, project))
+
+        assert found.code == "cel.compile.timeout"
+        assert asked == [3.0]
 
     def test_a_tool_that_finishes_just_past_the_deadline_is_refused(
         self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch

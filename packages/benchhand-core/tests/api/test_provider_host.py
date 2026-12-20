@@ -915,6 +915,18 @@ class MessagePasses:
     limit_walks: int = 0
     schema_checks: int = 0
     schema_receives: int = 0
+    judged: list[SchemaCall] = dataclasses.field(default_factory=list)  # what each schema call was given
+
+
+@dataclasses.dataclass(frozen=True)
+class SchemaCall:
+    """One call to the protocol schema, by ``schema_checks`` or ``schema_receives``: the definition, the top level of the value as the call got it, and the
+    size of the whole value in bytes, taken at the call, as the host puts parts back into a value afterwards."""
+
+    call: str
+    definition: str
+    top: dict[str, Any]
+    size: int
 
 
 def count_passes(monkeypatch: pytest.MonkeyPatch) -> MessagePasses:
@@ -926,6 +938,8 @@ def count_passes(monkeypatch: pytest.MonkeyPatch) -> MessagePasses:
 
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             setattr(counted, field, getattr(counted, field) + 1)
+            if field.startswith("schema_"):
+                counted.judged.append(SchemaCall(field, args[0], dict(args[1]), len(json.dumps(args[1]))))
             return original(*args, **kwargs)
 
         monkeypatch.setattr(owner, name, wrapper)
@@ -936,6 +950,10 @@ def count_passes(monkeypatch: pytest.MonkeyPatch) -> MessagePasses:
     counting(contract, "check", "schema_checks")
     counting(contract, "receive", "schema_receives")
     return counted
+
+
+SCHEMA_CALL_BYTES = 1024
+"""What a schema call may be given of a 60 KiB message: the elided message is under 100 bytes."""
 
 
 def message_work() -> tuple[Callable[[], None], Callable[[], None]]:
@@ -972,6 +990,17 @@ def test_connection_a_60_kib_message_is_sent_with_one_serialisation_one_walk_and
 
     assert (passes.serialisations, passes.limit_walks, passes.schema_checks) == (1, 1, 2)
     assert (passes.parses, passes.schema_receives) == (0, 0)
+    # The schema is given the envelope with its `params` elided, then the payload with its open `input` elided:
+    # never the 60 KiB of items, which a call on the whole payload would pass to the validator and, on receive,
+    # deep-copy.
+    assert [
+        (call.definition, call.top["params"] if "params" in call.top else call.top["input"])
+        for call in passes.judged
+    ] == [
+        ("Request", {}),
+        ("KernelBuildParams", {}),
+    ]
+    assert max(call.size for call in passes.judged) < SCHEMA_CALL_BYTES
 
 
 def test_connection_a_60_kib_message_is_received_with_one_parse_and_two_schema_receives(
@@ -986,6 +1015,14 @@ def test_connection_a_60_kib_message_is_received_with_one_parse_and_two_schema_r
 
     assert (passes.parses, passes.schema_receives) == (1, 2)
     assert (passes.serialisations, passes.limit_walks) == (0, 0)
+    # Each receive, and the check inside it, is given the envelope with its `result` elided, then the payload with
+    # its open `output` elided: the deep copy the receiver makes is of those, not of the 60 KiB of items.
+    received = [call for call in passes.judged if call.call == "schema_receives"]
+    assert [(call.definition, call.top.get("result", call.top.get("output"))) for call in received] == [
+        ("SuccessResponse", {}),
+        ("KernelBuildResult", {}),
+    ]
+    assert max(call.size for call in passes.judged) < SCHEMA_CALL_BYTES
 
 
 def test_connection_a_message_with_a_lone_surrogate_or_an_unsafe_integer_is_still_refused_in_an_open_object() -> (

@@ -13,6 +13,7 @@ import dataclasses
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_core.flow import boundary as boundary_module
@@ -690,13 +691,35 @@ def test_rewrite_links_closes_a_fence_only_with_a_run_as_long_as_its_opener() ->
 
 @dataclasses.dataclass
 class ScanWork:
-    """What one `rewrite_links` call read, counted at the four steps a quadratic scan would repeat. The counts
-    are the work of the call, and they don't depend on how fast the machine is."""
+    """What one `rewrite_links` call read, counted at the steps a quadratic scan would repeat. The counts are the
+    work of the call, and they don't depend on how fast the machine is."""
 
     runs_read: int = 0  # backtick runs the scan took from a line
     closer_lookups: int = 0  # looks for the run that closes a code span
+    index_probes: int = (
+        0  # entries of the sorted run indexes that those looks read: a binary search reads few
+    )
     escape_checks: int = 0  # checks of whether a run's first backtick follows a backslash
     quote_markers: int = 0  # attempts to match a block-quote marker
+
+
+class _Probed(list[int]):
+    """The sorted run indexes of one length, counting each entry a look-up reads: by index, by iteration (a
+    linear scan) or by slice (the entries of the copy)."""
+
+    def __init__(self, indexes: list[int], work: ScanWork) -> None:
+        super().__init__(indexes)
+        self._work = work
+
+    def __getitem__(self, item: Any) -> Any:
+        found = super().__getitem__(item)
+        self._work.index_probes += len(found) if isinstance(item, slice) else 1
+        return found
+
+    def __iter__(self) -> Iterator[int]:
+        for at in range(len(self)):
+            self._work.index_probes += 1
+            yield super().__getitem__(at)
 
 
 @pytest.fixture
@@ -722,9 +745,12 @@ def scan_work(monkeypatch: pytest.MonkeyPatch) -> ScanWork:
         work.escape_checks += 1
         return escaped(line, at)
 
+    probed: dict[int, tuple[list[int], _Probed]] = {}  # each list kept, so its id is not reused
+
     def counted_lookup(indexes: list[int], after: int) -> int | None:
         work.closer_lookups += 1
-        return next_run(indexes, after)
+        _, watched = probed.setdefault(id(indexes), (indexes, _Probed(indexes, work)))
+        return next_run(watched, after)
 
     monkeypatch.setattr(decisions, "_BACKTICK_RUN", Runs)
     monkeypatch.setattr(decisions, "_QUOTE_MARKER", Markers)
@@ -742,6 +768,7 @@ def test_rewrite_links_scans_a_long_backtick_run_once(scan_work: ScanWork) -> No
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
     assert (scan_work.runs_read, scan_work.closer_lookups, scan_work.escape_checks) == (1, 1, 1)
+    assert scan_work.index_probes == 1
 
 
 def test_rewrite_links_scans_many_distinct_runs_without_closers_with_one_lookup_each(
@@ -756,6 +783,7 @@ def test_rewrite_links_scans_many_distinct_runs_without_closers_with_one_lookup_
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
     assert (scan_work.runs_read, scan_work.closer_lookups, scan_work.escape_checks) == (2047, 2047, 2047)
+    assert scan_work.index_probes == 2047  # each look-up reads the one entry of its length's list
 
 
 @pytest.mark.parametrize(
@@ -763,33 +791,41 @@ def test_rewrite_links_scans_many_distinct_runs_without_closers_with_one_lookup_
     [
         pytest.param(
             "a " + "` " * 10_000,
-            (10_000, 5_000, 5_000, 5),
+            (10_000, 5_000, 5_000, 5, 71_809),
             id="ten-thousand-alternating-backticks-pair-up-into-5000-spans",
         ),
         pytest.param(
             "a " + "\\" * 10_000 + "`" * 100,
-            (1, 1, 1, 5),
+            (1, 1, 1, 5, 1),
             id="a-long-backslash-run-before-backticks-is-checked-once",
         ),
         pytest.param(
             ">" * 20_000,
-            (0, 0, 0, 2 * 20_000 + 5),
+            (0, 0, 0, 2 * 20_000 + 5, 0),
             id="twenty-thousand-quote-markers-are-each-matched-once-per-reading",
         ),
     ],
 )
 def test_rewrite_links_scans_a_dense_line_in_work_that_grows_with_its_length(
-    scan_work: ScanWork, line: str, expected_work: tuple[int, int, int, int]
+    scan_work: ScanWork, line: str, expected_work: tuple[int, int, int, int, int]
 ) -> None:
     """The line is a code fence's content, which only the quote markers of the fence check read, then a paragraph
     line that is read for code spans. The expected counts are literal: the quote markers are read once for each
-    reading of the line, and the runs, the lookups and the escape checks once for each run."""
+    reading of the line, and the runs, the lookups and the escape checks once for each run. The 10,000 alternating
+    backticks are one list of 10,000 run indexes, so each of the 5,000 look-ups is a binary search of about 14
+    entries (71,809 in all), where a scan from the start of the list would read millions."""
     text = "```\n" + line + "\n```\n" + line + "\n[a](DR-003-old.md)\n"
 
     rewritten = rewrite_links(text, FROM_DECISIONS, OLD, NEW)
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
-    work = (scan_work.runs_read, scan_work.closer_lookups, scan_work.escape_checks, scan_work.quote_markers)
+    work = (
+        scan_work.runs_read,
+        scan_work.closer_lookups,
+        scan_work.escape_checks,
+        scan_work.quote_markers,
+        scan_work.index_probes,
+    )
     assert work == expected_work
 
 
