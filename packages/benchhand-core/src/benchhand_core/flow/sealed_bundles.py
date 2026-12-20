@@ -16,7 +16,8 @@ as the reader re-hashed its listed files before it collected the packet. Each ou
 is in scope by the service-class table (`scope.in_scope`, IR-049; spec 007, FR-032) for the class of the record
 the version was sealed from, judged on the obligation as the packet's `expected` list gives it, so a known
 out-of-scope failure blocks nothing (FR-072). A class not known, a sealed record that doesn't read, or an
-obligation the packet doesn't give as a valid obligation keeps the row in scope (fail closed). No table says yet
+obligation the packet doesn't give as a valid obligation, or gives more than once, keeps the row in scope (fail
+closed). No table says yet
 which obligation is due at the version's stage, so every row is due. No row carries an accepted_not_verified
 acceptance. A manifest that doesn't read, has other bytes now or doesn't validate gives None
 for the whole version, so nothing on it is attributed, and `read_sealed_version` makes every kind of its bundles
@@ -30,6 +31,7 @@ choice keeps out of the clone is not.
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -57,16 +59,20 @@ _ROW_OUTCOMES: Mapping[str, ResultOutcome] = {
 
 
 def _obligations(data: Mapping[str, Any]) -> dict[str, Obligation]:
-    """The obligations a packet's `expected` list gives, by id; one that isn't a valid obligation is left out, so
-    its row stays in scope."""
+    """The obligations a packet's `expected` list gives, by id. One that isn't a valid obligation is left out, and
+    so is an id the list gives more than once, whatever its entries say, as which entry its outcome answers can't
+    be told: the rows of both stay in scope."""
     expected = data.get("expected")
+    entries = expected if isinstance(expected, list) else []
+    ids = Counter(entry.get("id") for entry in entries if isinstance(entry, Mapping))
     found: dict[str, Obligation] = {}
-    for entry in expected if isinstance(expected, list) else ():
+    for entry in entries:
         try:
             obligation = Obligation.model_validate(entry)
         except ValidationError:
             continue
-        found.setdefault(obligation.id, obligation)
+        if ids[obligation.id] == 1:
+            found[obligation.id] = obligation
     return found
 
 

@@ -62,7 +62,7 @@ from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.commitment_facts import BasisHistory, commitment_facts
 from benchhand_core.flow.decision_request import IntervalAcceptance, IntervalFacts, accepting_decision
 from benchhand_core.flow.definition import LoadedFlow
-from benchhand_core.flow.expected import SealedBundle, credited_check, failed_checks
+from benchhand_core.flow.expected import SealedBundle, applicable_status, credited_check, failed_checks
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.flow.gates import (
     DerivedGate,
@@ -322,14 +322,28 @@ def _is_full_bundle(label: str, bundle: str) -> bool:
     return name == FULL_CHECK_BUNDLE and folder.rsplit("/", 1)[-1] == label
 
 
-def _full_check(label: str, packets: Sequence[Packet]) -> FullCheckFacts | None:
-    """The full check of `label`: the packet of its `full` bundle. A packet of another version never counts
-    (FR-015)."""
+def _full_status(packet: Packet, bundles: Sequence[SealedBundle] | None) -> Outcome:
+    """The status a gate reads for the full check of `packet`: the one its sealed bundle's applicable rows show
+    (`expected.applicable_status`), so a fail known outside the version's scope blocks nothing (FR-072); the status
+    the packet claims when its bundle wasn't read, and unknown for a status that is no outcome, such as
+    not_assessed."""
+    found = next((bundle for bundle in bundles or () if bundle.path == packet.bundle), None)
+    status = None if found is None else applicable_status(found)
+    try:
+        return Outcome(packet.data["result"] if status is None else status)
+    except ValueError:
+        return Outcome.unknown
+
+
+def _full_check(
+    label: str, packets: Sequence[Packet], bundles: Sequence[SealedBundle] | None
+) -> FullCheckFacts | None:
+    """The full check of `label`: the packet of its `full` bundle, with the status its applicable rows show
+    (`_full_status`). A packet of another version never counts (FR-015)."""
     for packet in packets:
         if _is_full_bundle(label, packet.bundle):
-            status = Outcome(packet.data["result"])
             return FullCheckFacts(
-                status=status,
+                status=_full_status(packet, bundles),
                 version=label,
                 cases=[],
                 sweep=SweepFacts(unproved_intervals=[_SWEEP_NOT_ASSESSED]),
@@ -338,12 +352,12 @@ def _full_check(label: str, packets: Sequence[Packet]) -> FullCheckFacts | None:
 
 
 def _fast_check(bundle: SealedBundle, manifest_sha256: str | None) -> FastCheckFacts | None:
-    """`bundle` as the fast check that produced it (`expected.credited_check`), with the status its packet claims,
-    current when it is bound to the version's manifest and its seal verified; None when no check is credited with it
-    or its status is no outcome."""
+    """`bundle` as the fast check that produced it (`expected.credited_check`), with the status its applicable rows
+    show (`expected.applicable_status`), current when it is bound to the version's manifest and its seal verified;
+    None when no check is credited with it or its status is no outcome."""
     check = credited_check(bundle)
     try:
-        status = Outcome(bundle.result)
+        status = Outcome(applicable_status(bundle))
     except ValueError:
         return None
     if check is None:
@@ -427,7 +441,12 @@ def sealed_version(
         f"{packet.bundle}/result.json" for packet in packets if _is_full_bundle(label, packet.bundle)
     )
     return SealedVersion(
-        facts, _full_check(label, packets), stale, evidence, full_evidence=full, packets=tuple(packets)
+        facts,
+        _full_check(label, packets, reads.bundles),
+        stale,
+        evidence,
+        full_evidence=full,
+        packets=tuple(packets),
     )
 
 

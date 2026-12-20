@@ -19,9 +19,11 @@ import pytest
 import yaml
 from benchhand_contracts.models.flow.activation_schema import OutputFacts
 from benchhand_core.flow.activation import FAILED_NOT_DERIVED, read_sealed_version
+from benchhand_core.flow.definition import LoadedFlow
 from record.evidence.conftest import build, seal, seal_check, sha256
 
-from .test_transition import _packet, _record
+from .test_transition import _decide, _gates, _packet, _record
+from .test_transition import flow as flow  # noqa: F401 - the fixture
 
 INCOMPLETE = [{"id": "fast_checks.incomplete", "status": "fail", "current": False}]
 TST = "TST producer 1.0"
@@ -180,6 +182,40 @@ def test_a_failure_out_of_scope_for_the_sealed_versions_class_fails_no_check(lam
     assert sealed is not None
     assert (sealed.stale, len(sealed.packets)) == (frozenset(), 2)
     assert sealed.version.failed == ["build"]
+
+
+def test_an_obligation_the_packet_expects_twice_stays_in_scope_though_its_first_entry_is_out_of_scope(
+    lamp_arm: Path,
+) -> None:
+    """v1 is sealed from an appearance_concept record. Its build packet lists the CAD readback of LMP-0001 twice,
+    first at simulation_supported, which no appearance release resolves, then at cad_valid, which it does, and
+    fails it once: which entry the outcome answers can't be told, so it stays in scope and build failed."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("build",))
+    data = _packet(_record(lamp_arm), "fail")
+    (readback,) = data["expected"]
+    data["expected"] = [readback | {"level": "simulation_supported"}, readback | {"level": "cad_valid"}]
+    _write_check(lamp_arm, sha, "build", data, check="build")
+
+    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1")
+
+    assert sealed is not None
+    assert (sealed.stale, len(sealed.packets)) == (frozenset(), 1)
+    assert sealed.version.failed == ["build"]
+
+
+def test_a_full_check_whose_only_failure_is_out_of_scope_for_the_sealed_class_is_no_pending_void(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """v1 is sealed from an appearance_concept record, and its full check fails only a strength obligation, which
+    no appearance release resolves: the gate reads the status its applicable rows show, a pass, so the provisional
+    layout gate is full_passed, not a pending VOID, and v1 isn't ineligible (FR-072)."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("full",))
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _write_check(lamp_arm, sha, "full", _strength(_packet(_record(lamp_arm), "fail")))
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"
 
 
 def test_a_passing_bundle_fails_no_check(lamp_arm: Path) -> None:

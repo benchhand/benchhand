@@ -13,6 +13,7 @@ mismatch is likewise set as `current: false`. Each refusal is checked against a 
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -258,6 +259,31 @@ def test_a_required_set_that_is_not_derived_is_refused(
 
     assert _summary(refusal) == ("approval.provisional_checks_unknown", "/version")
     assert refusal.next_actions == ()
+
+
+def test_a_required_check_whose_only_failure_is_out_of_scope_gives_the_decision(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    """fits.stackup's bundle fails a row the version's service class keeps out of scope and passes the other: the
+    step reads the status its applicable rows show, a pass, so the failure blocks nothing (FR-072)."""
+    rows = (
+        BundleRow("fits.stackup@product", ResultOutcome.pass_, True, True, False),
+        BundleRow("fits.stackup@LMP-0001", ResultOutcome.fail, True, False, False),
+    )
+    bundles = (
+        _bundle(VERSION, "validate", "pass"),
+        replace(_bundle(VERSION, "fits.stackup", "fail"), rows=rows),
+    )
+    packets = [Packet(bundle.path, "cd" * 32, {"result": bundle.result}) for bundle in bundles]
+    facts = sealed_version(VERSION, "ef" * 32, packets, reads=BundleReads(bundles)).version
+    required = facts.model_copy(
+        update={"provisional_checks": ProvisionalChecks(items=["validate", "fits.stackup"])}
+    )
+
+    decision = _new(_context(lamp_arm, hybrid, Stage.layout, required), _request(to="parts", version=VERSION))
+
+    assert isinstance(decision.front, GateDecision)
+    assert decision.front.status.value == "provisional"
 
 
 @pytest.mark.parametrize(

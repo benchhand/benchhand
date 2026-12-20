@@ -347,6 +347,16 @@ def inconsistent(bundle: SealedBundle) -> bool:
     return bundle.result != _shown(bundle)
 
 
+def applicable_status(bundle: SealedBundle) -> str | None:
+    """The status a gate reads for ``bundle``: the one its applicable rows show, each due and in scope (FR-072),
+    so a fail known outside either scope blocks nothing, while a row whose scope can't be told is in scope and
+    counts. A bundle that claims no status, or whose claimed status contradicts its rows (``inconsistent``), keeps
+    the status it claims, as which of its rows are applicable can't be told."""
+    if bundle.result is None or inconsistent(bundle):
+        return bundle.result
+    return _shown(replace(bundle, rows=tuple(row for row in bundle.rows if row.due and row.in_scope)))
+
+
 def _counts_for(check: str, bundle: SealedBundle) -> bool:
     """Whether ``bundle`` is evidence of ``check``: it has the check's pinned identity, and its run is identified
     as ``check``'s (``_identifies``). A bundle never counts for a check other than the one it ran as, one that
