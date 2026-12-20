@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   supply-chain:
-    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@1c11cfe36d666ee59be64eee613edd1a374e4e91 # PIN-PENDING v1.10.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@1c11cfe36d666ee59be64eee613edd1a374e4e91 # v1.10.0 PIN-PENDING
     permissions:
       contents: read
     with:

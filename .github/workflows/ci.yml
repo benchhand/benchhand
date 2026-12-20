@@ -98,7 +98,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@1c11cfe36d666ee59be64eee613edd1a374e4e91 # PIN-PENDING v1.10.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@1c11cfe36d666ee59be64eee613edd1a374e4e91 # v1.10.0 PIN-PENDING
     permissions:
       contents: read
       actions: read
@@ -110,7 +110,7 @@ jobs:
   tier:
     needs: since
     if: ${{ !cancelled() }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@1c11cfe36d666ee59be64eee613edd1a374e4e91 # PIN-PENDING v1.10.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@1c11cfe36d666ee59be64eee613edd1a374e4e91 # v1.10.0 PIN-PENDING
     permissions:
       contents: read
     with:
@@ -183,7 +183,7 @@ jobs:
       # Best-effort: a failed step leaves `routes` empty, and every job it serves then runs on ubuntu-latest.
       - id: route
         continue-on-error: true
-        uses: sjors-agentic/ci-workflows/actions/route@1c11cfe36d666ee59be64eee613edd1a374e4e91 # PIN-PENDING v1.10.0
+        uses: sjors-agentic/ci-workflows/actions/route@1c11cfe36d666ee59be64eee613edd1a374e4e91 # v1.10.0 PIN-PENDING
         with:
           routes: ${{ steps.plan.outputs.routes }}
           pool-off: ${{ vars.POOL_OFF }}
@@ -620,7 +620,7 @@ jobs:
           uv sync --all-packages --locked
           uv run coverage combine coverage-shard-*.data
           { echo "### Line coverage"; echo; uv run coverage report --format=markdown --skip-covered; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: sjors-agentic/ci-workflows/actions/ci-gate@1c11cfe36d666ee59be64eee613edd1a374e4e91 # PIN-PENDING v1.10.0
+      - uses: sjors-agentic/ci-workflows/actions/ci-gate@1c11cfe36d666ee59be64eee613edd1a374e4e91 # v1.10.0 PIN-PENDING
         with:
           needs: ${{ toJSON(needs) }}
           plan: ${{ needs.changes.outputs.plan }}
