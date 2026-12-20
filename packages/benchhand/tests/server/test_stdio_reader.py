@@ -478,7 +478,9 @@ def test_nan_inside_an_arguments_value_is_left_to_the_chain(wire: Wire) -> None:
     assert wire.calls == [Call("a", {}, b'{"v":[NaN, Infinity]}')]
 
 
-def test_a_member_whose_nested_scan_ends_short_of_the_top_level_one_is_refused_unrewritten(wire: Wire) -> None:
+def test_a_member_whose_nested_scan_ends_short_of_the_top_level_one_is_refused_unrewritten(
+    wire: Wire,
+) -> None:
     """The top-level scan reads one ``params`` here and its nested scan closes it early: the scans disagree, so the
     line is refused unscanned (it isn't JSON, so ``-32700``) and never rewritten to expose the second object."""
     wire.send(
