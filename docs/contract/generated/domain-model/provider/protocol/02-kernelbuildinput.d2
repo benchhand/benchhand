@@ -62,7 +62,7 @@ direction: right
     class: owned
     label: "ExportTree  «type»"
     shape: sql_table
-    "model": "string" { constraint: "req" }
+    "model": "KernelModelName" { constraint: "req" }
     "product": "ExportTreeNode" { constraint: "req" }
     "scene": "ExportTreeNode" { constraint: "req" }
   }
@@ -84,7 +84,7 @@ direction: right
     class: owned
     label: "KernelBuildAssembleInput.outputs  «type»"
     shape: sql_table
-    "model": "string" { constraint: "req" }
+    "model": "KernelModelName" { constraint: "req" }
     "productStep": "KernelAbsPath" { constraint: "req" }
     "sceneStep": "KernelAbsPath" { constraint: "req" }
     "productGlb": "KernelAbsPath" { constraint: "req" }

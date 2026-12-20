@@ -4,11 +4,14 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateBuildJobOutput: ValidateFunction;
+export declare const validateBuildJobPartsOutput: ValidateFunction;
+export declare const validateBuildJobPartResult: ValidateFunction;
+export declare const validateBuildJobAssembleOutput: ValidateFunction;
 export declare const validateKernelProvider: ValidateFunction;
 export declare const validatePartsJobInput: ValidateFunction;
 export declare const validateAssembleJobInput: ValidateFunction;
 export declare const validateBuildJobArtifact: ValidateFunction;
 export declare const validateBuildJobPartArtifact: ValidateFunction;
 export declare const validateBuildJobModelArtifact: ValidateFunction;
-export declare const validateBuildJobModelName: ValidateFunction;
 export declare const validateBuildJobArtifactRole: ValidateFunction;

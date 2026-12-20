@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated
-from pydantic import ConfigDict, Field
+from typing import Annotated, Literal
+from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from ..provider import protocol_schema
 
@@ -17,6 +17,81 @@ class KernelProvider(Enum):
 
     kernel_cadquery = "kernel-cadquery"
     kernel_build123d = "kernel-build123d"
+
+
+class Error(ContractModel):
+    """
+    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    code: Annotated[str, Field(max_length=128, pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]
+    """
+    A finding or error code, such as kernel.glb_disagrees
+    """
+    message: Annotated[str, Field(max_length=4000, min_length=1)]
+    """
+    A message or a warning: 1 to 4,000 characters, as a $/log message
+    """
+    file: Annotated[str | None, Field(max_length=4096, min_length=1, pattern="^[^/\\\\][^\\\\]*$")] = None
+    """
+    The file, relative to the project root
+    """
+    line: Annotated[int | None, Field(ge=1)] = None
+
+
+class BuildJobPartResult(ContractModel):
+    """
+    One part's build as the provider reported it, the diagnostics of provider/protocol's KernelPartResult and not its record's path
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    status: protocol_schema.KernelPartStatus
+    seconds: Annotated[float | None, Field(ge=0.0)] = None
+    error: Error | None = None
+    """
+    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown
+    """
+    warnings: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1, max_length=4000)]], Field(max_length=64)
+    ]
+    """
+    Kernel warnings, for diagnosis only (FR-046)
+    """
+
+
+class Model(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    model: Annotated[str, Field(max_length=64, pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
+    """
+    An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
+    """
+
+
+class BuildJobAssembleOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Literal["assemble"]
+    kernel: protocol_schema.KernelIdentity
+    models: Annotated[list[Model], Field(max_length=8000, min_length=1)]
+    """
+    One per tree, in request order; the files are named by the artifacts, not here
+    """
 
 
 class BuildJobPartArtifact(ContractModel):
@@ -54,7 +129,7 @@ class BuildJobModelArtifact(ContractModel):
     )
     model: Annotated[str, Field(max_length=64, pattern="^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")]
     """
-    An exported model's name, an assembly or subassembly id or a part number: provider/protocol's KernelModelName written out, because that scalar is x-inline and so has no $defs entry to $ref. tests/test_kernel_contracts.py holds the two equal
+    An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
     """
     role: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9-]*$")]
     """
@@ -65,6 +140,19 @@ class BuildJobModelArtifact(ContractModel):
     A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
     """
     bytes: Annotated[int, Field(ge=0)]
+
+
+class BuildJobPartsOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Literal["parts"]
+    kernel: protocol_schema.KernelIdentity
+    parts: Annotated[list[BuildJobPartResult], Field(max_length=5000, min_length=1)]
+    """
+    One per requested part, in request order. A fail carries its error and a pass has none; neither carries a record path
+    """
 
 
 class PartsJobInput(ContractModel):
@@ -83,7 +171,7 @@ class PartsJobInput(ContractModel):
 
 class BuildJobResult(ContractModel):
     """
-    Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's KernelBuildResult output by reference, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor
+    Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's `kernel/build` output without any path, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor
     """
 
     model_config = ConfigDict(
@@ -92,29 +180,9 @@ class BuildJobResult(ContractModel):
         populate_by_name=True,
     )
     provider: KernelProvider
-    output: Annotated[
-        protocol_schema.KernelBuildPartsOutput | protocol_schema.KernelBuildAssembleOutput,
-        Field(
-            discriminator="stage",
-            examples=[
-                {
-                    "stage": "parts",
-                    "kernel": {"name": "cadquery", "version": "2.5.2"},
-                    "parts": [
-                        {
-                            "pn": "LMP-0004",
-                            "status": "pass",
-                            "seconds": 1.8,
-                            "warnings": [],
-                            "record": "parts/LMP-0004/build.json",
-                        }
-                    ],
-                }
-            ],
-        ),
-    ]
+    output: Annotated[BuildJobPartsOutput | BuildJobAssembleOutput, Field(discriminator="stage")]
     """
-    The provider's KernelBuildResult output, as it replied
+    What the provider replied, without any path: each part's diagnostics or each model's name, and the kernel
     """
     artifacts: Annotated[list[BuildJobPartArtifact | BuildJobModelArtifact], Field(max_length=32000)]
     """

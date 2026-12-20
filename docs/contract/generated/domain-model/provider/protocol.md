@@ -6,7 +6,7 @@ Message shapes of the benchhand provider protocol. Prose rules: docs/contract/pr
 
 ## Diagrams
 
-107 types in 12 diagrams.
+109 types in 13 diagrams.
 
 ### 1. `protocol`
 
@@ -236,11 +236,18 @@ Relationships in diagram 12:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
 | KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
 | KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
+
+### 13. `KernelBuildPartResult`
+
+![Diagram 13 of provider/protocol, KernelBuildPartResult: the table below lists its relationships](protocol/13-kernelbuildpartresult.svg)
+
+Diagram 13 has no relationships.
 
 Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md), [`model/diff`](../model/diff.md), [`provider/freecad-job`](freecad-job.md).
 
@@ -403,7 +410,7 @@ One exported model's product and scene trees, from spec 006's resolver (research
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `model` | `string` | yes | An exported model: an assembly or subassembly id, or a part number |
+| `model` | `KernelModelName` | yes |  |
 | `product` | `ExportTreeNode` | yes |  |
 | `scene` | `ExportTreeNode` | yes |  |
 
@@ -434,7 +441,7 @@ In diagram 2.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `model` | `string` | yes | An exported model: an assembly or subassembly id, or a part number |
+| `model` | `KernelModelName` | yes |  |
 | `productStep` | `KernelAbsPath` | yes |  |
 | `sceneStep` | `KernelAbsPath` | yes |  |
 | `productGlb` | `KernelAbsPath` | yes |  |
@@ -882,7 +889,7 @@ In diagram 6.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `model` | `string` | yes | An exported model: an assembly or subassembly id, or a part number |
+| `model` | `KernelModelName` | yes |  |
 | `files` | `KernelFileRef[1..4]` | yes |  |
 
 ### `KernelStepQueryValues` «union»
@@ -1260,6 +1267,31 @@ In diagram 12.
 | `mass_g` | `number` | no | Absent when the part has no density |
 | `centre_mm` | `number[3]` | yes |  |
 
+### `KernelPartDiagnostics`
+
+In diagram 12.
+
+What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `status` | `KernelPartStatus = pass\|fail` | yes |  |
+| `seconds` | `number` | no |  |
+| `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown |
+| `warnings` | `KernelText[0..64]` | yes | Kernel warnings, for diagnosis only (FR-046) |
+
+### `KernelPartDiagnostics.error`
+
+In diagram 12.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | `KernelCode` | yes |  |
+| `message` | `KernelText` | yes |  |
+| `file` | `string` | no | The file, relative to the project root |
+| `line` | `integer` | no |  |
+
 ### `CliRunInput`
 
 In diagram 12.
@@ -1333,7 +1365,7 @@ In diagram 12.
 
 ### `KernelBuildPartResult`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1344,7 +1376,7 @@ In diagram 12.
 
 ### `CadAppUnfoldInput`
 
-In diagram 12.
+In diagram 13.
 
 What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
 
