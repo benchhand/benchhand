@@ -117,8 +117,18 @@ Expected:
 - a sealed assembly with a `place` and no `retained_by` reads with no error;
 - the upgrade opens no path: it takes text and returns text.
 
-Migrate is deprecated (owner decision 003-Q4), so no migrate row or YAML splice is built. The record-migration
-epic's notes hold the three conversions and the two splices for a future apply.
+Migrate is deprecated (owner decision 003-Q4), and its write is still refused: only the dry run runs, and no code
+path writes under `hw/`. Three rows of `record/migrate/rules.py` are registered for this spec's forms, and the dry run
+reports them:
+
+- `assembly-bench-unit` is the one conversion. It gives each bench unit a record subassembly and adds `sub_build` to
+  the bench step and to the unit's steps.
+- `assembly-bench-sub-build` is a refusal. A bench step with no `sub_build` is refused until the user names the
+  sub-build it opens. It yields to `assembly-bench-unit`.
+- `assembly-place-retained-by` is a refusal. A `place` step whose `retained_by` is one step id is refused until the
+  user writes it as a list.
+
+The record-migration epic's notes hold the splices for a future apply.
 
 At the phase review, copy the test project's record into a `mktemp -d` folder, check that no symlink in the copy
 resolves outside it, and apply the documented hand edits there (kinds design, "Test project outcome"), the
