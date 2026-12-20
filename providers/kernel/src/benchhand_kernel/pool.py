@@ -5,8 +5,9 @@
 """The per-part worker pool of the kernel providers (spec 016, FR-011, FR-018, FR-019, FR-066 to FR-068; research R8).
 
 A ``Pool`` runs each part in a worker process of its own, at most ``worker_count`` of them at once: the smallest of
-the workers the host granted (``kernel.build_workers``, 4 when none is given), the CPU count and the number of
-parts. Results come back in request order, whichever part finished first.
+the workers the host granted (``kernel.build_workers``, 4 when none is given), the CPUs the provider may run on
+(its affinity set, so ``taskset`` and a cpuset count) and the number of parts. Results come back in request order,
+whichever part finished first.
 
 - **Working directory.** A part's working directory is its own scratch folder, ``outDir/scratch/<pn>/``, and its
   deliverables go to ``outDir/parts/<pn>/``, which the host made. The pool removes every scratch folder before
@@ -14,7 +15,8 @@ parts. Results come back in request order, whichever part finished first.
   model that writes outside its folder is a mistake this contains, not abuse it stops (ADR-0026).
 - **One part's failure.** A part whose model raises fails alone, with the same type, message and place a serial run
   gives. A worker that dies fails the part it was running with ``kernel.worker_died``; its queued siblings run on
-  a replacement worker.
+  a replacement worker. A part whose scratch folder can't be made (a full disk, say) fails alone with
+  ``kernel.scratch_failed`` and never runs; the slot keeps its worker for the next part.
 - **Reuse.** A worker takes another part only after it has restored its working directory, the SDK's report state
   and descriptors 1 and 2 (``worker.reset``). One whose reset fails is discarded, and a replacement takes its place.
 - **Process groups.** Each worker is started by a guard that leads a session and a process group of its own
@@ -61,15 +63,26 @@ PART_STOPPED = "kernel.part_stopped"
 """The code of a part whose worker was still running it when the run's deadline passed."""
 PART_UNREACHED = "kernel.part_unreached"
 """The code of a part no worker took before the run's deadline."""
+SCRATCH_FAILED = "kernel.scratch_failed"
+"""The code of a part whose scratch folder couldn't be made, so it never ran."""
 PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 SCRATCH = "scratch"
 
 
+def usable_cpus() -> int:
+    """The CPUs this process may run on: its affinity set where the platform has one (``taskset``, a cpuset), else
+    the CPU count."""
+    try:
+        return len(os.sched_getaffinity(0)) or 1
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
 def worker_count(parts: int, granted: int | None = None, cpus: int | None = None) -> int:
-    """The workers a run of ``parts`` parts uses: the smallest of ``granted`` (4 when None), the CPU count and
-    ``parts``, and at least one."""
+    """The workers a run of ``parts`` parts uses: the smallest of ``granted`` (4 when None), the CPUs this process
+    may use (``usable_cpus``) and ``parts``, and at least one."""
     limit = DEFAULT_WORKERS if granted is None else granted
-    return max(1, min(limit, cpus if cpus is not None else (os.cpu_count() or 1), parts))
+    return max(1, min(limit, cpus if cpus is not None else usable_cpus(), parts))
 
 
 class PoolCancelled(Exception):
@@ -369,8 +382,15 @@ class Pool:
         part's outcome."""
         started = time.monotonic()
         scratch = self.out_dir / SCRATCH / job.pn
-        scratch.mkdir(parents=True, exist_ok=True)
         pid = worker.pid if worker is not None else None
+        try:
+            scratch.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            why = f"the scratch folder of {job.pn} couldn't be made: {error.strerror or error}"
+            failure = PartFailure(SCRATCH_FAILED, type(error).__name__, why, "")
+            return worker, PartOutcome(
+                job.pn, False, error=failure, seconds=time.monotonic() - started, pid=pid
+            )
         try:
             worker = worker or _Worker(
                 self.out_dir, self._death_read, self.work, self.sys_path, self._cancel.is_set, self._stop_at

@@ -242,11 +242,13 @@ def test_diff_reports_any_failure_as_an_error_row_and_keeps_going(snapshot: Snap
 def test_one_slow_part_is_unknown_and_the_others_are_exact(
     snapshot: Snapshot, slow_pair: tuple[Any, Any]
 ) -> None:
+    """The fast parts come first in the request, so a single worker runs them before the slow part: the case holds
+    on one CPU as on many."""
     rows, seconds = snapshot.diff(
         [
-            snapshot.pair("SLW-0001", *slow_pair),
             snapshot.pair("FST-0002", box(A, B), box((5, 0, 0), (15, 10, 10))),
             snapshot.pair("FST-0003", box(A, B), box(A, B)),
+            snapshot.pair("SLW-0001", *slow_pair),
         ],
         SLOW_BUDGET_S,
     )
@@ -262,8 +264,8 @@ def test_one_slow_part_is_unknown_and_the_others_are_exact(
 def test_parts_queued_behind_slow_parts_are_unknown_and_never_unchanged(
     snapshot: Snapshot, slow_pair: tuple[Any, Any]
 ) -> None:
-    """Four slow parts fill every worker, so the identical parts queued behind them are never reached: each is
-    unknown with the reason budget, never unchanged (SC-008)."""
+    """Four slow parts take every worker the provider has, one on one CPU, so the identical parts queued behind them
+    are never reached: each is unknown with the reason budget, never unchanged (SC-008)."""
     slow = [snapshot.pair(f"SLW-000{number}", *slow_pair) for number in range(1, 5)]
     queued = [snapshot.pair(f"QUE-000{number}", box(A, B), box(A, B)) for number in range(1, 3)]
     rows, seconds = snapshot.diff([*slow, *queued], SLOW_BUDGET_S)
