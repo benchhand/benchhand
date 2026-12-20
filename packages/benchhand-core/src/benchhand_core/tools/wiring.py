@@ -94,6 +94,16 @@ def _provider_cli(tool: str) -> BodyFactory:
     return factory
 
 
+def _env_doctor(inputs: RunInputs) -> ToolBody:
+    """The ``env.doctor`` body over the run's provider host, the ``providers`` of the edge's inputs, and the CLI's
+    core command names, their ``reserved_names``, which no provider is mounted under (spec 009, FR-053). An edge with
+    no host, such as a run outside a project, gives no provider checks."""
+    host = getattr(inputs, "providers", None)
+    if not isinstance(host, ProviderHost):
+        return env_doctor_body(inputs)
+    return env_doctor_body(inputs, providers=host, reserved=getattr(inputs, "reserved_names", frozenset()))
+
+
 def built_factory(make: Callable[[], ToolBody]) -> BodyFactory:
     """A factory of the body ``make`` builds, run with the record YAML bound the run resolved in force."""
 
@@ -174,7 +184,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.list": config_list_body,
         "config.set": config_set_body,
         "contracts.describe": _placeholder("contracts.describe"),  # STUB(bhn-o6zcf)
-        "env.doctor": env_doctor_body,
+        "env.doctor": _env_doctor,
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
         "env.warm": _not_built("env.warm"),  # STUB(bhn-mol-rk7c.1)
         "evidence.assess": _evidence_assess,
