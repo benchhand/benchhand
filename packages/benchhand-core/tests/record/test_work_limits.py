@@ -14,6 +14,8 @@ counted from one snapshot of the folders that hold a part.yaml, and only those a
 between the count and the reads isn't read.
 The byte, depth and alias bounds are the record reader's (`store.byte_limit`, `MAX_DOCUMENT_DEPTH`, `YAML_ALIASES`);
 the reference and part-file counts are `store.ANNOTATION_REFERENCES` and `store.PROFILE_PART_FILES`.
+The bound tests patch the two counts small where their rules consume them, as the part-listing tests below do, so no
+test builds a full-size record; `test_the_shipped_work_bounds_are_the_specified_values` pins the shipped values.
 
 The annotation rules are read through `validate`, the one entry that reads `design/annotations.yaml`; the profile
 check through `check_profile`. A record with 2,000 parts is the lamp arm's first part copied under new numbers."""
@@ -34,13 +36,7 @@ from benchhand_core.record.profile import check
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.rules import annotation_index, annotations
 from benchhand_core.record.rules.assembly import Inventory
-from benchhand_core.record.store import (
-    ANNOTATION_REFERENCES,
-    MAX_DOCUMENT_DEPTH,
-    PROFILE_PART_FILES,
-    YAML_ALIASES,
-    byte_limit,
-)
+from benchhand_core.record.store import MAX_DOCUMENT_DEPTH, YAML_ALIASES, byte_limit
 from benchhand_core.record.validate import validate
 
 from record.annotation_support import sourced
@@ -53,6 +49,8 @@ WORK_LIMIT = "record.work_limit"
 DANGLING = "annotations.dangling_reference"
 FIXTURE = Path(__file__).parent / "annotation_fixtures" / "annotations.yaml"
 BYTES = byte_limit(ANNOTATIONS)
+REFERENCES = WorkLimit(store.ANNOTATION_REFERENCES.name, 20, store.ANNOTATION_REFERENCES.counted)
+PART_FILES = WorkLimit(store.PROFILE_PART_FILES.name, 5, store.PROFILE_PART_FILES.counted)
 
 
 def _at(findings: list[Finding], path: str) -> list[tuple[str, str, str | None]]:
@@ -123,11 +121,37 @@ def lamp_arm(lamp_arm: Path) -> Path:
 
 
 @pytest.fixture
+def small_references(monkeypatch: pytest.MonkeyPatch) -> WorkLimit:
+    """The annotation rules with their reference bound patched to `REFERENCES`, where they consume it."""
+    monkeypatch.setattr(annotations, "ANNOTATION_REFERENCES", REFERENCES)
+    return REFERENCES
+
+
+@pytest.fixture
+def small_part_files(monkeypatch: pytest.MonkeyPatch) -> WorkLimit:
+    """The profile check with its part-file bound patched to `PART_FILES`, where it consumes it."""
+    monkeypatch.setattr(check, "PROFILE_PART_FILES", PART_FILES)
+    return PART_FILES
+
+
+@pytest.fixture
 def printing(tmp_path: Path, migrated_trees: dict[str, Path]) -> Path:
     """The lamp-arm record, whose parts plan FDM, with its profile recorded at every default."""
     root = tmp_path / "printing"
     shutil.copytree(migrated_trees["lamp-arm"], root / "design")
     return _recorded(root)
+
+
+def test_the_shipped_work_bounds_are_the_specified_values() -> None:
+    """The patched tests below prove the bound logic at a small value; this pins the values spec 005 FR-083
+    names, and that each rule reads the shipped object rather than a value of its own."""
+    assert (store.PROFILE_PART_FILES.name, store.PROFILE_PART_FILES.value) == ("record.max_profile_part_files", 2_000)
+    assert (store.ANNOTATION_REFERENCES.name, store.ANNOTATION_REFERENCES.value) == (
+        "record.max_annotation_references",
+        10_000,
+    )
+    assert check.PROFILE_PART_FILES is store.PROFILE_PART_FILES
+    assert annotations.ANNOTATION_REFERENCES is store.ANNOTATION_REFERENCES
 
 
 # --- the byte, depth and alias bounds of the reader ------------------------------------------------------
@@ -195,29 +219,33 @@ def test_a_product_file_with_an_alias_chain_past_the_bound_gives_one_work_limit_
 # --- the reference bound of the annotation rules ---------------------------------------------------------
 
 
+@pytest.mark.usefixtures("small_references")
 def test_an_annotations_file_with_one_reference_past_the_bound_gives_one_work_limit_and_no_other_finding(
     lamp_arm: Path,
 ) -> None:
-    _write(lamp_arm, _removals(ANNOTATION_REFERENCES.value + 1))
+    _write(lamp_arm, _removals(REFERENCES.value + 1))
     assert (lamp_arm / ANNOTATIONS).stat().st_size < BYTES.value
     assert _at(validate(lamp_arm), ANNOTATIONS) == [(WORK_LIMIT, "error", "record.max_annotation_references")]
 
 
+@pytest.mark.usefixtures("small_references")
 def test_an_annotations_file_at_the_reference_bound_gives_one_dangling_reference_per_edit(
     lamp_arm: Path,
 ) -> None:
-    _write(lamp_arm, _removals(ANNOTATION_REFERENCES.value - 1))  # and its set's subject
+    _write(lamp_arm, _removals(REFERENCES.value - 1))  # and its set's subject
     findings = [item for item in validate(lamp_arm) if item.path == ANNOTATIONS]
-    assert Counter(item.code for item in findings) == {DANGLING: 9_999}
-    assert len({(item.code, item.pointer) for item in findings}) == 9_999
+    assert Counter(item.code for item in findings) == {DANGLING: REFERENCES.value - 1}
+    assert len({(item.code, item.pointer) for item in findings}) == REFERENCES.value - 1
     assert {item.severity.value for item in findings} == {"error"}
 
 
+@pytest.mark.usefixtures("small_references")
 def test_a_set_subject_counts_against_the_reference_bound(lamp_arm: Path) -> None:
-    _write(lamp_arm, _removals(ANNOTATION_REFERENCES.value))
+    _write(lamp_arm, _removals(REFERENCES.value))
     assert _at(validate(lamp_arm), ANNOTATIONS) == [(WORK_LIMIT, "error", "record.max_annotation_references")]
 
 
+@pytest.mark.usefixtures("small_references")
 def test_an_over_bound_annotations_file_is_refused_before_any_reference_is_resolved(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -233,24 +261,26 @@ def test_an_over_bound_annotations_file_is_refused_before_any_reference_is_resol
     monkeypatch.setattr(annotations, "_edit_refs", spy("_edit_refs", annotations._edit_refs))
     monkeypatch.setattr(annotation_index, "index", spy("index", annotation_index.index))
     monkeypatch.setattr(Inventory, "resolve", spy("resolve", Inventory.resolve))
-    _write(lamp_arm, _removals(ANNOTATION_REFERENCES.value + 1))
+    _write(lamp_arm, _removals(REFERENCES.value + 1))
     assert _at(validate(lamp_arm), ANNOTATIONS) == [(WORK_LIMIT, "error", "record.max_annotation_references")]
     assert "_edit_refs" not in resolved
     assert "index" not in resolved
 
 
+@pytest.mark.usefixtures("small_references")
 def test_notes_that_name_no_reference_count_against_the_bound_so_no_code_passes_it(lamp_arm: Path) -> None:
-    _write(lamp_arm, _notes(ANNOTATION_REFERENCES.value))
+    _write(lamp_arm, _notes(REFERENCES.value))
     assert _at(validate(lamp_arm), ANNOTATIONS) == [(WORK_LIMIT, "error", "record.max_annotation_references")]
-    _write(lamp_arm, _notes(ANNOTATION_REFERENCES.value + 2))
+    _write(lamp_arm, _notes(REFERENCES.value + 2))
     assert _at(validate(lamp_arm), ANNOTATIONS) == [(WORK_LIMIT, "error", "record.max_annotation_references")]
 
 
+@pytest.mark.usefixtures("small_references")
 def test_notes_within_the_bound_give_one_duplicate_id_per_repeat(lamp_arm: Path) -> None:
-    _write(lamp_arm, _notes(ANNOTATION_REFERENCES.value - 1))
+    _write(lamp_arm, _notes(REFERENCES.value - 1))
     findings = [item for item in validate(lamp_arm) if item.path == ANNOTATIONS]
-    assert Counter(item.code for item in findings) == {"annotations.duplicate_id": 9_998}
-    assert len({item.pointer for item in findings}) == 9_998
+    assert Counter(item.code for item in findings) == {"annotations.duplicate_id": REFERENCES.value - 2}
+    assert len({item.pointer for item in findings}) == REFERENCES.value - 2
 
 
 # --- the part-file bound of the profile check ------------------------------------------------------------
@@ -269,10 +299,11 @@ def _opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return opened
 
 
+@pytest.mark.usefixtures("small_part_files")
 def test_a_record_past_the_part_file_bound_gives_one_work_limit_and_nothing_else(
     printing: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _printing_parts(printing, PROFILE_PART_FILES.value + 1)
+    _printing_parts(printing, PART_FILES.value + 1)
     opened = _opened(monkeypatch)
     assert [
         (item.code, item.severity.value, item.path, item.subject) for item in check_profile(printing)
@@ -285,7 +316,7 @@ def test_a_part_added_after_the_parts_are_counted_is_never_read(
 ) -> None:
     """A normal edit adds a part past the bound once the parts folder is listed: the check reads no more parts than
     the bound, since it counts and reads them from one listing."""
-    bound = WorkLimit(PROFILE_PART_FILES.name, 3, PROFILE_PART_FILES.counted)
+    bound = WorkLimit(store.PROFILE_PART_FILES.name, 3, store.PROFILE_PART_FILES.counted)
     monkeypatch.setattr(check, "PROFILE_PART_FILES", bound)
     _printing_parts(printing, bound.value)
     source = (printing / PARTS / "LMP-0001" / "part.yaml").read_text(encoding="utf-8")
@@ -311,7 +342,7 @@ def test_a_part_file_saved_into_a_listed_empty_folder_after_the_count_is_never_o
 ) -> None:
     """At the bound, an empty part folder is listed with the parts, and an editor saves a part.yaml into it once
     they are counted: the pass reads the part files it counted and no other, so that file is never opened."""
-    bound = WorkLimit(PROFILE_PART_FILES.name, 3, PROFILE_PART_FILES.counted)
+    bound = WorkLimit(store.PROFILE_PART_FILES.name, 3, store.PROFILE_PART_FILES.counted)
     monkeypatch.setattr(check, "PROFILE_PART_FILES", bound)
     _printing_parts(printing, bound.value)
     empty = printing / PARTS / "LMP-0004"
@@ -332,11 +363,12 @@ def test_a_part_file_saved_into_a_listed_empty_folder_after_the_count_is_never_o
     assert Counter(item.code for item in findings) == {"profile.conflict": bound.value}
 
 
+@pytest.mark.usefixtures("small_part_files")
 def test_a_record_at_the_part_file_bound_gives_one_conflict_per_part(printing: Path) -> None:
-    _printing_parts(printing, PROFILE_PART_FILES.value)
+    _printing_parts(printing, PART_FILES.value)
     findings = check_profile(printing)
-    assert Counter(item.code for item in findings) == {"profile.conflict": 2_000}
-    assert len({(item.path, item.pointer) for item in findings}) == 2_000
+    assert Counter(item.code for item in findings) == {"profile.conflict": PART_FILES.value}
+    assert len({(item.path, item.pointer) for item in findings}) == PART_FILES.value
 
 
 # --- the lamp arm stays under every bound ----------------------------------------------------------------
