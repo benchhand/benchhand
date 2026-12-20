@@ -323,6 +323,9 @@ def plant_stamp(scratch_root: Path, root: Path) -> None:
     )
 
 
+_STAMPED_SEEDS: dict[tuple[Path, Path], Path] = {}
+
+
 @dataclass(frozen=True)
 class TreeDamage:
     """F6's preparation: a fresh copy of ``seed`` with a current stamp and the example's damages, on ``files``."""
@@ -331,10 +334,21 @@ class TreeDamage:
     scratch_root: Path
     files: tuple[str, ...]
 
+    def _stamped_seed(self) -> Path:
+        """The seed with its current stamp planted, made once for this seed and scratch folder: the stamp is the same
+        for every example, and forming it costs about a second (a git index capture and an assessment)."""
+        key = (self.seed, self.scratch_root)
+        template = _STAMPED_SEEDS.get(key)
+        if template is None or not template.is_dir():
+            template = self.scratch_root / f"stamped-seed-{len(_STAMPED_SEEDS)}"
+            fresh_copy(self.scratch_root, self.seed, template)
+            plant_stamp(self.scratch_root, template)
+            _STAMPED_SEEDS[key] = template
+        return template
+
     def prepare(self, root: Path, value: Any) -> Prepared:
         damages = parse_damages(value, self.files)
-        fresh_copy(self.scratch_root, self.seed, root)
-        plant_stamp(self.scratch_root, root)
+        fresh_copy(self.scratch_root, self._stamped_seed(), root)
         for damage in damages:
             damage_tree(self.scratch_root, root, damage)
         kept = tuple(damage.file for damage in damages if damage.kind in CONTENT_DAMAGES)
