@@ -28,7 +28,10 @@ What the gate state proposes, in order:
    the question for the owner, with `needs_user` true: one with K attempts in a row on changed inputs, and one whose
    count can't be established, as an absent count never keeps a finding from the owner. The findings are those of
    `version`, or of every version the call read when it names none (fail closed). They come after whatever the
-   gate state gives, a hand-edited stage's step included, and concern the project as a whole.
+   gate state gives, a hand-edited stage's step included, and concern the project as a whole. Each question names
+   the finding's producer bundle and manifest, so two bundles that give the same finding id and code get two. A
+   transition result, a refusal or a write, lists the same questions after its own next actions
+   (`with_escalations`).
 
 A step names `to`, and the version: a staged gate's recorded step names the version its provisional decision is
 on, a plain edge none, and any other gate step `version`. Whether it waits for the user is the gate's own rule
@@ -617,14 +620,16 @@ def _bound(context: GateContext, step: _Step, judged: GateAction) -> _Found:
 
 def _escalation(label: str, finding: FindingFacts) -> EnvelopeNextAction:
     """The question for the owner about `finding` on `label`, which goes to chat (FR-070). It names the finding by
-    its code and id, and quotes no value of it."""
+    its code and id and the producer bundle and manifest that hold it, so two bundles that give the same id and code
+    each get their own question (`_call`), and quotes no value of it."""
     if finding.attempts is None:
         why = "its attempts in a row can't be counted, so the engine can't tell whether it is stuck"
     else:
         why = f"it is still {finding.outcome.value} after {finding.attempts} attempts in a row on changed inputs"
+    producer = f"{finding.producer.bundle} (manifest sha256 {finding.producer.manifest_sha256})"
     reason = (
-        f"Ask the owner in chat about finding {finding.id} ({finding.code}) on {label}: {why}. Its route doesn't "
-        "take it further without the owner."
+        f"Ask the owner in chat about finding {finding.id} ({finding.code}) of {producer} on {label}: {why}. Its "
+        "route doesn't take it further without the owner."
     )
     return EnvelopeNextAction(tool=GUIDE_TOOL, reason=reason, needs_user=True)
 
@@ -638,6 +643,23 @@ def _escalations(context: GateContext, version: str | None) -> list[_Found]:
         for label in labels
         for finding in context.escalated.get(label, ())
     ]
+
+
+def with_escalations(
+    actions: Sequence[GateAction], context: GateContext, version: str | None
+) -> tuple[GateAction, ...]:
+    """`actions` in order, then the owner's question for each finding of `version` that goes to chat, or of every
+    version the call read when it names none (`_escalations`), each bound to its version and to no gate, and each
+    question once and none that `actions` lists already (`_call`): what a transition result lists after its own
+    next actions, a refusal's and a write's alike (FR-040, FR-070)."""
+    seen = {_call(found.action) for found in actions}
+    kept = list(actions)
+    for found in _escalations(context, version):
+        key = _call(found.action)
+        if key not in seen:
+            seen.add(key)
+            kept.append(GateAction(found.action, None, found.version))
+    return tuple(kept)
 
 
 def _attributed(context: GateContext, version: str | None, preflight: Preflight) -> list[_Found]:

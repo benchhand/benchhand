@@ -184,6 +184,7 @@ from benchhand_core.flow.next_actions import (
     traced_edges,
     unapproved_edges,
     vetted_gate_actions,
+    with_escalations,
     withdrawn_decision,
 )
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
@@ -1817,6 +1818,25 @@ def _fresh(
     )
 
 
+def _asked(call: TransitionState, result: FlowResult) -> FlowResult:
+    """`result` with the owner's question for each finding of the call's version that goes to chat, the ones its
+    `_load` derived, after its own next actions and each with no gate and its version (`with_escalations`; FR-040,
+    FR-070): a refusal and a write alike. An error, or a call whose record didn't read, lists none."""
+    if result.status is EnvelopeStatus.error or call.context is None:
+        return result
+    given = zip(result.next_actions, result.origins, result.bindings, strict=True)
+    own = tuple(GateAction(action, gate, version) for action, gate, version in given)
+    actions = with_escalations(own, call.context, call.version)
+    if len(actions) == len(own):
+        return result
+    return dataclasses.replace(
+        result,
+        next_actions=tuple(found.action for found in actions),
+        origins=tuple(found.gate for found in actions),
+        bindings=tuple(found.version for found in actions),
+    )
+
+
 def _file_failure(failure: FlowFileError | RecordTooLargeError) -> FlowResult:
     found = (failure.finding(),) if isinstance(failure, FlowFileError) else tuple(failure.findings())
     return FlowResult(EnvelopeStatus.error, None, findings=found)
@@ -1831,7 +1851,7 @@ def _once(
     try:
         with call.boundary.write([PRODUCT]) as session:
             call.session = session
-            result = _run(call)
+            result = _asked(call, _run(call))
             findings = (*call.notes, *result.findings)
             return dataclasses.replace(result, findings=findings, records=session.state.records)
     except JournalRefusedError as refusal:
@@ -1947,7 +1967,9 @@ def transition(
     """The one call that moves the flow (FR-008): from the project's current stage along the edge `to` names, or the
     only edge there is, with the approval `request` carries when the edge's gate needs one. The project is read and
     written under the write boundary's lock. The call is judged on the record its pending VOIDs leave, and a call
-    that every step allows writes those VOIDs and its own step in one record transaction (FR-017)."""
+    that every step allows writes those VOIDs and its own step in one record transaction (FR-017). Its result, a
+    refusal or a write, lists the owner's question for each finding of `version` that goes to chat after its own
+    next actions (`_asked`; FR-040, FR-070)."""
     return _refreshed(state, _once(state, to, version, request))
 
 
