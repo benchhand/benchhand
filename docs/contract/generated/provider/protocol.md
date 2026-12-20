@@ -1435,7 +1435,8 @@ Example:
       "status": "pass",
       "seconds": 1.8,
       "warnings": [],
-      "record": "parts/LMP-0004/build.json"
+      "record": "parts/LMP-0004/build.json",
+      "sourceSha256": "5444444444444444444444444444444444444444444444444444444444444444"
     }
   ]
 }
@@ -1470,14 +1471,16 @@ Example:
       "warnings": [
         "fillet radius clamped to 0.4 mm on a cosmetic edge"
       ],
-      "record": "parts/LMP-0003/build.json"
+      "record": "parts/LMP-0003/build.json",
+      "sourceSha256": "5333333333333333333333333333333333333333333333333333333333333333"
     },
     {
       "pn": "LMP-0006",
       "status": "pass",
       "seconds": 1.1,
       "warnings": [],
-      "record": "parts/LMP-0006/build.json"
+      "record": "parts/LMP-0006/build.json",
+      "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666"
     },
     {
       "pn": "LMP-0007",
@@ -1516,6 +1519,7 @@ Type: object
 | `error.file` | string | no | The file, relative to the project root `minLength: 1`, `maxLength: 4096`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
 | `error.line` | integer | no | `minimum: 1` |
 | `warnings` | array of [`KernelText`](#kerneltext) | yes | Kernel warnings, for diagnosis only (FR-046) `maxItems: 64` |
+| `sourceSha256` | [`Sha256`](#sha256) | no | The sha256 of the model.py bytes the provider read and executed for the part, which a pass states. The host credits the part only when it is the sha256 its plan holds for that model.py, and its staged row's source_sha256 is that digest (FR-020) |
 
 No other properties are allowed.
 
@@ -1550,7 +1554,7 @@ Example:
 
 ### `KernelPartResult`
 
-One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
+One part's build. A fail carries its error and no record, and a pass its record, the sha256 of the model source it executed, and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
 
 Type: object
 
@@ -1565,6 +1569,7 @@ Type: object
 | `error.file` | string | no | The file, relative to the project root `minLength: 1`, `maxLength: 4096`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
 | `error.line` | integer | no | `minimum: 1` |
 | `warnings` | array of [`KernelText`](#kerneltext) | yes | Kernel warnings, for diagnosis only (FR-046) `maxItems: 64` |
+| `sourceSha256` | [`Sha256`](#sha256) | no | The sha256 of the model.py bytes the provider read and executed for the part, which a pass states. The host credits the part only when it is the sha256 its plan holds for that model.py, and its staged row's source_sha256 is that digest (FR-020) |
 | `record` | string | no | The part's PartBuildRecord, the request's outputs.record relative to `outDir` `minLength: 1`, `maxLength: 4096`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
 
 No other properties are allowed.
@@ -1592,7 +1597,8 @@ Condition:
   },
   "else": {
     "required": [
-      "record"
+      "record",
+      "sourceSha256"
     ],
     "not": {
       "required": [
@@ -1626,7 +1632,8 @@ Example:
   "pn": "LMP-0006",
   "status": "pass",
   "warnings": [],
-  "record": "parts/LMP-0006/build.json"
+  "record": "parts/LMP-0006/build.json",
+  "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666"
 }
 ```
 

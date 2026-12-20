@@ -8,7 +8,11 @@ A model is a Python file with a ``PARAMS`` dict of defaults and ``build(params)`
 module imports no kernel: the adapter of each kernel (``benchhand_kernel.adapters``) passes in what ``build`` is
 allowed to return and turns it into the kernel's shape. A model that breaks that contract is a ``ModelError`` that
 names the file. An exception the model itself raises is left to propagate, so its traceback keeps the file and
-line (FR-003)."""
+line (FR-003).
+
+``loaded_sha256`` gives the sha256 of the bytes ``load_model`` compiled for a path, so a part's reply names the
+source it executed, not a hash of the file taken apart from the run (FR-020). ``forget_loaded`` clears them before
+the next part."""
 
 from __future__ import annotations
 
@@ -24,16 +28,33 @@ class ModelError(Exception):
     """A ``model.py`` that doesn't meet the model contract."""
 
 
+_loaded: dict[Path, str] = {}
+"""The sha256 of the source ``load_model`` compiled, by the resolved path, since ``forget_loaded``."""
+
+
+def loaded_sha256(path: Path) -> str | None:
+    """The sha256 of the bytes ``load_model`` last compiled for ``path``, None when it loaded none since
+    ``forget_loaded``."""
+    return _loaded.get(path.resolve())
+
+
+def forget_loaded() -> None:
+    """Forget the sources loaded so far, so the next part's digest is of its own load."""
+    _loaded.clear()
+
+
 def load_model(path: Path) -> ModuleType:
     """The module of the model file at ``path``, executed in a fresh namespace named after the path, so two models
     never share one. Its ``__spec__``, ``__loader__`` and ``__file__`` name the resolved absolute path. The file's
     bytes are read now and compiled, never taken from a bytecode cache, and no bytecode is written: an edit that
-    keeps the file's size and modification time still changes what is built (FR-020)."""
+    keeps the file's size and modification time still changes what is built (FR-020). The sha256 of those bytes is
+    ``loaded_sha256(path)``'s."""
     absolute = path.resolve()
     try:
         source = absolute.read_bytes()
     except OSError as error:
         raise ModelError(f"{path}: it can't be read: {error.strerror or error}") from None
+    _loaded[absolute] = hashlib.sha256(source).hexdigest()
     name = "benchhand_model_" + hashlib.sha256(str(absolute).encode()).hexdigest()[:16]
     spec = importlib.util.spec_from_file_location(name, absolute)
     if spec is None or spec.loader is None:

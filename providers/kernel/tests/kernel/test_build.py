@@ -308,6 +308,16 @@ def test_kernels_produce_identical_json(tmp_path: Path) -> None:
     assert built.parts[0]["record"] == "parts/TST-0001/build.json"
 
 
+def test_a_passing_row_reports_the_sha256_of_the_model_source_it_executed(tmp_path: Path) -> None:
+    """Review P1, FR-020: a pass names, as ``sourceSha256``, the sha256 of the ``model.py`` bytes the worker
+    compiled, so the host can credit the part only for the source its plan hashed."""
+    source = _box()
+    _out, built = _build(tmp_path, {"TST-0001": source})
+
+    assert built.parts[0]["status"] == "pass"
+    assert built.parts[0]["sourceSha256"] == hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
 def test_the_data_section_hash_in_the_record_hashes_the_lines_between_data_and_endsec(tmp_path: Path) -> None:
     out, _ = _build(tmp_path, {"TST-0001": _box()})
 

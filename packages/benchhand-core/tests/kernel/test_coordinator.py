@@ -67,6 +67,8 @@ from benchhand_core.kernel.jobs import (
 from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.middleware import findings as codes
 from benchhand_core.storage.hashing import snapshot
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.seal import SealOutcome, SealRefused, seal
 from benchhand_core.storage.staging import BuildWriter
 from job_support import EMPTY_RESULT, rows, wait_until
 from jsonschema import Draft202012Validator
@@ -895,8 +897,8 @@ REFUSED_ORDERS: dict[str, tuple[Callable[[Path], BuildOrder], dict[str, Any]]] =
         _reusing(kernel="build123d"),
         ONE,
     ),
-    "a part sent to another provider than its header's kernel": (
-        lambda root: order(root, ("LMP-0001", "kernel-build123d"), trees=False),
+    "a part asking for its header's kernel, sent to another provider": (
+        lambda root: replace(_one(root), parts=(replace(_one(root).parts[0], provider="kernel-build123d"),)),
         ONE,
     ),
     "a part asking for another kernel than its header's, at its header's provider": (
@@ -1161,7 +1163,9 @@ def test_jobs_result_on_a_child_id_returns_a_chain_finalised_envelope(benches: A
     assert list(Draft202012Validator(schema).iter_errors(envelope)) == []
     assert envelope["status"] == "ok"
     assert envelope["provenance"]["tool"] == "kernel.build_parts"
-    payload = BuildJobResult.model_validate(envelope["payload"]).model_dump(mode="json", exclude_none=True)
+    payload = BuildJobResult.model_validate(envelope["payload"]).model_dump(
+        mode="json", by_alias=True, exclude_none=True
+    )
     assert payload == envelope["payload"]
     assert [(a["pn"], a["role"]) for a in payload["artifacts"]] == [
         ("LMP-0001", "step"),
@@ -1181,7 +1185,7 @@ def test_a_child_payload_names_artifacts_by_role_and_digest_not_by_path(benches:
     record = next(a for a in payload["artifacts"] if a["role"] == "part-build")
     staged = (bench.staging(parent) / "build" / "parts" / "LMP-0002.build.json").read_bytes()
     assert json.loads(staged)["pn"] == "LMP-0002"
-    assert sorted(payload["output"]["parts"][0]) == ["pn", "seconds", "status", "warnings"]
+    assert sorted(payload["output"]["parts"][0]) == ["pn", "seconds", "sourceSha256", "status", "warnings"]
     assert record["bytes"] > 0
 
 
@@ -1249,7 +1253,11 @@ def _lamp_arm(project: Path) -> None:
 
 
 def _lamp_arm_order(project: Path, inputs: Mapping[str, str]) -> BuildOrder:
-    parts = tuple(part(pn, "kernel-cadquery", project) for pn in LAMP_ARM_MADE)
+    """A build of the lamp arm's made parts, each order with the sha256 of its real ``model.py``."""
+    parts = tuple(
+        replace(made, source_sha256=sha((project / made.path).read_bytes()))
+        for made in (part(pn, "kernel-cadquery", project) for pn in LAMP_ARM_MADE)
+    )
     return BuildOrder(requested=tuple(LAMP_ARM_MADE), parts=parts, inputs=inputs)
 
 
@@ -1291,7 +1299,68 @@ def test_a_real_record_unedited_since_its_preflight_builds(benches: Any, project
     answer = bench.start(_lamp_arm_order(project, plan.inputs), ALL, Preflight(plan))
 
     assert answer.handle.status is JobStatus.succeeded
-    assert (bench.staging(answer.handle.job_id) / "build.json").is_file()
+    staged = json.loads((bench.staging(answer.handle.job_id) / "build.json").read_bytes())
+    assert {pn: row["source_sha256"] for pn, row in staged["parts"].items()} == {
+        pn: sha((project / "design" / "parts" / pn / "model.py").read_bytes()) for pn in LAMP_ARM_MADE
+    }
+
+
+def _files_below(folder: Path) -> dict[str, bytes | None]:
+    """Every entry below ``folder`` by relative path: a file's bytes, None for a folder."""
+    return {
+        path.relative_to(folder).as_posix(): (path.read_bytes() if path.is_file() else None)
+        for path in sorted(folder.rglob("*"))
+    }
+
+
+@pytest.mark.parametrize("subset", [True, False], ids=["one made part of four", "every made part"])
+def test_a_build_of_a_subset_of_the_made_parts_builds_and_is_never_sealed_as_a_version(
+    benches: Any, project: Path, subset: bool
+) -> None:
+    """Review P1, spec 003: a call's ``parts`` limits what the build makes, and the build of that subset succeeds and
+    stages. The seal refuses it with ``version.build_incomplete``: no version is published and staging is
+    byte-identical, since it has no verified row for every made part of the record its inputs hash. The build of
+    every made part of the same record seals: the control."""
+    _lamp_arm(project)
+    plan = build.prepare(project, LockEnvironments())
+    assert isinstance(plan, Plan)
+    full = _lamp_arm_order(project, plan.inputs)
+    built = replace(full, requested=(LAMP_ARM_MADE[0],), parts=full.parts[:1]) if subset else full
+    call = {**BENCH_CALL, "parts": [LAMP_ARM_MADE[0]]} if subset else ALL
+    bench = benches()
+
+    answer = bench.start(built, call, Preflight(plan))
+
+    assert answer.handle.status is JobStatus.succeeded
+    staged = bench.project / ".benchhand" / "staging"
+    before = _files_below(staged)
+    assert f"{answer.handle.job_id}/build.json" in before
+    layout = ProjectLayout(bench.project)
+    outcome = seal(layout, environ={})
+    if subset:
+        assert isinstance(outcome, SealRefused)
+        assert [each.code for each in outcome.findings] == ["version.build_incomplete"]
+        assert not layout.sealed_version("v1").exists()
+        assert _files_below(staged) == before
+    else:
+        assert isinstance(outcome, SealOutcome), outcome
+        assert outcome.version == "v1"
+        assert (layout.sealed_version("v1") / "manifest.json").is_file()
+
+
+def test_a_row_reporting_another_model_source_than_its_plans_earns_no_credit(benches: Any) -> None:
+    """Review P1, FR-020: a passing row reports the sha256 of the model source the provider executed. One that isn't
+    the plan's digest of the part's ``model.py``, such as a model saved and undone during the build, fails its
+    child with ``kernel.reply_mismatch`` and stages nothing, every artifact verified."""
+    bench = benches(cadquery={"source": {"LMP-0001": "model LMP-0001, saved during the build"}})
+
+    answer = bench.start()
+
+    assert_failed_and_unstaged(bench, answer, "kernel.reply_mismatch")
+    [child] = [
+        c.job_id for c in bench.children() if c.kind == "kernel/build_parts" and c.status is JobStatus.failed
+    ]
+    assert bench.service.kept_result(child).result["findings"][0]["code"] == "kernel.reply_mismatch"
 
 
 def test_the_wait_or_pending_choice_is_made_before_the_parent_starts(benches: Any) -> None:

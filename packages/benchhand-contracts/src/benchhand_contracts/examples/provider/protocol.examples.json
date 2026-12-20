@@ -3545,7 +3545,8 @@
               "status": "pass",
               "seconds": 1.8,
               "warnings": [],
-              "record": "parts/LMP-0004/build.json"
+              "record": "parts/LMP-0004/build.json",
+              "sourceSha256": "5444444444444444444444444444444444444444444444444444444444444444"
             }
           ]
         }
@@ -3566,7 +3567,8 @@
                 "status": "pass",
                 "seconds": 1.8,
                 "warnings": [],
-                "record": "parts/LMP-0004/build.json"
+                "record": "parts/LMP-0004/build.json",
+                "sourceSha256": "5444444444444444444444444444444444444444444444444444444444444444"
               }
             ]
           }
@@ -3587,7 +3589,8 @@
                 "status": "pass",
                 "seconds": 1.8,
                 "warnings": [],
-                "record": "parts/LMP-0004/build.json"
+                "record": "parts/LMP-0004/build.json",
+                "sourceSha256": "5444444444444444444444444444444444444444444444444444444444444444"
               }
             ],
             "x-conformance-unknown": true
@@ -3609,7 +3612,8 @@
                 "status": "pass",
                 "seconds": 1.8,
                 "warnings": [],
-                "record": "parts/LMP-0004/build.json"
+                "record": "parts/LMP-0004/build.json",
+                "sourceSha256": "5444444444444444444444444444444444444444444444444444444444444444"
               }
             ]
           }
@@ -3633,14 +3637,16 @@
               "warnings": [
                 "fillet radius clamped to 0.4 mm on a cosmetic edge"
               ],
-              "record": "parts/LMP-0003/build.json"
+              "record": "parts/LMP-0003/build.json",
+              "sourceSha256": "5333333333333333333333333333333333333333333333333333333333333333"
             },
             {
               "pn": "LMP-0006",
               "status": "pass",
               "seconds": 1.1,
               "warnings": [],
-              "record": "parts/LMP-0006/build.json"
+              "record": "parts/LMP-0006/build.json",
+              "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666"
             },
             {
               "pn": "LMP-0007",
@@ -3673,14 +3679,16 @@
                 "warnings": [
                   "fillet radius clamped to 0.4 mm on a cosmetic edge"
                 ],
-                "record": "parts/LMP-0003/build.json"
+                "record": "parts/LMP-0003/build.json",
+                "sourceSha256": "5333333333333333333333333333333333333333333333333333333333333333"
               },
               {
                 "pn": "LMP-0006",
                 "status": "pass",
                 "seconds": 1.1,
                 "warnings": [],
-                "record": "parts/LMP-0006/build.json"
+                "record": "parts/LMP-0006/build.json",
+                "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666"
               },
               {
                 "pn": "LMP-0007",
@@ -3713,14 +3721,16 @@
                 "warnings": [
                   "fillet radius clamped to 0.4 mm on a cosmetic edge"
                 ],
-                "record": "parts/LMP-0003/build.json"
+                "record": "parts/LMP-0003/build.json",
+                "sourceSha256": "5333333333333333333333333333333333333333333333333333333333333333"
               },
               {
                 "pn": "LMP-0006",
                 "status": "pass",
                 "seconds": 1.1,
                 "warnings": [],
-                "record": "parts/LMP-0006/build.json"
+                "record": "parts/LMP-0006/build.json",
+                "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666"
               },
               {
                 "pn": "LMP-0007",
@@ -3754,14 +3764,16 @@
                 "warnings": [
                   "fillet radius clamped to 0.4 mm on a cosmetic edge"
                 ],
-                "record": "parts/LMP-0003/build.json"
+                "record": "parts/LMP-0003/build.json",
+                "sourceSha256": "5333333333333333333333333333333333333333333333333333333333333333"
               },
               {
                 "pn": "LMP-0006",
                 "status": "pass",
                 "seconds": 1.1,
                 "warnings": [],
-                "record": "parts/LMP-0006/build.json"
+                "record": "parts/LMP-0006/build.json",
+                "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666"
               },
               {
                 "pn": "LMP-0007",
@@ -3909,7 +3921,8 @@
           "pn": "LMP-0006",
           "status": "pass",
           "warnings": [],
-          "record": "parts/LMP-0006/build.json"
+          "record": "parts/LMP-0006/build.json",
+          "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666"
         },
         {
           "pn": "LMP-0008",
@@ -3977,7 +3990,8 @@
           "instance": {
             "status": "pass",
             "warnings": [],
-            "record": "parts/LMP-0006/build.json"
+            "record": "parts/LMP-0006/build.json",
+            "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666"
           }
         },
         {
@@ -3989,6 +4003,7 @@
             "status": "pass",
             "warnings": [],
             "record": "parts/LMP-0006/build.json",
+            "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666",
             "x-conformance-unknown": true
           }
         },
@@ -4000,7 +4015,8 @@
             "pn": 12345,
             "status": "pass",
             "warnings": [],
-            "record": "parts/LMP-0006/build.json"
+            "record": "parts/LMP-0006/build.json",
+            "sourceSha256": "5666666666666666666666666666666666666666666666666666666666666666"
           }
         },
         {

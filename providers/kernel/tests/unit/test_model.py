@@ -8,12 +8,13 @@ adapter applies it."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 from pathlib import Path
 
 import pytest
-from benchhand_kernel.model import ModelError, build_result, load_model
+from benchhand_kernel.model import ModelError, build_result, forget_loaded, load_model, loaded_sha256
 
 MODEL = "PARAMS = {{'width': {width}}}\n\n\ndef build(params):\n    return params['width']\n"
 
@@ -63,3 +64,19 @@ def test_a_model_given_a_relative_path_keeps_its_module_metadata_absolute(
     assert (module.__spec__.origin, module.__spec__.name) == (absolute, module.__name__)
     assert (module.__loader__.path, module.__file__) == (absolute, absolute)
     assert build_result(Path("model.py")) == (absolute, absolute, absolute)
+
+
+def test_the_loaded_digest_is_of_the_bytes_compiled_not_of_the_file_saved_after(tmp_path: Path) -> None:
+    """Review P1, FR-020: ``loaded_sha256`` names the source the model was compiled from. A save after the load
+    doesn't change it, and ``forget_loaded`` clears it before the next part."""
+    path = tmp_path / "model.py"
+    compiled = b"PARAMS = {}\n\n\ndef build(params):\n    return 1\n"
+    path.write_bytes(compiled)
+    forget_loaded()
+
+    load_model(path)
+    path.write_bytes(compiled.replace(b"return 1", b"return 2"))
+
+    assert loaded_sha256(path) == hashlib.sha256(compiled).hexdigest()
+    forget_loaded()
+    assert loaded_sha256(path) is None

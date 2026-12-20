@@ -121,6 +121,7 @@ Type: object
 | `error.file` | string | no | The file, relative to the project root `minLength: 1`, `maxLength: 4096`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
 | `error.line` | integer | no | `minimum: 1` |
 | `warnings` | array of [`KernelText`](../provider/protocol.md#kerneltext) | yes | Kernel warnings, for diagnosis only (FR-046) `maxItems: 64` |
+| `sourceSha256` | [`Sha256`](../provider/protocol.md#sha256) | no | The sha256 of the model.py bytes the provider read and executed for the part, which a pass states. The host credits the part only when it is the sha256 its plan holds for that model.py, and its staged row's source_sha256 is that digest (FR-020) |
 
 No other properties are allowed.
 

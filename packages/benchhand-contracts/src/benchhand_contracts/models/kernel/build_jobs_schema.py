@@ -68,6 +68,10 @@ class BuildJobPartResult(ContractModel):
     """
     Kernel warnings, for diagnosis only (FR-046)
     """
+    source_sha256: Annotated[str | None, Field(alias="sourceSha256", pattern="^[0-9a-f]{64}$")] = None
+    """
+    The sha256 of the model.py bytes the provider read and executed for the part, which a pass states. The host credits the part only when it is the sha256 its plan holds for that model.py, and its staged row's source_sha256 is that digest (FR-020)
+    """
 
 
 class Model(ContractModel):

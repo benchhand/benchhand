@@ -110,6 +110,7 @@ def _result(outcome: PartOutcome, part: KernelPartRequest, out_dir: Path) -> Ker
             "seconds": outcome.seconds,
             "warnings": warnings,
             "record": record,
+            "sourceSha256": value.get("source_sha256"),
         }
     )
 

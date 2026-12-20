@@ -312,6 +312,7 @@ _OWN: Mapping[str, str] = {
     "storage.setup_changed": "the plan of project setup changed before it was applied, so setup wrote nothing",
     "storage.write_failed": "a file of a seal couldn't be read or written, so the version wasn't published",
     "version.build_changed": "the outputs of a staged build differ from its build.json",
+    "version.build_incomplete": "a staged build has no verified part row for a part the record it read makes, so it isn't sealed as a version",
     "version.carry_lost": "a check that an interrupted seal chose to carry changed or is gone, so it isn't assessed",
     "version.check_conflict": "an interrupted seal's version or carried check doesn't match its intent, so nothing changed",
     "version.bytes_absent": "a binary of a version isn't in this clone, so it wasn't assessed",

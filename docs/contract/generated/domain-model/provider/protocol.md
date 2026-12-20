@@ -851,7 +851,7 @@ In diagram 6.
 
 In diagram 6.
 
-One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
+One part's build. A fail carries its error and no record, and a pass its record, the sha256 of the model source it executed, and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -860,6 +860,7 @@ One part's build. A fail carries its error and no record, and a pass its record 
 | `seconds` | `number` | no |  |
 | `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid |
 | `warnings` | `KernelText[0..64]` | yes | Kernel warnings, for diagnosis only (FR-046) |
+| `sourceSha256` | `Sha256` | no | The sha256 of the model.py bytes the provider read and executed for the part, which a pass states. The host credits the part only when it is the sha256 its plan holds for that model.py, and its staged row's source_sha256 is that digest (FR-020) |
 | `record` | `string` | no | The part's PartBuildRecord, the request's outputs.record relative to `outDir` |
 
 ### `KernelPartResult.error`
@@ -1280,6 +1281,7 @@ What one part's build says of itself, apart from the file it wrote: its part num
 | `seconds` | `number` | no |  |
 | `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid |
 | `warnings` | `KernelText[0..64]` | yes | Kernel warnings, for diagnosis only (FR-046) |
+| `sourceSha256` | `Sha256` | no | The sha256 of the model.py bytes the provider read and executed for the part, which a pass states. The host credits the part only when it is the sha256 its plan holds for that model.py, and its staged row's source_sha256 is that digest (FR-020) |
 
 ### `KernelPartDiagnostics.error`
 

@@ -126,6 +126,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.findings import failure_finding
 from benchhand_core.providers.jobs import ProviderRequestLauncher, ProviderRequestWork
+from benchhand_core.record import documents
 from benchhand_core.record.finding import error
 from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.storage.layout import ProjectLayout
@@ -208,8 +209,10 @@ _MODEL_FIELDS: Final = {
 @dataclass(frozen=True)
 class PartOrder:
     """One part to build: its kernel provider, its ``KernelPartRequest`` without ``outputs``, which the coordinator
-    makes under the request root, the project-relative path of its ``model.py``, the sha256 of that source, its
-    revision and its part key, None when no key covers the provider's code."""
+    makes under the request root, the project-relative path of its ``model.py``, the sha256 the body read of that
+    source, its revision and its part key, None when no key covers the provider's code. The staged row's
+    ``source_sha256`` is never this one: it is the digest the provider reports of the source it executed, once
+    that is the plan's (``_source_mismatch``)."""
 
     pn: str
     provider: str
@@ -589,6 +592,34 @@ def _file_reference_mismatch(
     return None
 
 
+def _plan_source(order: BuildOrder, pn: str) -> str | None:
+    """The sha256 the order's inputs, its preflight's, hold for the ``model.py`` of the part to build ``pn``, or
+    None when it builds no such part or its inputs hold no such file."""
+    path = _model_path(order, pn)
+    if path is None:
+        return None
+    return order.inputs.get(path.removeprefix(f"{documents.DESIGN}/"))
+
+
+def _source_mismatch(order: BuildOrder, output: Any) -> str | None:
+    """Why a passing row doesn't report, as ``sourceSha256``, the sha256 its plan holds for the part's ``model.py``,
+    or None: the digest is of the bytes the provider executed, so a model edited since the preflight, or one the
+    provider read elsewhere, earns no build credit (FR-020). A row whose shape is the contract's to judge is
+    skipped here."""
+    rows = output.get("parts") if isinstance(output, dict) else None
+    for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, dict) or row.get("status") != "pass":
+            continue
+        pn = str(row.get("pn"))
+        wanted = _plan_source(order, pn)
+        if wanted is None or row.get("sourceSha256") != wanted:
+            return (
+                f"the row of {_named(pn)} reports the model source {str(row.get('sourceSha256'))[:64]}, and its "
+                f"plan's is {wanted or 'nothing'}"
+            )
+    return None
+
+
 def _model_path(order: BuildOrder, pn: str) -> str | None:
     """The project-relative ``model.py`` of the part to build ``pn``, or None."""
     return next((each.path for each in order.parts if each.pn == pn), None)
@@ -708,7 +739,11 @@ class _Prepared:
             matched = staging.match_outputs(self.out_dir, expected, outcome.artifacts)
         except KernelStagingError as refusal:
             return self._failed_reply(refusal.code, refusal.message)
-        mismatch = _reply_mismatch(self.kind, self.names, output) or self._record_mismatch(matched)
+        mismatch = (
+            _reply_mismatch(self.kind, self.names, output)
+            or self._record_mismatch(matched)
+            or _source_mismatch(self.build.order, output)
+        )
         if mismatch is not None:
             return self._failed_reply(REPLY_MISMATCH, mismatch)
         key = "pn" if self.kind == PARTS_KIND else "model"
@@ -1190,7 +1225,8 @@ class _Build:
                     continue
                 part = orders[pn]
                 artifacts = outcome.matched.get(pn, {})
-                self._built[pn] = BuiltPart(pn, part.source_sha256, artifacts, part.part_key, part.rev)
+                source = row["sourceSha256"]  # the plan's digest of the model.py executed (_source_mismatch)
+                self._built[pn] = BuiltPart(pn, source, artifacts, part.part_key, part.rev)
 
     def _parts_passed(self, child: _Child) -> bool:
         failed = [pn for pn in self._order.requested if pn in child.prepared.names and pn in self._failed]

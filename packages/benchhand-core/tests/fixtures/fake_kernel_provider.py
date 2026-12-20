@@ -22,6 +22,8 @@ with `answered` and the time. The config's keys:
 - `omit_rows`: part numbers built and listed as artifacts whose row the `parts` output leaves out, or `"*"` for
   every row;
 - `readback`: fields that replace those of each record's `readback`;
+- `source`: part numbers whose passing row reports, as `sourceSha256`, the sha256 of the given text instead of the
+  bytes of the part's `model`, which it reads as a kernel provider executes it (an unreadable model reports none);
 - `coverage`: the coverage status every result states, whatever its rows say.
 """
 
@@ -95,6 +97,16 @@ def record(pn: str, step: bytes, glb: bytes) -> bytes:
     return json.dumps(document).encode()
 
 
+def executed_source(part: dict[str, Any]) -> str | None:
+    """The sha256 of the part's model source, as read for its build, or the `source` config's stand-in."""
+    if part["pn"] in CONFIG.get("source", {}):
+        return sha(CONFIG["source"][part["pn"]].encode())
+    try:
+        return sha(Path(part["model"]).read_bytes())
+    except OSError:
+        return None
+
+
 def built_part(part: dict[str, Any], out_dir: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     pn = part["pn"]
     if pn in CONFIG.get("fail", {}):
@@ -110,7 +122,11 @@ def built_part(part: dict[str, Any], out_dir: str) -> tuple[dict[str, Any], list
     relative = outputs["record"].removeprefix(out_dir.rstrip("/") + "/")
     if CONFIG.get("record_elsewhere"):
         relative = f"parts/{pn}/elsewhere.json"
-    return {"pn": pn, "status": "pass", "seconds": 0.1, "warnings": [], "record": relative}, artifacts
+    row = {"pn": pn, "status": "pass", "seconds": 0.1, "warnings": [], "record": relative}
+    source = executed_source(part)
+    if source is not None:
+        row["sourceSha256"] = source
+    return row, artifacts
 
 
 def parts_result(given: dict[str, Any], out_dir: str) -> dict[str, Any]:

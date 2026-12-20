@@ -86,6 +86,7 @@ One part's build as the provider reported it, the diagnostics of provider/protoc
 | `seconds` | `number` | no |  |
 | `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid |
 | `warnings` | `KernelText[0..64]` | yes | Kernel warnings, for diagnosis only (FR-046) |
+| `sourceSha256` | `Sha256` | no | The sha256 of the model.py bytes the provider read and executed for the part, which a pass states. The host credits the part only when it is the sha256 its plan holds for that model.py, and its staged row's source_sha256 is that digest (FR-020) |
 
 ### `BuildJobPartResult.error`
 

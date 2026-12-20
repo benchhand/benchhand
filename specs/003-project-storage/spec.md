@@ -428,7 +428,11 @@ seal the same label, merge them, and validate.
   record snapshot is a required member, whatever its extension: a supplier STEP or a model source is never an
   optional binary. The version's manifest MUST name the digest of the staged build it sealed. A build MUST NOT
   write under `.benchhand/sealed/`. (Source: owner decision, 2026-11-28, the separate seal; ADR-0023 Decision
-  2; capability `version-snapshots`; plan-review C2.)
+  2; capability `version-snapshots`; plan-review C2.) A seal MUST refuse, with `version.build_incomplete`, a
+  staged build with no part row, built or reused, for a part the record its inputs hash makes, or whose row names
+  another model source than that record's `model.py`: a build of an explicit subset of the parts stays a build, and
+  is never sealed as a version of the whole record. The refusal publishes nothing and leaves staging as it was.
+  (Source: lead ruling 2026-12-20, PR #797 review P1.)
 - **FR-016**: Each new version label MUST be one more than the highest label on the main line, and a label
   MUST never be reused. (Source: ADR-0023 Decision 11.)
 - **FR-017**: Snapshot, seal, verify and every copy of the record MUST skip OS and tool junk by one fixed rule

@@ -18,6 +18,11 @@ between (FR-060, FR-061). The steps follow research R6:
    label claim names. With none, a seal that completed an interrupted one answers with that version, so a retry
    needs no new build; any other answers `version.no_staged_build`, with a build as the next action. The label is
    `next_label`.
+   Then, before any write, the build must cover the record its inputs hash: each `parts/<pn>/part.yaml` its
+   inputs name is read, and parsed once its sha256 is still the input's, and every part it makes needs a part row
+   of the build, built or reused, whose `source_sha256` is the input's `model.py`. A build that leaves one out, an
+   explicit subset build too, is `version.build_incomplete`: it stays a build, and is never sealed as a version of
+   the whole record.
    Then, still before any write, `ignores.check_tracking` asks git about every file the version plans to hold:
    one git ignores is `ignores.shadowed`, one git would convert at checkout is `ignores.converted` (FR-071), and
    the managed files that differ from their content are found, for step 12 (`ignores.stale_managed_files`).
@@ -75,18 +80,19 @@ import os
 import shutil
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from benchhand_contracts import Finding, SealIntent
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_contracts.models.record.part_schema import MakeBuy
 from benchhand_contracts.models.version.seal_schema import CarriedEntry, NotCarriedEntry, RecoveredSeal
 
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
-from benchhand_core.record.store import read_document
+from benchhand_core.record.store import decoded_text, document_from_text, read_document
 from benchhand_core.storage import carry
 from benchhand_core.storage.atomic import sync_folder, write_new
 from benchhand_core.storage.bundles import (
@@ -120,7 +126,12 @@ from benchhand_core.storage.labels import (
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock, StorageBusyError
 from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStoreRefusedError
-from benchhand_core.storage.record_changes import RECORD_ROOT, RecordChangedError, check_record_unchanged
+from benchhand_core.storage.record_changes import (
+    RECORD_ROOT,
+    RecordChangedError,
+    check_record_unchanged,
+    compare_record,
+)
 from benchhand_core.storage.recovery import (
     RecoveredVersion,
     Recovery,
@@ -140,6 +151,7 @@ from benchhand_core.storage.strict_read import Indeterminate
 NO_STAGED_BUILD = "version.no_staged_build"
 BUILD_CHANGED = "version.build_changed"
 SEAL_INCOMPLETE = "version.seal_incomplete"
+BUILD_INCOMPLETE = "version.build_incomplete"
 HAND_BACK_FAILED = "version.hand_back_failed"
 DURABILITY_UNCONFIRMED = "storage.durability_unconfirmed"
 DISK_FULL = "storage.disk_full"
@@ -284,6 +296,65 @@ def _no_staged_build(warnings: Sequence[Finding]) -> _Refused:
         ),
         *warnings,
     )
+
+
+def _read_input(layout: ProjectLayout, inputs: Mapping[str, str], path: str) -> bytes:
+    """The bytes of the record file `path` below `design/`, once their sha256 is still its input's; else
+    `version.record_changed`, naming the path."""
+    try:
+        data: bytes | None = read_regular(layout.design / path, FILE_CAP)
+    except FileNotFoundError:
+        data = None
+    current = {key: value for key, value in inputs.items() if key != path}
+    if data is not None:
+        current[path] = hashlib.sha256(data).hexdigest()
+    if data is None or current[path] != inputs[path]:
+        raise RecordChangedError(compare_record(inputs, current), RECORD_ROOT)
+    return data
+
+
+def _made_parts(layout: ProjectLayout, inputs: Mapping[str, str]) -> list[str]:
+    """The part folders whose `part.yaml`, as the build's inputs hash it, makes the part, read and parsed now. One
+    that doesn't parse needs a row too, so nothing unread passes as covered."""
+    made: list[str] = []
+    for path in sorted(inputs):
+        folders = PurePosixPath(path).parts
+        if len(folders) != 3 or folders[0] != "parts" or folders[2] != "part.yaml":
+            continue
+        data = _read_input(layout, inputs, path)
+        try:
+            part = document_from_text(
+                documents.part(folders[1]), decoded_text(f"{documents.DESIGN}/{path}", data)
+            )
+        except RecordError:
+            made.append(folders[1])
+            continue
+        if part.make_buy is MakeBuy.make:
+            made.append(folders[1])
+    return made
+
+
+def _check_coverage(layout: ProjectLayout, build: CompletedBuild) -> None:
+    """Step 2, before any write: `version.build_incomplete` unless every made part of the record the build's inputs
+    hash has a part row of the build whose `source_sha256` is its `model.py`'s input: a row of another source, or
+    with no source for a part whose `model.py` the inputs hash, isn't a row of that record's part."""
+    inputs, rows = build.manifest.inputs, build.manifest.parts
+    missing = [
+        pn
+        for pn in _made_parts(layout, inputs)
+        if pn not in rows or rows[pn].source_sha256 != inputs.get(f"parts/{pn}/model.py")
+    ]
+    if missing:
+        listed = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
+        raise _Refused(
+            _finding(
+                BUILD_INCOMPLETE,
+                f"staged build {build.job_id}",
+                f"Build {build.job_id} has no verified part of {listed}, which the record it read makes, so it "
+                "isn't sealed as a version of the whole record.",
+                "Build every made part, then seal again.",
+            )
+        )
 
 
 def _eligible_build(layout: ProjectLayout) -> CompletedBuild | None:
@@ -690,6 +761,7 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
             if recovered:
                 return _recovered_only(held, recovery)
             raise _no_staged_build(recovery.findings)
+        _check_coverage(layout, build)
         label = next_label(layout)
         _check_tracking(layout, build, label, choice, environ)
         stale = _stale(layout, choice)

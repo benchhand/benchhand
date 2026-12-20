@@ -1379,6 +1379,10 @@
           "items": {
             "$ref": "#/$defs/provider.protocol.KernelText"
           }
+        },
+        "sourceSha256": {
+          "description": "The sha256 of the model.py bytes the provider read and executed for the part, which a pass states. The host credits the part only when it is the sha256 its plan holds for that model.py, and its staged row's source_sha256 is that digest (FR-020)",
+          "$ref": "#/$defs/provider.protocol.Sha256"
         }
       },
       "if": {

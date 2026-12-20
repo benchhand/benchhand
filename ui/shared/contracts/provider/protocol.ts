@@ -572,7 +572,7 @@ export interface KernelBuildPartsOutput {
   parts: [KernelPartResult, ...KernelPartResult[]];
 }
 /**
- * One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
+ * One part's build. A fail carries its error and no record, and a pass its record, the sha256 of the model source it executed, and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
  */
 export interface KernelPartResult {
   pn: KernelPartNumber;
@@ -599,6 +599,10 @@ export interface KernelPartResult {
    * @maxItems 64
    */
   warnings: KernelText[];
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sourceSha256?: string;
   /**
    * The part's PartBuildRecord, the request's outputs.record relative to `outDir`
    */
@@ -668,6 +672,10 @@ export interface KernelPartDiagnostics {
    * @maxItems 64
    */
   warnings: KernelText[];
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sourceSha256?: string;
 }
 /**
  * What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format

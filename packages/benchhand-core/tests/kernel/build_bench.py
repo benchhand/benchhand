@@ -55,12 +55,23 @@ BUILD_CALL: dict[str, Any] = {"parts": ["LMP-0001", "LMP-0002"], "idempotency_ke
 """The arguments of a model.build call, as the agent sent them."""
 ASSEMBLY = b"assembly"
 """The bytes of the bench project's ``design/assembly.yaml``, written when the project has none."""
-INPUTS = {"assembly.yaml": hashlib.sha256(ASSEMBLY).hexdigest()}
-"""The input hashes of the bench project's record, ``storage.hashing.snapshot`` of its ``design/``."""
-IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
-KERNELS = {"kernel-cadquery": "cadquery", "kernel-build123d": "build123d"}
 RECORD = tuple(f"LMP-{n:04d}" for n in range(1, 9))
 """The made parts of the record a bench's calls build, unless a test names its own."""
+
+
+def model_source(pn: str) -> bytes:
+    """The bytes of ``pn``'s ``model.py`` in the bench project's record."""
+    return f"model {pn}".encode()
+
+
+INPUTS = {
+    "assembly.yaml": hashlib.sha256(ASSEMBLY).hexdigest(),
+    **{f"parts/{pn}/model.py": hashlib.sha256(model_source(pn)).hexdigest() for pn in RECORD},
+}
+"""The input hashes of the bench project's record, ``storage.hashing.snapshot`` of its ``design/``: its
+``assembly.yaml`` and the ``model.py`` of each part of ``RECORD``, which the fake providers read as they build."""
+IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+KERNELS = {"kernel-cadquery": "cadquery", "kernel-build123d": "build123d"}
 
 
 class RawOutput:
@@ -129,7 +140,7 @@ class FakeKernel:
 def part(pn: str, provider: str, root: Path) -> PartOrder:
     path = f"design/parts/{pn}/model.py"
     request = {"pn": pn, "model": str(root / path), "kernel": KERNELS[provider], "expectedSolids": 1}
-    return PartOrder(pn, provider, request, path, sha(f"model {pn}".encode()), "A")
+    return PartOrder(pn, provider, request, path, sha(model_source(pn)), "A")
 
 
 def tree(model: str, pns: list[str]) -> ExportTree:
@@ -226,8 +237,11 @@ class Bench:
         self, project: Path, folder: Path, *, service: JobService, bound: int = 16, **configs: dict[str, Any]
     ) -> None:
         (project / "design").mkdir(exist_ok=True)
-        if not (project / "design" / "assembly.yaml").exists():
+        if not (project / "design" / "assembly.yaml").exists():  # the bench's own record, not a real one
             (project / "design" / "assembly.yaml").write_bytes(ASSEMBLY)
+            for pn in RECORD:
+                (project / "design" / "parts" / pn).mkdir(parents=True, exist_ok=True)
+                (project / "design" / "parts" / pn / "model.py").write_bytes(model_source(pn))
         self.project = project
         self.folder = folder
         self.service = service

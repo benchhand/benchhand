@@ -19,10 +19,11 @@ runs inside a worker, in the part's scratch folder, and for one request:
    record holds nothing that changes from run to run, so the same inputs give the same bytes whatever the worker
    count.
 
-It returns a JSON value, ``{"ok", "record" or "error", "warnings", "logs"}``. A failure is a value, not an exception,
-so the pool's own error, which names the innermost frame of any file, stays for a worker's own faults: the error
-here carries the model file, relative to the project root, and the innermost line in that file. A failed part leaves
-no output behind.
+It returns a JSON value, ``{"ok", "record" and "source_sha256" or "error", "warnings", "logs"}``, where
+``source_sha256`` is the sha256 of the ``model.py`` bytes the model was compiled from (``model.loaded_sha256``). A
+failure is a value, not an exception, so the pool's own error, which names the innermost frame of any file, stays
+for a worker's own faults: the error here carries the model file, relative to the project root, and the innermost
+line in that file. A failed part leaves no output behind.
 
 Not here: the GLB, its read-back and the agreement (spec 016 task T014), so a record has no ``glb`` yet and its
 ``readback.agreement`` is ``unknown``; the host refuses such a record until the GLB lands. The manufacturing state
@@ -38,7 +39,7 @@ from typing import Any
 
 from benchhand_sdk import report, warnings
 
-from benchhand_kernel import adapters, quiet, step
+from benchhand_kernel import adapters, model, quiet, step
 
 CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
@@ -136,16 +137,20 @@ def _check_readback(read: step.ReadBack, expected: int) -> None:
         raise StepInvalid(f"the STEP file reads back with {solids}, not the {expected} the request expects")
 
 
-def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any]:
+def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
     """Build the part and write its files. ``logs`` takes the OCCT messages of the model's own run, and then those
-    of a warning or an error level from the STEP write and read: the writer's own banners are no news."""
-    model = Path(request["model"])
+    of a warning or an error level from the STEP write and read: the writer's own banners are no news. Gives the
+    record and the sha256 of the model source that was executed."""
+    path = Path(request["model"])
     adapter = adapters.adapter_for(request["kernel"])  # imports the kernel, which may change OCCT's printers
     quiet.install()
     try:
-        shape = adapter.load_shape(model)
+        shape = adapter.load_shape(path)
     finally:
         logs += quiet.drain()
+    source = model.loaded_sha256(path)
+    if source is None:
+        raise model.ModelError(f"{path}: its source wasn't loaded, so what was built can't be named")
     step_path, name = Path(request["step"]), request["name"]
     try:
         step.write_step(shape, name, step_path)
@@ -160,7 +165,7 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
     Path(request["record"]).write_bytes(
         (json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
     )
-    return record
+    return record, source
 
 
 def _remove(request: dict[str, Any]) -> None:
@@ -174,9 +179,10 @@ def build_part(request: dict[str, Any]) -> dict[str, Any]:
     ``project_root``."""
     warnings.clear()
     report.reset()
+    model.forget_loaded()
     logs: list[dict[str, str]] = []
     try:
-        record = _build(request, logs)
+        record, source = _build(request, logs)
     except Exception as error:  # noqa: BLE001 - a failing part fails alone, whatever its model raised
         _remove(request)
         return {
@@ -185,4 +191,10 @@ def build_part(request: dict[str, Any]) -> dict[str, Any]:
             "warnings": _kept_warnings(),
             "logs": logs,
         }
-    return {"ok": True, "record": record, "warnings": record["warnings"], "logs": logs}
+    return {
+        "ok": True,
+        "record": record,
+        "source_sha256": source,
+        "warnings": record["warnings"],
+        "logs": logs,
+    }

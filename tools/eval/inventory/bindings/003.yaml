@@ -776,7 +776,7 @@
 - id: S003-FR-015
   kind: cited
   test: packages/benchhand-core/tests/storage/test_ignores.py
-  bound_sha256: bf6b07ea26b4547d03732e067060eb28aa0ae43755de00974d83853522f81423
+  bound_sha256: eb954b673ed31ee5134fda005d2fcc7fd549503e57c5c0e9dd1ca21052a4598d
 
 - id: S003-FR-016
   kind: cited

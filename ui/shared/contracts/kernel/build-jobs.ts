@@ -94,6 +94,10 @@ export interface BuildJobPartResult {
    * Items: A message or a warning: 1 to 4,000 characters, as a $/log message
    */
   warnings: string[];
+  /**
+   * The sha256 of the model.py bytes the provider read and executed for the part, which a pass states. The host credits the part only when it is the sha256 its plan holds for that model.py, and its staged row's source_sha256 is that digest (FR-020)
+   */
+  sourceSha256?: string;
 }
 export interface BuildJobAssembleOutput {
   stage: "assemble";
