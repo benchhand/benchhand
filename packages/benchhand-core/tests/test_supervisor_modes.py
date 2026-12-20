@@ -202,7 +202,8 @@ PROVIDER_WITH_HELPER = textwrap.dedent("""
     if sys.argv[4] == "exit":
         sys.exit(0)
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-    Path(sys.argv[5]).write_text(str(os.getpid()))
+    Path(sys.argv[5] + ".tmp").write_text(str(os.getpid()))
+    os.replace(sys.argv[5] + ".tmp", sys.argv[5])  # one step, so a reader never sees a part-written pid
     time.sleep(600)
 """)
 # A helper whose TERM handler needs part of the grace: 0.5 s, then it records that it finished.

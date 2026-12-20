@@ -43,25 +43,41 @@ def load_model(path: Path) -> ModuleType:
     return module
 
 
-def _params(module: ModuleType, overrides: Mapping[str, Any] | None) -> dict[str, Any]:
+def _params(
+    module: ModuleType, overrides: Mapping[str, Any] | None, runner: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The ``PARAMS`` of ``module`` with ``overrides`` applied, and then what the runner passes, such as the
+    pinned font's ``font_path`` (``benchhand_kernel.fonts``). Only a declared parameter can be overridden."""
     declared = getattr(module, "PARAMS", {})
     if not isinstance(declared, dict):
         raise ModelError(f"{module.__file__}: PARAMS isn't a dict")
     unknown = sorted(set(overrides or {}) - set(declared))
     if unknown:
         raise ModelError(f"{module.__file__}: PARAMS has no {', '.join(unknown)}")
-    return {**declared, **(overrides or {})}
+    return {**declared, **(overrides or {}), **(runner or {})}
 
 
-def build_result(path: Path, overrides: Mapping[str, Any] | None = None) -> Any:
-    """What the model's ``build`` returns for its ``PARAMS`` with ``overrides`` applied. ``overrides`` may only name
-    a declared parameter.
+def call(
+    module: ModuleType,
+    hook: str = "build",
+    overrides: Mapping[str, Any] | None = None,
+    runner: Mapping[str, Any] | None = None,
+) -> Any:
+    """What the function ``hook`` of ``module`` returns for its ``PARAMS`` with ``overrides`` applied and the
+    ``runner``'s values added. ``ModelError`` when the module has no callable of that name. Every hook of a model,
+    ``build`` and a manufacturing state's ``build_manufacture`` alike, takes the same parameters, the pinned font
+    among them.
 
     A kernel worker builds one part after another in one process, so every thread a model's ``build`` starts must
     finish before ``build`` returns: a helper that outlives its part can print into the next part's log, or add an
     OCCT message to the next part's warnings."""
-    module = load_model(path)
-    build: Callable[[dict[str, Any]], Any] | None = getattr(module, "build", None)
-    if not callable(build):
-        raise ModelError(f"{path}: it has no build(params) function")
-    return build(_params(module, overrides))
+    function: Callable[[dict[str, Any]], Any] | None = getattr(module, hook, None)
+    if not callable(function):
+        raise ModelError(f"{module.__file__}: it has no {hook}(params) function")
+    return function(_params(module, overrides, runner))
+
+
+def build_result(path: Path, overrides: Mapping[str, Any] | None = None) -> Any:
+    """What the model's ``build`` returns for its ``PARAMS`` with ``overrides`` applied. ``overrides`` may only name
+    a declared parameter."""
+    return call(load_model(path), "build", overrides)
