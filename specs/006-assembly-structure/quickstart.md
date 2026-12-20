@@ -122,10 +122,14 @@ epic's notes hold the three conversions and the two splices for a future apply.
 
 At the phase review, copy the test project's record into a `mktemp -d` folder, check that no symlink in the copy
 resolves outside it, and apply the documented hand edits there (kinds design, "Test project outcome"), the
-three conversions included. Then validate the copy. Expect 0 errors: the gate counts every error-severity
-finding except `decision.reference`, so a record validate never read or an assembly document that fails its
-schema fails the run. Expect the original record's tree hash unchanged. The phase document records the
-commands and exit codes, with no project data or counts.
+three conversions included. Then validate the copy with the strict gate (`docs/phases/phase-2-assembly-structure.md`,
+"The strict gate"): `validate(root, legacy_record=True)`, then count two lists. The first holds the error-severity
+findings whose code starts with `assembly` or `existing`, on any document: an `assembly.model_frame` error on a
+`part.yaml` counts. The second holds every finding at `assembly.yaml`, of any severity, except `decision.reference`.
+The gate exits 0 only when both lists are empty, and 1 otherwise, so an assembly document that doesn't read fails
+it. Expect
+the original record's tree hash unchanged. The phase document records the commands and exit codes, with no project
+data or counts.
 
 The containment check fails closed. It prints the number of symlinks that resolve outside the folder and exits
 0 only when that number is 0. A dangling link, a link loop or an unreadable folder stops it with a non-zero

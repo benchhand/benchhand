@@ -7,6 +7,9 @@
 It declares only what the shipped manifest declares: the kind ``cli`` and its ``probe`` entry. No ``cad-app`` hook
 is defined here (FR-032), and the provider isn't resident (FR-043). Until the probe's body lands (spec 015, T018),
 ``probe`` answers coverage ``unknown`` with that reason, never a pass.
+
+The runtime report (FreeCAD's version and its addons' commits, ``runtime_report.py``) is built once per process but
+not sent: ``initialize`` carries no ``runtime`` until the stub in ``make_provider`` is swapped (FR-033, FR-058).
 """
 
 from __future__ import annotations
@@ -41,4 +44,6 @@ def make_provider() -> Provider:
         ProviderOptions(needs=Needs(freecad=True, chromium=False, network=False), max_in_flight=1),
     )
     provider.cli(PROBE)(probe)
+    # STUB(bhn-5jsi2): the runtime report stays in this process (FR-058). The swap builds the report with
+    # `RuntimeReporter(addons).report()` and passes it as `Provider(..., runtime=report)`, so that `initialize` sends it.
     return provider

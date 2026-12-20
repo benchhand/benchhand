@@ -271,6 +271,83 @@ def test_a_context_parts_title_leaves_the_product_exports_fresh(built: tuple[Pat
     assert _assessed(root)[ident] == ("pass", ["EV-001 cad_valid pass"])
 
 
+# QA of spec 006 at a8ab92e3 (bhn-tbldj): the export projection held every step field, so a step edit that changes
+# no placement, part or label staled the export. It now leaves out only the fields no export reads.
+
+
+def _fasten_direction(data: Any) -> None:
+    _step(data, "tighten_cap")["direction"] = [0, 1, 0]
+
+
+def _retained_by_open(data: Any) -> None:
+    _step(data, "seat_washer")["retained_by"] = {"status": "unknown", "reason": "the cap isn't chosen yet"}
+
+
+@pytest.mark.parametrize("change", [_fasten_direction, _retained_by_open], ids=["direction", "retained_by"])
+def test_a_step_field_no_export_reads_leaves_the_product_exports_fresh(
+    built: tuple[Path, str], change: Any
+) -> None:
+    """A fasten's travel direction and a place's retaining steps move no occurrence and change no part or label. The
+    product's shared fingerprints, which other families read, and those of evidence that names no family still
+    change."""
+    root, sha = built
+    edit(root, "assembly.yaml", _add_steps)
+    write_ledger(root, _export_entry(root, sha))
+    ident = f"{EXPORTS}@product"
+    before = _product_values(root)
+    edit(root, "assembly.yaml", change)
+    after = _product_values(root)
+    assert after[0]["interface"] != before[0]["interface"]
+    assert after[1]["interface"] != before[1]["interface"]
+    assert _assessed(root)[ident] == ("pass", ["EV-001 cad_valid pass"])
+
+
+def _product_values(root: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """The product's shared fingerprints, and those of product evidence that names no family."""
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    current = fp.with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
+    placed, _ = inventory(record.assembly, record.parts)
+    shared = fp.subject_fingerprints(current, placed, built.current_geometry)["product"]
+    return shared, fp.fingerprints(current, placed, {"product": True}, built.current_geometry)
+
+
+def _move_ring_base(root: Path) -> None:
+    """@ring-base, a product occurrence, moves 5 mm along x."""
+
+    def change(data: Any) -> None:
+        next(o for o in data["occurrences"] if o["id"] == "ring-base")["placement"]["translation_mm"][0] += 5
+
+    edit(root, "assembly.yaml", change)
+
+
+def _grow_cap(root: Path) -> None:
+    _grow(root, "LMP-0006")
+
+
+def _rename_cap(root: Path) -> None:
+    edit(root, "parts/LMP-0006/part.yaml", lambda part: part.update(title="Cap screw, renamed"))
+
+
+@pytest.mark.parametrize(
+    ("change", "domains"),
+    [(_move_ring_base, "interface, occurrences"), (_grow_cap, "geometry"), (_rename_cap, "occurrences")],
+    ids=["placement", "geometry", "label"],
+)
+def test_a_placement_geometry_or_label_edit_still_stales_the_product_exports_with_steps(
+    built: tuple[Path, str], change: Any, domains: str
+) -> None:
+    """With the fasten and place steps in the record, a shipped occurrence's placement, a shipped part's geometry
+    and its label are still export inputs."""
+    root, sha = built
+    edit(root, "assembly.yaml", _add_steps)
+    write_ledger(root, _export_entry(root, sha))
+    ident = f"{EXPORTS}@product"
+    assert _assessed(root)[ident] == ("pass", ["EV-001 cad_valid pass"])
+    change(root)
+    assert _assessed(root)[ident] == ("stale", [f"EV-001 relied on {domains} that changed"])
+
+
 def _occurrences_of(root: Path, pn: str) -> str:
     record = load_record(root)
     placed, _ = inventory(record.assembly, record.parts)
