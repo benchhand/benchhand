@@ -255,6 +255,13 @@ def _part_paths(pn: str, roles: Iterable[str]) -> dict[str, str]:
     return {role: f"parts/{pn}{_PART_STAGED[role]}" for role in roles}
 
 
+def part_output_paths(pn: str, *, manufacture: bool = False) -> tuple[str, ...]:
+    """The paths, relative to ``build/``, of the files a staged build holds for part ``pn`` (``_stage_part``): its
+    STEP, GLB and record, and its manufacturing STEP when ``manufacture``, a part built in a manufacturing state."""
+    roles = [STEP, GLB, PART_BUILD] + ([MANUFACTURE_STEP] if manufacture else [])
+    return tuple(_part_paths(pn, roles).values())
+
+
 def _record(part: BuiltPart, paths: Mapping[str, str]) -> bytes:
     """The part's record as canonical JSON, with the host's part key, once it is checked to name the staged
     outputs."""

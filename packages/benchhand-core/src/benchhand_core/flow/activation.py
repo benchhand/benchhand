@@ -51,6 +51,7 @@ from benchhand_contracts.models.flow.activation_schema import (
 from benchhand_contracts.models.flow.flow_schema import FlowPhase, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.decision_schema import Status
+from benchhand_contracts.models.version.parts_schema import SealedPart
 from pydantic import ValidationError
 
 from benchhand_core.flow.cel import FlowCel
@@ -88,7 +89,10 @@ from benchhand_core.record.evidence.reader import (
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Record, cites_approval
 from benchhand_core.record.profile.check import check_profile
+from benchhand_core.record.reconcile import bom_reconciled, made_part_outputs
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.parts import PartsRefusedError, read_version_parts
 
 __all__ = [
     "FULL_CHECK_BUNDLE",
@@ -170,17 +174,22 @@ def open_profile_findings(root: Path) -> tuple[Finding, ...]:
     return tuple(found for found in check_profile(root) if found.severity is Severity.error)
 
 
-def record_facts(record: Record, facts: FactReader, profile: Sequence[Finding]) -> RecordFacts:
+def record_facts(
+    record: Record, facts: FactReader, profile: Sequence[Finding], parts: Sequence[SealedPart] | None = None
+) -> RecordFacts:
     """The record facts the shipped flow reads, derived from the validated `record` (data-model.md,
     RecordFacts). `profile` is the open profile findings (`open_profile_findings`), which the shipped flow blocks
-    the edge out of specify and every later gate on (FR-059)."""
+    the edge out of specify and every later gate on (FR-059). `bom.reconciled` and each made part's
+    `manufacturing_outputs.complete` are `record.reconcile`'s: the BOM against the assembly, and the made part's
+    outputs in the sealed version whose parts spec 003's reader gave as `parts`; with no version (None), as on an
+    edge, no made part's outputs are complete (fail closed)."""
     requirements = [
         RequirementFacts(
             id=req.id, binds_visibility=getattr(req.verification.step, "value", None) == "visibility"
         )
         for req in record.requirements.requirements
     ]
-    made = sorted(pn for pn, part in record.parts.items() if part.make_buy.value == "make")
+    made = made_part_outputs(record, parts)
     return RecordFacts(
         use_case=Presence(present=record.product.use_case.status.value != "unknown"),
         requirements=requirements,
@@ -189,12 +198,10 @@ def record_facts(record: Record, facts: FactReader, profile: Sequence[Finding]) 
             decision=Presence(present=_selection_decided(record)), current=facts.selection_current()
         ),
         concept=ConceptFacts(handoff=facts.concept_handoff()),
-        # STUB(bhn-bdbzh): no BOM-to-assembly reconciliation or manufacturing-output completeness on main
-        # yet, so both read false and a requirement on them fails closed.
-        bom=BomFacts(reconciled=False),
+        bom=BomFacts(reconciled=bom_reconciled(record)),
         made_parts=[
-            MadePartFacts(pn=pn, manufacturing_outputs=ManufacturingOutputsFacts(complete=False))
-            for pn in made
+            MadePartFacts(pn=pn, manufacturing_outputs=ManufacturingOutputsFacts(complete=complete))
+            for pn, complete in made.items()
         ],
         frozen=Presence(present=_frozen(record)),
         # STUB(bhn-bdbzh): the approved profile's settings.
@@ -213,7 +220,9 @@ class SealedVersion:
     `evidence` is the fast checks' result files and `full_evidence` the full check's packet, which a staged gate's
     human step cites (FR-032). `packets` are the version's check packets, whose findings `routed_versions` routes.
     `replacements` are the ledger entry ids the evidence assessor takes as replacement evidence on the version
-    (`assess.replacement_evidence`); none for a version not read from its folder, so no resolution rests on them."""
+    (`assess.replacement_evidence`); none for a version not read from its folder, so no resolution rests on them.
+    `parts` are the version's parts as spec 003's sealed-version reader lists them (`read_version_parts`), whose
+    outputs judge each made part's manufacturing outputs; None when they weren't read or the reader refused."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
@@ -222,6 +231,7 @@ class SealedVersion:
     full_evidence: tuple[str, ...] = ()
     packets: tuple[Packet, ...] = ()
     replacements: frozenset[str] = frozenset()
+    parts: tuple[SealedPart, ...] | None = None
 
     @property
     def checks(self) -> VersionChecks:
@@ -340,7 +350,22 @@ def read_sealed_version(
         return refused_sealed_version(label_of(label), refused)
     stale = frozenset(bundle.kind for bundle in built.stale_bundles)
     found = sealed_version(built.label, built.manifest_sha256, built.packets, stale)
-    return replace(found, replacements=_replacements(record, built))
+    parts = _sealed_parts(root, record, built.label, legacy_record=legacy_record)
+    return replace(found, replacements=_replacements(record, built), parts=parts)
+
+
+def _sealed_parts(
+    root: Path, record: Record, label: str, *, legacy_record: bool
+) -> tuple[SealedPart, ...] | None:
+    """The parts of sealed `label` as spec 003's sealed-version reader lists them, with each output's presence under
+    the record's storage choice; None when the reader refuses, so no made part's outputs are complete there."""
+    storage = record.product.storage
+    choice = None if storage is None else storage.sealed_binaries
+    layout = ProjectLayout(root, legacy_record=legacy_record)
+    try:
+        return tuple(read_version_parts(layout, version=label, sealed_binaries=choice).payload.parts)
+    except PartsRefusedError:
+        return None
 
 
 def _replacements(record: Record, built: BuiltVersion) -> frozenset[str]:
@@ -473,7 +498,9 @@ def gate_activation(
         provisional=provisional,
         decisions=_decision_facts(context.record),
         gates=gate_states(judged),
-        record=record_facts(context.record, context.facts, context.profile),
+        record=record_facts(
+            context.record, context.facts, context.profile, sealed.parts if sealed is not None else None
+        ),
         unconfirmed_decisions=UnconfirmedDecisions(items=list(unconfirmed_decision_ids(context.record))),
         commitments=CommitmentStates(items=_commitment_states(context)),
     )
