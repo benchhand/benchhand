@@ -2,7 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Renovate keeps every pin current: Python (pyproject.toml and uv.lock), the pnpm workspaces, the CEL compiler's Go module (tools/celcheck), mise tools, GitHub Actions SHAs, and the pins in provider manifests and freecad-versions.toml. Renovate can't recompute a pinned download's sha256 (renovatebot/renovate discussions 22183 and 26022), so `just pins-refresh` does, and `just pins-check` fails CI on a stale hash. Dependabot security alerts stay on; Dependabot version updates are not used, so there is no .github/dependabot.yml. docs/tooling.md, 'Dependency updates', explains the rules. Schedule, limits, labels, grouping, automerge and the major and 0.x rules come from the shared ci-workflows preset; this file keeps only what is specific to this repository.",
   "extends": [
-    "github>srobroek/ci-workflows//renovate/default",
+    "github>sjors-agentic/ci-workflows//renovate/default",
     "helpers:pinGitHubActionDigestsToSemver",
     ":semanticCommits"
   ],
