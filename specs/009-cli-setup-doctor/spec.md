@@ -140,8 +140,9 @@ once doctor exists.
 
 **Independent Test**: On a test machine with a fake provider whose environment is missing, no FreeCAD and a
 FreeCAD of an unlisted version, run `doctor`, `doctor --json` and `env.doctor`. Compare the three reports
-and check each failed check's fix. Run plain `doctor` against a temporary `HOME` and project, and compare both
-before and after (amended 2026-12-20, owner decision on #731: no OS sandbox).
+and check each failed check's fix. Run plain `doctor` against a temporary `HOME` and project, compare both
+(folders as well as files) before and after, and check that the processes it starts are exactly its fixed probe
+commands (amended 2026-12-20, owner decision on #731: no OS sandbox).
 
 **Acceptance Scenarios**:
 

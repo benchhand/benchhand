@@ -15,7 +15,8 @@ import hashlib
 import json
 import re
 import shutil
-from collections.abc import Callable
+import subprocess
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -242,9 +243,13 @@ FEA_OFF_PROFILE = {
 
 
 def _tree(root: Path) -> dict[str, bytes]:
-    """Every file under ``root`` by relative path, with its bytes."""
+    """Every file and folder under ``root`` by relative path: a file with its bytes, a folder (its path ends in
+    ``/``) with no bytes."""
     return {
-        path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()
+        path.relative_to(root).as_posix() + ("" if path.is_file() else "/"): path.read_bytes()
+        if path.is_file()
+        else b""
+        for path in root.rglob("*")
     }
 
 
@@ -255,16 +260,28 @@ def test_plain_doctor_leaves_the_home_and_project_unchanged_apart_from_its_audit
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """SC-003 (amended 2026-12-20, owner decision on #731): the temporary ``HOME`` and project are the same before
-    and after, but for the call's audit entry. The fixed local probes are pinned by ``test_probe_allowlist``."""
+    """SC-003 (amended 2026-12-20, owner decision on #731): the temporary ``HOME`` and project, folders as well as
+    files, are the same before and after, but for the call's one audit entry, and the call starts only the fixed
+    local probe, ``uv --version``. No sandbox: the processes are the ones the call itself starts."""
     _install_uv(machine)
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    audit_folder = project / ".benchhand" / "logs" / "audit"
+    audit_folder.mkdir(parents=True)
     monkeypatch.chdir(project)
     home_before, project_before = _tree(private_user_state), _tree(project)
+    started: list[list[str]] = []
+    real_popen = subprocess.Popen
+
+    def recording_popen(args: Sequence[str], *rest: Any, **kwargs: Any) -> Any:
+        started.append([str(arg) for arg in args])
+        return real_popen(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", recording_popen)
 
     code, _out, _err = _run(["doctor"], capsys)
 
     assert code == 1
+    assert started == [[str(machine / "uv"), "--version"]]
     home_after, project_after = _tree(private_user_state), _tree(project)
     changed = {
         f"{where}/{name}"
@@ -277,6 +294,10 @@ def test_plain_doctor_leaves_the_home_and_project_unchanged_apart_from_its_audit
     }
     [audit] = changed
     assert re.fullmatch(r"project/\.benchhand/logs/audit/\d{4}-\d{2}-\d{2}\.jsonl", audit)
+    entries = [
+        json.loads(line) for line in (project / audit.removeprefix("project/")).read_text().splitlines()
+    ]
+    assert [entry["tool"] for entry in entries] == ["env.doctor"]
 
 
 def test_doctor_stamp_inputs(
