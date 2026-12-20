@@ -330,7 +330,8 @@ def test_sources_an_edit_to_one_spec_changes_only_that_specs_file(tmp_path: Path
     changed = [
         file.name
         for file in sorted((root / INVENTORY_DIR).iterdir())
-        if file.read_text(encoding="utf-8") != (REPO_ROOT / INVENTORY_DIR / file.name).read_text(encoding="utf-8")
+        if file.read_text(encoding="utf-8")
+        != (REPO_ROOT / INVENTORY_DIR / file.name).read_text(encoding="utf-8")
     ]
     assert changed == ["003.json"]
     assert sorted(file.name for file in (root / INVENTORY_DIR).iterdir()) == sorted(
