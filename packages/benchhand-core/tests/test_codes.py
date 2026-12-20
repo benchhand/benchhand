@@ -80,6 +80,12 @@ def test_the_codes_the_review_named_are_registered_and_emitted(code: str) -> Non
     assert code in codes.used_codes(PACKAGE)
 
 
+@pytest.mark.parametrize("code", ["kernel.model_failed", "kernel.step_invalid"])
+def test_the_part_error_codes_the_kernel_provider_sets_are_registered_as_unemitted_here(code: str) -> None:
+    assert code in codes.CODES
+    assert code in codes.UNEMITTED
+
+
 def test_every_code_of_the_registry_but_the_flow_catalogues_is_emitted_or_listed_as_unemitted() -> None:
     own = set(codes.CODES) - set(codes.flow_findings.SUMMARIES)
     assert sorted(own - codes.used_codes(PACKAGE) - codes.UNEMITTED) == []

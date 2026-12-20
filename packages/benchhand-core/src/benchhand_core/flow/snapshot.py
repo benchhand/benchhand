@@ -54,6 +54,7 @@ __all__ = [
     "Key",
     "Sealed",
     "Unread",
+    "model_source_moved",
     "read_sealed",
     "record_values",
     "sealed_record",
@@ -164,11 +165,19 @@ def _same_value(left: Any, right: Any) -> bool:
     return bool(left == right)
 
 
+def model_source_moved(pn: str, live: Mapping[str, str | None], built: Mapping[str, str | None]) -> bool:
+    """Whether part `pn`'s model source as it reads now (`live`, PN -> sha256) isn't the one a version built
+    (`built`, PN -> the manifest's `source_sha256`): a part `live` holds no model state for counts as moved (fail
+    closed). The approval's scope check and the made parts' output completeness (`record.reconcile`) both judge
+    a model source by it."""
+    return live.get(pn, ABSENT) != built.get(pn)
+
+
 def _model_moved(sealed: Sealed, scope: ItemScope, key: Key) -> bool:
     """Whether `key` is a part whose model source, as the scope's fingerprint read it, isn't the one `sealed`
-    built: a part item the scope holds no model state for counts as moved (fail closed)."""
+    built."""
     kind, pn = key
-    return kind is ApprovedItemKind.part and scope.models.get(pn, ABSENT) != sealed.geometry.get(pn)
+    return kind is ApprovedItemKind.part and model_source_moved(pn, scope.models, sealed.geometry)
 
 
 def unsealed_items(sealed: Sealed, record: Record, scope: ItemScope) -> tuple[Key, ...]:

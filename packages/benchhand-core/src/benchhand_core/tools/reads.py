@@ -19,10 +19,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from benchhand_core.middleware import CallState, InputOutsideRoots, NamedRoot
-from benchhand_core.storage.observed import Observer, observing, observing_packaged
+from benchhand_core.middleware import CallState, InputOutsideRoots, NamedRoot, ToolReport, stampable
+from benchhand_core.storage.observed import Observer, also_observing_packaged, observing, observing_packaged
 
-__all__ = ["reporting"]
+__all__ = ["Reads", "reporting", "reporting_packaged"]
 
 _GONE = "an input file was removed after it was read"
 
@@ -36,37 +36,83 @@ def _collector(seen: _Seen) -> Observer:
     return observe
 
 
+class Reads:
+    """The files a block of a body read, kept until the body decides to report them: a project file the bounded
+    readers of ``storage.inside`` read, and a packaged file its loader told ``note_packaged``. ``report`` tells the
+    call's ``ToolReport`` each one, once."""
+
+    def __init__(self, report: ToolReport) -> None:
+        self._report = report
+        self._project: _Seen = {}
+        self._packaged: _Seen = {}
+
+    @contextmanager
+    def watching(self) -> Iterator[None]:
+        """Keep each file the calls inside the block read."""
+        with observing(_collector(self._project)), observing_packaged(_collector(self._packaged)):
+            yield
+
+    def unstampable(self) -> list[str]:
+        """The contained name of each project file kept that a provenance stamp can't name (``stampable``), sorted:
+        a body that credits what it read refuses such a read rather than give a stamp that leaves it out."""
+        root = self._report.context.project_root
+        if root is None:
+            return []
+        top = root.resolve()
+        names = {path.relative_to(top).as_posix() for path in self._project if path.is_relative_to(top)}
+        return sorted(name for name in names if not stampable(None, name))
+
+    def report(self) -> None:
+        """Report each file kept, a path with each distinct sha256 read, in path order, the project's files first.
+        A second call reports nothing more."""
+        root = self._report.context.project_root
+        if root is not None:
+            _report_all(self._report, None, root.resolve(), self._project)
+        package = self._report.context.package_root
+        _report_all(
+            self._report, NamedRoot.package, None if package is None else package.resolve(), self._packaged
+        )
+        self._project, self._packaged = {}, {}
+
+
 @contextmanager
 def reporting(call: CallState) -> Iterator[None]:
-    """Report each file the block read, once the block ends, even when it raises: a path with each distinct sha256
-    the block read, in path order, the project's files first."""
-    project: _Seen = {}
-    packaged: _Seen = {}
+    """Report each file the block read, once the block ends, even when it raises."""
+    reads = Reads(call.report)
     try:
-        with observing(_collector(project)), observing_packaged(_collector(packaged)):
+        with reads.watching():
             yield
     finally:
-        root = call.context.project_root
-        if root is not None:
-            _report_all(call, None, root.resolve(), project)
-        package = call.context.package_root
-        _report_all(call, NamedRoot.package, None if package is None else package.resolve(), packaged)
+        reads.report()
 
 
-def _report_all(call: CallState, named: NamedRoot | None, base: Path | None, seen: _Seen) -> None:
+@contextmanager
+def reporting_packaged(report: ToolReport) -> Iterator[None]:
+    """Report each packaged file the block loads to `report` once the block ends, even when it raises. The observer
+    the block finds installed, the call's own, is told of each load too, so the call's report names it as well."""
+    packaged: _Seen = {}
+    try:
+        with also_observing_packaged(_collector(packaged)):
+            yield
+    finally:
+        package = report.context.package_root
+        _report_all(report, NamedRoot.package, None if package is None else package.resolve(), packaged)
+
+
+def _report_all(report: ToolReport, named: NamedRoot | None, base: Path | None, seen: _Seen) -> None:
     """Report each of `seen` under `named` by its path below `base`; one outside `base`, or with no `base`, by its
     path as it is, which the report refuses."""
     for path in sorted(seen):
         real = path.resolve() if named is not None else path
         shown = real.relative_to(base).as_posix() if base and real.is_relative_to(base) else real.as_posix()
         for sha256 in sorted(seen[path]):
-            _report(call, named, shown, sha256)
+            _report(report, named, shown, sha256)
 
 
-def _report(call: CallState, root: NamedRoot | None, path: str, sha256: str) -> None:
+def _report(report: ToolReport, root: NamedRoot | None, path: str, sha256: str) -> None:
     try:
-        call.report.pre_read_input(root, path, sha256=sha256)
+        report.pre_read_input(root, path, sha256=sha256)
     except InputOutsideRoots:
         return  # kept as the report's refusal
     except FileNotFoundError:
-        call.report.unstampable = _GONE
+        report.unstampable = _GONE

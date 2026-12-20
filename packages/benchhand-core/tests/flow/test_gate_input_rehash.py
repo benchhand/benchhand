@@ -513,11 +513,14 @@ def test_an_approval_on_a_version_whose_snapshot_doesnt_read_is_refused_though_i
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
     """The version is sealed without its requirements.yaml, so its seal checks and its evidence digest forms, but
-    the snapshot the approval binds doesn't read: no digest stands, and nothing is written (FR-066, FR-068)."""
+    the snapshot the approval binds doesn't read: no digest stands, and nothing is written (FR-066, FR-068). The
+    resealed manifest keeps every field of the seal's, so spec 003's sealed-version reader accepts it."""
     _at(lamp_arm, "intent")
     build(lamp_arm)
+    folder = lamp_arm / ".benchhand/sealed/versions/v1"
+    published = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     (lamp_arm / SNAPSHOT_REQUIREMENTS).unlink()
-    seal(lamp_arm / ".benchhand/sealed/versions/v1", version="v1")
+    seal(folder, **{key: value for key, value in published.items() if key != "files"})
 
     result = _approve_intent(lamp_arm, intent_flow)
 
