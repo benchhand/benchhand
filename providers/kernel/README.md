@@ -25,7 +25,7 @@ Each lock is exported from a small uv project under `locks/<suite>/`, whose `uv.
 | `build123d` | `locks/build123d/` | `manifests/locks/kernel-build123d.txt`, the manifest's lock | `locks/kernel-build123d.test.txt` |
 | `standalone` | `locks/standalone/` | none | `locks/standalone.test.txt` |
 
-A test lock is its suite's lock plus pytest, from the same `uv.lock`.
+A test lock is its suite's lock plus pytest, from the same `uv.lock`. The CadQuery and build123d test locks add benchhand-core too, so a kernel suite can start the provider through the real host's handshake and artifact check.
 
 The workspace packages, `benchhand-kernel`, `benchhand-provider`, `benchhand-contracts` and `benchhand-sdk`, aren't published yet, so no lock names them. `just kernel-env` builds a wheel of each one the suite needs from this checkout, and adds each wheel to the lock as a direct `file:` pin with its sha256. Spec 010's environment builder then builds the environment from that text, so the environment key covers those wheels too. Once list item 42 publishes the packages, the locks pin them from the index instead.
 

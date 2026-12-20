@@ -19,10 +19,12 @@ dependencies = [
 ]
 
 [dependency-groups]
-test = ["pytest==9.2.0"]
+# benchhand-core lets a kernel suite drive the real host's handshake and artifact check (bead bhn-l181l).
+test = ["pytest==9.2.0", "benchhand-core"]
 
 [tool.uv]
 package = false
 
 [tool.uv.sources]
 benchhand-kernel = { path = "../..", editable = false }
+benchhand-core = { path = "../../../../packages/benchhand-core", editable = false }

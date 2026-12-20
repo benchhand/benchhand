@@ -6,13 +6,12 @@
 environment, speaks the protocol to it on pipes and keeps everything the provider sends, so a test sees the reply,
 each ``$/log`` line and what the provider wrote to standard error.
 
-It is not the conformance kit (that checks the protocol and keeps none of the logs). By default it offers the
-``artifacts``, ``progress`` and ``cancel`` features and a project root, and sends the hook requests it is given.
-``HOST_FEATURES`` are the features the real host offers, read from its source, for a case that needs its handshake."""
+It is not the conformance kit (that checks the protocol and keeps none of the logs), nor the real host, which a case
+that needs its handshake starts itself (``benchhand_core.providers.start_provider``). By default it offers the
+``artifacts``, ``progress`` and ``cancel`` features and a project root, and sends the hook requests it is given."""
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import subprocess
 import sys
@@ -27,22 +26,6 @@ from benchhand_provider.conformance import messages
 
 REPLY_TIMEOUT_S = 300
 FEATURES = ("progress", "artifacts", "project-root", "cancel")
-NEGOTIATION = (
-    Path(__file__).resolve().parents[4]
-    / "packages/benchhand-core/src/benchhand_core/providers/negotiation.py"
-)
-
-
-def _host_features() -> tuple[str, ...]:
-    """The ``HOST_FEATURES`` the real host's negotiation offers, read from its source without importing it."""
-    for node in ast.parse(NEGOTIATION.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) == "HOST_FEATURES":
-            assert node.value is not None
-            return tuple(ast.literal_eval(node.value))
-    raise AssertionError(f"{NEGOTIATION} sets no HOST_FEATURES")
-
-
-HOST_FEATURES = _host_features()
 
 
 @dataclass
