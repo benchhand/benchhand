@@ -894,7 +894,7 @@
     requirement: When the sealed manifest of the decision's version
       is available, a hash that differs from it MUST give a finding
       of severity error that names both hashes.
-  bound_sha256: 9c7827bdbd5ff806cf0540a13f7130a985bf66b20ced7c2ac240e6b55a92cc4a
+  bound_sha256: 5af6388c877504575d50a1c7011eec766a60c524335ce136a2ebfa28ce38066c
 
 - id: S005-FR-030
   kind: simple
@@ -904,7 +904,7 @@
       MUST be reported as unverified, never as matching. A sealed
       manifest whose verification fails MUST give its own integrity
       finding (FR-079) in place of the unverified one.
-  bound_sha256: 4f5b99607b4d9e6f92dddb1f56f141fec87b2816abbc2aeae3d4b0fb464e571b
+  bound_sha256: 24cec0732b81f2584a586ca7246a5aa0de65828635f24406a97c3d879934ea9b
 
 - id: S005-FR-031
   kind: cited
