@@ -108,12 +108,19 @@ def packet(
     return {**data, **fields}
 
 
-def current_fingerprints(root: Path, subject: dict[str, Any], shipped: Path | None = None) -> dict[str, str]:
+def current_fingerprints(
+    root: Path, subject: dict[str, Any], shipped: Path | None = None, family: str | None = None
+) -> dict[str, str]:
+    """The fingerprints of `subject` now; with `family`, those a producer of that family records."""
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=shipped, legacy_record=True)
     placed, _ = inventory(record.assembly, record.parts)
     return fp.fingerprints(
-        with_guideline_digests(view(record), built.guidelines), placed, subject, built.current_geometry
+        with_guideline_digests(view(record), built.guidelines),
+        placed,
+        subject,
+        built.current_geometry,
+        family,
     )
 
 
@@ -2444,6 +2451,8 @@ def test_a_joint_temperature_needs_a_valid_temperature(
 # Product exports (spec 006 FR-049)
 
 PRODUCT_EXPORTS = "cad.product_exports@product"
+# The family a producer of the product-exports verdict records fingerprints for: its export projection.
+EXPORT_FAMILY = "cad.product_exports"
 MOVED = ("translation_mm: [0, 0, 21.495]", "translation_mm: [5, 0, 21.495]")
 
 
@@ -2482,7 +2491,7 @@ def test_moving_a_product_occurrence_stales_the_product_exports(built: tuple[Pat
     stale in its `occurrences` domain, though no part's model or interface changed (geometry stays)."""
     root, version_sha = built
     subject = {"product": True}
-    before = current_fingerprints(root, subject)
+    before = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     entry = ledger_entry(
         root,
         version_sha,
@@ -2491,7 +2500,7 @@ def test_moving_a_product_occurrence_stales_the_product_exports(built: tuple[Pat
         fingerprints=before,
     )
     move_ring_base(root)
-    after = current_fingerprints(root, subject)
+    after = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     changed = {d for d in before if before[d] != after[d]}
     assert "occurrences" in changed
     assert "geometry" not in changed
@@ -2514,13 +2523,13 @@ def test_an_instructions_edit_leaves_the_product_exports_fresh(built: tuple[Path
     stale; no check's fingerprint domain changes, so a recorded cad.product_exports verdict stays fresh."""
     root, version_sha = built
     subject = {"product": True}
-    before = current_fingerprints(root, subject)
+    before = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     write_ledger(
         root,
         ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
     )
     edit_assembly(root, lambda data: data["operations"][0].update(instructions=["Seat the bushing flush."]))
-    assert current_fingerprints(root, subject) == before
+    assert current_fingerprints(root, subject, family=EXPORT_FAMILY) == before
     assert statuses(run(root))[PRODUCT_EXPORTS]["result"] != "stale"
 
 
@@ -2537,13 +2546,13 @@ def test_editing_a_profile_named_instructions_stales_the_product_exports(built: 
     }
     edit_assembly(root, lambda data: data.update(profiles={"instructions": profile}))
     subject = {"product": True}
-    before = current_fingerprints(root, subject)
+    before = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     write_ledger(
         root,
         ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
     )
     edit_assembly(root, lambda data: data["profiles"]["instructions"]["samples"].__setitem__(1, [180, 2]))
-    assert current_fingerprints(root, subject) != before
+    assert current_fingerprints(root, subject, family=EXPORT_FAMILY) != before
     assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
 
 
@@ -2554,7 +2563,7 @@ def test_moving_a_context_or_tooling_occurrence_stales_the_product_exports(built
     root, version_sha = built
     edit_assembly(root, lambda data: data["occurrences"][2].update(role="tooling"))
     subject = {"product": True}
-    before = current_fingerprints(root, subject)
+    before = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     write_ledger(
         root,
         ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
@@ -2562,7 +2571,7 @@ def test_moving_a_context_or_tooling_occurrence_stales_the_product_exports(built
     edit_assembly(
         root, lambda data: data["occurrences"][2]["placement"].update(translation_mm=[361, -8.505, 40])
     )
-    assert current_fingerprints(root, subject)["occurrences"] != before["occurrences"]
+    assert current_fingerprints(root, subject, family=EXPORT_FAMILY)["occurrences"] != before["occurrences"]
     assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
 
 
