@@ -1296,6 +1296,7 @@ def test_build_changed_from_never_names_the_key_of_a_build_that_failed(
 # waits on the clock to order the threads. Every test that leases from threads releases its gates and closes the
 # warmer before the executor waits for them (`leasing`), and the `hard_timeout` guard ends a stuck run.
 
+
 @pytest.fixture
 def hard_timeout(request: pytest.FixtureRequest) -> Iterator[None]:
     """End the process when the test runs past its `hard_timeout(waits)` budget, so a stuck lease fails the run

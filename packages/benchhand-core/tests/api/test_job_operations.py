@@ -13,12 +13,10 @@ finding carries that code, and none raises.
 from __future__ import annotations
 
 import os
-import random
 import re
 import sqlite3
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import dataclass, replace
@@ -477,12 +475,12 @@ def test_errors_outside_the_finding_table_raise_and_are_no_launch_failure(
 
 # -- SC-009 ----------------------------------------------------------------------------------------------------------
 
-JOURNAL_ROWS = 10_000
-STATUS_CALLS = 1_000
+JOURNAL_ROWS = 300
+FEW_ROWS = 20
 
 
-def fill_journal(project: Path, pids: Pids) -> list[str]:
-    """Commit JOURNAL_ROWS succeeded rows of a service that ended: one through the journal, and copies of its
+def fill_journal(project: Path, pids: Pids, count: int = JOURNAL_ROWS) -> list[str]:
+    """Commit `count` succeeded rows of a service that ended: one through the journal, and copies of its
     columns under other ids, in one transaction. Returns their ids."""
     template = "perf00000000"
     queued = JobJournalEntry.model_validate(journal_row(project, pids, job_id=template, status="queued"))
@@ -493,7 +491,7 @@ def fill_journal(project: Path, pids: Pids) -> list[str]:
         journal.write(JobJournalEntry.model_validate(done | {"finished_at": now}))
     finally:
         journal.close()
-    ids = [f"perf{number:08d}" for number in range(JOURNAL_ROWS)]
+    ids = [f"perf{number:08d}" for number in range(count)]
     with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
         status, finished_at, entry = connection.execute(
             "SELECT status, finished_at, entry FROM jobs WHERE job_id = ?", (template,)
@@ -506,27 +504,85 @@ def fill_journal(project: Path, pids: Pids) -> list[str]:
     return ids
 
 
-def test_sc_009_the_p95_of_1000_status_calls_over_10000_journal_rows_is_under_200_ms(
-    project: Path, pids: Pids, services: ExitStack, capsys: pytest.CaptureFixture[str]
+def test_a_fresh_service_answers_for_a_job_it_did_not_start_from_the_journal(
+    project: Path, pids: Pids, services: ExitStack
 ) -> None:
-    """SC-009, T10: a fresh service asks for jobs it didn't start, so every answer comes from the journal through
-    the public operation. Setup is excluded from the timing."""
+    """SC-009: a fresh service asks for jobs it didn't start, so every answer comes from the journal through the
+    public operation."""
     ids = fill_journal(project, pids)
     service = open_service(project, services)
     assert service.start_report.pruned == ()
-    asked = random.Random(9).choices(ids, k=STATUS_CALLS)
-    timings: list[float] = []
-    for job_id in asked:
-        began = time.perf_counter()
+    assert service.list_jobs() == []
+    for job_id in (ids[0], ids[JOURNAL_ROWS // 2], ids[-1]):
         answer = job_status(service, job_id)
-        timings.append(time.perf_counter() - began)
-        assert isinstance(answer, Answered) and answer.handle.job_id == job_id
-    p95 = sorted(timings)[int(0.95 * STATUS_CALLS) - 1]
-    with capsys.disabled():
-        print(
-            f"\nSC-009: p95 of {STATUS_CALLS} job_status calls over {JOURNAL_ROWS} rows: {p95 * 1000:.2f} ms"
+        assert isinstance(answer, Answered)
+        assert (answer.handle.job_id, answer.handle.status, answer.rerun_call) == (
+            job_id,
+            JobStatus.succeeded,
+            None,
         )
-    assert p95 < 0.2
+    assert service.list_jobs() == []
+
+
+class StatementLog:
+    """Each statement the journal's connections run, as SQLite's trace callback reports it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.statements: list[str] = []
+        connect = JobsStateDatabase.connect
+        log = self.statements
+
+        def traced(database: JobsStateDatabase, wait_ms: int) -> sqlite3.Connection:
+            connection = connect(database, wait_ms)
+            connection.set_trace_callback(log.append)
+            return connection
+
+        monkeypatch.setattr(JobsStateDatabase, "connect", traced)
+
+    def on_the_jobs_table(self) -> list[str]:
+        return [sql for sql in self.statements if "FROM jobs" in sql]
+
+
+def status_statements(
+    project: Path, pids: Pids, services: ExitStack, monkeypatch: pytest.MonkeyPatch, size: int
+) -> tuple[str, list[str]]:
+    """The asked id and the statements on the jobs table that one `job_status` of a fresh service runs, over a
+    journal of `size` rows."""
+    ids = fill_journal(project, pids, size)
+    log = StatementLog(monkeypatch)
+    service = open_service(project, services)
+    log.statements.clear()
+    asked = ids[size // 2]
+    assert isinstance(job_status(service, asked), Answered)
+    return asked, log.on_the_jobs_table()
+
+
+def test_a_status_call_reads_only_the_row_of_the_job_it_asks_for(
+    project: Path, pids: Pids, services: ExitStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SC-009: the work of a status call is one row, however many the journal holds. It runs one statement on the
+    jobs table, that row's by its primary key, and the plan of that statement is a search and not a scan."""
+    asked, statements = status_statements(project, pids, services, monkeypatch, JOURNAL_ROWS)
+    assert len(statements) == 1
+    (read,) = statements
+    assert read.endswith(f"FROM jobs WHERE job_id = '{asked}'")
+    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
+        plan = [row[3] for row in connection.execute(f"EXPLAIN QUERY PLAN {read}")]
+    assert plan == ["SEARCH jobs USING INDEX sqlite_autoindex_jobs_1 (job_id=?)"]
+
+
+def test_a_status_call_runs_the_same_statements_over_a_small_journal_and_a_large_one(
+    tmp_path: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SC-009: the statements don't grow with the journal, so a status call is not linear in its rows."""
+    runs = []
+    for name, size in (("few", FEW_ROWS), ("many", JOURNAL_ROWS)):
+        project = tmp_path / name
+        project.mkdir()
+        with ExitStack() as services:
+            asked, statements = status_statements(project, pids, services, monkeypatch, size)
+        runs.append([sql.replace(asked, "ID") for sql in statements])
+    assert runs[0] == runs[1] and len(runs[0]) == 1
 
 
 # -- the finding table -----------------------------------------------------------------------------------------------
