@@ -150,7 +150,9 @@ SHIPPED = frozenset({Role.product, Role.kit})
 # The step fields no product export reads, left out of the product's export projection. A shipped occurrence's
 # placement comes from its occurrence and subassembly entries (`rules.assembly.inventory`), its group and label from
 # `roles.resolve_occurrences` and the parts, and an exploded view's offsets from the drawing's `explode`. A step's
-# travel direction (FR-028) and its retaining steps (FR-018) are read by the order, closure and access checks only.
+# travel direction (FR-028) and its retaining steps (FR-018) are read by the order, closure and access checks. The
+# export tree's inventory also counts the `retained_by` ids against the assembly size limit, but assessment enforces
+# that limit before it judges a ledger entry, so neither field changes the contents of an export that passes it.
 # Every other step field stays in the projection: over-stale is the safe side.
 EXPORT_UNREAD_STEP_FIELDS = ("direction", "retained_by")
 

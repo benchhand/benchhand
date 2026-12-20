@@ -124,9 +124,10 @@ At the phase review, copy the test project's record into a `mktemp -d` folder, c
 resolves outside it, and apply the documented hand edits there (kinds design, "Test project outcome"), the
 three conversions included. Then validate the copy with the strict gate (`docs/phases/phase-2-assembly-structure.md`,
 "The strict gate"): `validate(root, legacy_record=True)`, then count two lists. The first holds the error-severity
-findings whose code starts with `assembly` or `existing`. The second holds every finding at `assembly.yaml`, of any
-severity, except `decision.reference`. The gate exits 0 only when both lists are empty, and 1 otherwise, so an
-assembly document that doesn't read fails it. Findings on the copy's other documents are outside the gate. Expect
+findings whose code starts with `assembly` or `existing`, on any document: an `assembly.model_frame` error on a
+`part.yaml` counts. The second holds every finding at `assembly.yaml`, of any severity, except `decision.reference`.
+The gate exits 0 only when both lists are empty, and 1 otherwise, so an assembly document that doesn't read fails
+it. Expect
 the original record's tree hash unchanged. The phase document records the commands and exit codes, with no project
 data or counts.
 
