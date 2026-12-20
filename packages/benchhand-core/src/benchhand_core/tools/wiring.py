@@ -18,7 +18,7 @@ from types import MappingProxyType
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
-from benchhand_core.cel.rules_compile import rules_compile_body
+from benchhand_core.cel.rules_compile import PolicyFolders, rules_compile_body
 from benchhand_core.config.tools import config_get_body, config_list_body, config_set_body
 from benchhand_core.env.setup_tool import env_setup_body
 from benchhand_core.env.tools import env_doctor_body
@@ -142,8 +142,13 @@ def _evidence_assess(inputs: RunInputs) -> ToolBody:
 _evidence_digest = built_factory(evidence_digest_body)
 """Spec 007's ``evidence.digest`` body, over the same version choice."""
 
-_rules_compile = built_factory(rules_compile_body)
-"""Spec 009's ``rules.compile`` body, over spec 002's compile operation."""
+
+def _rules_compile(inputs: RunInputs) -> ToolBody:
+    """Spec 009's ``rules.compile`` body, over spec 002's compile operation. It writes beside a provider's lists
+    only in a folder the edge's ``policy_folders`` gives for the call, the policy providers the host discovered; an
+    edge with none authorizes no provider's folder."""
+    folders: PolicyFolders | None = getattr(inputs, "policy_folders", None)
+    return built_factory(lambda: rules_compile_body(folders))(inputs)
 
 
 _result_retrieve = built_factory(result_retrieve_body)

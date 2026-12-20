@@ -307,6 +307,14 @@ def test_a_pointer_contract_or_path_that_does_not_resolve_is_reported(change: An
     assert any(message in problem for problem in _problems(data)), _problems(data)
 
 
+def test_the_cli_app_evidence_points_at_the_typer_app() -> None:
+    """``cli-app``'s evidence is the line that makes the Typer app, not a line the code moved away from."""
+    [pointer] = load_catalogue(REPO_ROOT / CATALOGUE_FILE).capability("cli-app")["evidence"]
+    path, line = pointer.rsplit(":", 1)
+    lines = (REPO_ROOT / path).read_text(encoding="utf-8").splitlines()
+    assert lines[int(line) - 1].startswith("app = typer.Typer(")
+
+
 @pytest.mark.parametrize(
     ("name", "line", "named"),
     [

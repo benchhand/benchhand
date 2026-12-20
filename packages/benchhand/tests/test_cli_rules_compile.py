@@ -92,11 +92,46 @@ def run(  # noqa: PLR0913  (a command line, where it runs, and the roots it runs
     provider: Path | None = None,
     package_dir: Path | None = None,
 ) -> Result:
-    """Run ``benchhand <args>`` in ``cwd``. The installed-provider root is a STUB in the edge (bhn-cy83.1), so a
-    provider's folder is given to the edge here, as that root will be."""
+    """Run ``benchhand <args>`` in ``cwd``, with ``provider`` the folder of the ``provider`` root, the
+    ``site-packages`` an installed provider lies in, which the host gives the edge."""
     monkeypatch.chdir(cwd)
     edge = make_edge(args, package_dir=installed_packages() if package_dir is None else package_dir)
     return CliRunner().invoke(cli_app, args, obj=replace(edge, provider_root=provider))
+
+
+def policy_manifest(folder: Path, name: str = "acme-policy", kinds: str = "policy") -> Path:
+    """A provider's manifest in ``folder`` that declares the kind ``kinds``, with one hook of it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "benchhand-provider.toml"
+    path.write_text(
+        f'name = "{name}"\nversion = "1.0.0"\nkinds = ["{kinds}"]\ncommand = ["python", "provider.py"]\n'
+        f'[protocol]\nmin = 1\nmax = 1\n[[hooks]]\nkind = "{kinds}"\nid = "evaluate"\n'
+        '[environment]\nkind = "system"\n[needs]\nfreecad = false\nchromium = false\nnetwork = false\n'
+    )
+    return path
+
+
+def listed_policy(user_config: Path, folder: Path, kinds: str = "policy") -> Path:
+    """A provider in ``folder`` that the user's ``benchhand.toml`` lists, through a link in the user's folder, as a
+    listed location lies under the file that lists it: discovery follows the link to ``folder``."""
+    policy_manifest(folder, kinds=kinds)
+    (user_config / "providers").mkdir(exist_ok=True)
+    (user_config / "providers" / "acme").symlink_to(folder)
+    location = "providers/acme/benchhand-provider.toml"
+    (user_config / "benchhand.toml").write_text(f"[providers]\nmanifests = {json.dumps([location])}\n")
+    return folder
+
+
+def registered_policy(site: Path, package: str, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A distribution installed in ``site``, on ``sys.path``, whose package ``package`` registers a policy provider
+    under the ``benchhand.providers`` entry point, with its manifest in the package's folder."""
+    info = site / f"{package}-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {package}\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text(f"[benchhand.providers]\nacme-policy = {package}:provider\n")
+    policy_manifest(site / package)
+    monkeypatch.syspath_prepend(str(site))
+    return site / package
 
 
 def envelope_of(result: Result) -> dict[str, Any]:
@@ -109,14 +144,22 @@ def sha256_of(path: Path) -> str:
 
 
 def test_synthetic_provider_bundles_load(
-    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
 ) -> None:
-    provider = tmp_path / "provider"
+    provider = listed_policy(user_config_dir, tmp_path / "site" / "acme")
     listing(provider, "dispatch.celpolicy")
     listing(provider, "checks_by_iteration.celpolicy", CHECKS)
 
     result = run(
-        make_edge, monkeypatch, ["rules", "compile", str(provider), "--json"], cwd=tmp_path, provider=provider
+        make_edge,
+        monkeypatch,
+        ["rules", "compile", str(provider), "--json"],
+        cwd=tmp_path,
+        provider=provider.parent,
     )
 
     assert result.exit_code == 0, result.output
@@ -139,11 +182,15 @@ def test_synthetic_provider_bundles_load(
         assert loaded.compiled is None  # the bundle the command wrote stood as it was: nothing compiled again
 
 
-def test_missing_tool_exits_2(tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = tmp_path / "provider"
+def test_missing_tool_exits_2(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, user_config_dir: Path
+) -> None:
+    provider = listed_policy(user_config_dir, tmp_path / "site" / "acme")
     listing(provider, "dispatch.celpolicy")
 
-    result = run(make_edge, monkeypatch, ["rules", "compile", str(provider)], cwd=tmp_path, provider=provider)
+    result = run(
+        make_edge, monkeypatch, ["rules", "compile", str(provider)], cwd=tmp_path, provider=provider.parent
+    )
 
     assert result.exit_code == 2
     assert result.stdout.splitlines()[0].startswith("error infra.celcheck.missing ")
@@ -204,9 +251,13 @@ def test_default_root_is_the_projects_design_rules(
 
 
 def test_compile_stamp_lists_inputs(
-    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
 ) -> None:
-    provider = tmp_path / "provider"
+    provider = listed_policy(user_config_dir, tmp_path / "site" / "acme")
     listing(provider, "dispatch.celpolicy")
     listing(provider, "sub/dispatch.celpolicy")
 
@@ -216,7 +267,7 @@ def test_compile_stamp_lists_inputs(
         monkeypatch,
         ["rules", "compile", str(provider), "--json"],
         cwd=tmp_path,
-        provider=provider,
+        provider=provider.parent,
         package_dir=packages,
     )
 
@@ -231,8 +282,8 @@ def test_compile_stamp_lists_inputs(
         ("package", "benchhand_contracts/cel/rule_list.fidelity.profile.json"),
         ("package", "benchhand_contracts/cel/rule_list.rigor.binpb"),
         ("package", "benchhand_contracts/cel/rule_list.rigor.profile.json"),
-        ("provider", "dispatch.celpolicy"),
-        ("provider", "sub/dispatch.celpolicy"),
+        ("provider", "acme/dispatch.celpolicy"),
+        ("provider", "acme/sub/dispatch.celpolicy"),
     ]
 
 
@@ -339,8 +390,99 @@ def test_another_distribution_in_the_package_root_gets_no_bundle(
 
     envelope = envelope_of(result)
     assert (result.exit_code, envelope["status"]) == (1, "error")
-    assert [finding["code"] for finding in envelope["findings"]] == ["rules.compile.root_invalid"]
+    assert [finding["code"] for finding in envelope["findings"]] == ["rules.compile.not_policy_provider"]
     assert list(other.glob("*.celbundle.json")) == []
+
+
+# --- the wheel layout: the package and provider roots are one site-packages (FR-043) --------------------------
+
+PRIOR_BUNDLE = b'{"a bundle": "otherdist shipped"}\n'
+
+
+def installed_elsewhere(site: Path) -> Path:
+    """A distribution in ``site`` that registers no provider, with a rule list and the bundle it shipped."""
+    other = site / "otherdist"
+    listing(other, "dispatch.celpolicy")
+    (other / "dispatch.celbundle.json").write_bytes(PRIOR_BUNDLE)
+    return other
+
+
+def wheel_run(make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, root: Path, site: Path) -> Result:
+    """``rules compile ROOT`` with ``site`` both the package root and the provider root, as an installed wheel
+    gives them."""
+    args = ["rules", "compile", str(root), "--json"]
+    return run(make_edge, monkeypatch, args, cwd=site.parent, provider=site, package_dir=site)
+
+
+@pytest.mark.parametrize("root", ["otherdist", "otherdist/sub", "."])
+def test_an_unrelated_installed_package_is_refused_where_the_package_and_provider_roots_coincide(  # noqa: PLR0913
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+    root: str,
+) -> None:
+    site = tmp_path / "site-packages"
+    listed_policy(user_config_dir, site / "acmepolicy")
+    other = installed_elsewhere(site)
+    listing(other, "sub/dispatch.celpolicy")
+    before = tree(site)
+
+    result = wheel_run(make_edge, monkeypatch, site / root, site)
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (1, "error"), result.output
+    assert [finding["code"] for finding in envelope["findings"]] == ["rules.compile.not_policy_provider"]
+    assert envelope["payload"]["bundles"] == []
+    assert (other / "dispatch.celbundle.json").read_bytes() == PRIOR_BUNDLE
+    assert tree(site) == before
+
+
+def test_a_registered_policy_provider_gets_its_bundles_and_its_neighbour_none(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    """An entry point's policy provider in a site-packages beside the package root that holds the profile
+    manifests: its lists compile beside them, and the unrelated package beside it is refused."""
+    site = tmp_path / "site-packages"
+    provider = registered_policy(site, "acmepolicy", monkeypatch)
+    listing(provider, "dispatch.celpolicy")
+    other = installed_elsewhere(site)
+
+    def compiled(root: Path) -> dict[str, Any]:
+        args = ["rules", "compile", str(root), "--json"]
+        return envelope_of(run(make_edge, monkeypatch, args, cwd=tmp_path, provider=site))
+
+    ours, theirs = compiled(provider), compiled(other)
+
+    assert (ours["status"], ours["findings"]) == ("ok", []), ours
+    assert [b["bundle"] for b in ours["payload"]["bundles"]] == ["dispatch.celbundle.json"]
+    assert [finding["code"] for finding in theirs["findings"]] == ["rules.compile.not_policy_provider"]
+    assert (other / "dispatch.celbundle.json").read_bytes() == PRIOR_BUNDLE
+
+
+@pytest.mark.parametrize("kinds", ["policy", "cli"])
+def test_a_provider_folder_that_holds_the_root_or_isnt_a_policy_one_authorizes_nothing(  # noqa: PLR0913
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+    kinds: str,
+) -> None:
+    """A manifest at the top of site-packages would open every distribution, and one that declares no policy kind
+    is no policy provider: neither authorizes a write."""
+    site = tmp_path / "site-packages"
+    other = installed_elsewhere(site)
+    folder = site if kinds == "policy" else other
+    listed_policy(user_config_dir, folder, kinds=kinds)
+    before = tree(site)
+
+    result = wheel_run(make_edge, monkeypatch, other, site)
+
+    envelope = envelope_of(result)
+    assert [finding["code"] for finding in envelope["findings"]] == ["rules.compile.not_policy_provider"]
+    assert tree(site) == before
 
 
 def test_benchhands_own_shipped_lists_get_their_bundles_beside_them(

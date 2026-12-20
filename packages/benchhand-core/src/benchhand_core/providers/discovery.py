@@ -60,6 +60,7 @@ from pathlib import Path, PurePosixPath
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.manifest_schema import CliItem
+from benchhand_contracts.models.provider.protocol_schema import HookKind
 from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_contracts.provider_manifest import ProviderManifest
 
@@ -256,6 +257,20 @@ def check_launch(provider: DiscoveredProvider) -> ProviderFailure | None:
         "outside-root",
         f"the manifest of {provider.name} leaves its root through .., so the provider isn't started",
         detail={"fix": _CORRECT_FIX},
+    )
+
+
+def policy_folders(found: Discovery) -> tuple[Path, ...]:
+    """The folder of each policy provider ``found`` holds, runnable or unselected, that the user's settings list or
+    an entry point registers: the folder its manifest lies in, links resolved. A built-in provider and one a name
+    collision refused have none. ``rules compile`` may write a bundle only inside one of them (spec 009, FR-043)."""
+    providers = (*found.providers, *found.unselected)
+    return tuple(
+        dict.fromkeys(
+            provider.path.parent
+            for provider in providers
+            if provider.source is not Source.BUILTIN and HookKind.policy in provider.manifest.kinds
+        )
     )
 
 

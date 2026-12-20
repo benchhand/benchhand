@@ -1278,7 +1278,7 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:21
+      - packages/benchhand/src/benchhand/cli/app.py:23
     note: Only version, setup, doctor, record migrate, config, rules compile
       and debug call are on main; the plan's other subcommands arrive in
       Phases 3 to 6.

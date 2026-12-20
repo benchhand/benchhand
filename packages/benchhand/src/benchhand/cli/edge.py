@@ -255,6 +255,10 @@ class EdgeInputs:
     providers: ProviderHost | None = None
     """The run's provider host, whose inspection the CLI mounts the providers' subcommands from and whose lease
     each of them takes (spec 010, FR-051, FR-052). None outside a project: no provider subcommand is mounted."""
+    policy_folders: Callable[[CallContext], tuple[Path, ...]] = lambda _context: ()
+    """The folder of each policy provider the host discovers for a call, the only provider folders ``rules
+    compile`` may write a bundle in (spec 009, FR-043): discovery runs when the body asks, inside or outside a
+    project, and reads an entry point's manifest only under the call's ``provider`` root."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -549,6 +553,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         _config=loaded.config,
         session=_one_shot_session(project, given),
         providers=providers,
+        policy_folders=lambda context: _policy_folders(loaded, context),
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
     return Edge(
@@ -588,6 +593,15 @@ def _provider_host(
         builder=_builder(host, limits),
         input_roots=roots,
     )
+
+
+def _policy_folders(loaded: LoadedConfig[BenchhandConfig], context: CallContext) -> tuple[Path, ...]:
+    """The folders of the policy providers that the user's settings list or an entry point registers, found by a
+    discovery of ``loaded`` that reads an entry point's manifest only under the call's ``provider`` root, as the
+    provider host's does. It starts nothing (spec 010, FR-074)."""
+    root = _resolved(context.provider_root) if context.provider_root is not None else None
+    found = discovery.discover(loaded, roots=[] if root is None else [root])
+    return discovery.policy_folders(found)
 
 
 def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:

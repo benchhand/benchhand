@@ -25,7 +25,15 @@ from benchhand import cli as cli_module
 from benchhand import flags
 from benchhand.cli import edge as edge_module
 from benchhand.cli import main
-from benchhand.cli.edge import Edge, EdgeFailed, EdgeInputs, Host, ProjectOption, read_invocation
+from benchhand.cli.edge import (
+    Edge,
+    EdgeFailed,
+    EdgeInputs,
+    Host,
+    ProjectOption,
+    installed_packages,
+    read_invocation,
+)
 from benchhand.flags import FLAGS
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 from benchhand_contracts import schema_at
@@ -380,7 +388,10 @@ def _call_config_tool(
     [context] = seen
     assert context.surface is Surface.cli
     assert context.user_config_root == (tmp_path / "user-config").resolve()
-    assert context.package_root is not None and (context.package_root / "providers" / "builtin").is_dir()
+    # the production package root, as Host.current() gives it: it holds benchhand_core's package data
+    assert context.package_root == installed_packages()
+    builtin = Path(benchhand_core.__file__).parent / "providers" / "builtin"
+    assert builtin.is_relative_to(installed_packages())
     return context, _inputs(envelope)
 
 

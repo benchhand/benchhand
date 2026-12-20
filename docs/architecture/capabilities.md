@@ -1703,7 +1703,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`
 - Depends on: [record-migrate](#record-migrate)
 - ADRs: ADR-0001
-- Evidence: `packages/benchhand/src/benchhand/cli/app.py:21`
+- Evidence: `packages/benchhand/src/benchhand/cli/app.py:23`
 - Note: Only version, setup, doctor, record migrate, config, rules compile and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
 - Open questions: [read-only-cli](#read-only-cli)
 
