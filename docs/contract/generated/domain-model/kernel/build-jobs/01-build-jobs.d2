@@ -9,8 +9,55 @@ direction: right
     label: "build-jobs  «document»"
     shape: sql_table
     "provider": "KernelProvider = kernel-cadquery|kernel-build123d" { constraint: "req" }
-    "output": "KernelBuildOutput" { constraint: "req" }
+    "output": "BuildJobOutput" { constraint: "req" }
     "artifacts": "BuildJobArtifact[0..32000]" { constraint: "req" }
+  }
+  "kernel_build_jobs__BuildJobOutput": {
+    class: union
+    label: "BuildJobOutput  «abstract»"
+    shape: sql_table
+    "stage": "discriminator" { constraint: "req" }
+  }
+  "kernel_build_jobs__BuildJobPartsOutput": {
+    class: owned
+    label: "BuildJobPartsOutput  «type»"
+    shape: sql_table
+    "stage": "const parts" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "parts": "BuildJobPartResult[1..5000]" { constraint: "req" }
+  }
+  "kernel_build_jobs__BuildJobPartResult": {
+    class: owned
+    label: "BuildJobPartResult  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
+    "seconds": "number"
+    "error": "object"
+    "warnings": "KernelText[0..64]" { constraint: "req" }
+  }
+  "kernel_build_jobs__BuildJobPartResult__error": {
+    class: owned
+    label: "BuildJobPartResult.error  «type»"
+    shape: sql_table
+    "code": "KernelCode" { constraint: "req" }
+    "message": "KernelText" { constraint: "req" }
+    "file": "string"
+    "line": "integer"
+  }
+  "kernel_build_jobs__BuildJobAssembleOutput": {
+    class: owned
+    label: "BuildJobAssembleOutput  «type»"
+    shape: sql_table
+    "stage": "const assemble" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "models": "object[1..8000]" { constraint: "req" }
+  }
+  "kernel_build_jobs__BuildJobAssembleOutput__models": {
+    class: owned
+    label: "BuildJobAssembleOutput.models  «type»"
+    shape: sql_table
+    "model": "KernelModelName" { constraint: "req" }
   }
   "kernel_build_jobs__BuildJobArtifact": {
     class: union
@@ -30,19 +77,26 @@ direction: right
     class: owned
     label: "BuildJobModelArtifact  «type»"
     shape: sql_table
-    "model": "BuildJobModelName" { constraint: "req" }
+    "model": "KernelModelName" { constraint: "req" }
     "role": "BuildJobArtifactRole" { constraint: "req" }
     "sha256": "Sha256" { constraint: "req" }
     "bytes": "integer" { constraint: "req" }
   }
 }
-"stub__provider_protocol__KernelBuildOutput": {
+"stub__provider_protocol__KernelIdentity": {
   class: stub
-  label: "KernelBuildOutput\n(provider/protocol)"
-  link: "../../provider/protocol/06-kernelbuildoutput.svg"
+  label: "KernelIdentity\n(provider/protocol)"
+  link: "../../provider/protocol/03-kernelinspectoutput.svg"
 }
 
+"aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobPartsOutput" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobOutput": { class: inheritance }
+"aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobAssembleOutput" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobOutput": { class: inheritance }
 "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobPartArtifact" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobArtifact": { class: inheritance }
 "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobModelArtifact" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobArtifact": { class: inheritance }
-"aggregate__kernel_build_jobs"."kernel_build_jobs"."output" -> "stub__provider_protocol__KernelBuildOutput": "output [1]" { class: association }
+"aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobPartsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: association }
+"aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobPartResult"."error" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobPartResult__error": "error [0..1]" { class: composition }
+"aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobPartsOutput"."parts" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobPartResult": "parts [1..5000]" { class: composition }
+"aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobAssembleOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: association }
+"aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobAssembleOutput"."models" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobAssembleOutput__models": "models [1..8000]" { class: composition }
+"aggregate__kernel_build_jobs"."kernel_build_jobs"."output" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobOutput": "output [1]" { class: composition }
 "aggregate__kernel_build_jobs"."kernel_build_jobs"."artifacts" -> "aggregate__kernel_build_jobs"."kernel_build_jobs__BuildJobArtifact": "artifacts [0..32000]" { class: composition }

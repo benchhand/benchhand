@@ -3779,6 +3779,119 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelPartDiagnostics",
+      "valid": [
+        {
+          "pn": "LMP-0006",
+          "status": "pass",
+          "seconds": 1.8,
+          "warnings": [
+            "a fillet was relaxed by 0.01 mm"
+          ]
+        },
+        {
+          "pn": "LMP-0005",
+          "status": "fail",
+          "error": {
+            "code": "kernel.model_raised",
+            "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+            "file": "design/parts/LMP-0005/model.py",
+            "line": 42
+          },
+          "warnings": []
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "status": "pass",
+            "seconds": 1.8,
+            "warnings": [
+              "a fillet was relaxed by 0.01 mm"
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0006",
+            "status": "pass",
+            "seconds": 1.8,
+            "warnings": [
+              "a fillet was relaxed by 0.01 mm"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "status": "pass",
+            "seconds": 1.8,
+            "warnings": [
+              "a fillet was relaxed by 0.01 mm"
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "status": "fail",
+            "error": {
+              "code": "kernel.model_raised",
+              "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+              "file": "design/parts/LMP-0005/model.py",
+              "line": 42
+            },
+            "warnings": []
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0005",
+            "status": "fail",
+            "error": {
+              "code": "kernel.model_raised",
+              "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+              "file": "design/parts/LMP-0005/model.py",
+              "line": 42
+            },
+            "warnings": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "status": "fail",
+            "error": {
+              "code": "kernel.model_raised",
+              "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+              "file": "design/parts/LMP-0005/model.py",
+              "line": 42
+            },
+            "warnings": []
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelPartResult",
       "valid": [
         {

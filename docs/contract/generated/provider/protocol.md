@@ -1012,7 +1012,7 @@ Type: object
 | `trees` | array of [`ExportTree`](#exporttree) | yes | One per exported model, an assembly or a single part `minItems: 1`, `maxItems: 8000` |
 | `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `outputs` | array of object | yes | One per tree, each path made by the host under `outDir/models/<model>/` before dispatch (FR-069) `minItems: 1`, `maxItems: 8000` |
-| `outputs[].model` | string | yes | An exported model: an assembly or subassembly id, or a part number `maxLength: 64`, `pattern: "^([a-z][a-z0-9_-]*\|[A-Z0-9][A-Z0-9-]{1,31})$"` |
+| `outputs[].model` | [`KernelModelName`](#kernelmodelname) | yes |  |
 | `outputs[].productStep` | [`KernelAbsPath`](#kernelabspath) | yes |  |
 | `outputs[].sceneStep` | [`KernelAbsPath`](#kernelabspath) | yes |  |
 | `outputs[].productGlb` | [`KernelAbsPath`](#kernelabspath) | yes |  |
@@ -1162,6 +1162,14 @@ Example:
 }
 ```
 
+### `KernelModelName`
+
+An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
+
+Type: string
+
+Constraints: `maxLength: 64`, `pattern: "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"`
+
 ### `PartGeometry`
 
 A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only
@@ -1202,7 +1210,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `model` | string | yes | An exported model: an assembly or subassembly id, or a part number `maxLength: 64`, `pattern: "^([a-z][a-z0-9_-]*\|[A-Z0-9][A-Z0-9-]{1,31})$"` |
+| `model` | [`KernelModelName`](#kernelmodelname) | yes |  |
 | `product` | [`ExportTreeNode`](#exporttreenode) | yes |  |
 | `scene` | [`ExportTreeNode`](#exporttreenode) | yes |  |
 
@@ -1491,6 +1499,55 @@ A part's build: pass or fail
 
 Type: one of `"pass"`, `"fail"`
 
+### `KernelPartDiagnostics`
+
+What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060)
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
+| `status` | [`KernelPartStatus`](#kernelpartstatus) | yes |  |
+| `seconds` | number | no | `minimum: 0` |
+| `error` | object | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown |
+| `error.code` | [`KernelCode`](#kernelcode) | yes | `not: {"const": "kernel.agreement_unknown"}` |
+| `error.message` | [`KernelText`](#kerneltext) | yes |  |
+| `error.file` | string | no | The file, relative to the project root `minLength: 1`, `maxLength: 4096`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
+| `error.line` | integer | no | `minimum: 1` |
+| `warnings` | array of [`KernelText`](#kerneltext) | yes | Kernel warnings, for diagnosis only (FR-046) `maxItems: 64` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "pn": "LMP-0006",
+  "status": "pass",
+  "seconds": 1.8,
+  "warnings": [
+    "a fillet was relaxed by 0.01 mm"
+  ]
+}
+```
+
+Example:
+
+```json
+{
+  "pn": "LMP-0005",
+  "status": "fail",
+  "error": {
+    "code": "kernel.model_raised",
+    "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+    "file": "design/parts/LMP-0005/model.py",
+    "line": 42
+  },
+  "warnings": []
+}
+```
+
 ### `KernelPartResult`
 
 One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)
@@ -1596,7 +1653,7 @@ Type: object
 | `stage` | `"assemble"` | yes |  |
 | `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `models` | array of object | yes | One per tree, in request order; each file is the request's destination and is also listed as an artifact `minItems: 1`, `maxItems: 8000` |
-| `models[].model` | string | yes | An exported model: an assembly or subassembly id, or a part number `maxLength: 64`, `pattern: "^([a-z][a-z0-9_-]*\|[A-Z0-9][A-Z0-9-]{1,31})$"` |
+| `models[].model` | [`KernelModelName`](#kernelmodelname) | yes |  |
 | `models[].files` | array of [`KernelFileRef`](#kernelfileref) | yes | `minItems: 1`, `maxItems: 4` |
 
 No other properties are allowed.

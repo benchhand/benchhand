@@ -1027,10 +1027,10 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
     },
     "jobs.job.JobKind": {
-      "description": "What the job does, named by whoever starts it, for example collision/sweep.",
+      "description": "What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.",
       "type": "string",
       "maxLength": 64,
-      "pattern": "^[a-z][a-z0-9./-]{0,63}$"
+      "pattern": "^[a-z][a-z0-9./_-]{0,63}$"
     },
     "jobs.job.JobProgress": {
       "description": "The last progress the job reported: the same fraction and message as a provider $/progress notification. Both are null until the first report.",

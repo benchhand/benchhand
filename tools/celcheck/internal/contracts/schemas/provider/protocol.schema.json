@@ -1285,10 +1285,7 @@
             "type": "object",
             "properties": {
               "model": {
-                "description": "An exported model: an assembly or subassembly id, or a part number",
-                "type": "string",
-                "maxLength": 64,
-                "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+                "$ref": "#/$defs/KernelModelName"
               },
               "productStep": {
                 "$ref": "#/$defs/KernelAbsPath"
@@ -1463,6 +1460,12 @@
         }
       ]
     },
+    "KernelModelName": {
+      "description": "An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+    },
     "PartGeometry": {
       "description": "A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only",
       "type": "object",
@@ -1510,10 +1513,7 @@
       "type": "object",
       "properties": {
         "model": {
-          "description": "An exported model: an assembly or subassembly id, or a part number",
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+          "$ref": "#/$defs/KernelModelName"
         },
         "product": {
           "$ref": "#/$defs/ExportTreeNode"
@@ -1853,6 +1853,91 @@
         "fail"
       ]
     },
+    "KernelPartDiagnostics": {
+      "description": "What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060)",
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "status": {
+          "$ref": "#/$defs/KernelPartStatus"
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "error": {
+          "description": "The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown",
+          "type": "object",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/KernelCode",
+              "not": {
+                "const": "kernel.agreement_unknown"
+              }
+            },
+            "message": {
+              "$ref": "#/$defs/KernelText"
+            },
+            "file": {
+              "description": "The file, relative to the project root",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^[^/\\\\][^\\\\]*$",
+              "not": {
+                "pattern": "(^|/)\\.\\.(/|$)"
+              }
+            },
+            "line": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "warnings": {
+          "description": "Kernel warnings, for diagnosis only (FR-046)",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/KernelText"
+          }
+        }
+      },
+      "required": [
+        "pn",
+        "status",
+        "warnings"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0006",
+          "status": "pass",
+          "seconds": 1.8,
+          "warnings": [
+            "a fillet was relaxed by 0.01 mm"
+          ]
+        },
+        {
+          "pn": "LMP-0005",
+          "status": "fail",
+          "error": {
+            "code": "kernel.model_raised",
+            "message": "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+            "file": "design/parts/LMP-0005/model.py",
+            "line": 42
+          },
+          "warnings": []
+        }
+      ]
+    },
     "KernelPartResult": {
       "description": "One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024)",
       "type": "object",
@@ -1998,10 +2083,7 @@
             "type": "object",
             "properties": {
               "model": {
-                "description": "An exported model: an assembly or subassembly id, or a part number",
-                "type": "string",
-                "maxLength": 64,
-                "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+                "$ref": "#/$defs/KernelModelName"
               },
               "files": {
                 "type": "array",

@@ -307,7 +307,7 @@ def test_the_ci_workflow_runs_the_recipe_and_the_gate_needs_it() -> None:
     assert re.search(r"^        run: just provider-conformance$", workflow, re.MULTILINE)
     jobs = yaml.safe_load(workflow)["jobs"]
     assert "provider-conformance" in jobs["ci-gate"]["needs"]
-    # Hosted, and outside pull requests only (#711): the plan leaves it out of a pull request.
+    # Hosted (#711), and in the heavy tier only: the plan leaves it out of a pull request and a merge group.
     assert jobs["provider-conformance"]["runs-on"] == "ubuntu-latest"
 
 
