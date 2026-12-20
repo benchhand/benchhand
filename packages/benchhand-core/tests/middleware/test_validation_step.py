@@ -748,7 +748,10 @@ def test_a_check_profile_pass_the_body_already_cut_over_a_failing_payload_is_wit
     assert already_cut.truncated is not None
     assert [(f.code, f.synthetic) for f in already_cut.findings] == [(findings.RESULT_OVER_BOUND, True)]
     if queued:
-        tools.bodies.queued[CHECK_PROFILE_TOOL] = list(already_cut.findings)
+        tools.bodies.queued[CHECK_PROFILE_TOOL] = [
+            ContractFinding.model_validate(item.model_dump(exclude_none=True))
+            for item in already_cut.findings
+        ]
         already_cut = already_cut.model_copy(update={"findings": [], "truncated": None})
     tools.bodies.result[CHECK_PROFILE_TOOL] = already_cut
 
