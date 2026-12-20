@@ -22,10 +22,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 JOBS: dict[str, Any] = CI["jobs"]
 
-SELECT_RUNNER = "srobroek/ci-workflows/.github/workflows/select-runner.yml@"
-CI_GATE = "srobroek/ci-workflows/.github/workflows/ci-gate.yml@"
-PLAN = "srobroek/ci-workflows/.github/workflows/plan.yml@"
-NIGHTLY_SINCE = "srobroek/ci-workflows/.github/workflows/nightly-since.yml@"
+SELECT_RUNNER = "sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@"
+CI_GATE = "sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@"
+PLAN = "sjors-agentic/ci-workflows/.github/workflows/plan.yml@"
+NIGHTLY_SINCE = "sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@"
 # The heavy selectors never run on a pull request, and on other events only while POOL_TESTS is 'true'.
 # They start after the fast stage passed (ci-workflows v1.6.0 stages).
 TESTS_SELECTOR_IF = (
@@ -259,7 +259,7 @@ def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
     calls = {
         name: job["uses"]
         for name, job in JOBS.items()
-        if str(job.get("uses", "")).startswith("srobroek/ci-workflows/")
+        if str(job.get("uses", "")).startswith("sjors-agentic/ci-workflows/")
     }
     assert set(calls) == selectors() | {"ci-gate", "fast-gate", "tier", "since"}
 
@@ -269,7 +269,7 @@ def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
         for job in (yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"] or {}).values()
     ]
-    shas = {call.rsplit("@", 1)[1] for call in uses if call.startswith("srobroek/ci-workflows/")}
+    shas = {call.rsplit("@", 1)[1] for call in uses if call.startswith("sjors-agentic/ci-workflows/")}
     assert len(shas) == 1, shas
     (sha,) = shas
     assert len(sha) == 40
