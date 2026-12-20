@@ -10,8 +10,6 @@ builder and cuts it through ``bound()`` and the real ``ResultStore``."""
 from __future__ import annotations
 
 import json
-import os
-import time
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -25,11 +23,10 @@ from benchhand_contracts.models.envelope.envelope_schema import (
     Verdict,
 )
 from benchhand_contracts.models.jobs.job_schema import JobHandle
-from benchhand_core.envelope import LeftOut, ResultParts, build
+from benchhand_core.envelope import LeftOut, ResultParts, bounded, build
 from benchhand_core.envelope.bounded import (
     PART_UNSHOWABLE,
     RESULT_BOUND_BYTES,
-    Bounded,
     Fit,
     Part,
     bound,
@@ -709,28 +706,42 @@ def test_a_check_that_abstained_still_says_so_when_cut() -> None:
 
 # --- performance --------------------------------------------------------------------------------------------
 
-CI_RUNNER_FACTOR = 6
 
+def test_cut_serialises_only_what_it_shows_however_many_findings_there_are(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """test_cut_time: the cut is linear in the findings (spec 008 plan: 10,000 findings under 20 ms). A wall-clock
+    bound measures the host's load as much as the cut, so this counts the work: the findings the cut serialises, to
+    size the prefix it keeps. That count follows the findings shown, so doubling the findings adds none."""
+    serialised: list[Any] = []
+    real_size = bounded._json_size
 
-def test_cut_time() -> None:
-    findings = [
-        Finding.model_validate(
-            {"code": "check.overlap", "severity": Severity.error, "path": "design/p.yaml", "message": f"m{n}"}
-        )
-        for n in range(10_000)
-    ]
-    whole = build(ResultParts(status=OK, check=[FAIL], findings=findings))
-    ctx = context()
-    timings: list[float] = []
-    outcomes: list[Bounded] = []
+    def counted(value: Any) -> int:
+        serialised.append(value)
+        return real_size(value)
 
-    for _ in range(5):  # the best of five: one slow run on a busy machine says nothing about the cut
-        store = ResultStore()
-        started = time.perf_counter()
-        outcomes.append(bound(whole, ctx, 18_000, store=store))
-        timings.append(time.perf_counter() - started)
+    monkeypatch.setattr(bounded, "_json_size", counted)
+    counts: dict[int, int] = {}
+    for total in (10_000, 20_000):
+        findings = [
+            Finding.model_validate(
+                {
+                    "code": "check.overlap",
+                    "severity": Severity.error,
+                    "path": "design/p.yaml",
+                    "message": f"m{n}",
+                }
+            )
+            for n in range(total)
+        ]
+        whole = build(ResultParts(status=OK, check=[FAIL], findings=findings))
+        serialised.clear()
 
-    assert {outcome.fit for outcome in outcomes} == {Fit.cut}
-    assert len(outcomes[0].envelope.findings) == 206
-    # The 20 ms goal is for a developer machine; shared CI runners are slower (as test_compare's CI_RUNNER_FACTOR).
-    assert min(timings) < 0.020 * (CI_RUNNER_FACTOR if os.environ.get("CI") else 1)
+        outcome = bound(whole, context(), 18_000, store=ResultStore())
+
+        assert outcome.fit is Fit.cut
+        assert len(outcome.envelope.findings) == 206
+        counts[total] = len(serialised)
+
+    assert counts[10_000] == counts[20_000]
+    assert counts[10_000] < 1_000
