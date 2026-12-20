@@ -210,8 +210,8 @@ class BundleRow:
     not_assessed: bool = False
 
 
-# STUB(bhn-2pbd): the sealed-version reader of spec 003 reads each bundle of a version into one of these, and takes
-# its manifest's run facts through with_manifest.
+# `sealed_bundles.version_bundles` reads each check bundle of a version into one of these, and takes its manifest's
+# run facts through with_manifest.
 @dataclass(frozen=True)
 class SealedBundle:
     """One sealed bundle of a version, with the properties a check's identity matches. ``top`` is its directory
@@ -412,6 +412,19 @@ def producing_check(bundle: SealedBundle) -> str | None:
     return matched[0] if matched else None
 
 
+def credited_check(bundle: SealedBundle) -> str | None:
+    """The check ``bundle`` is the evidence of, as a version's fast check: the check that produced it
+    (``producing_check``), never the folder it lies in alone. None when it is no pinned check's, when its check
+    can't be told, as it matches several pinned identities and its manifest records none, or records a check whose
+    identity it lacks, and when it is inconsistent, so the caller fails closed on it."""
+    if inconsistent(bundle):
+        return None
+    try:
+        return producing_check(bundle)
+    except _Unattributed:
+        return None
+
+
 def _applicable_fail(bundle: SealedBundle) -> bool:
     """Whether ``bundle`` has a failed applicable result. A bundle that claims fail against rows that don't show one
     is inconsistent, and its fail counts: which of its rows are applicable can't be told, so it fails closed."""
@@ -420,8 +433,8 @@ def _applicable_fail(bundle: SealedBundle) -> bool:
     return any(row.outcome is ResultOutcome.fail and row.due and row.in_scope for row in bundle.rows)
 
 
-# STUB(bhn-bmzl): activation.py puts this into VersionFacts.failed, from every bundle the sealed-version reader
-# reads for the version. The engine's check run writes each bundle's expected_when_run when the check runs, from
+# activation.py puts this into VersionFacts.failed, from every bundle `sealed_bundles.version_bundles` reads for the
+# version. STUB(bhn-bmzl): the engine's check run writes each bundle's expected_when_run when the check runs, from
 # whether the pinned list selected it for the version under the profile in force; no engine code writes bundles yet.
 def failed_checks(
     bundles: Sequence[SealedBundle],

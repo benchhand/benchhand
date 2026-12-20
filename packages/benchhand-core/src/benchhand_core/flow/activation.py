@@ -20,7 +20,6 @@ from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.flow.activation_schema import (
     AnswerFacts,
     BomFacts,
-    CheckId,
     CommitmentFacts,
     CommitmentStates,
     ConceptFacts,
@@ -29,13 +28,16 @@ from benchhand_contracts.models.flow.activation_schema import (
     DecisionRecords,
     DrawingFacts,
     EdgeActivation,
+    ExpectedCheckFacts,
     FastCheckFacts,
     FullCheckFacts,
     GateActivation,
     GateFacts,
+    Iteration,
     LightReviewFacts,
     MadePartFacts,
     ManufacturingOutputsFacts,
+    OutputFacts,
     Presence,
     ProfileFacts,
     ProfileFinding,
@@ -44,6 +46,8 @@ from benchhand_contracts.models.flow.activation_schema import (
     RecordFacts,
     RecordFlowFacts,
     RequirementFacts,
+    ResultFacts,
+    ResultOutcome,
     SelectionFacts,
     SweepFacts,
     UnconfirmedDecisions,
@@ -53,12 +57,12 @@ from benchhand_contracts.models.flow.flow_schema import FlowPhase, TransitionReq
 from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.decision_schema import Status
 from benchhand_contracts.models.version.parts_schema import SealedPart, VersionPartsPayload
-from pydantic import ValidationError
 
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.commitment_facts import BasisHistory, commitment_facts
 from benchhand_core.flow.decision_request import IntervalAcceptance, IntervalFacts, accepting_decision
 from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.flow.expected import SealedBundle, credited_check, failed_checks
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.flow.gates import (
     DerivedGate,
@@ -75,6 +79,7 @@ from benchhand_core.flow.item_states import ItemStates
 from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
+from benchhand_core.flow.sealed_bundles import version_bundles, version_outputs
 from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
 from benchhand_core.flow.version_findings import version_findings
 from benchhand_core.record.evidence.assess import replacement_evidence
@@ -96,7 +101,9 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.parts import NOT_SEALED, PartsRefusedError, read_version_parts
 
 __all__ = [
+    "FAILED_NOT_DERIVED",
     "FULL_CHECK_BUNDLE",
+    "BundleReads",
     "GateContext",
     "GateInputs",
     "SealedVersion",
@@ -122,17 +129,45 @@ __all__ = [
 
 # The bundle folder whose packet is the version's full check (lead ruling, bhn-bmzl Q1): built.FULL_CHECK_BUNDLE.
 
-# STUB(bhn-2pbd): no sweep or drawing is assessed yet, but flow/activation requires `full_check.sweep` with its
-# `unproved_intervals` and `version.drawings`, so neither can be left absent, and an empty list would read as assessed
-# with none. One unproved interval makes `full_check.sweep.unproved_intervals.size() == 0` fail, and one unpublished
-# drawing makes `version.drawings.all(d, d.published)` fail. A presence-style predicate such as
-# `version.drawings.size() > 0` would hold on them, so no shipped step may use one.
+# flow/activation requires `full_check.sweep` with its `unproved_intervals` and `version.drawings`, so neither can be
+# left absent while it isn't assessed, and an empty list would read as assessed with none. One unproved interval
+# makes `full_check.sweep.unproved_intervals.size() == 0` fail, and one unpublished drawing makes
+# `version.drawings.all(d, d.published)` fail. A presence-style predicate such as `version.drawings.size() > 0` would
+# hold on them, so no shipped step may use one.
+# STUB(bhn-mol-g7o.20): the full check's sweep isn't assessed yet.
 _SWEEP_NOT_ASSESSED = "sweep.not_assessed"
+# STUB(bhn-mol-g7o.21): no drawing publication is read yet.
 _DRAWING_NOT_ASSESSED = DrawingFacts(id="drawings.not_assessed", published=False)
-# STUB(bhn-2pbd): a sealed bundle whose name is no check id leaves the fast checks incomplete, so this one failing,
-# stale check replaces them all: `all(c, c.status == "pass" && c.current)` fails, and so does an `exists` on any
-# check id.
+# A sealed bundle no fast check can be credited with (`expected.credited_check`) leaves the fast checks incomplete,
+# so this one failing, stale check replaces them all: `all(c, c.status == "pass" && c.current)` fails, and so does
+# an `exists` on any check id.
 _FAST_CHECKS_INCOMPLETE = FastCheckFacts(id="fast_checks.incomplete", status=Outcome.fail, current=False)
+# The failed checks can't be told when a bundle's manifest doesn't read or a failed bundle's check can't be told
+# (`expected.failed_checks` gives None): this one stands for them, so `version.failed.size() == 0` fails and the
+# transition refuses every step on the version. A stale bundle's result isn't read, and the stale bundle already
+# keeps every step on its version from passing, so it adds none.
+FAILED_NOT_DERIVED = "failed.not_derived"
+# STUB(bhn-bdbzh): `expected.match_expected` derives the expected checks and their results from the merged
+# checks_by_iteration outputs, which nothing evaluates on a version yet, and the provisional step's prerequisites
+# fill provisional_checks, whose absence fails closed. An empty list would read as a version that
+# expects no check, so one expected check that isn't present and one missing result stand for them.
+_EXPECTED_NOT_DERIVED = ExpectedCheckFacts(
+    check="expected_checks.not_derived",
+    iteration=Iteration.full,
+    present=False,
+    bound=False,
+    sealed=False,
+    complete=False,
+)
+_RESULTS_NOT_DERIVED = ResultFacts(
+    check="results.not_derived",
+    bundle=".benchhand/sealed/checks/results.not_derived",
+    obligation="results.not_derived@product",
+    outcome=ResultOutcome.missing,
+    due=True,
+    in_scope=True,
+    accepted_not_verified=False,
+)
 
 
 def bindings(activation: ContractModel) -> dict[str, object]:
@@ -279,13 +314,6 @@ class SealedVersion:
         return VersionChecks(self.full_check, self.stale)
 
 
-def _check_id(bundle: str) -> CheckId | None:
-    try:
-        return CheckId(bundle.rsplit("/", 1)[-1])
-    except ValidationError:
-        return None
-
-
 def _is_full_bundle(label: str, bundle: str) -> bool:
     folder, _, name = bundle.rpartition("/")
     return name == FULL_CHECK_BUNDLE and folder.rsplit("/", 1)[-1] == label
@@ -306,20 +334,58 @@ def _full_check(label: str, packets: Sequence[Packet]) -> FullCheckFacts | None:
     return None
 
 
-def _fast_checks(packets: Sequence[Packet], stale: bool) -> list[FastCheckFacts]:
-    """Each bundle but `full` as a fast check named by its folder; only `_FAST_CHECKS_INCOMPLETE` when a bundle's
-    name is no check id, such as LMP-0001, or a fast check bundle is `stale`, so no check is judged on a partial
-    set."""
-    if stale:
+def _fast_check(bundle: SealedBundle, manifest_sha256: str | None) -> FastCheckFacts | None:
+    """`bundle` as the fast check that produced it (`expected.credited_check`), with the status its packet claims,
+    current when it is bound to the version's manifest and its seal verified; None when no check is credited with it
+    or its status is no outcome."""
+    check = credited_check(bundle)
+    try:
+        status = Outcome(bundle.result)
+    except ValueError:
+        return None
+    if check is None:
+        return None
+    current = manifest_sha256 is not None and bundle.seal_verified
+    return FastCheckFacts(
+        id=check, status=status, current=current and bundle.version_manifest_sha256 == manifest_sha256
+    )
+
+
+def _fast_checks(
+    label: str, bundles: Sequence[SealedBundle] | None, manifest_sha256: str | None, stale: bool
+) -> list[FastCheckFacts]:
+    """Each bundle but the version's `full` as the fast check that produced it, never the one its folder names alone
+    (FR-072); only `_FAST_CHECKS_INCOMPLETE` when the bundles weren't read, a fast check bundle is `stale`, or a
+    bundle is credited to no check, such as one that matches several checks and records none, so no check is judged
+    on a partial set."""
+    if stale or bundles is None:
         return [_FAST_CHECKS_INCOMPLETE]
     fast = []
-    for packet in packets:
-        check = _check_id(packet.bundle)
-        if check is None:
+    for bundle in bundles:
+        if _is_full_bundle(label, bundle.path):
+            continue
+        found = _fast_check(bundle, manifest_sha256)
+        if found is None:
             return [_FAST_CHECKS_INCOMPLETE]
-        if check.root != FULL_CHECK_BUNDLE:
-            fast.append(FastCheckFacts(id=check.root, status=Outcome(packet.data["result"]), current=True))
+        fast.append(found)
     return fast
+
+
+def _failed(bundles: Sequence[SealedBundle] | None, manifest_sha256: str | None) -> list[str]:
+    """The checks with a failed applicable result on the version (`expected.failed_checks`), or
+    `FAILED_NOT_DERIVED` when they can't be told."""
+    found = None if bundles is None else failed_checks(bundles, manifest_sha256)
+    return [FAILED_NOT_DERIVED] if found is None else list(found)
+
+
+@dataclass(frozen=True)
+class BundleReads:
+    """What one version's sealed bundles and outputs read as: the sealed bundle of each of its check packets
+    (`sealed_bundles.version_bundles`), None when they weren't read, and its outputs
+    (`sealed_bundles.version_outputs`)."""
+
+    bundles: tuple[SealedBundle, ...] | None = None
+    outputs: tuple[OutputFacts, ...] = ()
 
 
 def sealed_version(
@@ -327,27 +393,27 @@ def sealed_version(
     manifest_sha256: str | None,
     packets: Sequence[Packet],
     stale: frozenset[BundleKind] = frozenset(),
+    reads: BundleReads = BundleReads(),  # noqa: B008 - frozen, so one shared default is safe
 ) -> SealedVersion:
-    """The packet-to-facts mapping of one sealed version. `stale` holds the kinds of its bundles whose sealed content
-    can't be confirmed: a stale fast or partial bundle also makes the fast checks incomplete. No `manifest_sha256`
-    (a linked manifest, never read) reads as unsealed.
+    """The facts of one sealed version, from its check `packets` and what their bundles and the version's outputs
+    read as (`reads`; no bundle read by default, so its fast checks are incomplete). `stale` holds the kinds of its bundles whose sealed content can't be
+    confirmed: a stale fast or partial bundle also makes the fast checks incomplete. No `manifest_sha256` (a linked manifest, never read) reads as unsealed.
 
-    STUB(bhn-2pbd): until the sealed-version reader and the profile's check_evidence mapping (FR-072) land, each
-    bundle but `full` is a fast check named by its folder, with the packet's result as its status and current
-    true, and a bundle whose name is no check id makes the fast checks incomplete; `full` is the full check, with
-    no cases and a sweep not assessed; and the version has a drawing not assessed."""
+    Each bundle but `full` is the fast check that produced it (`_fast_checks`), and the failed checks are
+    `expected.failed_checks`'s. `full` is the full check, with no cases and a sweep not assessed, and the version has
+    a drawing not assessed; the expected checks and their results are not derived either (`_EXPECTED_NOT_DERIVED`).
+    `findings` is filled by `gate_context`, which routes them over every version it reads, and an absent
+    `provisional_checks` fails closed."""
+    unread = bool(stale - {BundleKind.full})
     facts = VersionFacts(
         label=label,
         manifest_sha256=manifest_sha256,
-        fast_checks=_fast_checks(packets, bool(stale - {BundleKind.full})),
+        fast_checks=_fast_checks(label, reads.bundles, manifest_sha256, unread),
         drawings=[_DRAWING_NOT_ASSESSED],
-        # STUB(bhn-bdbzh): expected.match_expected fills failed, expected_checks and results, and the
-        # provisional step's prerequisites fill provisional_checks; an absent provisional_checks fails closed.
-        # `findings` is filled by `gate_context`, which routes them over every version it reads.
-        failed=[],
-        outputs=[],
-        expected_checks=[],
-        results=[],
+        failed=_failed(reads.bundles, manifest_sha256),
+        outputs=list(reads.outputs),
+        expected_checks=[_EXPECTED_NOT_DERIVED],
+        results=[_RESULTS_NOT_DERIVED],
     )
     evidence = tuple(
         f"{packet.bundle}/result.json"
@@ -362,15 +428,19 @@ def sealed_version(
     )
 
 
+# A version no packet of which is read, as every kind of its check bundles is stale: no bundle adds a failed check.
+_NOTHING_READ = BundleReads(bundles=())
+
+
 def refused_sealed_version(label: str, refused: BuiltVersionError) -> SealedVersion | None:
     """What built `label`, whose read refused as `refused`, gives the gates: a folder that doesn't match its manifest
     (ADR-0026, amendment of 2026-12-16), or a manifest that is there but doesn't read or breaks its contract, such
     as a malformed `carried` list (review delta1 of bhn-nshgn), is no packet read and every kind of its check
     bundles stale, never not built; any other refusal is not built (None)."""
     if isinstance(refused, BuiltVersionChangedError):
-        return sealed_version(label, refused.manifest_sha256, (), frozenset(BundleKind))
+        return sealed_version(label, refused.manifest_sha256, (), frozenset(BundleKind), _NOTHING_READ)
     if isinstance(refused, BuiltVersionManifestError):
-        return sealed_version(label, None, (), frozenset(BundleKind))
+        return sealed_version(label, None, (), frozenset(BundleKind), _NOTHING_READ)
     return None
 
 
@@ -395,9 +465,10 @@ def read_sealed_version(
     except BuiltVersionError as refused:
         return refused_sealed_version(name, refused)
     if isinstance(identity, PartsRefusedError) or identity.manifest_sha256 != built.manifest_sha256:
-        return sealed_version(name, None, (), frozenset(BundleKind))
+        return sealed_version(name, None, (), frozenset(BundleKind), _NOTHING_READ)
     stale = frozenset(bundle.kind for bundle in built.stale_bundles)
-    found = sealed_version(built.label, identity.manifest_sha256, built.packets, stale)
+    reads = BundleReads(version_bundles(root, built.packets), version_outputs(identity))
+    found = sealed_version(built.label, identity.manifest_sha256, built.packets, stale, reads)
     return replace(
         found,
         replacements=_replacements(record, built),

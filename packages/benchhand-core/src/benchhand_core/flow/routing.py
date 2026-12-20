@@ -61,7 +61,7 @@ class FindingObservation:
 
     key: FindingKey
     outcome: Outcome
-    # STUB(bhn-2pbd): the caller supplies the digest until a builder derives it from the sealed version's and the
+    # STUB(bhn-mol-g7o.23): the caller supplies the digest until a builder derives it from the sealed version's and the
     # run's BundleManifest and the finding's subject.
     inputs_sha256: str | None
 

@@ -114,6 +114,7 @@ from pydantic import ValidationError
 
 from benchhand_core.cel.reads import reads
 from benchhand_core.flow.activation import (
+    FAILED_NOT_DERIVED,
     FULL_CHECK_BUNDLE,
     GateContext,
     GateInputs,
@@ -1258,6 +1259,11 @@ def _failed_version(call: TransitionState, gate: DerivedGate) -> FlowResult | No
     if sealed.full_check is not None and sealed.full_check.status is Outcome.fail:
         reason = (
             f"the full check of {version} failed, so gate {gate.id} can't pass on it; only a new version can"
+        )
+    elif FAILED_NOT_DERIVED in sealed.version.failed:
+        reason = (
+            f"the failed checks of {version} can't be told, as a check bundle's manifest doesn't read or a failed "
+            f"bundle's check can't be told, so gate {gate.id} can't pass on it"
         )
     elif sealed.version.failed:
         checks = ", ".join(sealed.version.failed)

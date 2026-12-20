@@ -20,7 +20,7 @@ A version with a stale check bundle has no findings given: its packets are not r
 It is left out of the attempts too, and `VersionFacts.findings` stays absent, so a requirement that reads it through
 `has()` fails closed. A version whose bundles all read and gave no finding has an empty list.
 
-`attempts` stays absent, so a finding never escalates on its count yet. STUB(bhn-2pbd): an attempt is a run on
+`attempts` stays absent, so a finding never escalates on its count yet. STUB(bhn-mol-g7o.23): an attempt is a run on
 changed inputs (`routing.count_attempts`), and counting one needs the sha256 of the inputs each finding depends on
 (the geometry and parameters of its subject and the run's own inputs) and every version's runs, resets included.
 No producer derives the digests from the sealed manifests, and the caller reads only the versions a decision or the

@@ -18,14 +18,16 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_contracts.models.flow.activation_schema import ProvisionalChecks, VersionFacts
+from benchhand_contracts.models.flow.activation_schema import ProvisionalChecks, ResultOutcome, VersionFacts
 from benchhand_contracts.models.flow.flow_schema import TransitionRequest
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
-from benchhand_core.flow.activation import sealed_version
+from benchhand_core.flow.activation import BundleReads, sealed_version
 from benchhand_core.flow.decision_request import RequestContext, engine_void, provisional_for_request
 from benchhand_core.flow.decision_writer import GateDecisionError
 from benchhand_core.flow.definition import Flow
+from benchhand_core.flow.expected import BundleRow, SealedBundle
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import Packet
 from benchhand_core.record.model import Decision
@@ -44,20 +46,38 @@ def hybrid(hybrid_folder: Path) -> Flow:
     return _flow(hybrid_folder)
 
 
+def _bundle(label: str, check: str, result: str) -> SealedBundle:
+    """The sealed bundle of `check` on `label`, bound to its manifest, with one row of `result`."""
+    row = BundleRow(
+        f"{check}@product", ResultOutcome(result), due=True, in_scope=True, accepted_not_verified=False
+    )
+    return SealedBundle(
+        path=f"hw/checks/{label}/{check}",
+        top=BundleKind.checks,
+        version_manifest_sha256="ef" * 32,
+        seal_verified=True,
+        complete=True,
+        rows=(row,),
+        kind=check,
+        result=result,
+    )
+
+
 def _facts(results: dict[str, str], required: list[str] | None, label: str = VERSION) -> VersionFacts:
-    """The facts `sealed_version` derives from one packet per check of `results`, with `required` as the set the
-    provisional step requires (None: not derived)."""
+    """The facts `sealed_version` derives from one packet and sealed bundle per check of `results`, with `required`
+    as the set the provisional step requires (None: not derived)."""
     packets = [
         Packet(f"hw/checks/{label}/{check}", "cd" * 32, {"result": result})
         for check, result in results.items()
     ]
-    facts = sealed_version(label, "ef" * 32, packets).version
+    bundles = tuple(_bundle(label, check, result) for check, result in results.items())
+    facts = sealed_version(label, "ef" * 32, packets, reads=BundleReads(bundles)).version
     if required is None:
         return facts
     return facts.model_copy(update={"provisional_checks": ProvisionalChecks(items=required)})
 
 
-PASSING = _facts({"assembly": "pass", "fits": "pass"}, ["assembly", "fits"])
+PASSING = _facts({"validate": "pass", "fits.stackup": "pass"}, ["validate", "fits.stackup"])
 
 
 def _stale(facts: VersionFacts, check: str) -> VersionFacts:
@@ -178,7 +198,7 @@ def test_passing_current_fast_checks_give_one_provisional_decision_through_chann
     body = (lamp_arm / "design/decisions/DR-011-layout-freeze-provisional-on-v3.md").read_text(
         encoding="utf-8"
     )
-    assert f"Recorded through channel auto: {SOURCE}. Fast checks: assembly, fits." in body
+    assert f"Recorded through channel auto: {SOURCE}. Fast checks: validate, fits.stackup." in body
 
 
 def test_an_empty_required_set_gives_the_decision(lamp_arm: Path, hybrid: Flow) -> None:
@@ -224,7 +244,7 @@ def test_an_empty_required_set_with_no_result_file_gives_the_decision_without_ev
 
 @pytest.mark.parametrize(
     "version",
-    [None, _facts({"assembly": "pass"}, None), _facts({"assembly": "pass"}, ["assembly"], label="v2")],
+    [None, _facts({"validate": "pass"}, None), _facts({"validate": "pass"}, ["validate"], label="v2")],
     ids=["no-facts", "set-not-derived", "facts-of-another-version"],
 )
 def test_a_required_set_that_is_not_derived_is_refused(
@@ -241,9 +261,9 @@ def test_a_required_set_that_is_not_derived_is_refused(
 @pytest.mark.parametrize(
     "version",
     [
-        _facts({"assembly": "pass", "fits": "fail"}, ["assembly", "fits"]),
-        _stale(PASSING, "fits"),
-        _facts({"assembly": "pass"}, ["assembly", "fits"]),
+        _facts({"validate": "pass", "fits.stackup": "fail"}, ["validate", "fits.stackup"]),
+        _stale(PASSING, "fits.stackup"),
+        _facts({"validate": "pass"}, ["validate", "fits.stackup"]),
     ],
     ids=["failed", "stale", "no-result"],
 )
@@ -258,7 +278,7 @@ def test_a_required_check_that_failed_is_stale_or_has_no_result_is_refused_namin
     assert refusal.finding.message == (
         "a fast check the provisional step requires has no passing, current result on the version"
     )
-    assert _actions(refusal) == [("checks.run", {"version": "v3", "check": "fits"}, False)]
+    assert _actions(refusal) == [("checks.run", {"version": "v3", "check": "fits.stackup"}, False)]
 
 
 # --- FR-023, FR-070: the repeat --------------------------------------------------------------------------------
@@ -276,12 +296,12 @@ def test_a_repeat_for_the_same_gate_and_version_writes_nothing_and_returns_the_d
 
 def test_a_repeat_after_an_input_changed_is_refused(lamp_arm: Path, hybrid: Flow) -> None:
     _recorded(lamp_arm, hybrid, Stage.layout, _request(version=VERSION))
-    context = _context(lamp_arm, hybrid, Stage.parts, _stale(PASSING, "assembly"))
+    context = _context(lamp_arm, hybrid, Stage.parts, _stale(PASSING, "validate"))
 
     refusal = _refused(lamp_arm, context, _request(to="parts", version=VERSION))
 
     assert _summary(refusal) == ("approval.provisional_check", "/version")
-    assert _actions(refusal) == [("checks.run", {"version": "v3", "check": "assembly"}, False)]
+    assert _actions(refusal) == [("checks.run", {"version": "v3", "check": "validate"}, False)]
 
 
 def test_a_repeat_after_a_void_on_the_same_gate_and_version_is_refused_naming_the_void(
