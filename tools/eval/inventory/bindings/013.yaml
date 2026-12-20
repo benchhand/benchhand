@@ -127,8 +127,8 @@
     when: they are assessed
     then: the diffuser has no see_through result and the window's
       see_through result is not assessed, so neither candidate is
-      eliminated or held back and the window's reason says the user
-      verifies transparency (IR-067, FR-012).
+      eliminated or held back for it and the window's reason says the
+      user verifies transparency (IR-067, FR-012).
   bound_sha256: 67ccac250b905af9ff9993ef366709270a0c2ba91ed42c467611c439fa23944a
 
 - id: S013-US2-AS6
@@ -483,7 +483,7 @@
 - id: S013-FR-012
   kind: cited
   test: packages/benchhand-core/tests/record/selection/test_optics.py
-  bound_sha256: a90585d5ead0f170e07fd7851c7b0e400a73674fee63a4319727c2d785b30ee4
+  bound_sha256: 57b688f07568b41eb3e77f9db5be818409cbaa2e1991f6f68143a4db94f5f203
 
 - id: S013-FR-013
   kind: cited

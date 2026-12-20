@@ -299,10 +299,7 @@ the stamp.
   `see_through` result. A part that names an optical function and states no transparency MUST stay an unknown that
   keeps the candidate conditional. The purchase constraint of a proposed part MUST NOT ask for an optical grade.
   (Source: owner decision of 2026-12-20, bead bhn-h0b4.speckit.implement.3; IR-067; contract `record/part`,
-  transparency.) Superseded by that decision. History: "Only a see-through optical requirement MUST rule out an
-  additive route; a translucent one MUST NOT," and a transparent part was passed only on a purchased part or
-  identified stock whose sourced light transmission was at least 80 % and haze at most 10 %
-  (STUB(bhn-bo0sr-opt)).
+  transparency.)
 - **FR-013**: Coverage MUST count only the chosen alternative's evidence. (Source: IR-070.)
 - **FR-014**: The assessment MUST read the typed, validated record, and a value of the wrong shape MUST be a
   schema finding. (Source: IR-080; constitution V.)
