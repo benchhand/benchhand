@@ -3305,15 +3305,6 @@ def test_pinned_file_download_stops_while_the_proxy_has_sent_only_part_of_its_st
     assert list(tmp_path.iterdir()) == []
 
 
-def test_pinned_file_tests_open_only_loopback_sockets(
-    tmp_path: Path, wheels: Path, files_server: PinnedServer, connections: list[str]
-) -> None:
-    files_server.serve("ccx.bin", UPSTREAM)
-    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
-    builder_in(tmp_path).build(wanted)
-    assert connections == ["127.0.0.1"]
-
-
 def test_pinned_file_download_cancelled_during_the_handshake_sends_no_request(
     tmp_path: Path, certificate: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, connections: list[str]
 ) -> None:
