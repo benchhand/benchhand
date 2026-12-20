@@ -189,9 +189,9 @@ def _measure(shape: Any) -> tuple[bool, int, int, float, tuple[Any, Any]]:
     return BRepCheck_Analyzer(shape).IsValid(), counts[0], counts[1], float(properties.Mass()), bounds
 
 
-def read_step(path: Path) -> ReadBack:
-    """Read the STEP file at ``path`` back: the name of its one free shape and that shape's measurements.
-    ``StepError`` when the file doesn't read, or holds other than one top-level shape."""
+def read_shape(path: Path) -> tuple[Any, str]:
+    """Read the STEP file at ``path`` and give its one free shape, as an OCCT ``TopoDS_Shape``, and its product's
+    name. ``StepError`` when the file doesn't read, or holds other than one top-level shape."""
     from OCP.IFSelect import IFSelect_RetDone  # noqa: PLC0415
     from OCP.STEPCAFControl import STEPCAFControl_Reader  # noqa: PLC0415
     from OCP.TDataStd import TDataStd_Name  # noqa: PLC0415
@@ -208,5 +208,12 @@ def read_step(path: Path) -> ReadBack:
     label = free.Value(1)
     attribute = TDataStd_Name()
     name = attribute.Get().ToExtString() if label.FindAttribute(TDataStd_Name.GetID_s(), attribute) else ""
-    valid, solids, faces, volume, bounds = _measure(tool.GetShape_s(label))
+    return tool.GetShape_s(label), name
+
+
+def read_step(path: Path) -> ReadBack:
+    """Read the STEP file at ``path`` back: the name of its one free shape and that shape's measurements.
+    ``StepError`` when the file doesn't read, or holds other than one top-level shape."""
+    shape, name = read_shape(path)
+    valid, solids, faces, volume, bounds = _measure(shape)
     return ReadBack(name, valid, solids, faces, volume, bounds)

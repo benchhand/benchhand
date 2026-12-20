@@ -110,6 +110,19 @@ class Host:
         params = messages.hook_params("kernel/build", str(self.project_root), str(out_dir), input_value)
         return self._call("kernel/build", params)
 
+    def assemble(
+        self,
+        out_dir: Path,
+        trees: list[dict[str, Any]],
+        geometry: list[dict[str, Any]],
+        outputs: list[dict[str, Any]],
+    ) -> Result:
+        """A ``kernel/build`` request of the ``assemble`` stage."""
+        out_dir.mkdir(parents=True, exist_ok=True)
+        input_value = {"stage": "assemble", "trees": trees, "geometry": geometry, "outputs": outputs}
+        params = messages.hook_params("kernel/build", str(self.project_root), str(out_dir), input_value)
+        return self._call("kernel/build", params)
+
     def close(self) -> None:
         with contextlib.suppress(OSError):
             assert self.process.stdin is not None

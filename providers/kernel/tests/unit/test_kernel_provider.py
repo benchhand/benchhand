@@ -90,7 +90,6 @@ def test_the_provider_declares_the_three_kernel_hooks_and_reports_its_kernel_at_
 
 
 UNSERVED = [
-    ("kernel/build", "outside", "the assemble stage of kernel/build"),
     ("kernel/export", "call", "kernel/export"),
     ("kernel/inspect", "call", "the step_query operation of kernel/inspect"),
     ("kernel/inspect", "outside", "the diff operation of kernel/inspect"),
@@ -110,6 +109,19 @@ def test_an_unserved_provider_operation_answers_unknown_with_a_reason_naming_the
             "status": "unknown",
             "reason": f"kernel-cadquery (cadquery 2.8.0) doesn't serve {asked} yet",
         },
+        "artifacts": [],
+    }
+
+
+@pytest.mark.usefixtures("cadquery")
+def test_an_assemble_request_whose_geometry_file_is_missing_answers_unknown_with_its_finding(
+    tmp_path: Path,
+) -> None:
+    kit = _kit(tmp_path, "kernel-cadquery")
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(session, "kernel/build", kit.hook_params(session, "kernel/build", "outside"))
+    assert reply.message["result"] == {
+        "coverage": {"status": "unknown", "reason": "kernel.input_missing: the STEP of LMP-0003 is missing"},
         "artifacts": [],
     }
 

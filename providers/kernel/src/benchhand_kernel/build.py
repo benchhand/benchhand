@@ -64,7 +64,7 @@ def _request(part: KernelPartRequest, params: HookParamsBase, kernel: KernelIden
     }
 
 
-def _run(pool: Pool, jobs: Sequence[PartJob], ctx: Context) -> list[PartOutcome]:
+def run_pool(pool: Pool, jobs: Sequence[PartJob], ctx: Context) -> list[PartOutcome]:
     """Run ``jobs`` and end every worker when the request is cancelled."""
     finished = threading.Event()
 
@@ -145,7 +145,7 @@ def serve_parts(
     mine = [each for each in stage.parts if each.kernel == kernel.name]
     jobs = [PartJob(each.pn, _request(each, params, kernel)) for each in mine]
     pool = Pool(out_dir, WORK, workers=stage.workers, on_done=Forwarder(ctx).outcome)
-    built = dict(zip((each.pn for each in mine), _run(pool, jobs, ctx) if jobs else [], strict=True))
+    built = dict(zip((each.pn for each in mine), run_pool(pool, jobs, ctx) if jobs else [], strict=True))
     pairs: list[tuple[KernelPartRequest, KernelPartResult]] = []
     for part in stage.parts:
         outcome = built.get(part.pn)
