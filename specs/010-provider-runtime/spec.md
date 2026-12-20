@@ -59,6 +59,7 @@ The branch has no host side, no host half of the kit, no environments, no discov
 
 - 2026-12-03: amended per spec 015 clarify Q1 (owner sign-off). The addon and lock install of the `freecad` kind is owned by spec 015's environment build, which reuses the builder policy of FR-076 (FR-032).
 - 2026-12-20: amended per the owner's decision (bhn-i4rs0) to drop numeric timing budgets. SC-006 states the cause, which is overlap and an early first response, and no longer a wall-clock bound.
+- 2026-12-20: amended per the same decision (bhn-92cn8). SC-002, SC-003 and SC-010 keep the timers of FR-020 and FR-024, which are behaviour, and drop the fixed allowances added on top of them ("plus 1 s", "10 s later"), which were performance estimates of the host's own overhead.
 
 ### Session 2026-11-28 (analyze)
 
@@ -418,8 +419,10 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 ### Measurable Outcomes
 
 - **SC-001**: Every built-in provider and the reference provider pass every case of the kit's provider half, or the case doesn't apply, in 100% of CI runs.
-- **SC-002**: For each fault in the kit's host half, the host reaches the reaction that the protocol states within the fault's timer plus 1 s, and the server stays up.
-- **SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, over 20 runs.
+- **SC-002**: For each fault in the kit's host half, the host reaches the reaction that the protocol states when the fault's timer ends, and the server stays up.
+  *Amended 2026-12-20 (bhn-92cn8).* The earlier text allowed the fault's timer plus 1 s. The timer is the protocol's and stays; the 1 s was an estimate of the host's own overhead, and no duration beyond the timer is part of the criterion.
+- **SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running once the supervisor's TERM, grace period and KILL of FR-024 have run, over 20 runs.
+  *Amended 2026-12-20 (bhn-92cn8).* The earlier text looked 10 s after the kill. The supervisor's grace period is the timer; the 10 s was an estimate of how long the cleanup takes.
 - **SC-004**: Two providers whose pinned dependencies conflict both answer in one session, and each reports its own pinned version.
 - **SC-005**: Two providers with equal resolved dependency sets cause exactly one environment build.
 - **SC-006**: A cold start that builds several environments answers its first response without waiting for any warm-up build, and runs the builds at the same time, up to the pool bound (FR-036, FR-075), so warm-up takes about the slowest single build and not the sum. A test shows it with a gated builder: every missing build is in flight at once while the start has already returned. No wall-clock duration is asserted.
@@ -427,7 +430,8 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 - **SC-007**: Over five or more requests, a provider process computes its code digest exactly once, and a resident provider process starts exactly once.
 - **SC-008**: A hook with no provider, with a provider that is unavailable or with an environment that failed gives UNKNOWN coverage in 100% of cases, and never a pass.
 - **SC-009**: Inspecting the manifests of every installed provider starts zero provider processes.
-- **SC-010**: Cancelling a provider-backed job ends it `cancelled` within the cancel grace period plus 1 s, both when the provider honours the cancel and when it ignores it.
+- **SC-010**: Cancelling a provider-backed job ends it `cancelled`: before the cancel grace period ends, with no kill, when the provider honours the cancel, and when the grace period ends, by the kill of FR-020, when it ignores it.
+  *Amended 2026-12-20 (bhn-92cn8).* The earlier text said "within the cancel grace period plus 1 s" for both. The grace period is the timer; the 1 s was an estimate of the host's own overhead.
 - **SC-011**: A provider that is written without the runtime package passes the same kit cases as the reference provider.
 - **SC-012**: A message that breaks the schema, in either direction, is refused with its schema path in 100% of the kit's invalid examples.
 - **SC-013**: Every provider subcommand of the built-in providers leaves the design record, the sealed output, the releases and the flow state byte for byte unchanged.

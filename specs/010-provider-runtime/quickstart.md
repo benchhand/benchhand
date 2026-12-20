@@ -61,7 +61,7 @@ Expected:
 uv run pytest packages/benchhand-core/tests/api/test_provider_host.py
 ```
 
-Expected, each within the fault's timer plus 1 s, with the host still serving the next call:
+Expected, each when the fault's timer ends (amended 2026-12-20, bhn-92cn8: no allowance on top of the timer), with the host still serving the next call:
 
 | Fault from `fake_provider` | Reaction |
 | --- | --- |
@@ -86,7 +86,7 @@ uv run pytest packages/benchhand-core/tests/test_import_boundary.py
 
 Expected:
 
-- A server process with a hung provider that started a child is killed with SIGKILL. 10 s later no process of that provider's group runs, in each of 20 runs.
+- A server process with a hung provider that started a child is killed with SIGKILL. Once the supervisor's grace period and KILL have run, no process of that provider's group runs, in each of 20 runs (amended 2026-12-20, bhn-92cn8: it was "10 s later").
 - The same holds for a kill in the middle of a request.
 - The import test passes. It fails if a test module adds `import cadquery` to a core module.
 
@@ -145,7 +145,7 @@ uv run pytest packages/benchhand-core/tests/api/test_provider_jobs.py
 Expected:
 
 - A slow call started as a job returns a handle. Its status shows the provider's progress fraction and message.
-- Cancelling it sends `$/cancelRequest`, and the job ends `cancelled` within the grace period plus 1 s, whether the provider honours the cancel or ignores it.
+- Cancelling it sends `$/cancelRequest`, and the job ends `cancelled` before the grace period ends when the provider honours the cancel, and by the kill at the end of the grace period when it ignores it (amended 2026-12-20, bhn-92cn8: it was "within the grace period plus 1 s").
 - A job on a resident provider starts no process, and the provider is still up afterwards.
 - Dropping the starting call leaves the request running.
 
