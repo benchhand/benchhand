@@ -414,8 +414,8 @@ A task's prompt states what the user wants, never which tools to call, so the ru
 
 | Run | What | Budget | Against |
 | --- | --- | --- | --- |
-| PR (`ci.yml`) | corpus replay alone (`just test-fuzz-replay`); `eval-inventory --check` runs in the test shards (`test_bindings_the_committed_tree_has_no_drift`) | seconds | the checkout |
-| Merge queue (`ci.yml`) | `just test-fuzz-matrix`: every fuzz test except those marked `fuzz_generation` (the corpus replay, the seeds, the F6 and F7 matrices, the harness checks, and the F3 to F5 cells that generate unmarked) | the `ci` profile: 25 examples per target, `derandomize=True`; about 5 min on one serial runner, off the critical path | the checkout |
+| Ordinary PR (`ci.yml`; a `ci:heavy` PR runs the whole `just test-fuzz`) | corpus replay alone (`just test-fuzz-replay`); `eval-inventory --check` runs in the test shards (`test_bindings_the_committed_tree_has_no_drift`) | seconds | the checkout |
+| Merge queue (`ci.yml`) | `just test-fuzz-matrix`: every fuzz test except those marked `fuzz_generation` (the corpus replay, the seeds, the F6 and F7 matrices, the harness checks, and the F3 to F5 cells that generate unmarked) | the `ci` profile: 25 examples per generating cell, `derandomize=True`; about 5 min on one serial runner, off the critical path | the checkout |
 | Nightly (`ci.yml` schedule) | corpus replay; F1 to F8 at `nightly`; the simple suite and the journeys that need no FreeCAD | 200 examples per target, a recorded random seed; at most 60 min | wheels built from `main` |
 | Candidate workflow (`release-candidate.yml`, `smoke`) | `pytest -m eval_smoke`: the simple suite and the corpus replay | the `ci` budget | the wheels about to be published (`BENCHHAND_RC_DIST`) |
 | Round | everything, F9 and F10 and the agent suite included | [the spec's budgets](spec.md#fuzz-budgets) | the published prerelease |
