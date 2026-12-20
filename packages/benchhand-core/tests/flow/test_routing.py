@@ -125,7 +125,7 @@ def _sealed(bundle: Bundle) -> str:
 
 class _ReplayOracle(Replay):
     """The phase replay's own routing over given bundles. Each bundle's `inputs` stands in for the replay's
-    fingerprint, the digest builder that bead `bhn-2pbd` ports."""
+    fingerprint, which `finding_inputs` derives from the sealed version."""
 
     versions: dict[str, tuple[Bundle, ...]]
 

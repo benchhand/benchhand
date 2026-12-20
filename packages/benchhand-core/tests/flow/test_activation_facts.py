@@ -42,9 +42,11 @@ from benchhand_core.flow.basis import basis_from_scope, brief_items
 from benchhand_core.flow.commitment_facts import NO_HISTORY, ActivationFacts, BasisHistory, basis_sha256
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
+from benchhand_core.flow.finding_inputs import attempts_by_version, read_history, sealed_assembly
 from benchhand_core.flow.item_states import current_item_states
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import NOT_AVAILABLE, preview
+from benchhand_core.flow.routing import finding_ref, route_findings
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import render_new_decision
 from record.evidence.conftest import build, seal_check, sha256
@@ -82,7 +84,10 @@ def _context(root: Path, flow: LoadedFlow, *labels: str) -> tuple[GateContext, d
     inputs = GateInputs(
         flow, record, _policy(root, flow), NoLateFacts(), states, profile=open_profile_findings(root)
     )
-    sealed = routed_versions(inputs, {label: found for label, found in read.items() if found is not None})
+    named = {label: found for label, found in read.items() if found is not None}
+    history = read_history(root, record, named, legacy_record=True)
+    attempts = attempts_by_version(history, sealed_assembly(root, record, legacy_record=True))
+    sealed = routed_versions(inputs, named, attempts)
     return gate_context(inputs, SyntaxOnlyCel(), sealed), sealed
 
 
@@ -529,14 +534,28 @@ def _findings(root: Path, flow: LoadedFlow, *labels: str) -> list[dict[str, Any]
     return version["findings"]["items"]
 
 
-def _second_version(root: Path) -> None:
-    """v2 with the same failing route check as v1."""
-    sha = build(root, "v2", carried=("route",))
-    bundle = root / ".benchhand/sealed/checks/v2/route"
+def _rerun(root: Path, label: str, outcome: str = "fail") -> None:
+    """`label` sealed with the route check, which gives the outcome `outcome` on the part and its finding on a
+    fail, against the design as it stands now."""
+    sha = build(root, label, carried=("route",))
+    bundle = root / ".benchhand/sealed/checks" / label / "route"
     bundle.mkdir(parents=True)
-    data = packet(root, {ROUTE: "fail"}, findings=[ROUTE_FAIL])
+    findings = [ROUTE_FAIL] if outcome == "fail" else []
+    data = packet(root, {ROUTE: outcome}, findings=findings)
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
     seal_check(bundle, version_manifest_sha256=sha)
+
+
+def _edit_model(root: Path) -> None:
+    """A change to the model source of the part LMP-0001, the subject of the route finding."""
+    model = root / "design/parts/LMP-0001/model.py"
+    model.write_text(model.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+
+
+def _attempts(root: Path, flow: LoadedFlow, *labels: str) -> int | None:
+    """The attempts of the route finding on the last of `labels`; the other labels are read too."""
+    (found,) = _findings(root, flow, *labels)
+    return found.get("attempts")
 
 
 def test_a_finding_of_the_version_goes_to_the_activity_its_code_routes_to(
@@ -558,6 +577,7 @@ def test_a_finding_of_the_version_goes_to_the_activity_its_code_routes_to(
         },
         "status": "open",
         "activity": "parts/cad-dfm-reviewer",
+        "attempts": 1,
     }
 
 
@@ -626,17 +646,60 @@ def test_a_resolution_clears_the_open_major_requirement_only_on_an_approval_or_r
     assert _open_major_free(activation) is holds
 
 
-def test_a_finding_has_no_attempt_count_while_its_input_digests_are_unknown(
+def test_a_rerun_on_unchanged_inputs_is_not_an_attempt(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
+    _rerun(lamp_arm, "v2")
+
+    assert _attempts(lamp_arm, hybrid_flow, "v1", "v2") == 1
+
+
+def test_a_rerun_on_changed_inputs_is_an_attempt(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v2")
+
+    assert _attempts(lamp_arm, hybrid_flow, "v1", "v2") == 2
+
+
+def test_the_attempts_count_every_version_not_only_the_ones_the_call_names(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
     _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
-    _second_version(lamp_arm)
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v2")
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v3")
 
-    (on_v2,) = _findings(lamp_arm, hybrid_flow, "v1", "v2")
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 3
 
-    # Without the inputs' digests an unchanged rerun can't be told from a new attempt, so the count is left absent.
-    assert on_v2["activity"] == "parts/cad-dfm-reviewer"
-    assert "attempts" not in on_v2
+
+def test_a_finding_goes_to_chat_after_k_attempts_on_changed_inputs(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
+    for label in ("v2", "v3"):
+        _edit_model(lamp_arm)
+        _rerun(lamp_arm, label)
+    _, sealed = _context(lamp_arm, hybrid_flow, "v1", "v2", "v3")
+
+    def escalated(label: str) -> tuple[str, ...]:
+        findings = sealed[label].version.findings
+        assert findings is not None
+        counted = {finding_ref(f): f.attempts for f in findings.items if f.attempts is not None}
+        return tuple(f.id for f in route_findings(hybrid_flow.flow, findings, counted).escalated)
+
+    assert [sealed[label].version.findings.items[0].attempts for label in ("v1", "v2", "v3")] == [1, 2, 3]
+    assert [escalated(label) for label in ("v1", "v2", "v3")] == [(), (), ("route_open",)]
+
+
+def test_a_run_that_passes_ends_the_attempts(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v2", "pass")
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v3")
+
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 1
 
 
 def test_a_version_whose_check_bundle_is_stale_has_no_findings_given(
@@ -812,7 +875,7 @@ def test_the_transition_gives_the_gates_each_versions_routed_findings(
     findings = call.sealed["v1"].version.findings
     assert findings is not None
     assert [(f.id, f.activity, f.attempts) for f in findings.items] == [
-        ("route_open", "parts/cad-dfm-reviewer", None)
+        ("route_open", "parts/cad-dfm-reviewer", 1)
     ]
 
 

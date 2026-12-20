@@ -98,7 +98,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -147,6 +147,7 @@ from benchhand_core.flow.decision_writer import GateDecisionError
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.files import FlowFileError, root_path
+from benchhand_core.flow.finding_inputs import attempts_by_version, read_history, sealed_assembly
 from benchhand_core.flow.findings import (
     RECHECK_INCOMPLETE,
     REFRESH_FAILED,
@@ -187,6 +188,7 @@ from benchhand_core.flow.next_actions import (
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.flow.routing import FindingRef
 from benchhand_core.flow.snapshot import Sealed, read_sealed, sealed_record, unsealed_items
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
@@ -540,6 +542,15 @@ def _sealed_version(call: TransitionState, root: Path, record: Record, label: st
     return read_sealed_version(root, record, checked, legacy_record=call.legacy_record)
 
 
+def _attempts(
+    call: TransitionState, root: Path, record: Record, sealed: Mapping[str, SealedVersion]
+) -> dict[str, dict[FindingRef, int]]:
+    """The attempts of each finding on each version, counted over every sealed version of the project, not only the
+    ones the call or a decision names (FR-070)."""
+    history = read_history(root, record, sealed, legacy_record=call.legacy_record)
+    return attempts_by_version(history, sealed_assembly(root, record, legacy_record=call.legacy_record))
+
+
 def _item_states(call: TransitionState, root: Path, record: Record) -> ItemStates | None:
     """The item states the commitments' currency is judged on; None for a record with no commitment, which has
     nothing to judge."""
@@ -573,7 +584,8 @@ def _load(call: TransitionState) -> FlowResult | None:
     if call.profile is None:
         call.profile = open_profile_findings(root)
     inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states, profile=call.profile)
-    call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
+    call.policy, call.notes = loaded.policy, loaded.findings
+    call.sealed = routed_versions(inputs, sealed, _attempts(call, root, read.record, sealed))
     call.read_stage = read.record.product.flow.stage
     _derive(call)
     call.reopening = call.pending

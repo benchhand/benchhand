@@ -7,7 +7,7 @@
 Each finding on a version goes to the activity that the profile's route table names for its code. It goes to chat
 for the owner once it has K attempts in a row, K being `flow.escalate_after_attempts` (`FlowLimits`). An attempt is
 a version whose run gave the finding when the inputs the finding depends on had changed since the last attempt. A
-rerun on unchanged inputs isn't an attempt. The activation builder (bead `bhn-bmzl`) gives this module each
+rerun on unchanged inputs isn't an attempt. `finding_inputs` gives this module each
 version's findings with a cross-version key and the sha256 of their inputs. The view groups findings by the
 `activity` filled here and does no routing of its own. Nothing here is written, and no value of a finding is
 quoted.
@@ -61,8 +61,6 @@ class FindingObservation:
 
     key: FindingKey
     outcome: Outcome
-    # STUB(bhn-2pbd): the caller supplies the digest until a builder derives it from the sealed version's and the
-    # run's BundleManifest and the finding's subject.
     inputs_sha256: str | None
 
 

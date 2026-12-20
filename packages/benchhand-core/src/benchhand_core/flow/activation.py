@@ -75,6 +75,7 @@ from benchhand_core.flow.item_states import ItemStates
 from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
+from benchhand_core.flow.routing import FindingRef
 from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
 from benchhand_core.flow.version_findings import version_findings
 from benchhand_core.record.evidence.assess import replacement_evidence
@@ -599,12 +600,17 @@ def _full_passed(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: 
     return passed and _full_step_holds(context, cel, gate, sealed)
 
 
-def routed_versions(inputs: GateInputs, sealed: Mapping[str, SealedVersion]) -> dict[str, SealedVersion]:
-    """`sealed` with the routed findings of each version whose check bundles all read (FR-070). A version with a stale
-    bundle keeps `findings` absent."""
+def routed_versions(
+    inputs: GateInputs,
+    sealed: Mapping[str, SealedVersion],
+    attempts: Mapping[str, Mapping[FindingRef, int]],
+) -> dict[str, SealedVersion]:
+    """`sealed` with the routed findings of each version whose check bundles all read (FR-070), each with its
+    `attempts` from `attempts` (`finding_inputs.attempts_by_version`). A version with a stale bundle keeps
+    `findings` absent."""
     readable = {label: version.packets for label, version in sealed.items() if not version.stale}
     replacements = {label: version.replacements for label, version in sealed.items()}
-    routed = version_findings(inputs.flow.flow, inputs.record, readable, replacements)
+    routed = version_findings(inputs.flow.flow, inputs.record, readable, replacements, attempts)
     return {
         label: replace(version, version=version.version.model_copy(update={"findings": routed[label]}))
         if label in routed
