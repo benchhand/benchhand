@@ -18,12 +18,15 @@ What the gate state proposes, in order:
    the first edge out of its stage (FR-017; critique C6). A gate whose pending VOID the engine can't record, as the
    decision it withdraws holds no evidence digest, takes no step, so it proposes the question for the user instead
    (`held_question`), the edge-less release gate too;
-2. on a stage that stands past a gate no decision closes (a hand edit, FR-018), the first such gate's step, and
-   nothing else. The transition refuses every step from there, so the preflight turns it into the refusal's
+2. the owner's re-confirmation in chat of each commitment that reads stale, the latest of its kind, as a question
+   for the owner with `needs_user` true, bound to the version it was made on and originating from its gate (FR-040,
+   amended; FR-069). A stale commitment counts for no later step until the owner re-confirms it;
+3. on a stage that stands past a gate no decision closes (a hand edit, FR-018), the first such gate's step, and
+   nothing after it. The transition refuses every step from there, so the preflight turns it into the refusal's
    question for the user (`stage_repair`);
-3. the human step of each staged gate whose full check passed (FR-040);
-4. the full check of each staged gate that is provisional, which opens its human step (FR-015);
-5. each edge out of the stage, in flow order (FR-039, FR-040).
+4. the human step of each staged gate whose full check passed (FR-040);
+5. the full check of each staged gate that is provisional, which opens its human step (FR-015);
+6. each edge out of the stage, in flow order (FR-039, FR-040).
 
 A step names `to`, and the version: a staged gate's recorded step names the version its provisional decision is
 on, a plain edge none, and any other gate step `version`. Whether it waits for the user is the gate's own rule
@@ -66,8 +69,6 @@ What this leaves to later beads, naming no call rather than a wrong one:
 
 - STUB(bhn-9fbb): the release step has no edge and the transition doesn't take it yet, so the `release` stage
   lists nothing but a held gate's question.
-- STUB(bhn-bdbzh): the commitment states are empty, so no stale commitment's re-confirmation is listed (FR-040,
-  amended).
 - Finding routes and escalation (FR-040, amended; FR-070): no activity names its next call yet, and no producer
   routes a version's findings into the gate state, so neither is listed.
 - No step repairs a hand-edited stage: the question asks the user to set `flow.stage` back by hand.
@@ -81,7 +82,7 @@ from typing import Protocol
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
-from benchhand_contracts.models.flow.activation_schema import Kind
+from benchhand_contracts.models.flow.activation_schema import CommitmentFacts, Kind
 from benchhand_contracts.models.flow.flow_schema import (
     FlowEdge,
     GateView,
@@ -92,7 +93,7 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision, Status
 from pydantic import ValidationError
 
-from benchhand_core.flow.activation import FULL_CHECK_BUNDLE, GateContext
+from benchhand_core.flow.activation import FULL_CHECK_BUNDLE, GateContext, commitment_states
 from benchhand_core.flow.decision_request import CHECKS_TOOL, GUIDE_TOOL, TRANSITION_TOOL
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.findings import STAGE_UNAPPROVED
@@ -116,6 +117,7 @@ __all__ = [
     "held_question",
     "item_next_actions",
     "next_actions",
+    "reconfirm_question",
     "stage_findings",
     "stage_line",
     "stage_question",
@@ -344,11 +346,12 @@ class _Step:
 
 @dataclass(frozen=True)
 class _Offer:
-    """A call to offer that is no step, such as a check to run or a question for the user, and the gate that
-    proposes it."""
+    """A call to offer that is no step, such as a check to run or a question for the user, the gate that proposes
+    it and the version it is bound to."""
 
     action: EnvelopeNextAction
     gate: DerivedGate
+    version: str | None
 
 
 @dataclass(frozen=True)
@@ -422,7 +425,7 @@ def _reopened(context: GateContext, version: str | None) -> list[_Step | _Offer]
         return []
     gate = void[0]
     if _held(context, gate):
-        return [_Offer(_held_action(context, gate), gate)]
+        return [_Offer(_held_action(context, gate), gate, gate.version)]
     edges = context.flow.flow.edges
     edge = next((e for e in edges if e.gate == gate.id), None) or next(
         (e for e in edges if e.from_ == gate.stage), None
@@ -459,11 +462,41 @@ def _full_check(gate: DerivedGate) -> EnvelopeNextAction:
     )
 
 
+def reconfirm_question(commitment: CommitmentFacts) -> str:
+    """What the owner is asked about a stale `commitment`: the items known to have changed since it was made, and
+    that only the owner's re-confirmation in chat, which records a new commitment, makes it count again (FR-069)."""
+    changed = ", ".join(commitment.changed or ()) or "its basis"
+    return (
+        f"Ask the owner to re-confirm the {commitment.kind.value} committed on {commitment.version} "
+        f"({commitment.decision}) in chat: {changed} changed since. It reads stale and counts for no later step until "
+        f"the owner re-confirms it, which records a new {commitment.kind.value} commitment, also once the bytes are "
+        "restored."
+    )
+
+
+def _reconfirmations(context: GateContext) -> list[_Step | _Offer]:
+    """The owner's re-confirmation of each kind's latest commitment that reads stale, in the record's order; an
+    earlier commitment of a kind is superseded by its latest, so it needs none. None under the legacy profile."""
+    bindings = context.flow.flow.commitments
+    if bindings is None:
+        return []
+    latest = {commitment.kind: commitment for commitment in commitment_states(context)}
+    offers: list[_Step | _Offer] = []
+    for commitment in latest.values():
+        gate = _gate(context, getattr(bindings, commitment.kind.value).gate)
+        if commitment.stale and gate is not None:
+            action = EnvelopeNextAction(
+                tool=GUIDE_TOOL, reason=reconfirm_question(commitment), needs_user=True
+            )
+            offers.append(_Offer(action, gate, commitment.version))
+    return offers
+
+
 def _proposed(context: GateContext, version: str | None) -> list[_Step | _Offer]:
     """What the gate state proposes, most useful first, before the preflight judges any step (the module docstring
     gives the order)."""
     stage = _stage(context)
-    proposed = _reopened(context, version)
+    proposed = _reopened(context, version) + _reconfirmations(context)
     behind = unapproved_edges(context.flow, context.gates, stage, traced_edges(context.record))
     if behind:
         return [*proposed, _Step(behind[0], version, "Take the missing step", _gate(context, behind[0].gate))]
@@ -474,7 +507,7 @@ def _proposed(context: GateContext, version: str | None) -> list[_Step | _Offer]
         if gate.state == "full_passed"
     ]
     proposed += [
-        _Offer(_full_check(gate), gate)
+        _Offer(_full_check(gate), gate, gate.version)
         for gate, _ in recorded
         if gate.state == "provisional" and not _held(context, gate)
     ]
@@ -616,7 +649,7 @@ def _attributed(context: GateContext, version: str | None, preflight: Preflight)
     found: list[_Found] = []
     for proposed in _proposed(context, version):
         if isinstance(proposed, _Offer):
-            found.append(_Found(proposed.action, proposed.gate, proposed.gate.version))
+            found.append(_Found(proposed.action, proposed.gate, proposed.version))
             continue
         judged = _judge(preflight, proposed, asks_user(context, proposed.edge))
         found += [_bound(context, proposed, action) for action in judged]

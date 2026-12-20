@@ -23,6 +23,7 @@ from benchhand_core.flow.activation import GateInputs, bindings, gate_activation
 from benchhand_core.flow.activation import open_profile_findings as profile_findings
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
+from benchhand_core.flow.sealed_basis import sealed_history
 from benchhand_core.record.model import cites_approval
 from cel.test_shipped_rule_lists import _run
 from cel.test_shipped_rule_lists import host as host  # noqa: F401 - the fixture
@@ -125,7 +126,14 @@ def test_a_profile_no_decision_approves_has_no_setting_and_keeps_its_profile_fin
 def _gate_holds(root: Path, flow: LoadedFlow) -> tuple[list[Any], bool]:
     """The profile findings the variant gate's human step sees, and whether its profile requirement holds."""
     record = _record(root)
-    inputs = GateInputs(flow, record, _policy(root, flow), NoLateFacts(), profile=profile_findings(root))
+    inputs = GateInputs(
+        flow,
+        record,
+        _policy(root, flow),
+        NoLateFacts(),
+        history=sealed_history(root, record),
+        profile=profile_findings(root),
+    )
     data: dict[str, Any] = bindings(gate_activation(gate_context(inputs, SyntaxOnlyCel(), {}), "variant"))
     (requirement,) = [r for r in flow.requirements("variant", "human") if r.expression == NO_OPEN_FINDINGS]
     return data["record"]["profile"]["findings"], SyntaxOnlyCel().eval(requirement.program, data) is True

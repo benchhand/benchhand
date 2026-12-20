@@ -74,6 +74,7 @@ from benchhand_core.flow.gates import DerivedGate, previous_human_gate
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.flow.sealed_basis import sealed_history
 from benchhand_core.flow.transition import (
     FlowResult,
     TransitionState,
@@ -193,7 +194,14 @@ def _sealed(root: Path, record: Record, *labels: str) -> dict[str, SealedVersion
 def _derive(root: Path, flow: LoadedFlow, reader: FactReader, *labels: str) -> GateContext:
     """The gate context of one call on the record at `root`, its versions `labels` and the late facts `reader`."""
     record = _record(root)
-    inputs = GateInputs(flow, record, _policy(root, flow), reader, profile=open_profile_findings(root))
+    inputs = GateInputs(
+        flow,
+        record,
+        _policy(root, flow),
+        reader,
+        history=sealed_history(root, record),
+        profile=open_profile_findings(root),
+    )
     return gate_context(inputs, SyntaxOnlyCel(), _sealed(root, record, *labels))
 
 
@@ -288,7 +296,12 @@ def test_a_passing_full_check_of_another_version_is_not_full_passed(lamp_arm: Pa
     # A passing v2 packet, indexed under the provisional decision's v1.
     mislabelled = replace(sealed, full_check=sealed.full_check.model_copy(update={"version": "v2"}))
     inputs = GateInputs(
-        flow, record, _policy(lamp_arm, flow), NoLateFacts(), profile=open_profile_findings(lamp_arm)
+        flow,
+        record,
+        _policy(lamp_arm, flow),
+        NoLateFacts(),
+        history=sealed_history(lamp_arm, record),
+        profile=open_profile_findings(lamp_arm),
     )
     context = gate_context(inputs, SyntaxOnlyCel(), {"v1": mislabelled})
     data = bindings(gate_activation(context, "layout_freeze", mislabelled))

@@ -25,6 +25,7 @@ from benchhand_core.flow.activation import (
 )
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
+from benchhand_core.flow.sealed_basis import sealed_history
 from benchhand_core.record.finding import pointer
 from record.evidence.conftest import BUILD_DIGEST, seal, sha256, snapshot
 from record_support import convert
@@ -72,7 +73,14 @@ def _freeze(root: Path, flow: LoadedFlow, version: str | None = "v1") -> dict[st
     """What the design freeze's human step sees, on sealed `version` as the transition reads it."""
     record = _record(root)
     sealed = read_sealed_version(root, record, version) if version is not None else None
-    inputs = GateInputs(flow, record, _policy(root, flow), NoLateFacts(), profile=open_profile_findings(root))
+    inputs = GateInputs(
+        flow,
+        record,
+        _policy(root, flow),
+        NoLateFacts(),
+        history=sealed_history(root, record),
+        profile=open_profile_findings(root),
+    )
     context = gate_context(inputs, SyntaxOnlyCel(), {} if sealed is None else {"v1": sealed})
     return bindings(gate_activation(context, "design_freeze", sealed))
 

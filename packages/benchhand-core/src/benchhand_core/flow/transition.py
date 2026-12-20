@@ -132,6 +132,7 @@ from benchhand_core.flow.activation import (
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
 from benchhand_core.flow.cel import FlowCel
+from benchhand_core.flow.commitment_facts import BasisHistory
 from benchhand_core.flow.decision_request import (
     CHECKS_TOOL,
     GUIDE_TOOL,
@@ -187,6 +188,7 @@ from benchhand_core.flow.next_actions import (
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.flow.sealed_basis import sealed_history
 from benchhand_core.flow.snapshot import Sealed, read_sealed, sealed_record, unsealed_items
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
@@ -324,6 +326,9 @@ class TransitionState:
     # The item states the commitments' currency is judged on, read once in `_load`; None for a record with no
     # commitment.
     states: ItemStates | None = None
+    # The basis items of the sealed versions since each commitment (`sealed_basis.sealed_history`), set once in
+    # `_load`, so each version is read once per call.
+    history: BasisHistory | None = None
     # The open findings of spec 005's profile check (FR-059), read once per public call, in its first `_load`: the
     # preflight that vets a refusal's next actions judges them on the same findings (`_bare_preflight`).
     profile: tuple[Finding, ...] | None = None
@@ -570,9 +575,18 @@ def _load(call: TransitionState) -> FlowResult | None:
         if (found := _sealed_version(call, root, read.record, label))
     }
     call.states = _item_states(call, root, read.record)
+    call.history = sealed_history(root, read.record)
     if call.profile is None:
         call.profile = open_profile_findings(root)
-    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states, profile=call.profile)
+    inputs = GateInputs(
+        call.flow,
+        read.record,
+        loaded.policy,
+        call.facts,
+        call.states,
+        history=call.history,
+        profile=call.profile,
+    )
     call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
     call.read_stage = read.record.product.flow.stage
     _derive(call)
@@ -584,7 +598,15 @@ def _derive(call: TransitionState) -> None:
     """The gate states of the record the call judges, and its pending VOIDs with the stage they reopen."""
     record = _record_of(call)
     assert call.policy is not None
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
+    inputs = GateInputs(
+        call.flow,
+        record,
+        call.policy,
+        call.facts,
+        call.states,
+        history=_history_of(call),
+        profile=_profile_of(call),
+    )
     call.context = gate_context(inputs, call.cel, call.sealed)
     call.pending, call.reopened = _pending_voids(call.context.gates, record.product.flow.stage)
 
@@ -1421,6 +1443,11 @@ def _profile_of(call: TransitionState) -> tuple[Finding, ...]:
     return call.profile
 
 
+def _history_of(call: TransitionState) -> BasisHistory:
+    assert call.history is not None
+    return call.history
+
+
 def _profile_blockers(call: TransitionState, refused: tuple[str, ...]) -> tuple[Finding, ...]:
     """The open profile findings, when a refused guard or requirement of `refused` reads them (FR-059), so the
     refusal names each; none otherwise. A rule reads them by its member selections, whatever its spacing."""
@@ -1643,7 +1670,15 @@ def _derived_after(call: TransitionState) -> tuple[DerivedGate, ...]:
     except RecordError:  # no id is left: the write refuses with the allocator's finding
         return _context_of(call).gates
     record = _with(_record_of(call), _numbered(call.decision, key), _written_stage(call))
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
+    inputs = GateInputs(
+        call.flow,
+        record,
+        call.policy,
+        call.facts,
+        call.states,
+        history=_history_of(call),
+        profile=_profile_of(call),
+    )
     return gate_context(inputs, call.cel, call.sealed).gates
 
 

@@ -10,7 +10,6 @@ transition does, on the reference lamp-arm record."""
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -19,6 +18,8 @@ import pytest
 import yaml
 from benchhand_contracts import schema_at, violations
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
+from benchhand_contracts.models.flow.flow_schema import ApprovalScope
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, GateDecision
 from benchhand_contracts.models.record.product_schema import BasisItem
 from benchhand_core.cel import CelHost, CheckIssue, Evaluation
@@ -38,16 +39,18 @@ from benchhand_core.flow.activation import (
     routed_versions,
 )
 from benchhand_core.flow.approval_scope import item_scope
-from benchhand_core.flow.basis import basis_from_scope, brief_items
-from benchhand_core.flow.commitment_facts import NO_HISTORY, ActivationFacts, BasisHistory, basis_sha256
+from benchhand_core.flow.basis import approach_items, basis_from_scope, brief_items
+from benchhand_core.flow.commitment_facts import ActivationFacts, BasisHistory, basis_sha256
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.item_states import current_item_states
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import NOT_AVAILABLE, preview
+from benchhand_core.flow.sealed_basis import sealed_history
+from benchhand_core.flow.transition import next_actions_for
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import render_new_decision
-from record.evidence.conftest import build, seal_check, sha256
+from record.evidence.conftest import build, build_legacy, seal_check, sha256
 from record.evidence.test_evidence import APPROVED, ROUTE, ledger_entry, packet, write_ledger
 
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
@@ -80,7 +83,13 @@ def _context(root: Path, flow: LoadedFlow, *labels: str) -> tuple[GateContext, d
     read = {label: read_sealed_version(root, record, label, legacy_record=True) for label in labels}
     states = current_item_states(root, record) if record.product.flow.commitments else None
     inputs = GateInputs(
-        flow, record, _policy(root, flow), NoLateFacts(), states, profile=open_profile_findings(root)
+        flow,
+        record,
+        _policy(root, flow),
+        NoLateFacts(),
+        states,
+        history=sealed_history(root, record),
+        profile=open_profile_findings(root),
     )
     sealed = routed_versions(inputs, {label: found for label, found in read.items() if found is not None})
     return gate_context(inputs, SyntaxOnlyCel(), sealed), sealed
@@ -108,7 +117,6 @@ def _brief(root: Path, number: int = 20, **decision: Any) -> dict[str, Any]:
     record = _record(root)
     scope = item_scope(root, record)
     items = [{"kind": i.kind.value, "id": i.id, "fingerprint": i.fingerprint} for i in scope.items]
-    from benchhand_contracts.models.flow.flow_schema import ApprovalScope
 
     basis = basis_from_scope(CommitmentKind.brief, ApprovalScope.model_validate({"items": items}))
     entries = [{"item": entry.item, "sha256": entry.sha256} for entry in basis]
@@ -318,7 +326,13 @@ def _judged_activation(root: Path, flow: LoadedFlow, history: BasisHistory) -> d
     record = _record(root)
     states = current_item_states(root, record)
     inputs = GateInputs(
-        flow, record, _policy(root, flow), NoLateFacts(), states, history, profile=open_profile_findings(root)
+        flow,
+        record,
+        _policy(root, flow),
+        NoLateFacts(),
+        states,
+        history=history,
+        profile=open_profile_findings(root),
     )
     context = gate_context(inputs, SyntaxOnlyCel(), {})
     return bindings(gate_activation(context, "layout_freeze"))
@@ -428,6 +442,148 @@ def test_a_commitment_whose_decision_is_not_the_owners_scoped_chat_approval_is_u
     assert (found["current"], found["unconfirmed"]) == (False, True)
 
 
+# --- the sealed versions since a commitment (FR-069, `sealed_basis.sealed_history`) -------------------------------
+
+HEAVIER = "The arm holds a lamp of twice the mass."
+
+
+def _sealed_brief(root: Path) -> dict[str, Any]:
+    """The owner's brief commitment on v1, with v1 sealed under .benchhand/sealed/."""
+    entry = _brief(root)
+    _product(root, commitments=[entry])
+    build(root, "v1")
+    return entry
+
+
+def _approach(root: Path) -> dict[str, Any]:
+    """The owner's approach commitment on v1, its basis the approach's items of the record's approval scope."""
+    scope = ApprovalScope(items=list(item_scope(root, _record(root)).items))
+    basis = basis_from_scope(CommitmentKind.approach, scope)
+    commits = {"kind": "approach", "version": "v1", "basis": basis_sha256(list(basis))}
+    entries = [{"item": entry.item, "sha256": entry.sha256} for entry in basis]
+    return _brief(root, commits=commits) | {"kind": "approach", "basis": entries}
+
+
+def test_a_brief_unchanged_on_every_sealed_version_since_it_is_current(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    _sealed_brief(lamp_arm)
+    build(lamp_arm, "v2")
+    build(lamp_arm, "v3")
+
+    (found,) = _commitments(lamp_arm, hybrid_flow)
+
+    assert found == {
+        "kind": "brief",
+        "version": "v1",
+        "decision": "DR-020",
+        "current": True,
+        "stale": False,
+        "unconfirmed": False,
+        "changed_count": 0,
+    }
+
+
+def test_a_requirement_changed_on_a_sealed_version_and_put_back_keeps_the_brief_stale(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    _sealed_brief(lamp_arm)
+    was = _edit_requirement(lamp_arm, HEAVIER)
+    build(lamp_arm, "v2")
+    _edit_requirement(lamp_arm, was)
+    build(lamp_arm, "v3")
+
+    (found,) = _commitments(lamp_arm, hybrid_flow)
+
+    # The record and v3 hold REQ-001 as the brief did; only v2 shows that it changed.
+    assert found == {
+        "kind": "brief",
+        "version": "v1",
+        "decision": "DR-020",
+        "current": False,
+        "stale": True,
+        "unconfirmed": False,
+        "changed_count": 1,
+        "changed": ["requirement:REQ-001"],
+    }
+
+
+def test_a_sealed_version_since_the_brief_whose_seal_does_not_check_leaves_its_currency_unknown(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    _sealed_brief(lamp_arm)
+    build(lamp_arm, "v2")
+    snapshot = lamp_arm / ".benchhand/sealed/versions/v2/record/requirements.yaml"
+    snapshot.write_text(snapshot.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+
+    (found,) = _commitments(lamp_arm, hybrid_flow)
+
+    assert found == {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
+
+
+def test_a_brief_on_a_version_only_under_hw_has_no_history(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
+    _product(lamp_arm, commitments=[_brief(lamp_arm)])
+    build_legacy(lamp_arm, "v1")
+
+    (found,) = _commitments(lamp_arm, hybrid_flow)
+
+    # The owner's cut deletes hw/ with no migration: the versions since a version only there can't be told.
+    assert found == {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
+
+
+def test_the_owners_approach_unchanged_on_a_later_sealed_version_is_current(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    entry = _approach(lamp_arm)
+    _product(lamp_arm, commitments=[entry])
+    build(lamp_arm, "v1")
+    build(lamp_arm, "v2")
+    held = {item["item"]: item["sha256"] for item in entry["basis"]}
+    hashed = {item.item: item.sha256 for item in approach_items(_record(lamp_arm))}
+
+    (found,) = _commitments(lamp_arm, hybrid_flow)
+
+    # The scope fingerprints an interface by its evidence subject, not by its entry as approach_items does, so the
+    # history compares each version's scope fingerprints with the basis.
+    assert held["interface:IF-001"] != hashed["interface:IF-001"]
+    assert (found["kind"], found["current"], found["stale"], found["changed_count"]) == (
+        "approach",
+        True,
+        False,
+        0,
+    )
+
+
+def test_a_stale_brief_lists_its_re_confirmation_for_the_owner(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    _sealed_brief(lamp_arm)
+    _edit_requirement(lamp_arm, HEAVIER)
+
+    actions = next_actions_for(_state(lamp_arm, hybrid_flow))
+
+    asked = [action for action in actions if action.reason and action.reason.startswith("Ask the owner")]
+    assert asked == [
+        EnvelopeNextAction(
+            tool="flow.guide",
+            reason=(
+                "Ask the owner to re-confirm the brief committed on v1 (DR-020) in chat: requirement:REQ-001 "
+                "changed since. It reads stale and counts for no later step until the owner re-confirms it, which "
+                "records a new brief commitment, also once the bytes are restored."
+            ),
+            needs_user=True,
+        )
+    ]
+
+
+def test_a_current_brief_lists_no_re_confirmation(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
+    _sealed_brief(lamp_arm)
+
+    actions = next_actions_for(_state(lamp_arm, hybrid_flow))
+
+    assert [action for action in actions if action.reason and action.reason.startswith("Ask the owner")] == []
+
+
 # --- a guarded currency requirement through the real CEL host (flow/activation, CommitmentFacts) --------------
 
 # A gate requirement that the owner's brief is current. `current` is absent while the history isn't read, and a
@@ -453,7 +609,7 @@ def test_a_guarded_current_requirement_refuses_the_owners_brief_while_its_histor
 ) -> None:
     _product(lamp_arm, commitments=[_brief(lamp_arm)])
 
-    activation = _judged_activation(lamp_arm, hybrid_flow, NO_HISTORY)
+    activation = _judged_activation(lamp_arm, hybrid_flow, lambda commitment: None)
 
     assert activation["commitments"]["items"] == [
         {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
@@ -688,13 +844,6 @@ def test_a_freeze_commitment_that_is_not_current_leaves_the_design_freeze_in_dev
 # --- the migration's facts (FR-075) ------------------------------------------------------------------------------
 
 
-class _SealedFreeze(ActivationFacts):
-    """The activation's facts with the one producer that hasn't landed, the sealed files of a freeze, stubbed."""
-
-    def sealed_basis(self, kind: CommitmentKind, version: str) -> Sequence[BasisItem] | None:
-        return [BasisItem.model_validate(entry) for entry in FREEZE_BASIS]
-
-
 TRACED_FREEZE = MIGRATED.replace("{from: layout, to: parts}", "{from: design_freeze, to: release}")
 
 
@@ -708,8 +857,9 @@ def test_the_preview_takes_a_traced_approvals_version_from_the_frozen_marker_tha
         stage="design_freeze",
         frozen={"version": "v1", "manifest_sha256": "a" * 64, "decision": marker},
     )
+    build(lamp_arm)
     record = _record(lamp_arm)
-    facts = _SealedFreeze(record, "v1", current_item_states(lamp_arm, record))
+    facts = ActivationFacts(lamp_arm, record, "v1", current_item_states(lamp_arm, record))
 
     shown = preview(lamp_arm, hybrid_flow.flow, facts)
 
@@ -753,7 +903,7 @@ def test_a_frozen_marker_that_cites_a_recheck_record_dates_no_gate(
     _product(lamp_arm, frozen={"version": "v1", "manifest_sha256": "a" * 64, "decision": marker})
     record = _record(lamp_arm)
 
-    assert ActivationFacts(record, "v1", None).migrated_gate_version(marker) == version
+    assert ActivationFacts(lamp_arm, record, "v1", None).migrated_gate_version(marker) == version
 
 
 def test_the_preview_shows_the_phase_and_the_states_of_the_commitments_it_would_add(
@@ -762,7 +912,7 @@ def test_the_preview_shows_the_phase_and_the_states_of_the_commitments_it_would_
     _product(lamp_arm)
     _legacy_approach(lamp_arm)
     record = _record(lamp_arm)
-    facts = ActivationFacts(record, "v1", current_item_states(lamp_arm, record))
+    facts = ActivationFacts(lamp_arm, record, "v1", current_item_states(lamp_arm, record))
 
     shown = preview(lamp_arm, hybrid_flow.flow, facts)
 
@@ -833,3 +983,88 @@ def test_the_transition_reads_the_item_states_only_for_a_record_that_holds_commi
         c for c in committed.context.states.states if c.id == "REQ-001" and c.kind.value == "requirement"
     ]
     assert found.status.value == "approved"
+
+
+# --- the record and sealed files of a version (FR-075, `ActivationFacts`) ----------------------------------------
+
+V1 = ".benchhand/sealed/versions/v1"
+
+
+def test_the_migration_reads_the_record_a_sealed_version_was_built_from(lamp_arm: Path) -> None:
+    build(lamp_arm)
+    was = _edit_requirement(lamp_arm, HEAVIER)
+    facts = ActivationFacts(lamp_arm, _record(lamp_arm), "v1", None)
+
+    built = facts.version_record("v1")
+
+    assert built is not None
+    assert built.requirements.requirements[0].text == was != HEAVIER
+    assert facts.version_record("v2") is None
+
+
+def test_the_migration_reads_no_record_of_a_version_only_under_hw(lamp_arm: Path) -> None:
+    build_legacy(lamp_arm)
+
+    assert ActivationFacts(lamp_arm, _record(lamp_arm), "v1", None).version_record("v1") is None
+
+
+def _evidence_files(root: Path) -> dict[str, str]:
+    """The files of the evidence the assessment judges on the lamp-arm record, each with its sha256."""
+    return {path: sha256(root / path) for path in FREEZE_EVIDENCE}
+
+
+# The acceptance inventory of the lamp-arm record with no check bundle: the source artifacts the record names.
+FREEZE_EVIDENCE = (
+    "design/parts/LMP-0010/sources/lampholder-insert-requirement.md",
+    "design/verification.csv",
+)
+
+
+@pytest.mark.parametrize("kind", [CommitmentKind.freeze, CommitmentKind.issue])
+def test_a_freezes_or_issues_basis_is_the_sealed_files_of_its_version_and_evidence(
+    lamp_arm: Path, kind: CommitmentKind
+) -> None:
+    manifest_sha256 = build(lamp_arm)
+    listed = json.loads((lamp_arm / V1 / "manifest.json").read_text(encoding="utf-8"))["files"]
+
+    basis = ActivationFacts(lamp_arm, _record(lamp_arm), "v1", None).sealed_basis(kind, "v1")
+
+    assert basis is not None
+    found = {entry.item: entry.sha256 for entry in basis}
+    assert [entry.item for entry in basis] == sorted(found)
+    assert found == {
+        f"{V1}/manifest.json": manifest_sha256,
+        **{f"{V1}/{rel}": digest for rel, digest in listed.items()},
+        **_evidence_files(lamp_arm),
+    }
+
+
+def _collide(root: Path, label: str) -> None:
+    """A second seal of `label`: a claim file naming another manifest than its folder's."""
+    claim = {"version": label, "manifest_sha256": "c" * 64, "build_digest": "d" * 64}
+    path = root / f".benchhand/sealed/versions/{label}.{'c' * 12}.claim.json"
+    path.write_text(json.dumps(claim), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("setup", "kind"),
+    [
+        pytest.param(lambda root: build(root), CommitmentKind.brief, id="a-named-kind"),
+        pytest.param(lambda root: build(root, "v2"), CommitmentKind.freeze, id="no-such-version"),
+        pytest.param(lambda root: build_legacy(root), CommitmentKind.freeze, id="only-under-hw"),
+        pytest.param(
+            lambda root: (build(root), _collide(root, "v1")), CommitmentKind.freeze, id="collided-label"
+        ),
+        pytest.param(
+            lambda root: (build(root), (root / V1 / "record/requirements.yaml").write_text("{}\n")),
+            CommitmentKind.issue,
+            id="folder-changed",
+        ),
+    ],
+)
+def test_a_freeze_on_a_version_whose_sealed_files_do_not_read_has_no_basis(
+    lamp_arm: Path, setup: Any, kind: CommitmentKind
+) -> None:
+    setup(lamp_arm)
+
+    assert ActivationFacts(lamp_arm, _record(lamp_arm), "v1", None).sealed_basis(kind, "v1") is None
