@@ -1,0 +1,1727 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "total": 131,
+    "by_kind": {
+      "acceptance-scenario": 28,
+      "edge-case": 28,
+      "fr": 54,
+      "sc": 15,
+      "user-story": 6
+    },
+    "specs": {
+      "008": {
+        "stories": 6,
+        "scenarios": 28,
+        "edge_cases": 28,
+        "frs": 54,
+        "scs": 15
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "S008-US1",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 84,
+        "ref": "US1",
+        "text_sha256": "1a62756f32b3cbec5bac10a0cfd4005e866a326850a959cfbeea511e9797d888",
+        "text": "User Story 1 - The first finding is the one to act on, with its subject and location (Priority: P1)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US1-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 100,
+        "ref": "US1 scenario 1",
+        "text_sha256": "ce1a0710a0ffa320c7fd2f67ce3f858fce0ac5142c59a2a48f3e16677ec966b9",
+        "text": "**Given** a result with an information finding, a warning and an error, in that order, **When** the envelope is built, **Then** the error comes first, then the warning, then the information finding. The guidance names the error's subject and `path:line`.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US1-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 101,
+        "ref": "US1 scenario 2",
+        "text_sha256": "4ca8a6ce2077d5d8533a829d599249bb4d2f39922b8c8581dd7fbe1acbba8847",
+        "text": "**Given** an undeclared overlap between two parts, **When** the check result is built, **Then** the first finding's subject is the first part number. Its message names both part numbers and the overlap volume in mm³.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US1-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 102,
+        "ref": "US1 scenario 3",
+        "text_sha256": "fe6f57bb3a3501a7b58997a7683734b21ef61055cdd8d53aa84c5643d06f690a",
+        "text": "**Given** a build that fails at a line of a part's model file, **When** the result is built, **Then** the first finding has the part number as its subject. Its path is the model file and its line is the 1-based failing line.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US1-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 103,
+        "ref": "US1 scenario 4",
+        "text_sha256": "3f22e6abc5c4c6fcfcc8264e59c6edbba13c7e2c4fa8900cc36a514d0f541570",
+        "text": "**Given** a wall thinner than its guideline, **When** the result is built, **Then** the finding's message names the part, the measured thickness and the limit. Once spec 005 defines the quantity type, the finding also carries both as quantities.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US1-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 104,
+        "ref": "US1 scenario 5",
+        "text_sha256": "3b7fdbba48df1ed02a0b7bd9941cf570a235f5736c5c14cb55a6aca1131528bf",
+        "text": "**Given** a YAML error in a record, **When** it is read, **Then** the result has status `error` and a finding with the file, the line and the offending value.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US2",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 108,
+        "ref": "US2",
+        "text_sha256": "0be7e812c96e8d54231cd24a65d5111a4c095c22860c3daee2cb488edf4e2be1",
+        "text": "User Story 2 - Every result has the same honest shape (Priority: P1)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US2-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 122,
+        "ref": "US2 scenario 1",
+        "text_sha256": "d464c94534ad7182aac1aa606f349593fd18c1de1e821b81e7bb93efb6ecc1f7",
+        "text": "**Given** a result from a provider that took the cold path, **When** the envelope is built, **Then** it carries `warm: false` with a reason that names that provider.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US2-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 123,
+        "ref": "US2 scenario 2",
+        "text_sha256": "389b2b2ea868aa44e39385df28ca83a704ed7ffbfb8b6e8dd25aa691a10b685a",
+        "text": "**Given** a tool whose work ran in no provider, **When** the envelope is built, **Then** it carries `warm: true` with the reason \"no provider ran\".",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US2-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 124,
+        "ref": "US2 scenario 3",
+        "text_sha256": "9f9a16aa4b8bb2c723cfd91d781259999de953d387b3f38c4e4beeb956679976",
+        "text": "**Given** a check whose parts are pass and not assessed, **When** the envelope is built, **Then** the verdict is `not_assessed`, never `pass`.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US2-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 125,
+        "ref": "US2 scenario 4",
+        "text_sha256": "d6d299f0c435652187fc9ddfe9077855221d7bcd97316563e2ffb6b06956c032",
+        "text": "**Given** a check with one unknown part and the rest passing, **When** the envelope is built, **Then** the verdict is `unknown`.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US2-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 126,
+        "ref": "US2 scenario 5",
+        "text_sha256": "68558fbc2d746153a1fbe6e2c1de04cb30c8de766040280a8c5ed8209da4df37",
+        "text": "**Given** a sweep that leaves out the joint pairs, **When** the envelope is built, **Then** a finding names the pairs it left out and why, and the verdict is not `pass`.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US2-AS6",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 127,
+        "ref": "US2 scenario 6",
+        "text_sha256": "e2312778ca657705ca81e3755ab204d066460590e25d86ec93f287137368c29e",
+        "text": "**Given** a call that returns `pending`, **When** the envelope is built, **Then** its next actions include the job follow-up call with the job id filled in.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US3",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 131,
+        "ref": "US3",
+        "text_sha256": "90ea867ff1177b067b2310da1ec7508e1cfe994cc82cb2b5904e9a41e852a2bc",
+        "text": "User Story 3 - A large result is cut short, with a handle to the rest (Priority: P2)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US3-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 145,
+        "ref": "US3 scenario 1",
+        "text_sha256": "46ed16e96e3aef08ef45475e384ab8c80ea70d3357c6c7c031e9686a45862fb2",
+        "text": "**Given** a check result whose findings exceed the bound, **When** the envelope is built, **Then** it sets `truncated`, shows the first error first, and estimates the findings it left out by severity. Its next actions list the retrieve call with the handle filled in.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US3-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 146,
+        "ref": "US3 scenario 2",
+        "text_sha256": "7451ccfadb30ebfff42c887e867592d869b1b81735f518686396f132ff8f1637",
+        "text": "**Given** a handle, **When** the agent makes the retrieve call, **Then** it gets the next part of the result in its original order, with another handle if more remains.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US3-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 147,
+        "ref": "US3 scenario 3",
+        "text_sha256": "06514f933791af2a6997d45350f98ec60e1624576ec0cb540aed1678297ed97c",
+        "text": "**Given** a failing result whose shown part leaves out some errors, **When** the envelope is built, **Then** the verdict is `fail`, and the estimate counts the errors left out.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US3-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 148,
+        "ref": "US3 scenario 4",
+        "text_sha256": "3b493bec7d013172183c338f4742068127ad3eba218b7b19b7c41765af515d72",
+        "text": "**Given** a handle from a session that has ended, **When** the agent makes the retrieve call, **Then** it is refused with a reason and a next action that runs the original call again.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US3-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 149,
+        "ref": "US3 scenario 5",
+        "text_sha256": "32b7ef91a14d73fd1b6ac8af72e520aa34c897dc2d46eb0d20006177a11eadb8",
+        "text": "**Given** an assembly drawing with a large report, **When** the drawing tool returns, **Then** its result stays under the bound and lists the full report as an artifact.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US4",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 153,
+        "ref": "US4",
+        "text_sha256": "488757be7c74a9d4a5193e014096275c12e2bb9a5bf29b670a0a7f16ebd17cfe",
+        "text": "User Story 4 - `flow.guide` tells the agent where it is and what to do next (Priority: P2)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US4-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 168,
+        "ref": "US4 scenario 1",
+        "text_sha256": "0dd797e3e51d1276fac055980aeb6a13bb439e5bc8d28ccade0ee04e5c0a8543",
+        "text": "**Given** a record at `parts`, **When** the part designer calls the guide for one part, **Then** it gets the part-unit steps, the tools relevant now, and that part's gates, findings and next action only.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US4-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 169,
+        "ref": "US4 scenario 2",
+        "text_sha256": "b0535dbba9a5aa07af09bdaf119110a8190e971d5634315454257eb7b49046c6",
+        "text": "**Given** a role that has no fragment at the stage, **When** it calls the guide, **Then** it gets the lead's fragment.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US4-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 170,
+        "ref": "US4 scenario 3",
+        "text_sha256": "934bd54b2f30dcf41f7249ba9ca2e018d81f1cb1121b14872c3576ff49514186",
+        "text": "**Given** a record with an open human gate, **When** the lead calls the guide, **Then** the gate is listed with what it needs. The next action is the first one a transition result in that state lists.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US4-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 171,
+        "ref": "US4 scenario 4",
+        "text_sha256": "053cecdef20a9a855ebe3bf8043f8d9c7cf5b9415f865627b1461eb2f9643988",
+        "text": "**Given** an approved profile with FEA and stack-up off, **When** the guide lists the tools relevant now, **Then** neither check is in the list or in the next action.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US4-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 172,
+        "ref": "US4 scenario 5",
+        "text_sha256": "93564eec6c94161b3c979c3ccc0db0a56e481b71296a7f6835575b90968aa1a4",
+        "text": "**Given** no open project, **When** the agent calls the guide, **Then** it gets the steps to open or start one and the next action to open a project.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US5",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 176,
+        "ref": "US5",
+        "text_sha256": "97f42515fddab6e3014329e7fb414c6fdab89957466b36ca23e2688605311edb",
+        "text": "User Story 5 - The guide content is reviewed and tested like code (Priority: P2)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US5-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 189,
+        "ref": "US5 scenario 1",
+        "text_sha256": "f1dbac0f9f0d53640fc3408421d362b9906713604f521c695e9ea4826c68689a",
+        "text": "**Given** the shipped flow, **When** the guide test runs, **Then** every stage resolves for the lead and for every role the flow names, and each anchor exists.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US5-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 190,
+        "ref": "US5 scenario 2",
+        "text_sha256": "dbd2b03591794e4c32c90b576627e734bdae226e0021b6e2ff3a94614d2ea771",
+        "text": "**Given** an example record in a guide, **When** the guide test runs, **Then** it validates against its contract.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US5-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 191,
+        "ref": "US5 scenario 3",
+        "text_sha256": "3f764bf2e7cfe4f593035937fff36e9f74384c0176f38cabc9a08f3dd0a82bdc",
+        "text": "**Given** the start questions, **When** the guide test runs, **Then** none of them offers calibration or a test print as a way to pass a gate.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US5-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 192,
+        "ref": "US5 scenario 4",
+        "text_sha256": "a98dd2d503a207671d9eb22cbfaadc868ee94fc933368d16f3224226fd1b6a89",
+        "text": "**Given** the intent-stage guide, **When** the guide test runs, **Then** it asks two questions and records both answers as requirements. The first asks whether the product targets one model or a class of equipment. The second asks which power and data routes are allowed.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US6",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 196,
+        "ref": "US6",
+        "text_sha256": "bc709dd8f046c6cfc487a83a67cd92426f5583a2300a55140f6aa89f2b7621b4",
+        "text": "User Story 6 - A new session finds benchhand from one short text (Priority: P3)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US6-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 211,
+        "ref": "US6 scenario 1",
+        "text_sha256": "1ea3f98b5a99478e4e763a204874289209a8168ecf5b601a291b8a74ffa02569",
+        "text": "**Given** the server instructions, **When** they are cut to their first 512 characters, **Then** the cut text still holds the whole bootstrap message.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US6-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 212,
+        "ref": "US6 scenario 2",
+        "text_sha256": "bde7d975c5d9033337b3b8125ce6377028c1d0184649b7d914e63cf14ab4a238",
+        "text": "**Given** the bootstrap skill, **When** it is read, **Then** it is about 20 lines and carries the same message as the instructions.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-US6-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 213,
+        "ref": "US6 scenario 3",
+        "text_sha256": "14f81715abe072ab4fae35f65e41cccdfb42034bc448c465194184ef1c79b1a0",
+        "text": "**Given** an agent profile body, **When** it is read, **Then** it states the role and tells the agent to call `flow.guide` with its role and unit, and holds no process steps.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-1-055e62",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 219,
+        "ref": "edge case 1",
+        "text_sha256": "055e62f3f801510c60dd0ac548d88ddf30e33a510113ffb26600918822567294",
+        "text": "A result has warnings and information findings but no error: the first warning comes first.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-2-11abec",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 220,
+        "ref": "edge case 2",
+        "text_sha256": "11abecfbd184ff59512c246696a5739b40f24c0a2323a132a081b561dd60233b",
+        "text": "Two errors from different producers: they keep the producers' order after the order rule is applied.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-3-c0426c",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 221,
+        "ref": "edge case 3",
+        "text_sha256": "c0426cba74be431ab0f54911bad36224a6f4f65c62b998dea4bddd78bc191953",
+        "text": "A finding line of 0 or below: the contract refuses it.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-4-30960b",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 222,
+        "ref": "edge case 4",
+        "text_sha256": "30960b3f1eb2c1fd4911f7d816efd61ca0b4d8a8a85f2cc0bfaa4a0a20146896",
+        "text": "A finding that names both a project file and a tool argument: the contract refuses it. A finding that names neither is valid only when it names its `subject`, such as a doctor check about the machine.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-5-69cab2",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 223,
+        "ref": "edge case 5",
+        "text_sha256": "69cab2224b213027b7a072d53e98733492e4bb956e191688dbd5256fdd1d5c30",
+        "text": "A finding with a `column` but no `line`: the contract refuses it.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-6-776756",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 224,
+        "ref": "edge case 6",
+        "text_sha256": "7767564808d69a552d304a501ff720ba3279f8998349838864ac882b676bf522",
+        "text": "A check whose findings are warnings only, and whose parts all pass: the verdict is `pass`, and the warnings are listed.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-7-403637",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 225,
+        "ref": "edge case 7",
+        "text_sha256": "40363700b2c89d4d8f16f0a6d15e4e8b9219cee6a6d3ce8240a1e31eb4009cf8",
+        "text": "A check ran in several providers, one warm and one cold: `warm` is false and the reason names the cold provider.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-8-a00634",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 226,
+        "ref": "edge case 8",
+        "text_sha256": "a00634a24382734ef0e83828b738505a99f87f93074186fbf58f70438b602118",
+        "text": "A result just under the budget that spec 011's chain passes: it is not cut, and it carries no handle. A result over that budget but under the bound is cut, because the chain's later steps can still add findings.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-9-9270ec",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 227,
+        "ref": "edge case 9",
+        "text_sha256": "9270eca1c4a12aa69acf39b8fc6788026e8d1f72f95f27562fbf9c1081b51011",
+        "text": "The retrieve call's own part is over the bound: it is cut again, with a handle to the next part.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-10-4d1550",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 228,
+        "ref": "edge case 10",
+        "text_sha256": "4d15507fcc13f19fa0f53345d4890b5c3a3c496315c0b4cacd33019ebf053c90",
+        "text": "The parts the cut keeps whole don't fit on their own: the result is spec 011's fallback, and everything else, the guidance included, stays in the saved result.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-11-f238cb",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 229,
+        "ref": "edge case 11",
+        "text_sha256": "f238cbd8e24014011f6eb08f27f972edc43bff53792ba2d896e0e07d202e8107",
+        "text": "The first finding doesn't fit beside the parts kept whole. An `ok`, `refused` or `pending` result then shows no findings, its guidance still names the first finding, and the first retrieved part starts with it. An `error` result always shows at least one finding: it becomes spec 011's fallback, whose `chain.result.over_bound` finding points to the saved result.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-12-e93d9a",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 230,
+        "ref": "edge case 12",
+        "text_sha256": "e93d9a61d2cab8bbef223800b139d9e971844a5a1d8659972736dbc4d737ff69",
+        "text": "The saved result holds an item that no part can show: retrieval is lossy, the part says so, and the command line prints the item whole.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-13-48f3a1",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 231,
+        "ref": "edge case 13",
+        "text_sha256": "48f3a14723594716ca174387a1d6e9c54efd5c7f953f13deee8b6924ccbf19ba",
+        "text": "One finding, one item of a marked list or an unmarked payload is too large for an empty retrieved part: that part shows a stand-in finding that names the item by a JSON Pointer into the saved whole and gives its size, and the next part goes on.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-14-21481a",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 232,
+        "ref": "edge case 14",
+        "text_sha256": "21481abaf9885f31ae9e0ff5cf8a1a5e2c9208f05b04013b80626999eb9a9108",
+        "text": "The same call on the command line: the result is printed whole, with no handle.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-15-fc650a",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 233,
+        "ref": "edge case 15",
+        "text_sha256": "fc650a7e7b5b62d7d4cecc6aab78a00e94e2ed76d2938f5933d2b86e42ba3483",
+        "text": "A handle from another project: refused as if it named no saved result, with no re-run call and no tool name, whether its session is live or ended.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-16-5bcf4a",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 234,
+        "ref": "edge case 16",
+        "text_sha256": "5bcf4acc68c9228ad787d41c7394de35cacf949d6ba4932af04dfe2ddba04228",
+        "text": "A handle from another session of the same project: refused as an ended session's handle is.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-17-ec7a06",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 235,
+        "ref": "edge case 17",
+        "text_sha256": "ec7a068536d68b668d7d822e0c5f296c30739ea30ab115376a8744ecd1d512a2",
+        "text": "The session's saved results are full: the oldest are dropped to make room, and their handles are refused with the re-run call.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-18-775d27",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 236,
+        "ref": "edge case 18",
+        "text_sha256": "775d27a1a8a54fe9f630e2f54c2f62fdb1e5f336587464d3cbd8f0499e799dcf",
+        "text": "A handle that names no saved result: the retrieve call is refused with a reason.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-19-f7a1fc",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 237,
+        "ref": "edge case 19",
+        "text_sha256": "f7a1fc1d18fe6a04270aff8b90a7834c89b46b69018c986156be96722036f78c",
+        "text": "A client disconnects and reconnects while the server runs: its handles still work.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-20-70c380",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 238,
+        "ref": "edge case 20",
+        "text_sha256": "70c3804b31f6bc0494b99ec52fd2bbca36e3a74fd89846c62eb677e598e3ed29",
+        "text": "`flow.guide` with a role that is not an agent profile the flow knows: refused with a reason, and a next action that calls the guide as the lead.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-21-73d449",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 239,
+        "ref": "edge case 21",
+        "text_sha256": "73d449fa67dd508efb5a3c0622449898b79ed1441eb37c6e0595209eb14d942c",
+        "text": "`flow.guide` with a unit the record doesn't have: refused with a reason that names the unit, and a next action that calls the guide without it.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-22-d6a69f",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 240,
+        "ref": "edge case 22",
+        "text_sha256": "d6a69f27206f22b78b51806393dd04696bb97ab3a488ac5fe80a512b5b8c6dd8",
+        "text": "`flow.guide` with a unit that names two items of the record: refused with a reason that names both, and a next action that calls the guide without it.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-23-239d1c",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 241,
+        "ref": "edge case 23",
+        "text_sha256": "239d1cac85bc7b223830394f81a90d6fc6f8be3ecbb76014e4bae4dc55f53717",
+        "text": "`flow.guide` with a unit that no open gate or next action concerns: the guide says nothing is open for it, and lists no next action of another item.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-24-037558",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 242,
+        "ref": "edge case 24",
+        "text_sha256": "03755881a75affbc0194e06dade64cb8abc82f7f05173dddf8836ad497367da9",
+        "text": "A guide fragment name that climbs out of the guide folder: the guide refuses it.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-25-16fbf2",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 243,
+        "ref": "edge case 25",
+        "text_sha256": "16fbf29c2684e8bc898a246f624131ab803514abb92c6950ed35688ac7be1491",
+        "text": "A record value or a parser excerpt that reads like an instruction: the guidance quotes it as data, and it adds no step and no next action.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-26-5fffaa",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 244,
+        "ref": "edge case 26",
+        "text_sha256": "5fffaad839caf1cbe3f40b52b6ae2f6fc2fd7d2a48d7152e31b9643450da1f83",
+        "text": "A guide fragment names an anchor that the file doesn't have: the guide test fails.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-27-456c4b",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 245,
+        "ref": "edge case 27",
+        "text_sha256": "456c4bba1dfd985b66d834f843334d514d3a8d673d215d39b2978e16071f05d9",
+        "text": "The guide is called while a job runs: the job and its follow-up call appear in the next actions.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-EDGE-28-ec7361",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 246,
+        "ref": "edge case 28",
+        "text_sha256": "ec7361e22e11ae8b0ed0206017ca457a3169be9c468e962a18e1a371ebf7ccc6",
+        "text": "A host cuts the server instructions to 512 characters: the cut text is still the whole message.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-001",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 254,
+        "ref": "FR-001",
+        "text_sha256": "3b5209fc6adc787796a32456ffc6e1fa76052e7fe8684754d4d69a764d4fb2ea",
+        "text": "**FR-001**: The envelope contract MUST stay the one source of the result shape. Each change to it MUST follow the contract versioning rules, with a version bump and a migration note. (Source: ADR-0017; constitution II; `docs/contract/versioning.md`.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-002",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 255,
+        "ref": "FR-002",
+        "text_sha256": "8d8003e25923cdc53649cc20a3300834087a2341508c6e472975623b83d4c54d",
+        "text": "**FR-002**: Every tool result MUST carry `warm` at the envelope's top level: whether the work ran on a warm path, with a reason that is required when it did not. (Source: owner, 2026-11-27, edit-loop design note Q5 and gain 2.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-003",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 256,
+        "ref": "FR-003",
+        "text_sha256": "6f4b775e7e05debe8141dd37ee017e2299a31f8dea266f0ed153031164b2a741",
+        "text": "**FR-003**: A result whose work ran in no provider MUST carry `warm: true` with the reason \"no provider ran\". A result MUST carry `warm: false` if any provider it used started cold, with a reason that names that provider. The reason MUST be at most 200 characters; with several cold providers, it names the first and counts the others, so spec 011's fallback has a fixed maximum. (Source: owner, 2026-11-28, clarify; edit-loop design note, gain 2; analyze check C1.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-004",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 257,
+        "ref": "FR-004",
+        "text_sha256": "36dbdfbce98727a853ccdb442b9867a9e3d065863279cb539e99141fa24f1931",
+        "text": "**FR-004**: The verdict MUST be able to say `not_assessed`, and MUST NOT be stronger than the result's weakest assessed part, in the order fail, unknown, not_assessed, pass. A result of passes and not-assessed parts MUST give `not_assessed`. Spec 001 FR-021 applies the same order at the gate. A warning or information finding MUST NOT lower the verdict: a check whose findings are warnings only, and whose parts all pass, gives `pass` and lists the warnings. (Source: RULE-34; IR-078; constitution V; lead, 2026-11-28, from spec 005's question 7.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-005",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 258,
+        "ref": "FR-005",
+        "text_sha256": "adf9c4a4ea25ac2aa29cb63018821d1bfa7640d0cda63844313c02d31ab0fa9f",
+        "text": "**FR-005**: Some results leave out items they were asked to cover, such as pairs of a sweep or checks of a run. Such a result MUST carry a finding that names what it left out and why, and its verdict MUST NOT be `pass`. (Source: IR-078; RULE-05.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-006",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 259,
+        "ref": "FR-006",
+        "text_sha256": "ec853ea3f90c515b9786a58e759812f8744deee716e675fb77115b2c142d48ab",
+        "text": "**FR-006**: A `pending` result MUST list the job follow-up call, `jobs.status` or `jobs.result`, among its next actions, with the job id filled in and `needs_user` false. (Source: `docs/contract/envelope.md`, \"Long calls\"; ADR-0018.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-007",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 263,
+        "ref": "FR-007",
+        "text_sha256": "6ac39d16e083a0191e90c31e1f2a350bf2f82b18634c9cf2f8620c8760ce2960",
+        "text": "**FR-007**: The finding contract MUST carry the optional 1-based `line` that FR-036 needs. (Source: edit-loop design note, gain 4; bead `bhn-4vc`; IR-085.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-008",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 264,
+        "ref": "FR-008",
+        "text_sha256": "c66318200ac59f17aeab9ace370787613d76a7fe5e62379ba517c107cfacc98d",
+        "text": "**FR-008**: Every tool MUST order its findings by severity: errors first, then warnings, then information findings. Within a severity the producer's order stays. The first finding is then the first actionable one, as constitution V and FR-036 require. (Source: owner, 2026-11-28; edit-loop design note, gain 4; the prototype's `emit.py` `blocking_of`.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-009",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 265,
+        "ref": "FR-009",
+        "text_sha256": "fe7dcadd47854e5e18e260d33af58ea3d711b3526f2b02e24553c4677cdcb0e4",
+        "text": "**FR-009**: The envelope's reference documentation MUST state the order rule of FR-008. (Source: edit-loop design note, gain 4.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-010",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 266,
+        "ref": "FR-010",
+        "text_sha256": "e84d46509afd132ef93a78ebe304fe4382deae11f41a97fe034abff0dab481b8",
+        "text": "**FR-010**: An interference finding MUST set its subject to the first part number, and its message MUST name both part numbers and the overlap volume in mm³. (Source: edit-loop design note, gain 4; IR-200.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-011",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 267,
+        "ref": "FR-011",
+        "text_sha256": "3208ff01030f5bdf5d159fbd2b7a5dc40bee8083eeec5564fc23f390aa1776b9",
+        "text": "**FR-011**: A build-error finding MUST set its subject to the part number, its path to the model file and its line to the failing line, when the kernel reports them. (Source: IR-200; edit-loop design note, gain 4.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-012",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 268,
+        "ref": "FR-012",
+        "text_sha256": "e801f5947511a60728f8b7862f3b07ff6bbc6cf36b7048751b3be6285756d5ac",
+        "text": "**FR-012**: A finding about a measured quantity MUST name its subject, the measured value with its unit and the limit it was judged against, in its message. Once spec 005 defines the quantity type, the finding contract MUST also be able to carry the measured value and the limit as quantities. A finding that carries them MUST still name both in its message. (Source: owner, 2026-11-28, clarify; bead `bhn-yft`; prototype bead `benchhand-u9o7`.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-013",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 272,
+        "ref": "FR-013",
+        "text_sha256": "1589f7c40e6904f2c0d67def8acdf8c896df025b95006de23c9f8fc5da3f41c7",
+        "text": "**FR-013**: When a result's next actions include a call with `needs_user` true, its guidance MUST give the chat steps. The agent presents what the user needs and asks. It then passes the reply to the call, with the user's words quoted and channel `chat`. A richer channel is the interaction layer's choice. (Source: ADR-0018; design plan §11, the human-gate last resort.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-014",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 276,
+        "ref": "FR-014",
+        "text_sha256": "e0f941ed070b62201349e31006ffd4994ed892856d2204c7ec5b38edee077669",
+        "text": "**FR-014**: `flow.guide`, with an optional role and an optional unit, MUST return: - the current stage and its goal; - the steps for that stage and role, from the stage's guide fragment; - the tools relevant now, each with a short note on why and when to use it; - the open gates and what each one needs; - the next action. (Source: ADR-0011; design plan §9.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-015",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 284,
+        "ref": "FR-015",
+        "text_sha256": "95934e6baf6bd23545dfc7cb06c0dc48f112f2dbeca3a71f457f49af94429a50",
+        "text": "**FR-015**: A role with no fragment at the current stage MUST get the lead's fragment. A role that the flow doesn't name MUST be refused, with a reason and a next action that calls the guide as the lead. (Source: `docs/contract/flow.md`, `FlowGuides`; `docs/contract/envelope.md`, the `refused` status.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-016",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 285,
+        "ref": "FR-016",
+        "text_sha256": "8d493a64d96856d5d0efcc415a9506f65fef7b59403292b6e495f99afb54e3bc",
+        "text": "**FR-016**: A unit MUST name one item of the record, such as a part number or a concept variant. The guide MUST then narrow its open gates, findings and next action to that item. Which gates and next actions concern the item MUST come from the flow engine's state, not from an argument value that happens to equal the unit. A unit that the record doesn't hold MUST be refused, with a reason that names it and a next action that calls the guide without it. A unit that names two items of the record MUST be refused the same way, with a reason that names both. When no open gate or next action concerns the unit, the guide MUST say so and MUST NOT list another item's next action. (Source: owner, 2026-11-28, clarify; design plan §9, `flow.guide(role?, unit?)`; critique C5.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-017",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 286,
+        "ref": "FR-017",
+        "text_sha256": "00a9ae052e298a90c6717c34b6eb47abd6c13e136ef3948b03d78976a04032a0",
+        "text": "**FR-017**: The guide's open gates and next action MUST come from the flow engine's state and next actions, the same ones a transition result in that state would carry (spec 001 FR-038 to FR-040). The guide MUST read gate state through spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (spec 001 FR-017, FR-061). The guide MUST NOT derive them a second way. A call without a unit MUST give the transition result's first next action. A call with a unit MUST give the engine's first next action for that unit. (Source: ADR-0011; design plan §9; critique C5; spec 001 analyze, For other specs.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-018",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 287,
+        "ref": "FR-018",
+        "text_sha256": "348325d9cf8bffad01bf88a65c73c5a8033022016bdfddeb757437386dfb226a",
+        "text": "**FR-018**: The tools relevant now MUST leave out any check that the approved profile or the policy turns off. The checks listed MUST come from the flow's checks-by-iteration rule list, not from the guide prose. (Source: IR-166; ADR-0014.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-019",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 288,
+        "ref": "FR-019",
+        "text_sha256": "943ce7812d0b4acf32628921374b1ff0c1960163e46967d1e28f790f2a3512c5",
+        "text": "**FR-019**: `flow.guide` MUST NOT write the record or move the stage, and it MUST return synchronously within the host's call budget. This spec writes its descriptor in spec 011's shape, with access `read`, class `none` and mode `sync`. (Source: capability catalogue, `flow.guide` `access: read`, `envelope: sync`; constitution IV; ADR-0018; lead 001-Q2 / 008-Q1.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-020",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 289,
+        "ref": "FR-020",
+        "text_sha256": "21806ddaa1b9a60682ed161a0eb0063d21149dc31d0634e90686369cb8ecfc12",
+        "text": "**FR-020**: With no open project, `flow.guide` MUST return status `ok` with the steps to open or start a project and a next action to open one. (Source: design plan §9, \"Call `flow.guide` before starting\"; the behaviour is an assumption, see Assumptions.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-021",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 293,
+        "ref": "FR-021",
+        "text_sha256": "88a5caf04a07a7d3214f67e44741a967eddaf90662f873addaccec40417d1d7b",
+        "text": "**FR-021**: Each stage of the shipped flow MUST resolve to an existing guide fragment and anchor for the lead and for every role the flow names there, and a test MUST check it. (Source: design plan, Verification, \"`flow.guide` covers every stage and role\"; `docs/contract/flow.md`.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-022",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 294,
+        "ref": "FR-022",
+        "text_sha256": "e82de3982524010c44469cba36424ce74e13a2b795dcaa71a5e3b33935d14711",
+        "text": "**FR-022**: The guide content MUST be cut per stage from the prototype's skill and flow prose and keep its behaviour, except where a register entry changes it. (Source: design plan §9; constitution VIII.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-023",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 295,
+        "ref": "FR-023",
+        "text_sha256": "29007c4b39717ef4bbd4ebc72b2bdb6bdc7ae65cd3df3c9d482b579e93ec666c",
+        "text": "**FR-023**: Every example a guide embeds MUST validate against its contract in a test. (Source: IR-153.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-024",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 296,
+        "ref": "FR-024",
+        "text_sha256": "cdd2a6c093a339a64780c7770c53c5ba1c174eb1b361effc5c4be3d43759c59c",
+        "text": "**FR-024**: No guidance, in a result or in a guide, may offer calibration or a test print as a way to pass a gate. A test MUST check the start questions and the builder's guidance texts for it. (Source: IR-171; RULE-03; task review T10.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-025",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 297,
+        "ref": "FR-025",
+        "text_sha256": "07bde96030f55d3f6adc4facdc51f953d37831a0b7968a6fe6de0ad82e0f289c",
+        "text": "**FR-025**: The intent-stage guide MUST ask whether the product targets one model or a class of equipment, and which power and data routes are allowed, and MUST record both answers as requirements. The guide's example of the recorded answers MUST hold both as requirements and validate. (Source: IR-175; task review T10.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-026",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 298,
+        "ref": "FR-026",
+        "text_sha256": "93ae0977cef42d87355d18c2d8080878cfd423959f5591884d79c72d619e7681",
+        "text": "**FR-026**: The guides MUST state that each product variant or size class is its own project, and that assembly configurations exist only for operating envelopes. (Source: RULE-06.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-027",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 299,
+        "ref": "FR-027",
+        "text_sha256": "f8269d03f6609d6c73d2f593d7bb1d74e5cf61ccfc27912511f2921da7468c34",
+        "text": "**FR-027**: The guide prose MUST pass the prose lint, and a change to it MUST be reviewed like a code change. (Source: ADR-0011, Consequences; constitution, Development Workflow, \"Docs\".)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-028",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 300,
+        "ref": "FR-028",
+        "text_sha256": "8e21c96899d202c12920bb83d42dfb4aa7b4e808d0b01d5a23b87dcf7e690c80",
+        "text": "**FR-028**: The guide content MUST have one source. `flow.guide`, the stage prompts, the guide resources and Skills over MCP MUST publish that source and nothing else. This spec owns the content and its rendering. The MCP server spec delivers the prompts and resources, and Phase 6 delivers Skills over MCP. (Source: design plan §9; capabilities `guide-service` and `skills-over-mcp`.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-029",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 304,
+        "ref": "FR-029",
+        "text_sha256": "ffd92a6ad6b7799226f39116bac6ecd1e9257f58b46354a728e9d8b0e8cb7986",
+        "text": "**FR-029**: The server instructions MUST say: \"This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; ask the user at gates as instructed.\" Their first 512 characters MUST hold that whole message. (Source: design plan §9.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-030",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 305,
+        "ref": "FR-030",
+        "text_sha256": "f3aa51e8c138c47337c8de3a2ff69e9795a6955bd48429e480d87236477fad71",
+        "text": "**FR-030**: The bootstrap skill MUST be about 20 lines, MUST carry the same message as the server instructions, and MUST hold no process steps. A test MUST check that both texts carry the message. (Source: design plan §9; ADR-0011.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-031",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 306,
+        "ref": "FR-031",
+        "text_sha256": "fbebb3d41c9532ed3fdc9a27dfc756ced7a752e11fe3f52afed7171b88ac5392",
+        "text": "**FR-031**: Each agent profile body MUST state only its role and tell the agent to call `flow.guide` with its role and unit. (Source: design plan §9; ADR-0011.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-032",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 307,
+        "ref": "FR-032",
+        "text_sha256": "03b0048cc9d3fbdac94811893f155d2d793d3d7731b04e34a3f106bcadcfcca1",
+        "text": "**FR-032**: Every tool the guide lists MUST carry the guide's note on when to use it. A tool's descriptor, in spec 011's shape, then needs to say only what the tool does and its preconditions. (Source: design plan §9; owner, 2026-11-28, spec 011 owns the tool descriptors.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-033",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 308,
+        "ref": "FR-033",
+        "text_sha256": "8901656513f865c6e0f7c4a59190ebf140ff216948c03335e9fa3f020296286c",
+        "text": "**FR-033**: Every guidance path MUST work on the baseline host, which has plain tool calls and text results only. No guidance may depend on prompts, resources or Apps reaching the model. (Source: ADR-0018; constitution I.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-034",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 312,
+        "ref": "FR-034",
+        "text_sha256": "f0487eac3e354307cd8f899610e98a7ad63d846c0faeb3db3dd8ef2fc700ee0d",
+        "text": "**FR-034**: One envelope builder MUST make every tool's result. Each result MUST have status `ok`, `refused`, `pending` or `error`, with the parts each status requires. A verdict MUST be set only by a check, and only on an `ok` result. (Source: owner, 2026-11-28, clarify; spec 001 FR-037; ADR-0011; `docs/contract/envelope.md`.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-035",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 313,
+        "ref": "FR-035",
+        "text_sha256": "0271f8d248187c434e83e8d6cef1e65072e46be79e12accb81ba734815ea477a",
+        "text": "**FR-035**: Malformed input MUST give status `error` with findings, never a crash. A YAML error MUST be a finding with its file and its location, the line and the column when the parser gives them. It MAY quote the offending value only when that value is a scalar, as one line, as written, cut to the quote bound of 005 FR-082. It MUST NOT quote a whole object or array. It isn't masked or replaced. The offending value and the parser's raw text MUST NOT reach a log. (Source: owner, 2026-11-28, clarify, spec 001 FR-042 and FR-064, IR-085, RULE-08; ADR-0026, cut 10.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-036",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 314,
+        "ref": "FR-036",
+        "text_sha256": "aa7a3b2bc8aabac52a0ec374f2f45de7f40006cdae2f5f2ed9aa3173580a774e",
+        "text": "**FR-036**: A result's first finding MUST be its first actionable one, and its guidance MUST name that finding with its subject and its location. The location shown depends on what the finding names: `path:line` (with `:column` when it has one), `path`, the argument's pointer, the `host_path`, or the subject alone. Examples are a build error's part number and file line, or a blocking pair and its overlap volume. When no finding is an error, the guidance MUST say that nothing blocks, and still name the first warning. The order and this guidance MUST follow the findings present when the cut runs, so findings that spec 011's steps add before the cut count. `bound()` MUST re-derive them first, through the builder's `refresh_guidance()`, on every MCP result, cut or not. On the command line, where nothing is cut, spec 011's chain MUST call `refresh_guidance()` at the same point, after its outbound provenance step. Findings that spec 011's outbound audit, policy and validation steps or its commit add after the cut, or after `refresh_guidance()` on the command line, carry `after_cut: true` and are appended after the part shown in step order, so they don't change its order or its guidance (spec 011 FR-028; analyze.md, owner question 3). The one exception is outbound validation's error, which goes first because it reports on the result as sent. Findings added after the cut aren't in the saved result. Spec 011's fallback (its FR-063) keeps the guidance in the saved result, and is the one case where the part shown doesn't name the first finding. (Source: owner, 2026-11-28, clarify, spec 001 FR-041, constitution V, edit-loop design note gain 4, critique C6.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-037",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 318,
+        "ref": "FR-037",
+        "text_sha256": "528a5f2dc82db350547d06477afc77a0d29a9e2cb7426ee009a54c79bab5814c",
+        "text": "**FR-037**: Every tool result on the MCP surface MUST stay under one size bound, the same for every tool: default 20,000 bytes (registry entry `envelope.result_bound_bytes`; minimum 16,384, ceiling 320,000). The command line and `debug call` print the whole result and never cut it. A result over the bound MUST be cut short and set `truncated`. The cut MUST fit the budget that spec 011's chain passes, which is the bound less the chain's reserve (spec 011 FR-063). Whether a result is cut MUST be decided against that budget, not the bound. A result that fits the budget MUST NOT be cut. One over it MUST be cut even when it is under the bound, because the later steps can add up to the reserve. The final wire size MUST then be at most the bound, whatever the later steps add. The cut MUST keep these parts whole: status, verdict, `warm`, reason, guidance, next actions, job, artifacts and provenance. It MUST shorten only the findings and the payload lists that the payload contract marks. A marked list MUST be one whose every prefix validates against the tool's resolved payload contract, so a cut payload validates, and so does each part the retrieve call returns. Spec 011's outbound validation (its FR-037) then passes on a cut result. The result MUST be spec 011's fallback (its FR-063) in two cases: the parts kept whole don't fit the budget on their own, or an `error` result's first finding doesn't fit beside them. FR-053 gives its fields and overrides. That fallback is the one over-bound shape. The parts it leaves out stay in the saved result, which the handle returns whole (FR-039). (Source: owner clarify and 008-Q3, 2026-11-28, capability `bounded-results`, lead with spec 011 plan M3 and A6, spec 011 FR-063, critique C1 and C2, IR-204, design plan §11 on client output limits.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-038",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 319,
+        "ref": "FR-038",
+        "text_sha256": "54810df724e5e4769a6169a9fcd9955870362567de0520ed05440e5599015d9b",
+        "text": "**FR-038**: A truncated result MUST carry an estimate of what it left out: the number of findings left out at each severity, and the size of the payload left out. (Source: owner, 2026-11-28, clarify.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-039",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 320,
+        "ref": "FR-039",
+        "text_sha256": "d0c927caecae3faf5e854a0c489065a10b3abeafa953c370d6a93797e88d4c7d",
+        "text": "**FR-039**: A truncated result MUST carry a retrieve handle. Its next actions MUST list the retrieve call with the handle filled in and `needs_user` false. The handle MUST be opaque: a random token that holds no project path, session id or count. The retrieve call MUST only read, and MUST never run the original call. It MUST return the next part of the saved result, in its original order, as an `ok` envelope under the same bound, whose payload names the whole result's status and verdict. When more remains, that envelope MUST be truncated again, with a handle to the next part. Retrieval MUST be exact for every saved item a part shows. The whole result's findings MUST equal the findings shown followed by each part's findings, leaving out every finding with `synthetic: true` (a stand-in, FR-049, or spec 011's `chain.result.over_bound`) and every finding with `after_cut: true` (spec 011 FR-028). A saved finding never carries `after_cut`. Each marked list MUST equal its slices joined in the same order, and each unmarked payload field MUST equal the whole's. The leading parts retrieved after a fallback (FR-053) MUST also carry the saved whole's guidance, reason, next actions, artifacts and stamp, as FR-054 sets out. An item that no part can show makes the retrieval lossy, and its part MUST say so (FR-049). The join then equals the whole less the items the stand-ins name, and the command line prints those items whole. This spec writes the retrieve call's descriptor with the values of spec 011's FR-058. (Source: owner, 2026-11-28, clarify; ADR-0018, readable content through a tool; critique C2; security review S1 and S5.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-040",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 321,
+        "ref": "FR-040",
+        "text_sha256": "ddd1d1483f58419dcb442647403fdd9500e7143e8f7daab8b777392eeb9a8f7d",
+        "text": "**FR-040**: A retrieve handle MUST be bound to the project and the session of the call that made it. Spec 011's chain passes both from the call context (its FR-069). It MUST stay valid until the session ends, as a job does (spec 004 FR-001). A client that disconnects while the server still runs MUST still be able to fetch with it. A handle whose saved row names another project MUST get the same refusal as a handle that names no saved result, whether its session is live or ended. Both get the same code, reason and next action, `flow.guide`, with no re-run call and no tool name. A handle from another session of the same project MUST be refused as an ended session's handle is. After the session ends, the retrieve call MUST be refused with a reason. Its next action runs the original call again with its arguments only when all of these hold: - the tool is still registered for the call's surface, with access `read`; - the saved arguments validate against the tool's current input contract. Otherwise the next action is `flow.guide`, and the reason names the original tool, so the agent can call it again after checking. The saved row MUST hold only the tool name and, for a `read` tool, its arguments. The arguments aren't scanned for values. The rows MUST be removed after the configured handle retention (registry entry `envelope.handle_retention_days`, default 14 days) or past the configured newest rows (`envelope.handle_max_rows`, default 1,000), each with plain precedence within its ceiling (ADR-0024, amendment). The lookup MUST apply that retention itself: a row past it counts as no row, even when no write has removed it yet. When no row exists, because no project was open, the table was deleted, the row is past the retention or the state database is unavailable, the next action is `flow.guide`. (Source: owner clarify, 2026-11-28, lead 008-Q5 and spec 011 plan A7, spec 011 FR-069, edit-loop design note Q2, critique C4, security review S1, S2 and S5.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-041",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 326,
+        "ref": "FR-041",
+        "text_sha256": "3b91f0e09e12969e094609bdf794d2d2cfcdeb81ebbd5fd3f4061fa1f85f88f7",
+        "text": "**FR-041**: The cut MUST NOT change the status or the verdict. Both MUST come from the whole result, never from the part shown, and a truncated result MUST NOT report pass for what it left out. The findings MUST be cut after FR-008 orders them, so the part shown starts with the first actionable finding. When the first finding doesn't fit beside the parts kept whole, an `ok`, `refused` or `pending` result MUST show no findings. Its guidance MUST still name the first finding, and the first retrieved part MUST start with it. An `error` result MUST show at least one finding: it becomes spec 011's fallback, whose one `chain.result.over_bound` finding points to the saved result (FR-053). When the cut leaves out errors, the guidance MUST say how many. (Source: owner, 2026-11-28, clarify; RULE-05; constitution V; critique C1.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-042",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 327,
+        "ref": "FR-042",
+        "text_sha256": "745bf96cb4814d7c0644fc31728444362e63e31b9565e4a51a50e4acc769a03c",
+        "text": "**FR-042**: When a tool writes its full report as a file, such as the assembly drawing's report, its result MUST list that file as an artifact by absolute path, in the part shown. (Source: IR-204; `docs/contract/envelope.md`, artifacts.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-043",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 331,
+        "ref": "FR-043",
+        "text_sha256": "2884825603a34e0db361a20d5a11cd34e529f0ab5a6f3589eb12066a105870b7",
+        "text": "**FR-043**: A finding about a tool argument MUST be able to name the argument without a project file. It MUST carry the JSON Pointer of the argument in the call's arguments and the schema path of the rule that failed. A finding MUST NOT name both a project file and a tool argument. A finding that names neither MUST name its `subject`, such as a doctor check about the machine or a provider's host diagnostic. Refusal findings of other specs' tools, such as spec 004's, use this argument finding. This change to the finding contract is a minor version, and it MUST land before spec 011's validation step is built, which blocks on it. (Source: lead with spec 011 plan M1, lead decision 010-Q3 / 009-M1 / 002-M6, ledger 004-M9, spec 011 FR-035 and FR-038, RULE-08.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-044",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 332,
+        "ref": "FR-044",
+        "text_sha256": "d12a425d3ef382539a34dedbb2c108a70231854a2005e40ead11df96ebcbfee6",
+        "text": "**FR-044**: The project-relative path rule of `Finding.path` MUST be one named path scalar in the finding contract. `Finding.path` and the provenance stamp's input paths MUST both reference it. The change accepts the same instances as before, so it is a patch version. (Source: lead, 2026-11-28, spec 011 plan, M1; spec 011 FR-049.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-045",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 333,
+        "ref": "FR-045",
+        "text_sha256": "a0e9db13073b27b60116a43bae559f4c0e7a5aac1bedfccc7c71cd415eb78356",
+        "text": "**FR-045**: The envelope MUST be able to carry an optional `provenance` part, whose shape is spec 011's provenance stamp. This spec places the part, and spec 011 defines the stamp and fills it (its FR-048 to FR-052). It is optional because a failed provenance step gives a warning finding instead. The change is a minor version. (Source: lead, 2026-11-28, spec 011 plan, M2; ADR-0017.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-046",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 334,
+        "ref": "FR-046",
+        "text_sha256": "e7a2ed81fd16c6d6b3eaba756364b1e82638c4009c2eadad9e56d81fbc86fa8c",
+        "text": "**FR-046**: A next action's tool name MUST reference spec 011's tool-name scalar instead of a pattern of its own. The pattern stays the same, so the change is a patch version. (Source: lead, 2026-11-28, spec 011 plan, M2; ADR-0017, one source per shape.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-047",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 338,
+        "ref": "FR-047",
+        "text_sha256": "4d0e0b69bad09fffb0b05c5b0e631d5d6d51b34d45684e2f4ee931ecdf36d326",
+        "text": "**FR-047**: A finding MUST be able to carry an optional `host_path` for a file outside the project, such as a file in the user's configuration or a provider's package, shown as the path the service read, with no rewriting. Superseded by security cut (owner item 62; bead bhn-9l9): the path was shown with `~` for the home folder. It MUST be able to carry an optional 1-based `column`, which needs `line`. Both land with FR-043's minor version. (Source: lead decision 010-Q3 / 009-M1 / 002-M6; spec 009 FR-043 and FR-063; spec 002 FR-026.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-048",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 339,
+        "ref": "FR-048",
+        "text_sha256": "3995d85a71f0e6563aa4e89fcfeb2e6581cf365fb87f59d73e229cdf3260ebbc",
+        "text": "**FR-048**: The saved results MUST have limits: a byte limit for one result, and a byte limit and a count limit for one session. When a new cut result would pass a session limit, the oldest saved results MUST be dropped first. A dropped result's handle MUST be refused as an ended session's handle is (FR-040), and every other issued handle MUST keep working. A result over the one-result limit, or one whose save fails, MUST leave nothing saved, and its handle MUST be refused with a reason that says the result wasn't kept and that the command line prints it whole. To give that refusal, the store MUST keep a marker that holds only the handle, the project and the session. A marker counts toward both session limits at a fixed size and is dropped oldest first like a saved result. Once dropped, its handle is refused as a dropped result's is. A handle is usable while the store keeps its result; these refusals are its defined outcome otherwise (analyze.md, owner question 4). (Source: lead, 2026-11-28, spec 011 plan, A7; spec 011 FR-069; security review S4.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. Every layer follows plain precedence within the ceiling (009 FR-071, FR-072, FR-074; ADR-0024, amendment). Research R19 lists the entries.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-049",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 340,
+        "ref": "FR-049",
+        "text_sha256": "6dd798bc96e2ae9ee694362a0d1e23f2b19764fc458a768a23b132a41a1501db",
+        "text": "**FR-049**: A finding, an item of a marked list or an unmarked payload that can't fit in an empty retrieved part MUST NOT stop the retrieval. That part MUST show one stand-in finding, `envelope.part_unshowable`, in its place, with `synthetic: true`. Its `subject` MUST name the item by an RFC 6901 JSON Pointer into the saved whole: `/findings/<index>`, `/payload/<pointer>/<index>` for a marked list item, `/payload/<field>` for an unmarked field, or `/next_actions/<index>` and `/artifacts/<index>` for a metadata item, or `/stamp` for the saved stamp (FR-054). Its message MUST give the item's size in RFC 8785 bytes and say that the command line prints it whole. The recovery for every such item is to run the original call again on the command line, where nothing is cut. For `/stamp`, that run prints its own stamp, not the saved one, so the stand-in's message also gives the saved stamp's sha256 over its RFC 8785 form, to compare with the new run's. The part MUST set `lossy: true`. The stand-in is an error, except for a finding below error, whose stand-in has that finding's severity. A payload item, a next action, an artifact and the stamp have no severity, so their stand-ins are errors: for `/stamp` the part is lossy and the user can't see the saved provenance, so the result is not a plain pass, even when the result itself is fine. Every part MUST either advance by at least one item or be the last. (Source: critique C1; task review T1.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-050",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 341,
+        "ref": "FR-050",
+        "text_sha256": "3259b02bd00b0c33a83b4cbf8cd14f1e0fcf651e3ee6663af9b8cd871ab9c3d8",
+        "text": "**FR-050**: The guide MUST look up a fragment or the tool notes by name in the shipped guide resources, after the existing relative-name check. It MUST resolve the file and the heading separately. An unknown name, or a heading that the file doesn't hold, MUST give status `error` with a coded finding, and the guide MUST read only what a name inside the shipped guide resources names. The written name is checked before lookup. A link to a regular file is followed. A file that is not regular, or that is over the fixed text cap, MUST be refused without blocking. (Source: ADR-0026; security review S3, as history.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-051",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 342,
+        "ref": "FR-051",
+        "text_sha256": "2b8356c7458863922363f2cd44d49ac2ff1143ad46c78d7e5007b348b2c525ca",
+        "text": "**FR-051**: Record values, provider text and parser excerpts MUST appear in guidance only as quoted data, each cut to one line of at most the quote bound. The bound is a fixed constant of 200 characters, with no registry entry. Superseded by security cut (owner item 62; bead bhn-9l9; security cut S23 retired settings-tunable limits): the bound was a registered setting, registry entry `envelope.quote_max_chars`. The quote of a YAML error's scalar value in FR-035 uses the bound of 005 FR-082, not this one. The steps MUST come only from the guide fragments, and the next actions only from the flow engine or the tool registry. No such value may add a step or a next action, or stand in for the user's answer at a gate. (Source: security review S6.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-052",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 343,
+        "ref": "FR-052",
+        "text_sha256": "bf635d955e009bebeb6fa55033f15cbe4630631492538e5150c4c6bae2188efb",
+        "text": "**FR-052**: `flow.guide` MUST report every file it reads through spec 011's input reporting: the record files and policy contribution files through the record service, and the shipped flow, the fragment and the tool notes under the named root `package`. (Source: critique C7; spec 011 FR-051; ledger 009-M2.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-053",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 344,
+        "ref": "FR-053",
+        "text_sha256": "e56ee28dd2b680d03d6db326e30c636d4120dfb5c466fc2b45bd6b27e6adc8d5",
+        "text": "**FR-053**: Spec 011's fallback (its FR-063 at `9fee8f37`) is the one over-bound shape. It MUST be sent when the parts kept whole don't fit the budget, and when an `error` result's first finding doesn't fit beside them. Every fallback carries: - the status, and the verdict when the status is `ok`; - `warm` and `warm_reason`; - `truncated`, with its left-out counts and payload size (FR-038); - the retrieve handle and its next action; - one `chain.result.over_bound` finding with `synthetic: true`, whose action names the retrieve call. That finding is an error when a left-out finding is one; - the stamp when it fits. Otherwise the stamp stays in the saved result, and the warning `chain.provenance.stamp_saved` takes its place (spec 011 FR-048). Each status overrides these ordinary guarantees, and the leading parts retrieved return what the fallback leaves out (FR-039, FR-054): | Status | Also carries | Overrides | | --- | --- | --- | | `ok` | the whole result's verdict | FR-036 and FR-041: the guidance and the first actionable finding move to the saved result. FR-042: the artifacts move there too, the drawing report's included. The payload and the other next actions move there. | | `refused` | the tool's reason when it fits `FALLBACK_REASON_BYTES`, and otherwise a fixed reason that points to the retrieve action; the retrieve action as its required next action | the same as `ok`. A longer reason moves to the saved result. | | `pending` | the job handle, kept whole, and the job follow-up call among the next actions (FR-006; spec 011 FR-063) | the same as `ok`, except that the job follow-up call stays. | | `error` | the `chain.result.over_bound` finding as its required finding, so it never shows zero findings | the same as `ok`. | FR-002, FR-004, FR-038, FR-039 and FR-041's rule that the status and verdict come from the whole hold in every row. (Source: lead, analyze check C1 and T1, 2026-11-28; spec 011 FR-048 and FR-063.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-FR-054",
+      "source": {
+        "kind": "fr",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 363,
+        "ref": "FR-054",
+        "text_sha256": "200bbd24dcd1b25eb95c7594b5f6eeea24ead32bb9c58d5afc22b2cf67b4952a",
+        "text": "**FR-054**: After a fallback, the retrieve call MUST return the saved metadata before any finding or payload slice. The metadata is the guidance, the reason, the next actions, the artifacts and the stamp, in that fixed order, each field the saved whole's. Each part MUST hold as much of it as fits the part's budget: - the guidance and the reason are split into consecutive pieces at character boundaries, and the join concatenates them; - the next actions and the artifacts are split between items, and the join concatenates the slices; - the stamp is kept whole, or, when it can't fit in an empty part, gets FR-049's stand-in with the pointer `/stamp`; - a next action or an artifact too large for an empty part gets FR-049's stand-in. Every part that ends before the metadata does MUST carry `metadata_continues: true`, and the part that ends the metadata MUST NOT carry it. The findings and payload slices start in the part that ends the metadata, after it. Each part still advances by at least one piece or item, a stand-in included, so retrieval always makes progress (FR-049). (Source: lead, re-check of the analyze fix pass 2, 2026-11-28.)",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-001",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 391,
+        "ref": "SC-001",
+        "text_sha256": "1e55847ef3f1b40f19473a7b26001b15b692c8504c9432cd57d86740acd1a459",
+        "text": "**SC-001**: In the envelope tests, 100% of results that hold an error finding list an error first, and 100% of results that hold only warnings and information findings list a warning first.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-002",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 392,
+        "ref": "SC-002",
+        "text_sha256": "2b3213c7d7c693af550d3b5242e2bb66a361ef0574bdc55307780a2f3baef608",
+        "text": "**SC-002**: For the interference and build-error fixtures, the first finding alone names the pair and the overlap volume, or the part number with the file and line. The agent needs no second read of the result to know what to fix.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-003",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 393,
+        "ref": "SC-003",
+        "text_sha256": "3462a4f72e76845b3a79e30f787be85fce1e83c4bee67acf62d1671c43005867",
+        "text": "**SC-003**: 100% of envelopes in the contract tests carry `warm`, and every `warm: false` has a reason.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-004",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 394,
+        "ref": "SC-004",
+        "text_sha256": "c907c01c3ca377ec00d69ae5227d49d0e2030eea0bf610282d01bd5bfc06aff1",
+        "text": "**SC-004**: 0 check results in the tests that hold an unknown or not-assessed part, or leave items out, report `pass`.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-005",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 395,
+        "ref": "SC-005",
+        "text_sha256": "3f0e80e313d8f551f64478a70da2a4d5c7fcb90f96a14c978a969c17ce42f9d0",
+        "text": "**SC-005**: `flow.guide` resolves for all 13 stages and every role the shipped flow names. Each call returns the stage, the goal, the steps, the tools relevant now, the open gates and the next action.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-006",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 396,
+        "ref": "SC-006",
+        "text_sha256": "a5a62a570478033ae589e506b3b6cd86eb02185e6fb736156e71a423a1a22089",
+        "text": "**SC-006**: In every state of the flow tests, a guide call without a unit gives the first next action that a transition result in that state lists, and a call with a unit gives the engine's first next action for that unit.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-007",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 397,
+        "ref": "SC-007",
+        "text_sha256": "754e110739e61d9b11711abd733c6686d4a5bc022cecbc9014263d6d2c6757e9",
+        "text": "**SC-007**: With FEA and stack-up off in the approved profile, 0 guide outputs and 0 next actions ask for either check.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-008",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 398,
+        "ref": "SC-008",
+        "text_sha256": "61a1352a6eddd28a1c0041151e922ba8933d348e5afba620710fdc7e84297e57",
+        "text": "**SC-008**: The first 512 characters of the server instructions hold the whole bootstrap message, and the bootstrap skill is at most 25 lines.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-009",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 399,
+        "ref": "SC-009",
+        "text_sha256": "bc41bfcbde57d7763855734ee345a7b4b8c5c6f18906cf53d38d32c819bdc076",
+        "text": "**SC-009**: Every example in the shipped guides validates, and the prose lint passes on every guide.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-010",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 400,
+        "ref": "SC-010",
+        "text_sha256": "a7e5b6fc600dce4ea73247bdc6bc18b6248bec4c0b0f034ca6be62a80eacd13f",
+        "text": "**SC-010**: On the chat-only profile, the golden end-to-end run reaches release with guidance from `flow.guide`, next actions, tool descriptions and the bootstrap text only.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-011",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 401,
+        "ref": "SC-011",
+        "text_sha256": "f149ddf8a0f4c794051a8ffc48f7be2b35eb996faf9c8f6a0622d83b254d102f",
+        "text": "**SC-011**: The acceptance tests of the register entries this spec closes pass: IR-078, IR-085 (its envelope part), IR-153, IR-171, IR-175, IR-204, the guide part of IR-166, and the envelope part of IR-200.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-012",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 402,
+        "ref": "SC-012",
+        "text_sha256": "4220e6b5283084700ce82570ab016f50e0ee2e9482f356a07f426601da53b34c",
+        "text": "**SC-012**: 100% of MCP tool results in the tests stay under the bound after every later step of spec 011's chain adds its largest finding, and 0 command-line results are cut. For every truncated result, the retrieve calls return the rest in order. With no lossy part, the findings and payload joined by FR-039's rule equal the whole result's, including for a whole result that was `refused` or `error`. With a lossy part, they equal the whole less the items its stand-ins name. After a fallback, the leading parts return the saved guidance, reason, next actions, artifacts and stamp, also when they are larger than one part (FR-054).",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-013",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 403,
+        "ref": "SC-013",
+        "text_sha256": "7195507a5a1e73452d726d7debb033974f4e0d3bdf46e2de611faaa74a2d0b93",
+        "text": "**SC-013**: 0 truncated results in the tests have a status or a verdict that differs from the whole result's, and 100% of cut results, fallbacks and retrieved parts validate against their tool's output contract. 0 `error` results show zero findings. Every retrieval sequence in the tests ends, with each part advancing by at least one item.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-014",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 404,
+        "ref": "SC-014",
+        "text_sha256": "6401629f5e3555c051ffd4169a1fa93d0cc09f92732f354f916ac623bd3de4c1",
+        "text": "**SC-014**: An argument finding with no project file, a subject-only finding, a finding with a `host_path`, an envelope with a provenance stamp, and a next action named by the tool-name scalar each validate against their contracts.",
+        "spec": "008"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S008-SC-015",
+      "source": {
+        "kind": "sc",
+        "file": "specs/008-result-envelope-guidance/spec.md",
+        "line": 405,
+        "ref": "SC-015",
+        "text_sha256": "1b4aa47349bce27863e1b0ef356a05f53ccb8695082e9a5f42ca33bbe1930f83",
+        "text": "**SC-015**: In the tests, no handle from another project returns a saved result, a re-run call or the original tool's name.",
+        "spec": "008"
+      },
+      "report_only": false
+    }
+  ]
+}

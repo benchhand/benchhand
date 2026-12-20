@@ -1,0 +1,2377 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "total": 181,
+    "by_kind": {
+      "acceptance-scenario": 58,
+      "edge-case": 18,
+      "fr": 75,
+      "sc": 16,
+      "user-story": 14
+    },
+    "specs": {
+      "001": {
+        "stories": 14,
+        "scenarios": 58,
+        "edge_cases": 18,
+        "frs": 75,
+        "scs": 16
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "S001-US1",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 59,
+        "ref": "US1",
+        "text_sha256": "362a623a389240f23f536c017e545d802defd75c07b3ddbbb0cd2bddb8abe63e",
+        "text": "User Story 1 - An out-of-order step is refused with the step that comes first (Priority: P1)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US1-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 74,
+        "ref": "US1 scenario 1",
+        "text_sha256": "bb08ab141effa185176747a548af4c404e3d323a487bd77206da754f3ee2cc2b",
+        "text": "**Given** a record at a stage whose next edge has no gate, **When** the agent asks for that edge, **Then** the stage moves and no approval is needed.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US1-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 75,
+        "ref": "US1 scenario 2",
+        "text_sha256": "4c01ea394eeb53184bebd018a4ca9583fdff588a78466f974a6c9ea4da535abc",
+        "text": "**Given** a record at `layout`, **When** the agent asks to move past an open gate, **Then** the call is refused with a reason and a next action that names the missing step first, and the stage does not move.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US1-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 76,
+        "ref": "US1 scenario 3",
+        "text_sha256": "6006b664d012af4c8e223a0d2a2694f273b8ff5aa91d4bb4e9919580ebddac44",
+        "text": "**Given** a single human gate under the default mode, **When** the agent asks to pass it without an approval, **Then** the call is refused and the next action is that gate's transition with `needs_user` true.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US1-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 77,
+        "ref": "US1 scenario 4",
+        "text_sha256": "d4f5d756380fc6e26ced84f9b54351dd2c9e78ccb674b3ff1c4fd03ca7a63ead",
+        "text": "**Given** a human gate, **When** the answer is empty, blank or declined, **Then** the gate stays open and no approval is recorded.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US1-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 78,
+        "ref": "US1 scenario 5",
+        "text_sha256": "797979232abe9b374d0350a9ca1a583dfbe2fce66abb49a58f665da24ef2aed4",
+        "text": "**Given** a human gate, **When** the approval names who decided and quotes their words through a human channel, **Then** the gate passes, and the engine records the decision through the approvals spec's decision writer, naming the transition it approves.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US2",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 82,
+        "ref": "US2",
+        "text_sha256": "c166f3b4a22230311f8433e2bf98a7e4be63352b9a119b76401fdd66767a21e3",
+        "text": "User Story 2 - A broken flow definition fails at load with every issue located (Priority: P1)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US2-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 96,
+        "ref": "US2 scenario 1",
+        "text_sha256": "a8fdd38e1146982f2b0363cde129ad41413aa244b8594cba0ef33f107e7ce01b",
+        "text": "**Given** a flow with a duplicate key, two gates with one id, an edge naming an undeclared gate, or a literal `\"none\"` in the flow's own fidelity list, **When** it loads, **Then** each case is refused with its location.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US2-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 97,
+        "ref": "US2 scenario 2",
+        "text_sha256": "3b9d3ad2868cb9de9b7547ad024484f158b98b13143c0aaa8257ed3f27151009",
+        "text": "**Given** a flow with a typo in one guard and a requirement that gives a number, **When** it loads, **Then** both issues are reported together, each with its path, line, column and caret.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US2-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 98,
+        "ref": "US2 scenario 3",
+        "text_sha256": "d2fbb7550441c03e24a6c895f17c3b920b931b30fa0c82f7158ce7fec44a4fe0",
+        "text": "**Given** the shipped flow, **When** it loads, **Then** it reports no issue, and every edge of the prototype flow at the reference commit is in it.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US2-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 99,
+        "ref": "US2 scenario 4",
+        "text_sha256": "a8c8683917c8093983752ed4c212b9d8a2830d02c93bad356810f882d385a48e",
+        "text": "**Given** a flow file that can't be parsed into YAML nodes, **When** it loads, **Then** one structural finding with its line is reported, and nothing else is checked.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US3",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 103,
+        "ref": "US3",
+        "text_sha256": "733caef1cbeed508f9cd4ec7f153fcd81deade8bb1831492fc8f92794c302d30",
+        "text": "User Story 3 - A built version passes a staged gate in three steps, and a VOID reopens what it touched (Priority: P2)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US3-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 118,
+        "ref": "US3 scenario 1",
+        "text_sha256": "ee29461b7456bf464034c752c7d8b3face979f2a9638fcbf79af88c2af3836ef",
+        "text": "**Given** a version whose fast checks all passed and are current, **When** the agent asks for the provisional step with that version, **Then** the engine records the provisional decision itself and the edge advances.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US3-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 119,
+        "ref": "US3 scenario 2",
+        "text_sha256": "af11db32eda1ccb44f1d8451ad5152b3b110129950cc16fcd44bdf8e35ccad48",
+        "text": "**Given** a fast check that failed or is stale for that version, **When** the agent asks for the provisional step, **Then** the call is refused.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US3-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 120,
+        "ref": "US3 scenario 3",
+        "text_sha256": "5061b38257117a4f0e33145c8de23daaf1977fa122f006b1e9ba12fa7f44da70",
+        "text": "**Given** a provisional gate, **When** a full check on another version is offered, **Then** it does not count for the gate.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US3-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 121,
+        "ref": "US3 scenario 4",
+        "text_sha256": "0412374cc6cb3b043a2a73f8301ca8a4bd2e85b95fb9079c6837b4eb9960b2d2",
+        "text": "**Given** a failing full check on the provisional version, **When** the next transition call for the project that the reopened state allows processes it, **Then** the engine records one VOID for that gate. The voided stage and the stages the VOID scope selects reopen, earlier stages keep their state, and the stage moves back to the voided stage.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US3-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 122,
+        "ref": "US3 scenario 5",
+        "text_sha256": "3557dbfee65031e93f8e8aea28da955f64f7923e1eb5bb21184e669a5500d5b7",
+        "text": "**Given** a failing full check that already gave its VOID, **When** it is offered again, **Then** no second VOID is written.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US3-AS6",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 123,
+        "ref": "US3 scenario 6",
+        "text_sha256": "fb9736874dd44a57a2c430271d913d9a232db13d9292b33d809edc6fbc7792cd",
+        "text": "**Given** a failing full check whose VOID is still pending, **When** the agent asks for a transition that the reopened state refuses, **Then** the call is refused and makes no write of its own, its first next action is the reopened gate's first step, and the stage check and the gate state already read the gate as void and the stage as the voided stage.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US4",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 128,
+        "ref": "US4",
+        "text_sha256": "12ba6b91f40a34870c30a5776faba12fb3b26bd5328f7d241ade3908389ecdaa",
+        "text": "User Story 4 - A gate judges each obligation on its assessed evidence (Priority: P2)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US4-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 142,
+        "ref": "US4 scenario 1",
+        "text_sha256": "815ed8ed344d939f6552b55dc303e4e8dae7a9ec6482aa78b05c9297671368e6",
+        "text": "**Given** a process-check fail settled by an approved waiver bound to its bundle, **When** the gate is evaluated, **Then** the fail does not block, and the same fail without the waiver does.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US4-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 143,
+        "ref": "US4 scenario 2",
+        "text_sha256": "6584bab8b9c8c85a9e89376988b11018880228b3711b33d50c3e9d387f74484b",
+        "text": "**Given** a `fit_assembly` design with unknown strength, **When** it reaches analysis and design freeze, **Then** the out-of-scope obligation shows as an information row that names the rule and the class, and blocks no gate. A production design with the same gap still blocks.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US4-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 144,
+        "ref": "US4 scenario 3",
+        "text_sha256": "21ce6644b668e2dc15fea93978ccd464a48b0b309cb54f969200eaabd41490be",
+        "text": "**Given** an unknown obligation, **When** the gate is evaluated, **Then** the gate does not pass.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US4-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 145,
+        "ref": "US4 scenario 4",
+        "text_sha256": "1775d6320a312e1fc415da030b063fd8c14d7373a78355f2ec29c2be7af57b0f",
+        "text": "**Given** a packet of passes and not-assessed checks, **When** it is aggregated, **Then** the result is not_assessed.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US5",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 149,
+        "ref": "US5",
+        "text_sha256": "0e87bf49a8d387d207f9f9a8e50f15cae4fb8b1ee676a9353e440024ab58e661",
+        "text": "User Story 5 - The user chooses how each gate asks, and key gates always ask (Priority: P2)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US5-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 163,
+        "ref": "US5 scenario 1",
+        "text_sha256": "07273d51ca212be0cc1b6da0d966f79c876e371f29256aa3814b1d227356c81a",
+        "text": "**Given** no policy file, **When** any gate is reached, **Then** it asks, and the rigor is `standard`.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US5-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 164,
+        "ref": "US5 scenario 2",
+        "text_sha256": "bafda0fc36ab51b82f476104a37871a79e1ee6aeafa866f685eda34a36ebf5ac",
+        "text": "**Given** a mode other than `ask` without the decision that records it, **When** the policy loads, **Then** it is refused.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US5-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 165,
+        "ref": "US5 scenario 3",
+        "text_sha256": "87fce8b3fa91ec9728c84ee269017ebcee81ef8e254cd806b03764b6d61d4058",
+        "text": "**Given** a policy that sets the design-freeze or release gate to `auto`, **When** it loads, **Then** it is refused.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US5-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 166,
+        "ref": "US5 scenario 4",
+        "text_sha256": "42b8e7789e0f0b9cf1490c5c8248228e79bf5b266261ff8383cad991f9d8b404",
+        "text": "**Given** `default: auto` with its decision, **When** the policy loads and the gates run, **Then** it is accepted, design freeze and release still ask, and every other gate closes under `auto`.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US5-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 167,
+        "ref": "US5 scenario 5",
+        "text_sha256": "b5c770f0aaaeb739b2c3a4500490dadb99117d7b15184b61c8be827a6278722e",
+        "text": "**Given** a key-gates policy, **When** the detail gate's full check passes, **Then** the gate closes without the user, and its decision cites the relaxation decision and the full-check packet.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US5-AS6",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 168,
+        "ref": "US5 scenario 6",
+        "text_sha256": "9ddbe930bd5b3b604b44c224cd875794d83e287d1ceff34add68fc9a487ab5c7",
+        "text": "**Given** a change made with `benchhand policy set`, **When** it is saved, **Then** a decision record holds it.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US5-AS7",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 169,
+        "ref": "US5 scenario 7",
+        "text_sha256": "a8692a804b86622278d32dfe986d1e217aa2bc904e0fbbc4dabc9b4f24bcc385",
+        "text": "**Given** any policy, **When** the agent reads it with `policy.get`, **Then** it gets every gate's effective mode and the rigor, and no MCP tool can change them.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US6",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 176,
+        "ref": "US6",
+        "text_sha256": "8f688c6d4b6a5cc2204045441adcb3ac85513c40fee578666d7ced283519a614",
+        "text": "User Story 6 - Every flow result names the next step (Priority: P2)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US6-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 190,
+        "ref": "US6 scenario 1",
+        "text_sha256": "db6e962c4958ccc6b6c1100e68fb6ccc71f13d283a2b281b6cc23dc9f2c5288b",
+        "text": "**Given** a transition refused past a missing step, **When** the next actions are derived, **Then** the first one is that step's transition call.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US6-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 191,
+        "ref": "US6 scenario 2",
+        "text_sha256": "b3cda8726696ec1c790572d25a8f3011ceecc01fadd67bbb34c66d22995531d2",
+        "text": "**Given** a human gate refused without an approval, **When** the next actions are derived, **Then** they name that gate's transition with `needs_user` true.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US6-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 192,
+        "ref": "US6 scenario 3",
+        "text_sha256": "687120646e8983196a97bce1df47bb85ec55a09bbb72b2f9b29a57f53b93e0e1",
+        "text": "**Given** a passing full check that leaves a human gate open, **When** the next actions are derived, **Then** they list that gate's transition with `needs_user` true.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US6-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 193,
+        "ref": "US6 scenario 4",
+        "text_sha256": "c030ef3077d6c4fb69554d5f5c94d8622698fb89f313034216eded39107bd06c",
+        "text": "**Given** passing fast checks on a staged gate, **When** the next actions are derived, **Then** they list the provisional step with its version and `needs_user` false.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US7",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 197,
+        "ref": "US7",
+        "text_sha256": "ceb7c96cf786ed5a6df8a6892bd10496374199ef828538160b6e48f6f74146ac",
+        "text": "User Story 7 - Only a seal, a freeze or a release is checked against the stage (Priority: P2)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US7-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 211,
+        "ref": "US7 scenario 1",
+        "text_sha256": "287720d8b4eb6edc2eab6ec1a30e057e7d466f5056a37955ffaa3df9bd7ed1bf",
+        "text": "**Given** any stage, **When** the stage check is asked about a tool of class `none`, **Then** it has no rule for it, so building and checking run at any stage.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US7-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 212,
+        "ref": "US7 scenario 2",
+        "text_sha256": "484ceceb8a29dc3be2ff4df21468ac3826a45e2af9e9e5dbc2d7d79fd99622cd",
+        "text": "**Given** a stage before design freeze, **When** the stage check is asked about a freeze or a release, **Then** it refuses with a reason and a next action.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US7-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 213,
+        "ref": "US7 scenario 3",
+        "text_sha256": "2ea0e9d98c4ed198ea406aa1ec66cc3226db4e9e4be49da091833a8d317ed8b4",
+        "text": "**Given** the design-freeze approval and an assessment that passes, **When** the freeze is recorded, **Then** the frozen marker names the sealed version and carries the evidence digest.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US7-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 214,
+        "ref": "US7 scenario 4",
+        "text_sha256": "6ddbd4081c6d2b7646f5c47f55a85aab180c83ca73ee383cc811483090c99510",
+        "text": "**Given** an assessment that refuses, **When** the freeze is asked for, **Then** it is refused, names the refusal, and records no frozen marker.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US7-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 215,
+        "ref": "US7 scenario 5",
+        "text_sha256": "5c5d321b0502986ff939d8b48ff49027c164cae3f7cbfe152e9afd224b40632c",
+        "text": "**Given** a record at `release` without the release gate's approval, **When** the stage check is asked about a release, **Then** it refuses, and the first next action is the release gate's transition call (`to: release`, the frozen version, and a decision request for gate `release` with status `approved`) with `needs_user` true. Replayed with the user's approval, that call records the release gate's decision, the stage stays `release`, and the same ask is allowed.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US8",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 220,
+        "ref": "US8",
+        "text_sha256": "7aa1e6874204ce5504c4746ef04558acd378b49f300d8ef590ef6ce13b5ab4ae",
+        "text": "User Story 8 - Policy providers add rules without code (Priority: P3)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US8-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 232,
+        "ref": "US8 scenario 1",
+        "text_sha256": "4cd85c3f3c32dd6e86c8a2e05ba5681c841f297bdb54bf00abf99b57c7c0d567",
+        "text": "**Given** two contributions and the flow's list of one kind, **When** they are evaluated, **Then** they run in ascending provider name, then the flow's list, and the first value that is not the kind's no-match value is the result.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US8-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 233,
+        "ref": "US8 scenario 2",
+        "text_sha256": "d0d3847cc4a0902f5f4b88be179abd3b99b2c8ead0c877302e459b9edecabfad",
+        "text": "**Given** a contributed rigor list, **When** rigor is evaluated, **Then** the result is the union of every list's messages, and the flow's messages remain.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US8-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 234,
+        "ref": "US8 scenario 3",
+        "text_sha256": "d39e72e74ac45183f078dfe51fd7d605b994722a7eade6b6d90ae252c7e44f8f",
+        "text": "**Given** a contributed requirement for a gate the flow does not declare, **When** the flow loads, **Then** it is refused.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US9",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 238,
+        "ref": "US9",
+        "text_sha256": "f54e6f93e9909c9d3c48219779285979076130ba0d70886af5dc96d47f26500e",
+        "text": "User Story 9 - A project reaches a frozen version with no hand edit (Priority: P3)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US9-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 250,
+        "ref": "US9 scenario 1",
+        "text_sha256": "dcb398bcff073134f473b8281b417b34b525fdebd45c5ddf27ce5deea30b3c53",
+        "text": "**Given** a synthetic record, **When** the flow advances a stage, **Then** its decision record is written and the selection digest refreshed through the services, with no hand edit.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US9-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 251,
+        "ref": "US9 scenario 2",
+        "text_sha256": "acd4f49273d26451d1f85fd8b9bfc11513651a67320d234ad4b67c6eedf01460",
+        "text": "**Given** a version that went through a provisional step and a VOID, **When** it is frozen, **Then** only the user's approval freezes it.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US10",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 255,
+        "ref": "US10",
+        "text_sha256": "3ec77c987d20ea062ae436f100590be3f55ee0dc6274092f1db9481c3070739e",
+        "text": "User Story 10 - The owner sees a phase, never a stage id (Priority: P2, added 2026-11-30, H-1)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US10-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 269,
+        "ref": "US10 scenario 1",
+        "text_sha256": "d410c0c30a31e68d729d33b8cdfb6ce328dfff05ab5e1fc7d59408bca40274ea",
+        "text": "**Given** the test-project record, **When** it is replayed, **Then** v1 to v4 (`layout`) show Choose a design, and v5 to v36 (`parts`, `detail`) show Develop and verify.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US10-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 270,
+        "ref": "US10 scenario 2",
+        "text_sha256": "76be91f8d416fbce76e91a379cde2dc7a43e4dc8223b9be7d00bbdcd65bc0af1",
+        "text": "**Given** a record at `design_freeze` with a current freeze commitment on the version, **When** the phase is derived, **Then** it is Issue a revision, and it falls back to Develop and verify when the freeze goes stale.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US10-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 271,
+        "ref": "US10 scenario 3",
+        "text_sha256": "7149eca1b6c7851e134dd25548fdad47004d105542068f00f27f6d7f57f348e7",
+        "text": "**Given** a profile whose phases leave a stage out or name it twice, **When** it loads, **Then** it is refused.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US11",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 275,
+        "ref": "US11",
+        "text_sha256": "fc0418ef2cdba6dfd61cd8fbd399f76fde43c8cccb09ee55f4b0194effef0a84",
+        "text": "User Story 11 - A stale approval shows as stale and is re-confirmed in chat (Priority: P2, added 2026-11-30, H-5)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US11-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 286,
+        "ref": "US11 scenario 1",
+        "text_sha256": "1212e39aa0e0afdb9674865f289a19fba4dee26a7cd0c40c22277fd7d310d79f",
+        "text": "**Given** a freeze on a synthetic candidate, **When** one of its outputs changes, **Then** the freeze reads \"approved on v2 · 1 item changed since\" and issue is refused.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US11-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 287,
+        "ref": "US11 scenario 2",
+        "text_sha256": "88dde63fdfecc709706c6bf87b987fc1392c71560facad8af307c02c6e3ef82b",
+        "text": "**Given** an invalidated freeze whose bytes are later restored, **When** the owner hasn't re-confirmed it, **Then** it still reads stale, and a new freeze commitment makes it current.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US11-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 288,
+        "ref": "US11 scenario 3",
+        "text_sha256": "dbfa8c4aedbc82fed1b583ebfafbc08b75eeada849f4a9fc6bdb8febe3ae92b9",
+        "text": "**Given** an approach on v1 whose interface IF-002 changes on v3 and is restored on v4, **When** the approach is read on v4, **Then** it is stale with only `interface:IF-002` changed, until the owner re-confirms it.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US11-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 289,
+        "ref": "US11 scenario 4",
+        "text_sha256": "b9f0a9e181a712b66355472f9c0d47d5d7de11a96a5c7b80c82fa3757c65b88c",
+        "text": "**Given** a later version that adds an interface and changes none, **When** the approach is read, **Then** it is current.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US11-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 290,
+        "ref": "US11 scenario 5",
+        "text_sha256": "e40a3a367e32bdfdecc55c8b5906d0febe99336dd0050e920e913883233f87eb",
+        "text": "**Given** only an approach migrated from a legacy `layout_freeze` approval, **When** the freeze is asked for, **Then** it is refused, naming the unconfirmed approach.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US12",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 294,
+        "ref": "US12",
+        "text_sha256": "7e4ecab8838071dbd1556cd5e6eaa29d9763bc5aec0fd373f69e451676c4904c",
+        "text": "User Story 12 - Findings go to the activity that owns them, and unverified results can be accepted, never fails (Priority: P2, added 2026-11-30, H-7 and H-8)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US12-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 308,
+        "ref": "US12 scenario 1",
+        "text_sha256": "ddc00d06a14ed4aa330c8a4885abd1fa20ed58b555a47bc468eb1451b445adf1",
+        "text": "**Given** one unknown result and an `accepted_not_verified` disposition whose decision is accepted and scoped to the same requirement, obligation, version and result, **When** the freeze is asked for, **Then** it is allowed, and the result is listed as accepted, not verified.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US12-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 309,
+        "ref": "US12 scenario 2",
+        "text_sha256": "e834e410575470e56d01919e93552ebe19c7425398470fe42c62b0fc904b5b99",
+        "text": "**Given** the same disposition with only its decision's scope changed to another version, another requirement or another result, or with its decision missing, **When** the freeze is asked for, **Then** it is refused, and nothing is listed as accepted.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US12-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 310,
+        "ref": "US12 scenario 3",
+        "text_sha256": "5834912e5974fb6ce34bcc38918013c1cc8ae05fc7875c58bc6e3e0bf1c70a6e",
+        "text": "**Given** a failed result and a disposition that accepts it, **When** the freeze is asked for, **Then** it is refused, naming the refused disposition, and the fail is not listed as accepted.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US12-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 311,
+        "ref": "US12 scenario 4",
+        "text_sha256": "613a304a21375cd471dc099e6bfacd9c97eba342e6c1e8ccd0439ee5d81f39b9",
+        "text": "**Given** a finding open on three versions in a row, where only the third changed a part it depends on, **When** it is routed, **Then** it counts 1, 1 and 2 attempts.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US12-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 312,
+        "ref": "US12 scenario 5",
+        "text_sha256": "41dad876818f2fd6bca07fee42cb876d8b1ab5286bedd90a34be88ae46911411",
+        "text": "**Given** a fail due at `detail` on a version at `reconcile`, **When** freeze eligibility is read, **Then** the version is failed; **Given** the same fail due at `release`, **Then** it is not.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US13",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 316,
+        "ref": "US13",
+        "text_sha256": "eb0edc7032b36901f1fbe87db518381d66b2d4ac235b3c7f4b9f30e1c53f5606",
+        "text": "User Story 13 - A release that claims trial evidence needs a trial (Priority: P3, added 2026-11-30, H-9)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US13-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 326,
+        "ref": "US13 scenario 1",
+        "text_sha256": "5cbc1d1091b401372409ee84ee015a05531de999ca6c72d12d5fa679410fd2ce",
+        "text": "**Given** a release that claims trial evidence and no trial of its revision, **When** issue is asked for, **Then** it is refused.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US13-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 327,
+        "ref": "US13 scenario 2",
+        "text_sha256": "239dd4cbaf524a6d7204c453ff06e475044a3626c797eb2953c6667e3b3b0926",
+        "text": "**Given** a trial of another revision, a trial without a specimen, or a failed trial, **When** issue is asked for, **Then** it is refused.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US13-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 328,
+        "ref": "US13 scenario 3",
+        "text_sha256": "e1627f5b1b42e717fb075387871adaf12f2df9e1c239dc65e4b0a9e273226c6d",
+        "text": "**Given** a passing trial of that revision on a named specimen, **When** issue is asked for, **Then** it is allowed.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US14",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 332,
+        "ref": "US14",
+        "text_sha256": "e4773f222a3e04f9ba44bde3168c2eabff977d32856ef51884d4a197da06564e",
+        "text": "User Story 14 - A project opts into the hybrid profile after a preview (Priority: P3, added 2026-11-30, H-10)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US14-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 341,
+        "ref": "US14 scenario 1",
+        "text_sha256": "fcae4832b1889cd44312cf390d8cb878197f481345f805aee69cb08b6aa98272",
+        "text": "**Given** the test-project record, **When** the migration is previewed, **Then** it writes nothing, shows no brief commitment (DR-001 is the INTENT route), an approach commitment from DR-024 marked unconfirmed, DR-023 and DR-036 as unscoped acceptances that need confirmation, and every failed version still failed.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-US14-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 342,
+        "ref": "US14 scenario 2",
+        "text_sha256": "547bec1e8de046114e86d4c1c5d91e7a7eafd3c3001b7995c2e0516ddc95732c",
+        "text": "**Given** a migration that already ran, **When** it runs again, **Then** it writes no second decision.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-1-c71de7",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 348,
+        "ref": "edge case 1",
+        "text_sha256": "c71de73fde693d855b1f1946cbd576f0e4061453fe68fb41931541dc5b7daf43",
+        "text": "A transition names a target the flow does not declare: refused with a reason and the next valid call.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-2-3ac575",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 349,
+        "ref": "edge case 2",
+        "text_sha256": "3ac57529c1df250f083f8c241a56baa5372cca1a4bb3b3675f64fd9954c4dbf5",
+        "text": "A provisional step is asked for twice for the same gate and version: the second call changes nothing (idempotent).",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-3-3b2eb0",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 350,
+        "ref": "edge case 3",
+        "text_sha256": "3b2eb05a7d037e368581f55243c14060f488bd0fa737d19ec85c31ea3332041f",
+        "text": "An approval that the transition request's contract refuses, such as one through `form` or with a blank name or quote, never reaches the engine. Spec 011's validation step refuses it, and the approvals spec defines the contract.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-4-50a558",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 351,
+        "ref": "edge case 4",
+        "text_sha256": "50a5582bca37b43ae3694195c200ade10ff4d6de982837f80ae890515bd9042c",
+        "text": "A merged fidelity is outside `F0` to `F3`, or a dispatch handler id names no handler: UNKNOWN with a finding that names the kind, the deciding list and the domain, never the value (FR-064).",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-5-1bc3a2",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 352,
+        "ref": "edge case 5",
+        "text_sha256": "1bc3a22b123649d553950d29f42443a014a408b54978b26105e3643de4a990f8",
+        "text": "A computed `\"none\"` from the flow's own fidelity list: UNKNOWN with a finding.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-6-303a5e",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 353,
+        "ref": "edge case 6",
+        "text_sha256": "303a5ef17e5c8f5e8cf4573de5f40f8727b43213dd649defcfad16734886a6b1",
+        "text": "The policy names a gate the flow does not declare: refused at load.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-7-621099",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 354,
+        "ref": "edge case 7",
+        "text_sha256": "621099d5f0674ed75b3415629edeb288125bac19f3cc4f3299170f3a521a8f77",
+        "text": "The record was edited by hand to advance a stage: not prevented; validation reports it as a finding.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-8-0579c4",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 355,
+        "ref": "edge case 8",
+        "text_sha256": "0579c469f3daf27a81e61f42de8e5d9ed2915577275d57c10a1524416a5ae406",
+        "text": "A gate decision with channel `auto` sits on the design-freeze or release gate: validation reports it, whatever the policy says.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-9-ed6903",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 356,
+        "ref": "edge case 9",
+        "text_sha256": "ed6903512f58fbbb010d4ef24b5a1b23b3801a896100c5faa9ae7df60b464457",
+        "text": "The state database and caches are deleted mid-flow: the stage, the decisions and the policy survive, because they live in the record.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-10-e97a54",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 357,
+        "ref": "edge case 10",
+        "text_sha256": "e97a546f550ace841468ec6de8129eaddc5eb6e01a6456c77d4297861781b750",
+        "text": "The stage check can't evaluate its condition for a seal, a freeze or a release: it refuses, never allows.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-11-c4fe15",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 358,
+        "ref": "edge case 11",
+        "text_sha256": "c4fe150db38562f50a7be4c165db69caf06d2023edfaab5da40e1a9a2b8b1ae0",
+        "text": "Evidence stamped as a concept overlay is offered to a gate: it never counts as record geometry.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-12-dd55c4",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 359,
+        "ref": "edge case 12",
+        "text_sha256": "dd55c42ae54fc0b86819998ce6135f30accd8910638aa7024b58f078ee2d1090",
+        "text": "A fact the shipped flow reads has no producer yet, such as a light review: the requirement that reads it fails, so the gate doesn't pass.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-13-392918",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 360,
+        "ref": "edge case 13",
+        "text_sha256": "3929185451f0c1aadb36ec2a0a5713bcd669e986c6ff230c0a6800535b468ed8",
+        "text": "A flow, policy or contribution file is over a size or depth bound: refused at load, naming the bound.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-14-f4ea39",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 361,
+        "ref": "edge case 14",
+        "text_sha256": "f4ea39a3d1b73899adb40650b3a78b6006641029741a2b93fe161b346881e04f",
+        "text": "A write fails after the decision and before its effect: the decision relaxes nothing, and the next call for the same step completes the effect without a second decision.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-15-d96eee",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 362,
+        "ref": "edge case 15",
+        "text_sha256": "d96eee2e604fc42f51209a606073ac26ebafd9617c5579e954e90684b104221c",
+        "text": "Two calls write the same project at once, such as `benchhand policy set` and an agent's transition: one writes. The other waits for the project lock (003 FR-069), and then refuses with `flow.write.conflict` if a file it read has changed since, or with `storage.busy` if the wait ran out. It changes nothing.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-16-83d8f4",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 363,
+        "ref": "edge case 16",
+        "text_sha256": "83d8f4e41b78dd8f818a8a17718536e8fecabc71cca891fa5f25a1af000bb5cb",
+        "text": "A cited file changes between the freeze's assessment and its marker: the freeze is refused, and no marker is written.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-17-69411a",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 364,
+        "ref": "edge case 17",
+        "text_sha256": "69411a4eb56d7ffaf641f09817f3fb3a34b0760b59db3b4ae2e5c14f639515c2",
+        "text": "*(Added 2026-11-30.)* A version has no runs at all, as v11, v14 and v18 of the test project don't: its phase still derives from the stage, and freeze names every expected check as missing.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-EDGE-18-c9c1d5",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 365,
+        "ref": "edge case 18",
+        "text_sha256": "c9c1d59a1efbae79d9fbfda6160bc3e08b1427cf421aaed8afa5ad9f290fc3ae",
+        "text": "*(Added 2026-11-30.)* A legacy decision accepts a version's unproved results without naming a requirement (DR-023, DR-036): it migrates as an accepted-not-verified item that names no requirement, and freeze doesn't count it until the owner scopes it.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-001",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 372,
+        "ref": "FR-001",
+        "text_sha256": "dc627f05023f4411c45f67449a14e6dc418a6aad4aea723fe07226d8dcb8a344",
+        "text": "**FR-001**: The flow definition MUST hold: - every stage of the record's stage list, with a guide fragment per role; - the gates, with their kind and requirements; - the edges, with their gate and guard; - the VOID scope and the rule lists. It MUST validate against the flow contract. (Source: ADR-0014; constitution IV; `docs/contract/flow.md`, \"Stages, gates and edges\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-002",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 379,
+        "ref": "FR-002",
+        "text_sha256": "6143fdc3e9426094dc605bc6962824aafa9eeb7ca8f56a230db42379c3103ba6",
+        "text": "**FR-002**: The shipped flow MUST reproduce the prototype's graph at the reference commit: every stage, the four single human gates (`intent`, `variant`, `design_freeze`, `release`), the staged gates at L1 to L4 (`layout_freeze`, `parts`, `detail`, `analysis`), every edge and the VOID scope. Its human requirements MUST read the gate's mode. (Source: ADR-0012; constitution VIII; the prototype fixture at `412b5d9`.) *Amended 2026-11-30 (H-10).* That graph is the pinned legacy profile and stays loadable unchanged. The shipped hybrid profile keeps the same stages, gates, edges and VOID scope, and adds the phases, the commitments, the expected checks and each human step's `asks_user` (FR-066 to FR-075).",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-003",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 382,
+        "ref": "FR-003",
+        "text_sha256": "80518faac3e2bb240feee5f71ac44766271cfa4d66006ec284cb616b4976166e",
+        "text": "**FR-003**: Loading MUST refuse: - a duplicate YAML key; - two gates with one id; - an edge that names an undeclared gate; - a standalone expression that does not compile or type-check; - an output of the flow's own fidelity list that is the literal `\"none\"`. (Source: `docs/contract/flow.md`, \"Stages, gates and edges\" and \"Reserved values\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-004",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 390,
+        "ref": "FR-004",
+        "text_sha256": "2e90dec5e5bc558147be3bf6fdbb6cf1f5a41eaf4e1011c54bdf900b3c0c1264",
+        "text": "**FR-004**: Loading MUST check every standalone expression (gate requirements, edge guards, the VOID scope, the stage-check conditions of FR-045 and the approval-scope selector) once, against its scope. Requirements, guards and stage-check conditions MUST give a boolean. The approval-scope selector's scope is the approvals spec's (ledger 002-M11); until it exists, a flow that sets the selector MUST be refused. A file that can't be parsed into YAML nodes MUST give one structural finding with its line, and loading MUST stop there. Over a parseable file, loading MUST report every independent issue in one pass, up to the cap of FR-063 (default 100 issues, registry entry `flow.max_issues`, then one finding with the count of the rest): each refusal of FR-003 and FR-006 and each expression issue, each with the expression's path in the file, its line, its column and a caret. The flow contract has no `when` field, so there is no `when` slot (ledger 001-M4). (Source: ADR-0020, \"Standalone expressions\"; design plan §5; critique C5.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-005",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 391,
+        "ref": "FR-005",
+        "text_sha256": "d19d830b17284114cc8bd1fd5c6abb876c6b89c4158111ff54ffef12ce0d857d",
+        "text": "**FR-005**: The engine MUST evaluate rule lists only from the rules bundle that the CEL pipeline verified, and MUST NOT run a list the pipeline refused. (Source: ADR-0020, \"Compilation and the rules bundle\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-006",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 392,
+        "ref": "FR-006",
+        "text_sha256": "e55886e153adb73386706f05467f2f7c74d5a6f1e0e7e3334e458b8359b86db7",
+        "text": "**FR-006**: Loading MUST refuse a contributed rule list whose last choice is not its kind's no-match value, and a contributed requirement for a gate the flow does not declare or a step that gate does not have. (Source: ADR-0020, \"Open items\", decided 2026-11-27; `docs/contract/policy.md`, \"Provider contributions\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-007",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 396,
+        "ref": "FR-007",
+        "text_sha256": "b4bab07289961155ca5ab38e8bc97d875647c225068c115903cf83f778366103",
+        "text": "**FR-007**: Every record file the engine reads MUST be validated against its schema, through the record store's contract read (`record/store.py`, `read_record`), before the engine builds an activation from it. A malformed record MUST give findings, never a crash. Spec 002's `eval` validates each activation against its scope's schema (002, FR-027). Spec 008 defines how a result carries the findings. (Source: design plan §5; ADR-0020, \"Presence semantics\"; RULE-08; ledger 002-M4.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-008",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 397,
+        "ref": "FR-008",
+        "text_sha256": "b352b092b9d87e543ebd529114a31bdc9f0fbf1d7520adcf35125358002d328a",
+        "text": "**FR-008**: One transition call, with an optional target, version, decision and approval, MUST be the only way the flow moves. It replaces the dropped `flow.advance`, `flow.record_decision` and `flow.record_provisional`. (Source: owner, 2026-11-27, `docs/contract/flow.md`, \"Decided 2026-11-27: one transition tool\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-009",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 398,
+        "ref": "FR-009",
+        "text_sha256": "1e5e21459edafc8416cce6ea90edf0cf2e0dabb2506308aa2c1671b72eb06027",
+        "text": "**FR-009**: Which steps need an approval MUST come from the gate's kind in the flow and its mode in the policy. A plain edge MUST need no approval. (Source: owner, 2026-11-27.) *Amended 2026-11-30 (H-2).* A human step needs the user only when its `asks_user` is true in the active profile (FR-074). The mode then sets how it asks.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-010",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 401,
+        "ref": "FR-010",
+        "text_sha256": "6baeded3d525b4ed8620e87007672b312a08da84d438640fb600d61cedca2f8e",
+        "text": "**FR-010**: An out-of-order transition MUST be refused with status `refused`, a reason and at least one next action that names the missing step or approval. The stage MUST NOT move. (Source: ADR-0003; `docs/contract/envelope.md`; design plan, Verification.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-011",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 402,
+        "ref": "FR-011",
+        "text_sha256": "4bbef69653b551979509db403890fd2399b0242a12590e0801758eaeee3e6ccb",
+        "text": "**FR-011**: A human gate MUST be refused without an approval, unless its mode is `auto`, when the engine records the decision with channel `auto`. What an approval holds, its channels, who decided and the quote, is the transition request of the approvals spec (item 16, AP-9). (Source: owner, 2026-11-27; `docs/contract/flow.md`, \"Gate decisions\".) *Amended 2026-11-30 (H-2, H-6).* A human step whose `asks_user` is false is agent-owned: the engine records its decision with channel `auto` once the step's requirements hold, citing the profile, as it does under mode `auto`.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-012",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 405,
+        "ref": "FR-012",
+        "text_sha256": "fe80978908e500a81042fd95fca7342176ed15f74e30ab00c92ee09b85381bc0",
+        "text": "**FR-012**: An empty, blank or declined answer MUST leave the gate open and record no approval. (Source: design plan §11; `docs/contract/flow.md`, \"Gate decisions\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-013",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 406,
+        "ref": "FR-013",
+        "text_sha256": "5fbe547cf107460e16c9f95c2dfc0da15ef4a507bef7623e739bdd47322787c3",
+        "text": "**FR-013**: A single human gate MUST advance on the user's approval. (Source: `docs/contract/flow.md`, \"Stages, gates and edges\".) *Amended 2026-11-30 (H-2, H-6).* This holds under the legacy profile, where every human step asks. Under the hybrid profile, a single human gate whose `asks_user` is false is agent-owned, and advances once its requirements hold (FR-011, FR-074).",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-014",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 409,
+        "ref": "FR-014",
+        "text_sha256": "5513e498e73eceb6488ea83d6ac8b0a615efd530bb2054161d7ffe74be2368f2",
+        "text": "**FR-014**: The provisional step of a staged gate MUST name its version and MUST be refused unless every fast check for that version passed and is current, its fingerprints matching. The engine MUST record the provisional decision itself with channel `auto`, through the approvals spec's decision writer. The step MUST be idempotent per gate and version, MUST never take an approval, and the edge MUST advance there. (Source: owner, 2026-11-27.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-015",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 410,
+        "ref": "FR-015",
+        "text_sha256": "bb8e1ab1695230611e703587c6b1fb801ffa6f5ad3fa5cf86806a306d8cb5083",
+        "text": "**FR-015**: The full check of a staged gate MUST run on the provisional version, and a full check on another version MUST NOT count for the gate. The human step MUST open only after the full check passes. (Source: `docs/contract/flow.md`, \"Stages, gates and edges\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-016",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 411,
+        "ref": "FR-016",
+        "text_sha256": "78a7eada7c149f3efa90417810eb7abdd3cdf911e0e638af97c04219fccdd838",
+        "text": "**FR-016**: A staged gate's human step MUST require that the full sweep left no unproved between-sample intervals, or that a decision on the same version accepts them. What the human decision cites is the approvals spec's. (Source: owner, 2026-11-27, `docs/contract/flow.md`, \"Gate decisions\" and \"The prototype fixture\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-017",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 412,
+        "ref": "FR-017",
+        "text_sha256": "74da734ca59deb32cbcaedd34521df0499cb94d26934ca0fc412c3f63a1969b3",
+        "text": "**FR-017**: A VOID MUST reopen the voided stage and every later stage the VOID scope selects, and MUST leave earlier stages as they are. When `flow.stage` is later than the voided stage, the VOID MUST move it back to the voided stage, and the first next action MUST be the reopened gate's first step. A VOID the user names MUST come as a transition with decision `void` and an approval. A failing full check or a MAJOR light-review finding on a gate's provisional version MUST give one VOID that the engine records itself. Until the engine records it, the VOID is pending. A pending VOID takes effect for every reader as soon as the result exists, so gate-state derivation, the stage check, next actions and the guide read the gate as `void` and the stage as the voided stage. The transition service, the one writer, records it at the next transition call for the project that the reopened state allows. It writes through the write boundary of FR-061, before that call's own step. A call that the reopened state refuses MUST make no write of its own, the pending VOID included. Settling legacy flow state is recovery (FR-061), which runs before the call validates its step and is reported apart in its result. The refused call MUST return the refusal of FR-010 with the reopened gate's first step as its first next action. The check that produced the result writes nothing. Offering the same result again MUST write no second VOID. What a VOID decision cites is the approvals spec's. (Source: `docs/contract/flow.md`; ADR-0019, decision 5; design plan, Verification; critique C6 and analyze check C6.) *Amended 2026-11-30 (H-4).* The failing full check writes its result and nothing more: the result is the record of the failure. The engine derives from the version's own results that the version is ineligible for freeze and issue for good (FR-072). A rerun publishes beside the failed result and never removes it, so no later rerun, disposition or profile change undoes the ineligibility.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-018",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 415,
+        "ref": "FR-018",
+        "text_sha256": "e90ed73db09dfca0fde325393f3b9ac45fec676a90d5b9e0b31131cfe032aa45",
+        "text": "**FR-018**: The engine MUST be the normal writer of the stage and the gate decisions, and MUST write decisions through the approvals spec's decision writer (item 16, AP-1), inside the write boundary of FR-061. A stage advance MUST be approved only by its gate's decision record, which names the transition it approves. A direct edit of the record MUST NOT be prevented; validation reports it. (Source: RULE-35; ADR-0003; design plan §5.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-019",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 419,
+        "ref": "FR-019",
+        "text_sha256": "a208c4629bc601505b85dbb2545bd09a19e6efc7c5c98c2f57820a6f60ba6d34",
+        "text": "**FR-019**: A gate MUST judge each obligation from the evidence assessment, which applies approved and scoped dispositions, and never from the raw packet outcomes. (Source: IR-001.) *Amended 2026-11-30 (H-7).* The dispositions are `waived`, which settles a process-check fail as before, and `accepted_not_verified` (FR-071). No disposition turns a fail into a pass for freeze or issue (FR-072).",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-020",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 422,
+        "ref": "FR-020",
+        "text_sha256": "22f4977779abbf01e288eb2b738411d4e82049694deee0c5b3841fd251a0ca8e",
+        "text": "**FR-020**: The gates MUST apply the service-class scope at every stage, through spec 007's `scope.in_scope()` over its one service-class table (007, FR-032 and FR-033), and MUST keep no class list of their own. An unknown or absent class MUST keep every obligation in scope. An out-of-scope obligation MUST show as an information finding that names the rule and the class. Its result MUST NOT be rewritten, and a known fail out of scope MUST block no gate. (Source: IR-048, IR-049, RULE-27; lead 001-Q4; ledger 007-M6.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-021",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 423,
+        "ref": "FR-021",
+        "text_sha256": "d87a03f1cb0bf562824c21a65a380bc7de099143c99da8b0b3efe696616b2b89",
+        "text": "**FR-021**: Unknown MUST never count as pass, and a gate MUST NOT drop an obligation without a finding. An aggregate of passes and not-assessed checks MUST report not_assessed. Results MUST order fail, unknown, not_assessed, pass. (Source: RULE-05; RULE-34; constitution V.) *Amended 2026-11-30 (H-7).* An unknown accepted by an `accepted_not_verified` disposition still reads unknown, and shows as \"accepted, not verified\", never as pass.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-022",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 426,
+        "ref": "FR-022",
+        "text_sha256": "7c874a3015ce8cbb9346197cfacc3d0a0bfa5aed5c229cf7e96260a9e8552500",
+        "text": "**FR-022**: A merged fidelity outside `F0` to `F3`, a dispatch handler id that no handler has, or a computed `\"none\"` from the flow's own fidelity list MUST give UNKNOWN with a finding that names the kind, the deciding list and the domain; never a computed or literal value (FR-064). It is never a pass. (Source: `docs/contract/flow.md`, \"Rule lists\"; RULE-05.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-023",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 427,
+        "ref": "FR-023",
+        "text_sha256": "584b46ca15c68b97f8ee981c8aae935db78b0918c16a1277787d0f8066aeed16",
+        "text": "**FR-023**: Evidence stamped as a concept overlay MUST never count as record geometry toward a gate obligation. (Source: RULE-47.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-024",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 428,
+        "ref": "FR-024",
+        "text_sha256": "a4eca80603c5216df149b79762fcd0c9349f67b9a933fc8a3158ec745e1a81b8",
+        "text": "**FR-024**: Removed at clarification. Refusing freeze and release while an approved item is changed since its approval, or a migrated decision is unconfirmed, is the approvals spec's (item 16, AP-7). (Source: owner, 2026-11-28.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-025",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 432,
+        "ref": "FR-025",
+        "text_sha256": "12fa7d0ef8a045eb5e4850e9598fbe31d8613d46d48092160403515a943f33ad",
+        "text": "**FR-025**: The project's policy MUST set each gate's mode, `ask`, `chat` or `auto`, a default for gates without their own entry, and the rigor, `standard` or `regulated`. Without a policy file, every gate MUST ask and the rigor MUST be `standard`. (Source: ADR-0003; `docs/contract/policy.md`.) *Amended 2026-11-30 (H-2).* \"Every gate MUST ask\" holds under the legacy profile. Under the hybrid profile without a policy file, a human step asks as its `asks_user` says (FR-074), and an agent-owned step delegates. The mode then sets how a step that asks does so.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-026",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 435,
+        "ref": "FR-026",
+        "text_sha256": "cc51bb110b1f5f970dc443c34089342dcacd600d06de086063956562a9012c88",
+        "text": "**FR-026**: Every mode other than `ask`, the default included, MUST cite the decision that records the relaxation, and a policy without that citation MUST be refused at load. (Source: ADR-0003; design plan D3; the policy contract.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-027",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 436,
+        "ref": "FR-027",
+        "text_sha256": "dc0698353cd948f7f748cd6a046c41c88c6bf2e0398f3ee9857f111b122bbd7b",
+        "text": "**FR-027**: The design-freeze and release gates MUST always need the user's explicit approval. A policy that sets either gate to `auto` MUST be refused at load, and `default: auto` MUST leave both at `ask`. Any other gate MAY be `auto` when the policy cites the decision that set it. (Source: owner, 2026-11-28; constitution IV.) *Amended 2026-11-30 (H-2, H-6).* The rule covers all four commitments of FR-068 in every profile: the brief, the approach (the `layout_freeze` human step), freeze and issue. Each is an explicit owner act. Loading MUST refuse a profile that drops a commitment, moves it to another gate or sets its `asks_user` to false, and a policy that sets a commitment gate to `auto`. `default: auto` MUST leave every commitment gate at `ask`. (Source: owner, 2026-11-30, open question 2.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-028",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 439,
+        "ref": "FR-028",
+        "text_sha256": "87aa3608da96d00556e39e73bbe94079344676afad5465c552eba24b386010b3",
+        "text": "**FR-028**: A test MUST set a gate mode through a test-only override that the engine's caller passes in. The policy file MUST have no such field. (Source: owner, 2026-11-28.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-029",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 440,
+        "ref": "FR-029",
+        "text_sha256": "e9820b1ad94e233d407e89543697e7ccb0865619a49e78052626c4bdcce8e4af",
+        "text": "**FR-029**: A gate's requirements MUST be able to read the gate's mode. (Source: design plan §5; `docs/contract/policy.md`.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-030",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 441,
+        "ref": "FR-030",
+        "text_sha256": "e68206027f756f11f8495944736205a96e58d74b5a1961f75e1f6ecb3cb7b980",
+        "text": "**FR-030**: Every policy change MUST write a decision record, through one policy service and the approvals spec's decision writer, inside the write boundary of FR-061. The admin tool `policy.set`, which the user runs as `benchhand policy set`, MUST be that service's only caller outside tests, and no MCP tool MAY change the policy. (Source: design plan D3 and Verification; ADR-0003; owner, 2026-11-28; lead 001-Q3.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-031",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 442,
+        "ref": "FR-031",
+        "text_sha256": "e4136e89c54ade9b2ba67d27a734790f729f7e42198cb66b85306e12f1c558b3",
+        "text": "**FR-031**: Under `regulated`, the rigor lists' requirements MUST apply as well as each gate's own. Rigor MUST be the union of every list's messages, each once, in the order first given, and MUST hold only when that union is empty. No list MAY waive a message. (Source: owner, 2026-11-27; `docs/contract/policy.md`.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-032",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 443,
+        "ref": "FR-032",
+        "text_sha256": "c7253a2ed4bb69d1207f6e73687a461e6397f93cb37fcde3e2faa4845f7c5fa3",
+        "text": "**FR-032**: Under a key-gates policy, a middle gate whose mode is `auto` MUST close without the user when its full check passes, and its decision MUST cite the relaxation decision and the full-check packet. The key gates, `intent`, `variant`, `design_freeze` and `release`, MUST still need the user, and in that profile the variant gate means CONCEPT. (Source: IR-061; RULE-14; owner, 2026-11-28.) *Amended 2026-11-30 (H-2).* This holds for the legacy profile. Under the hybrid profile the steps that ask by default are the four commitments of FR-068: the brief, the approach (the `layout_freeze` human step), the design freeze and release. The `intent`, `variant`, `parts`, `detail` and `analysis` human steps are agent-owned (`asks_user: false`), and a policy may set any of them back to ask. At `variant`, the agent recommends a variant and gives its reason in chat, without asking for approval. FR-027, as amended, still holds: the four commitments always need the user.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-033",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 446,
+        "ref": "FR-033",
+        "text_sha256": "be7246bd065700dfa64c0fa5cc2ff3decd42815a48d6551fce0d0ca07fa4116b",
+        "text": "**FR-033**: A migrated project MUST ask at every gate until someone adds a policy, and the migration report MUST tell a project that used the prototype's key-gates profile how to set its policy. This is met on `main`. Migrate is deprecated (owner, 003-Q4), so this spec builds nothing for it and keeps a regression case only. (Source: `docs/contract/policy.md`; `docs/contract/record-migration.md`.) *Amended 2026-11-30 (H-10).* A project moves to the hybrid profile only through the opt-in migration of FR-075.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-034",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 449,
+        "ref": "FR-034",
+        "text_sha256": "9211a959e2738aac3c93919a6fbad8499e9c4c0c0e9eb6ea2f9c346b73ac53d9",
+        "text": "**FR-034**: Validation MUST report a gate decision with channel `auto` on the design-freeze or release gate as a finding, whatever the policy says. (Source: owner, 2026-11-28; ADR-0003.) *Amended 2026-11-30 (H-2, H-6).* The rule covers the decision that records each of the four commitments: the human step of `brief`, `layout_freeze`, `design_freeze` and `release`. Validation MUST report as a finding such a commitment decision with channel `auto`, one whose approval isn't the project owner's in chat, and a commitment whose decision isn't scoped to it (FR-069), whatever the policy or profile says. The provisional step of the `layout_freeze` staged gate is not a commitment: under FR-014 the engine records it itself with channel `auto`, and that decision stays automatic and is not reported or refused. (Source: owner, 2026-11-30, open question 2; lead rulings on the round-2 and round-3 reviews.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-035",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 455,
+        "ref": "FR-035",
+        "text_sha256": "6718b4284b09f70a4b0c3222befc1d7311a9ef2fc15e9fc5c6ba146f4b63dbc5",
+        "text": "**FR-035**: For each rule-list kind, the engine MUST evaluate the contributed lists in ascending provider name, then the flow's list, whose result is final. For `checks_by_iteration`, `dispatch` and `fidelity`, a list that gives the kind's no-match value (`[]`, `\"unknown\"`, `\"none\"`) MUST pass to the next list, and the first other value MUST be the result. (Source: owner, 2026-11-27; ADR-0020, \"Open items\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-036",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 456,
+        "ref": "FR-036",
+        "text_sha256": "7a365967a21457ee59fe1fda07f21ba7b936644e8c4c57a137cfad99d49a09d8",
+        "text": "**FR-036**: A gate's contributed requirements MUST hold as well as the flow's, checked after the flow's in the same provider order. (Source: `docs/contract/policy.md`, \"Provider contributions\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-037",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 460,
+        "ref": "FR-037",
+        "text_sha256": "f201180fc50d581bc884bbe44968fd8c2382ae652c84d2139b6fab83d17b601e",
+        "text": "**FR-037**: Every flow result MUST be the result envelope of spec 008, built by spec 008's builder. This spec defines no envelope part. (Source: owner, 2026-11-28; ADR-0017.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-038",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 461,
+        "ref": "FR-038",
+        "text_sha256": "54c7f974e1ade02afdf2feaad67d49e707c0c8885d80aa8b4eb456d3e00c0a87",
+        "text": "**FR-038**: The engine MUST derive next actions from the gate state, for its own results and for any result that changes what the gate state allows next, such as a check. Each is a call that makes sense next, most useful first, with the arguments the record fills, a reason, and `needs_user` when the call needs the user. The next-action shape is spec 008's. (Source: ADR-0011; design plan §9.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-039",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 462,
+        "ref": "FR-039",
+        "text_sha256": "cb31c13dc5b97d08b39235cf2baa5cd2a16a66b4caf5370d92ca54fc52866ece",
+        "text": "**FR-039**: A refused transition MUST name the missing step or approval as a transition call. The call MUST carry the target and the version that the record gives, and `needs_user` true when the step needs an approval. (Source: `docs/contract/flow.md`, \"Gate decisions\"; owner, 2026-11-27.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-040",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 463,
+        "ref": "FR-040",
+        "text_sha256": "7d3e9b00d05711e526962629823ac8ace44a07e020d9ca3888084c89fbcb05f1",
+        "text": "**FR-040**: A result that leaves a human gate open, such as a passing full check, MUST list that gate's transition call with `needs_user` true. A result with passing fast checks on a staged gate MUST list the provisional step with its version and `needs_user` false. (Source: owner, 2026-11-28.) *Amended 2026-11-30 (H-5, H-8).* Under the legacy profile every human step asks, so the first sentence holds as it stands. Under the hybrid profile it applies to a step that asks (FR-074), and an agent-owned step's call is listed with `needs_user` false. A result that leaves a commitment stale MUST list its re-confirmation in chat with `needs_user` true. A finding routed to an activity MUST list that activity's next step, and a finding escalated to chat MUST list the question for the owner with `needs_user` true (FR-070).",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-041",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 466,
+        "ref": "FR-041",
+        "text_sha256": "cc770c6fefe4644eb6e6627d197cab1cf1b2b0926b39a6bf9ed8e9b8d8909335",
+        "text": "**FR-041**: Spec 008 owns the finding order and the guidance that names the first actionable finding. The engine's findings MUST carry the subject and the `path:line` that the order reads. (Source: owner, 2026-11-28; constitution V.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-042",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 467,
+        "ref": "FR-042",
+        "text_sha256": "ced92162e5c2f48f927ec4d34fb0525438f4064d8d5892c2eed5d38b7dcea062",
+        "text": "**FR-042**: Spec 008 owns how a YAML error becomes a finding with its file, its line and the offending value (IR-085; 008, FR-035). The loader MUST report its parse errors through it. (Source: owner, 2026-11-28; RULE-08; critique C5.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-043",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 471,
+        "ref": "FR-043",
+        "text_sha256": "a0038d9126ff425f5af0d1375fd91fa4549007c1306bb9268da9704a724407b7",
+        "text": "**FR-043**: The engine MUST give the stage check's decision that spec 011's policy step asks for a tool of class `seal`, `freeze` or `release`: allowed, or refused with a reason and a next action in the shape of FR-010. It MUST hold no stage rule for a tool of class `none`, so building, checking, analysis, drawing, rendering and record operations run at any stage. (Source: owner, 2026-11-28; constitution IV.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-044",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 472,
+        "ref": "FR-044",
+        "text_sha256": "2da2191ef5b1b312b1993b38fc49a85f9a146753170d2134a03a8836f49aaa9d",
+        "text": "**FR-044**: Only the version seal, the design freeze and release packaging MUST be stage-checked. A tool that writes a sealed check, drawing, render, capture or docset bundle is building or checking, of class `none`. That includes a check of an already-sealed version, which publishes its own version-bound bundle (spec 003, ledger 003-M2). (Source: owner, 2026-11-28.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-045",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 473,
+        "ref": "FR-045",
+        "text_sha256": "30107405326af6bf7aa65dd532fae2de7d5a1a0900ba79c19e878dd8ea74b473",
+        "text": "**FR-045**: The stages at which each of `seal`, `freeze` and `release` may run MUST be data in the flow definition, a condition that loading checks like every standalone expression (FR-004). A condition that can't be evaluated MUST refuse, never allow. (Source: constitution IV; ADR-0014; RULE-05.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-046",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 474,
+        "ref": "FR-046",
+        "text_sha256": "71ddc74b965ae635ea7e2fea32fcd7fd7603f7e49819d79906b24249d8d3b12f",
+        "text": "**FR-046**: The shipped flow MUST allow `freeze` only at `design_freeze`, `release` only at `release` once the release gate's decision approves it (FR-057), and `seal` at `layout` and every later stage. Recording the freeze through the design-freeze gate is a transition, ordered by the gate graph (FR-047), and no catalogue tool has class `freeze` (spec 011, FR-017). The `freeze` rule stays because the class exists. (Source: owner, 2026-11-28; the prototype fixture at `412b5d9`.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-047",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 478,
+        "ref": "FR-047",
+        "text_sha256": "17a5426311ce58fdbebdaa0becf0ca0a4b06e5726083e815144240ee093aa5cf",
+        "text": "**FR-047**: The design-freeze approval MUST record the frozen marker on a sealed version with the evidence digest of its assessment. A freeze MUST require the evidence digest, and MUST be refused, naming the refusal and recording no frozen marker, when: - the evidence assessment refuses; - a cited file's bytes are absent, by spec 003's presence check (003, FR-037); - the version's label collides, by spec 003's collision check (003, FR-024). The digest MUST hash the cited files' bytes, never a fingerprint memo. This spec owns the frozen-marker reader, which returns the frozen version's label, and spec 003's baselines read it (003, FR-021; ledger 003-M1). (Source: owner, 2026-11-28; constitution V; ADR-0023 §5, IR-191.) *Amended 2026-11-30 (H-3).* The evidence assessment MUST also refuse unless the invariant of FR-072 holds on the sealed version.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-048",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 486,
+        "ref": "FR-048",
+        "text_sha256": "b20152fdb8be37991c15682b30bf7d339bcae60eec9f0a7ca36d3fe842c189e9",
+        "text": "**FR-048**: Before the design-freeze approval, the frozen marker MUST be unset, and no built version MAY stand in for a freeze. (Source: IR-086.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-049",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 487,
+        "ref": "FR-049",
+        "text_sha256": "d2bc3832a2a2ec60f3ad8bccd412bbdf41733939e06def2116e5883004f74c60",
+        "text": "**FR-049**: Only the user's approval MAY freeze a version, including a version that went through a provisional step and a VOID. (Source: constitution IV; prototype `test_validate.py:454`.) *Amended 2026-11-30 (H-4).* A version voided by a failing full check, or by a MAJOR light-review finding, is ineligible (FR-072) and can't be frozen even with the user's approval. A version whose VOID the user named, without a fail, can be.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-050",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 493,
+        "ref": "FR-050",
+        "text_sha256": "8849c1f6aa95f4e85692396132db246d495010d2cf1f6ceb818b5f1ead68fd0b",
+        "text": "**FR-050**: The agent MUST read the gate modes and the rigor with `policy.get`. They MUST change only through the admin tool `policy.set`, which the user runs from the command line as `benchhand policy set`. No MCP tool MAY change them, `policy.set` MUST never be registered on MCP, and its catalogue entry MUST have access `admin` and no MCP entry. `benchhand policy get` MUST run the `policy.get` descriptor. (Source: owner, 2026-11-28; lead 001-Q3; spec 011, FR-007 and FR-018.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-051",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 494,
+        "ref": "FR-051",
+        "text_sha256": "888f7f68bf184b2107b93861984d6095f0083c0ee93fd96510a3b84e6a16bc3b",
+        "text": "**FR-051**: A flow test MUST advance a stage, write its decision record and refresh the selection digest through the services, with no hand edit of the record. (Source: IR-083.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-052",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 495,
+        "ref": "FR-052",
+        "text_sha256": "8f7155c02b728d8a653d1697c3df13491045e5c6e2424677c247083666f90178",
+        "text": "**FR-052**: Each flow tool MUST declare one spec 011 descriptor with these values: | Field | `flow.transition` | `policy.get` | `policy.set` | |---|---|---|---| | Title | Move the flow | Read the gate policy | Change the gate policy | | Description | Moves the flow along one edge or gate step, or records the release gate's approval, and records the decision the step needs. Needs a valid record. A human step needs the user's approval unless the gate's mode is `auto`. A provisional step needs a version whose fast checks passed and are current. | Returns each gate's effective mode, the decision each relaxation cites, and the rigor. Without a policy file, every gate reads `ask` and the rigor `standard`. | Sets one gate's mode, the default or the rigor, and records the decision that holds the change. Refuses `auto` on `design_freeze` and `release`. | | Access | `write` | `read` | `admin` | | Stage-gate class | `none` | `none` | `none` | | Input contract | the transition request in `flow/flow`, which the approvals spec defines (AP-9) | an empty object | a policy-change request | | Payload contract | a transition payload: the stage after the call, the gate state and the decisions written | the effective policy | the effective policy and the decision written | | Execution mode | `sync` | `sync` | `sync` | | Idempotency key | none | none | none | | Phase | 3 | 3 | 3 | | Flag | none | none | none | | Annotations | not read-only, not destructive, not idempotent, closed world | read-only, not destructive, idempotent, closed world | not read-only, not destructive, not idempotent, closed world | `policy.set` is never registered as an MCP tool. Spec 008 owns `flow.guide`: its request, payload and descriptor (lead 001-Q2). In Phase 3 this spec binds each tool's body through spec 011's chain. Spec 009's `benchhand policy` commands and spec 24's MCP registration run those bindings, downstream of them. (Source: owner, 2026-11-28; lead 001-Q2 and 001-Q3; spec 011, FR-002, FR-006 to FR-008 and FR-017; critique C3.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-053",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 512,
+        "ref": "FR-053",
+        "text_sha256": "3d2f5ffb0c41239e3e8007b9de125987cd618dc0902c0f93a3a39195d7f557a3",
+        "text": "**FR-053**: Each flow tool's input and payload contracts MUST have one source in TypeSpec under `contracts/`. This spec adds the transition payload with its gate entry model, the effective policy and the policy-change request. Spec 008's guide payload references that gate entry model for its open gates. The transition request is the approvals spec's. (Source: ADR-0017; constitution II; spec 011, FR-003.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-054",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 513,
+        "ref": "FR-054",
+        "text_sha256": "cb1dbbc42a5b986d56b167cc162fba100539963b11df8c345eee2746f566e506",
+        "text": "**FR-054**: Each flow tool MUST report to spec 011's chain every file it read as an input: each record file, the policy file, and the packaged flow definition and rules bundles it loaded, under the named root `package`. It MUST report each policy-provider contribution it used as a provider, with the provider's name and version and the sha256 of its contribution files. The provenance stamp MUST come from spec 011's provenance step, built from what the tool reported, and a flow tool MUST build no stamp of its own. The flow tools call no provider process. A flow tool MUST refuse by returning an envelope, never by raising an error. (Source: spec 011, FR-026 and FR-051; ledger 001-M10; analyze check T10.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-055",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 514,
+        "ref": "FR-055",
+        "text_sha256": "7c37ab63c598a48d1e2b5c0e9d365eea7c5842c4d1a8e8b7402c88cef5b280b6",
+        "text": "**FR-055**: The flow tools MUST specify no argument validation, audit, provenance, caching or telemetry of their own, which spec 011 owns. No engine decision MAY read the audit. (Source: spec 011, FR-046 and FR-057.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-056",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 515,
+        "ref": "FR-056",
+        "text_sha256": "455681dcbee8da17df83fcd86ed2751ebc0b4632994ad887e542fc8d3f52d096",
+        "text": "**FR-056**: The flow tools' catalogue entries MUST use spec 011's vocabularies: `flow.transition`, `policy.get` and `policy.set` have class `none`, and `requests-transition` and `records-policy-change` are retired for them. (Source: spec 011, FR-016 and FR-017.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-057",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 519,
+        "ref": "FR-057",
+        "text_sha256": "7ef7cad94a4f45b3c0673e16c93b5e3095d831bb9413d826dc76954e55dde276",
+        "text": "**FR-057**: The release gate, which sits on no edge, MUST be approved by a `flow.transition` step at stage `release` that records the release gate's human decision and leaves the stage at `release`. The shipped `release` stage-check condition MUST hold only at stage `release` with that decision approved. Without it, the stage check MUST refuse a `release` ask with the release gate's transition call, `needs_user` true, as the first next action. That call MUST carry `to: release`, the frozen version from `flow.frozen.version` as `version`, and a decision request for gate `release` with status `approved`, and the user supplies the approval. The transition service MUST run it as the release step, never through edge resolution. The step moves no stage and records exactly one release gate decision on that version. Without a frozen version, the call MUST be refused with the design-freeze gate's step as its next action. `auto` MUST never apply to the release gate (FR-027). The packaging tool stays with its own spec. (Source: critique C1; analyze check C1; constitution IV.) *Amended 2026-11-30 (H-3, H-9).* The release step is the issue commitment. It MUST also be refused unless the invariant of FR-072 still holds on the frozen version, the freeze commitment is current (FR-069), and, when the release claims trial evidence, a trial of the revision names a specimen (FR-073). The engine MUST check the invariant against the frozen identity, the sealed version manifest's sha256 and the evidence digest the freeze recorded (FR-065), twice: when the release step is approved, and again when the stage check allows a `release` ask for packaging. An approved release decision MUST NOT stand in for the second check: evidence that changed between approval and packaging refuses the packaging.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-058",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 522,
+        "ref": "FR-058",
+        "text_sha256": "b9722fb76aaf8dbf47d5bb7b767d23ad74ca6e6816e18f48a616dc70a9062367",
+        "text": "**FR-058**: A stage of the flow definition MAY list the record documents it produces, which spec 007's validation reads (007, FR-014). The shipped flow MUST list `product.yaml` for `ground`; `requirements.yaml`, `interfaces.yaml` and `verification.csv` for `specify`; and `assembly.yaml`, `bom.csv` and `parts/` for `layout`. (Source: lead 001-Q5; ledger 007-M3; spec 007 data model, \"Stage outputs\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-059",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 523,
+        "ref": "FR-059",
+        "text_sha256": "d287813266a6bff24a42eac34ae69510676ccb790aa13deb510bdee045fd3913",
+        "text": "**FR-059**: The shipped flow MUST place spec 005's profile-check findings at a stage: an open profile finding MUST block the edge out of `specify` and every gate after it, and MUST block nothing earlier. The profile that stage guidance reads (IR-166) is spec 008's. (Source: ledger 005-M10 and 001-M12; spec 005, FR-008, \"from specify on\".)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-060",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 524,
+        "ref": "FR-060",
+        "text_sha256": "c36113166cd6445b8d8b86ef7904a9925dcc1c86103fd61ddc66f4fa9f00cdb3",
+        "text": "**FR-060**: A fact that the shipped flow reads and whose producer lands after Phase 2 MUST be an optional field of its activation model, and the shipped requirement that reads it MUST guard it with `has()`, so an absent fact fails the requirement and never passes it. The engine MUST read each such fact through one named read interface: the concept handoff, the light reviews of a version, and the critique verdicts. The concept selection's decision MUST be read from the manufacturing-selection record on `main`. (Source: ledger 002-M3; critique C7; RULE-05.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-061",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 525,
+        "ref": "FR-061",
+        "text_sha256": "968f9df196ebfff91bf2369f0991ea5082761e0048a4f7fe3c682f5d8089602a",
+        "text": "**FR-061**: Every engine write that pairs a decision with its effect (a stage move, a policy change or a frozen marker) MUST go through one record transaction (005 FR-081) under the project lock (003 FR-069). Before it writes, the engine MUST re-check that each file it read is unchanged, and a change MUST refuse with `flow.write.conflict` and write nothing (the guard against an editor that saved meanwhile). After a crash, either every file of the one record transaction (the decision, its effect and, for a decision write, the index, a rename and the link rewrites) is in place, or none is. Recovery never overwrites a later edit. Every other flow read takes no lock: a policy snapshot, or any read that spans several record files, MUST read the record transaction generation before and after (005 FR-081) and read again once when it changed. A second change MUST refuse with `record.read_inconsistent`. The decision id still comes from the project's one allocator, `record.store.next_decision_id`, which the transaction calls under the lock. The record files a flow write may change as an effect are `product.yaml`, `policy.yaml`, `trials.yaml` and `manufacturing/selection.yaml`. A record tool that writes one of them, such as spec 013's selection refresh, MUST hold the project lock from its read of the file through its write, and the boundary writes `manufacturing/selection.yaml` as an effect (spec 013 FR-051) only inside its transaction. (Source: lead ruling 2026-12-03, bead bhn-zu8y; ADR-0026, cuts 3 to 5; 005 FR-081; 003 FR-069. The earlier commit, swap and flow-lock design is superseded; research R17 keeps it as history.) The write boundary MUST also do these four things for decision files (bead bhn-mol-g7o.7) inside that transaction, under the same project lock, with the same re-check of the files the call read and the same publish and recovery, and MUST NOT leave them to a second writer (spec 012, plan ruling D1): 1. Regenerate the decision index `design/decisions/index.md` on every decision write, a new decision and an update alike, from the decision files in number order, overwriting a hand edit (spec 012, FR-008). The index is no decision, and the same decisions MUST give the same bytes. 2. Update an existing decision under its own id (a retitle, a status change, a supersede; spec 012, FR-013, FR-014). The decision keeps its number, and the boundary alone numbers a new decision. 3. Rename the decision file when a retitle changes its slug: the new name is created without replacing a file and the old name is removed, in the same transaction. 4. Rewrite each Markdown link to the old file name, in the record documents the call read and in the index (spec 012, FR-013). After a crash, the decision file (or its rename), every effect, every link rewrite and the index are all in place, or none is: never a renamed file with a stale link. An update, rename or rewrite of a file the call did not read is refused and writes nothing. A file changed since the call read it, a decision file the index was made from that changed, appeared or vanished since, a link at the old name and a file at the new name MUST refuse with `flow.write.conflict` and write nothing; so MUST a link at the index. A decision file that does not read MUST refuse with `record.unreadable`, and two decision files with one id with `decision.duplicate`. The `DecisionWriter` seam renders one decision file; numbering and these four duties stay the boundary's. (Source: bead bhn-mol-g7o.7; spec 012, FR-008, FR-013, FR-014.) Superseded by the boundary duties of decision files (bead bhn-mol-g7o.7): the crash sentence above now covers every file of the one record transaction.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-062",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 538,
+        "ref": "FR-062",
+        "text_sha256": "9a90acd3fb1ad7d322be4f365b1ae862714b04cf304cf16f1638128c4eff72b8",
+        "text": "**FR-062**: The engine MUST open a project file only when it resolves inside the project folder, and a contribution file only inside its provider's package. It MUST read only a regular file, up to the fixed text cap. A path that resolves outside its root MUST be refused before it is read, with `flow.file.outside_root`. A file that isn't a regular file MUST be refused with `flow.file.not_regular`. The roots are spec 011's (011, FR-065). (Source: ADR-0026; security review S2, as history.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-063",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 539,
+        "ref": "FR-063",
+        "text_sha256": "4b6f179e1f51312d840a5658a153371deb2d45cc94eec8a606b2550c73e6aee8",
+        "text": "**FR-063**: Loading MUST refuse, with `flow.load.limit_exceeded` naming the bound, a flow, policy or contribution file over the fixed text-read cap of 4 MiB, which also serves record and CEL source reads (ADR-0026, cut 8). It MUST refuse the same way one nested deeper than the fixed YAML depth of 64 levels. These two are constants, not settings, and their keys `flow.max_file_bytes` and `flow.max_depth` are retired. One load MUST report at most its issue bound, default 100 issues (registry entry `flow.max_issues`; ceiling 1,600), then one finding with the count of the rest. There is no bound on the size of a list the engine puts into an activation: `flow.max_activation_entries` is retired and `flow.eval.limit_exceeded` is removed (ADR-0026). The shipped flow MUST fit every bound. A CEL evaluation cost budget is deferred, as spec 002 defers it (002, FR-048): the spec that first lets a less-trusted party supply a rule list or an activation MUST add it first, under the open question `cel-evaluation-cost`. (Source: security review S3 and analyze check S3, as history; ADR-0024, amendment; ADR-0026.) The registry entries left here follow plain precedence within their ceilings (009 FR-071, FR-072, FR-074; ADR-0024). Research R19 lists the entries.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-064",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 540,
+        "ref": "FR-064",
+        "text_sha256": "43140c3fb98ca452c27c3e669e747bb79087ec07e609bc04eb383d753b32eca5",
+        "text": "**FR-064**: A finding the engine returns MUST name a file by its project-relative path when it is inside the project, else by its absolute path. Its excerpt MUST be the one source line of the expression it locates, cut to the excerpt bound, default 200 characters (registry entry `flow.excerpt_max_chars`; ceiling 3,200), around the column, with the caret. A finding MUST NOT carry the value of a field that is not a standalone expression, or an approval's quote. Raw parser exceptions MUST NOT reach a log. A read error goes through spec 008's finding (FR-042). (Source: ADR-0026; security review S4, as history; ledger 009-M2, 010-Q3.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-065",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 541,
+        "ref": "FR-065",
+        "text_sha256": "b19117017352d5f71fa10002ec4e1120d4e9c267d399ce421d428a941fa19d1f",
+        "text": "**FR-065**: The freeze MUST bind its assessment, the sealed version's manifest sha256 and the evidence digest to one snapshot: the digest MUST hash the same bytes the assessment judged, and the record transaction of FR-061 MUST write the decision and the marker with that digest, in one step. The freeze reads the manifest and each cited file once and makes no second evidence pass before it writes. It keeps FR-061's check that no record file it read was edited meanwhile. *Superseded by ADR-0026 (cut-plan §1, 007 FR-039): the earlier second verification and the `flow.freeze.changed` refusal.* Once the transaction commits, the marker keeps the snapshot's digest, so every later check of the freeze sees a later change to the cited bytes as a digest mismatch. (Source: security review S5; analyze check S5; spec 003, FR-009.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-066",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 545,
+        "ref": "FR-066",
+        "text_sha256": "5364387cfeb89d503e68ac8193006ef9a6736e28457ae904e3fe78a0ad217ce3",
+        "text": "**FR-066** (H-1): The engine MUST derive the phase from the stage, the commitments and the profile on every read, and MUST NOT write it to the record. The profile MUST put every stage of the flow in exactly one phase, and loading MUST refuse a profile that leaves a stage out or names it twice. The shipped hybrid profile MUST map `ground`, `intent` and `specify` to Brief; `concept` and `layout` to Choose a design; `parts` to `design_freeze` to Develop and verify; and `release` to Issue a revision. A record at `design_freeze` MUST show Issue a revision only while a current freeze commitment on its version exists. Make and test MUST show only when the project switches it on and a current issue commitment exists. (Source: memo, \"Recommendation\"; owner, 2026-11-30; `4-phases-challenge.md` §6.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-067",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 546,
+        "ref": "FR-067",
+        "text_sha256": "6d8aecb3c68fdcc6d5c3eb9e04279b2020b6eb87039c4f48da55dad1735a4752",
+        "text": "**FR-067** (H-1): Each phase of the profile MUST name its read-only view and the record data the view reads: - Brief: the obligations, with their verification method; - Choose a design: the risks and the options; - Develop and verify: the iterations, the coverage, and \"your decisions on this version\"; - Issue a revision: the packets and their entry criteria; - Make and test: the trials. The engine MUST give each view's data from one server-side assessment, so the page and the agent read the same blockers. The page MUST ask nothing. (Source: memo, \"Recommendation\" and \"Accepted findings\"; owner notes on `bhn-db47`.) *Amended 2026-12-03 (bead `bhn-1w2n`, lead ruling).* Two views read these sources: - Develop and verify: the iterations are the version's expected checks, by iteration (`flow/activation` `ExpectedCheckFacts`). The coverage is the results of those checks (`flow/activation` `ResultFacts`). - Issue a revision: the packets are the version's validated manufacturing-check packets (`record/manufacturing-check-result`). Each is a `result.json` that spec 007's evidence reader collects from a sealed result bundle bound to the version, and that meets the contract, upgraded in memory when it is the prototype's. A packet the reader refuses is never in the view. It stays its `packet.invalid` or `packet.unupgradable` finding, in the result envelope's findings (FR-037). Their entry criteria are the facts that FR-072 reads for an issue: the expected checks at the `release` iteration, their results, the failed checks and the applicable outputs (`flow/activation` `ExpectedCheckFacts`, `ResultFacts`, `CheckId` and `OutputFacts`). The issue view MUST hold at most its packet bound, default 200 packets (registry entry `flow.max_view_packets`; ceiling 3,200), as a bound of the same kind as FR-063's issue bound. The bound counts the validated packets. A version with more MUST refuse the view and name the bound. The view MUST NOT drop packets to fit.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-068",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 560,
+        "ref": "FR-068",
+        "text_sha256": "65daa804b909dc34eec441be88eafa6b76585145c9c9f373899a9796c1069d18",
+        "text": "**FR-068** (H-2): The shipped hybrid profile MUST define four commitments, each a human step that asks the user, which no profile or policy may relax (FR-027): - **the brief**, a new human step on the edge out of `specify`, whose basis items are each requirement and each requirement's verification plan, never the INTENT route; - **the approach**, the `layout_freeze` human step, whose basis items are `variant:chosen`, each candidate's scores in the concept selection, and each interface, one item per interface id. `variant:chosen` holds the chosen candidate and its decision as the version's own concept selection records them. The engine MUST read it from that selection under that stable key, never from the latest variant decision. The `variant` gate before it is agent-owned (FR-032); - **freeze**, the `design_freeze` human step; - **issue**, the release step of FR-057. (Source: memo, \"Rejected from A\"; owner, 2026-11-30.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-069",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 567,
+        "ref": "FR-069",
+        "text_sha256": "739224da0fe22e73de27d7011f989e7c35f57391d7fa99116a2d05dd4e7e05d6",
+        "text": "**FR-069** (H-5): A commitment MUST record the sha256 of each named item of its basis, as ADR-0019 binds approved items. A brief or approach MUST be judged on every version since it was made, so a change on any of its items invalidates it. A new item, such as an added interface, is no change. A freeze or issue binds the sealed bytes of its version and of the evidence it judged, and the engine MUST record an invalidation when it sees them change. Once invalidated, a commitment MUST stay invalidated until the owner re-confirms it in chat by an explicit act, which records a new commitment, also when the bytes are restored. A reader MUST show a commitment that is invalidated as stale, with the count and list of the changed items (\"Approved on v4 · 3 items changed since\"). A stale commitment MUST NOT count for any later step, and a stale freeze MUST refuse issue. A commitment MUST count only under an explicit owner decision whose scope names the commitment's kind, its version and the sha256 of its basis. The decision MUST record its approval as the transition request's approval: channel `chat`, `by` naming the project owner, and the owner's quoted words. A decision with channel `auto`, or approved by anyone but the owner, authorizes no commitment. An accepted decision with another scope, or with none, authorizes no commitment either. A commitment migrated from a legacy approval, or whose decision isn't such a scoped owner decision, is unconfirmed, and MUST block freeze and issue until the owner confirms it (ADR-0019, amendment 2026-11-28). (Source: owner, 2026-11-30, decisions 3 and 4, and open question 2; ADR-0019; lead rulings on review F6 and the round-2 review.) Superseded by spec 012 plan ruling D6 (bead bhn-o0p6, with spec 012 FR-025, FR-058 and FR-060): a brief's or approach's basis is the named subset of its gate decision's approval scope. For the brief that subset is the `requirement` and `verification` items, and for the approach the `variant`, `scores` and `interface` items. Each basis item is `<kind>:<id>` and carries the scope item's fingerprint. That fingerprint is the shared `digest()` of `benchhand_core.record.evidence.fingerprints` over the item's value. An interface still hashes its own entry, and spec 012's plan block B6 owns its per-domain fingerprint. `digest()` writes a float the way Python's JSON does, so a value such as `8.0` hashes differently from the earlier RFC 8785 hash. No stored basis used the earlier hash. The staleness rule above is unchanged. A byte restore leaves a commitment invalidated, while a spec 012 approval item returns to `approved` (spec 012 FR-055).",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-070",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 571,
+        "ref": "FR-070",
+        "text_sha256": "0b9bbd7fb02a78855d0b51e3d5d276137536a1f680c7a0ab925c1f358c8e7ae6",
+        "text": "**FR-070** (H-8): Every finding a run gives MUST be recorded against its version, with its disposition and the activity that owns it, which the profile's route table sets. A finding MUST go to chat for the owner after K attempts in a row. An attempt counts only when the inputs the finding depends on changed since the last attempt: the geometry and parameters of its subject, and its run's own inputs. A rerun on unchanged inputs isn't an attempt. K defaults to 3 (registry entry `flow.escalate_after_attempts`), and a project may set its own value (ADR-0024). The findings MUST be append-only: a rerun adds findings and never removes a fail. (Source: memo, \"These come from B\", items 2 and 4; lead ruling on open question 4.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-071",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 572,
+        "ref": "FR-071",
+        "text_sha256": "32cc48900141db7c0a4c549a76eb63aeb32f89386fd4fa52184277a826fe6154",
+        "text": "**FR-071** (H-7): An `accepted_not_verified` disposition MUST name one requirement, one version, one result bundle and one obligation in it, and the owner's decision. It MUST count only when that decision exists in the record, is accepted, and its scope names the same requirement, obligation, version and bundle, and the identity of that bundle's current result. It MUST apply to that one row, and only while the row's outcome is unknown. The same obligation reported by another bundle stays unverified. A result it covers MUST still read unknown. A disposition that names a pass or a fail MUST be refused, naming it, and MUST NOT count or show as accepted, not verified. A legacy decision that accepts results without naming a requirement, such as DR-023 and DR-036, MUST import as an unscoped acceptance: it counts for no result, the engine MUST NOT infer its scope, and it MUST block freeze and issue until the owner confirms or scopes it. (Source: owner, 2026-11-30, decision 2; DR-023 and DR-036; lead ruling on review F5.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-072",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 573,
+        "ref": "FR-072",
+        "text_sha256": "8f7a3a510fa1e812da4beb0e40abf5773599118be31117f4f1c061ac42a40201",
+        "text": "**FR-072** (H-3, H-4): Freeze and issue MUST be refused unless the exact sealed version has a complete, current full check: - every check that the pinned check list (`checks_by_iteration`) selects for the version's facts is present: the `full` iteration at its stage, the `design_freeze` iteration for a freeze, and the `release` iteration for an issue, which keeps the freeze's checks. The check's identity decides what counts, so a smoke or changed-only sweep never stands in for a full one; - every bundle is bound to the version's manifest, its seal verifies over every file it lists, drawing sheets included, and it is complete, with an outcome for every expected obligation; - every applicable result is a pass, or an unknown that FR-071 accepts. A missing result reads missing, and an unknown status or `not_assessed` reads unknown, never pass; - every applicable output is sealed in the version, such as each made part's manufacturing outputs and drawing. A result is applicable only when both scope predicates hold: its obligation is due at or before the version's stage, and it is in scope for the version's service class by spec 007's `scope.in_scope()` (FR-020). The engine MUST apply both, to the expected checks, to the results and to the failed-version rule. A version with a failed applicable result of an expected check MUST stay ineligible for good. No rerun, waiver or profile change makes it eligible, and only a new candidate can qualify. A known fail outside either scope, or of a diagnostic that no check expects, blocks nothing. Diagnostics on a failed version MAY still run. The invariant MUST hold against the sealed identity both when the design-freeze step is approved and when the release is packaged (FR-057). (Source: memo, \"The invariant\"; owner, 2026-11-30; lead rulings on review F2, F3, F7 and F8.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-073",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 580,
+        "ref": "FR-073",
+        "text_sha256": "a2639cf5796fcbe875f1f94b7965a6870f864f02ca20e5f8cc98d18764f5d738",
+        "text": "**FR-073** (H-9): A trial MUST record the revision, the specimen, the requirement, the conditions and the observed result. Which trials are due MUST be read from the candidate version's sealed requirements, never from the live ones, so an edit of the live requirements can't remove a sealed candidate's trial obligation. Freeze MUST need a passing trial for each requirement whose sealed verification says a trial is due before freeze. Issue MUST need one for each requirement whose trial is due before issue, and, when the release claims trial evidence, a passing trial on the version. A trial MUST count only when it passed, is on the candidate version, and names a specimen and a revision. A trial due before issue, because of a requirement or because the release claims trial evidence, MUST name the exact revision being issued. A trial of another revision, or without a revision or a specimen, MUST NOT count. (Source: owner, 2026-11-30; DR-016; lead rulings on the round-2 and round-3 reviews.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-074",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 581,
+        "ref": "FR-074",
+        "text_sha256": "87a6a1032589f3f652c96c53647e0cc165eb9f506efaeada4f95439a083472ee",
+        "text": "**FR-074** (H-2, H-6): Every human step in the flow definition MUST carry `asks_user`, a boolean. A step with `asks_user: false` is agent-owned (FR-011). The four commitment steps (`brief`, `layout_freeze`, `design_freeze` and `release`) MUST have `asks_user: true`, and loading MUST refuse a profile that sets any of them to false (FR-027). A policy MAY set an agent-owned step to ask, which needs no citation, since it adds assurance. (Source: bead `bhn-db47`, acceptance 3; FR-027.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-FR-075",
+      "source": {
+        "kind": "fr",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 582,
+        "ref": "FR-075",
+        "text_sha256": "aea4a09878e33b82c49c679799deafe18b94cd2edd3adf26824db0fcb0826a34",
+        "text": "**FR-075** (H-10): The legacy profile MUST stay pinned for every existing project. The record MUST name the profile it runs under and its revision. A project MUST move to the hybrid profile only after a read-only preview, which shows the phase, the commitments it would migrate, each one's state, the failed versions and the newly expected checks. The migration MUST NOT backfill consent: INTENT never becomes the brief, a migrated approval becomes an unconfirmed commitment, an unscoped legacy acceptance imports unscoped (FR-071), a failed version stays failed, and running it twice writes no second decision. (Source: `4-phases-challenge.md` §6; bead `bhn-db47`, acceptance 3.)",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-001",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 617,
+        "ref": "SC-001",
+        "text_sha256": "e9ca77ac8aa4dc1fe6fa76f2eb02cd11352fe5292cbeb07fb77257cea7adc83f",
+        "text": "**SC-001**: Across the flow tests, 100% of out-of-order transitions are refused with a reason and at least one next action, and none of them moves the stage.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-002",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 618,
+        "ref": "SC-002",
+        "text_sha256": "c6e5bae62d65133a9a5e361d2e571b2fef606aac751e5cad60b0ce62b383e94b",
+        "text": "**SC-002**: The shipped flow loads with 0 issues, and 100% of the prototype flow's edges at the reference commit are present in it.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-003",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 619,
+        "ref": "SC-003",
+        "text_sha256": "efd92ed3cc149357ab3b25fc424bc2c461aa505f082ed43ecdd5362d6ccc8dc6",
+        "text": "**SC-003**: A parseable flow file seeded with several independent errors reports every one of them in a single load, up to 100, each with its location. A file with more than 100 gives 100 of them and one finding with the count of the rest. A file that can't be parsed gives exactly one structural finding.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-004",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 620,
+        "ref": "SC-004",
+        "text_sha256": "7d37502cc3f4549cab798d7ec10a7cbc31ae9cc1a7a5dd180dce6290c6247564",
+        "text": "**SC-004**: Across the gate tests, 0 gates pass on an unknown obligation, and 100% of aggregates of passes and not-assessed checks report not_assessed. *Amended 2026-11-30 (H-7).* Under the legacy profile this holds as it stands. Under the hybrid profile, the one exception is an unknown that a scoped owner acceptance covers (FR-071): it lets a gate pass and still reads unknown. Across the gate tests, 0 gates pass on an unknown without one, and 0 pass on an acceptance that is unscoped, on another version or requirement, or names another result.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-005",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 623,
+        "ref": "SC-005",
+        "text_sha256": "b1b2314704529ee6e96a9561f4e0c673de721446a0cefc10e58ff8fb9401f244",
+        "text": "**SC-005**: 0 policies that set the design-freeze or release gate to `auto` in their own entry load. A policy with a cited `default: auto` loads, and under it both gates need the user's approval in 100% of the gate tests. *Amended 2026-11-30 (H-6):* 0 profiles that drop, move or set `asks_user: false` on any of the four commitment gates load, and 0 policies that set any of them to `auto` load. Under a cited `default: auto`, all four need the user's approval in 100% of the gate tests.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-006",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 624,
+        "ref": "SC-006",
+        "text_sha256": "79d339defaefe193653c33765f4ab662e9d8d959248d544fa84a8a5f5adb7153",
+        "text": "**SC-006**: A synthetic project goes from `ground` to a frozen version with 0 hand edits of the record, under the shipped rules on spec 002's adapter, with each late fact fed through its read interface. *Amended 2026-11-30 (H-2):* under the hybrid profile, the owner is asked exactly 3 times on the way: the brief, the approach and the freeze.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-007",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 625,
+        "ref": "SC-007",
+        "text_sha256": "34aa2a1f9a0c50d9a5227099af6a5345e1d2a5ed23b4a1163a5d4fc49e5bae6c",
+        "text": "**SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-008",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 626,
+        "ref": "SC-008",
+        "text_sha256": "258312a265942d3603996aac357711dafe7bb4fb6fa1d15cd3599d1f5a851e58",
+        "text": "**SC-008**: Across all 13 stages, with the release gate approved, the stage check allows `seal`, `freeze` and `release` only at the stages the flow allows, refuses 100% of the other asks, and holds 0 rules for class `none`. At `release` without the release gate's approval, it refuses every `release` ask.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-009",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 627,
+        "ref": "SC-009",
+        "text_sha256": "4a3efe2431b689d6d54c97adec1fbae71fc7b19f42f7495234e2025fb231f836",
+        "text": "**SC-009**: After the state database and every cache are deleted, the stage, every gate decision and the policy read back unchanged.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-010",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 628,
+        "ref": "SC-010",
+        "text_sha256": "0972c0b95cf41976430eb4b32ca4e779eaedfb41cf245973d0a2b10e87bd66d7",
+        "text": "**SC-010**: Every flow tool's descriptor passes spec 011's descriptor check, and 0 MCP tools change the gate policy.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-011",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 629,
+        "ref": "SC-011",
+        "text_sha256": "c0dbdc1fec59f5da4ecc4f27e41181c02cac01397cea5752efd342e0d073a7c4",
+        "text": "**SC-011**: The acceptance test of each register entry this spec closes (IR-001, IR-048, IR-061, IR-083) passes.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-012",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 630,
+        "ref": "SC-012",
+        "text_sha256": "90e35a73581697e507494d41f33aee3cbf2e340de2a5df9b40a2db72d2a20a28",
+        "text": "**SC-012**: Across the write-boundary tests, a failure is injected at each point of a record transaction. After each, a fresh read shows the whole write in force or none of it: 0 failures leave a relaxation, a stage move, a gate approval or a frozen marker in force without its decision. Of two or more calls that read the same state, 0 cases write more than one, and 0 recoveries overwrite a file that changed after the caller read it.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-013",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 631,
+        "ref": "SC-013",
+        "text_sha256": "9973d7d1b98ad8a9ae0e7bc5e8fac1907a0bce60713ba82a5351307513573abf",
+        "text": "**SC-013** (added 2026-11-30): Replayed under both profiles, 0 of the test project's 36 versions can freeze or issue, and v36 is refused under each.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-014",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 632,
+        "ref": "SC-014",
+        "text_sha256": "0825ad9b6f09a7d45a13d85e56a2538c818a8be7ddfe6c561901b03a7f2fc00b",
+        "text": "**SC-014** (added 2026-11-30): 0 failed versions become eligible after a rerun, a waiver or a profile change, and 0 dispositions turn a fail into an accepted result.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-015",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 633,
+        "ref": "SC-015",
+        "text_sha256": "987c555befad099d0fcf9ad327126247ac58a8456cda060d4a153d5cdcaa80aa",
+        "text": "**SC-015** (added 2026-11-30): 100% of freezes that miss a check the pinned check list expects are refused, naming the check, and 0 freezes count a smoke sweep as the full sweep.",
+        "spec": "001"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S001-SC-016",
+      "source": {
+        "kind": "sc",
+        "file": "specs/001-flow-engine-gate-policy/spec.md",
+        "line": 634,
+        "ref": "SC-016",
+        "text_sha256": "ac5783beed897caf40a3d6463bf9472b7cb14888a47ad717190c4928c6e90d5d",
+        "text": "**SC-016** (added 2026-11-30): 0 record writes hold a phase, and 100% of stale commitments read as stale, with their changed items, until the owner re-confirms them.",
+        "spec": "001"
+      },
+      "report_only": false
+    }
+  ]
+}

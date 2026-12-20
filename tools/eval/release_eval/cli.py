@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``python -m release_eval inventory [--check | --propose]``: write or check tools/eval/inventory/sources.json and
-its bindings, or print the proposed ``cited`` bindings. ``python -m release_eval agents <manifest>``: run the agent
+"""``python -m release_eval inventory [--check | --propose]``: write or check the files of tools/eval/inventory/sources/
+and its bindings, or print the proposed ``cited`` bindings. ``python -m release_eval agents <manifest>``: run the agent
 suite on a round's manifest; ``agents --host-check``: check each host before the cut (spec 017 R12, FR-026)."""
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ from .agent_runner import AgentSetup, host_check, run_suite
 from .agent_tasks import TaskError, load_tasks
 from .bindings import BindingError, check_bindings
 from .citations import proposals_yaml
-from .sources import InventoryError, build_inventory, dump_inventory
+from .sources import InventoryError, build_inventory, split_inventory
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-INVENTORY_FILE = "tools/eval/inventory/sources.json"
+INVENTORY_DIR = "tools/eval/inventory/sources"
 SCHEMA_FILE = "tools/eval/case-inventory.schema.json"
 REGENERATE = "run `just eval-inventory`"
 SHOWN_DIFFERENCES = 10
@@ -35,7 +35,7 @@ SHOWN_DIFFERENCES = 10
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="release_eval", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    inventory = commands.add_parser("inventory", help=f"write {INVENTORY_FILE}")
+    inventory = commands.add_parser("inventory", help=f"write the files of {INVENTORY_DIR}")
     inventory.add_argument(
         "--check", action="store_true", help="fail when the committed file or a binding drifts"
     )
@@ -62,38 +62,47 @@ def run_inventory(root: Path, *, check: bool) -> str:
     problems = [error.message for error in Draft202012Validator(schema).iter_errors(data)]
     if problems:
         raise InventoryError(f"the inventory breaks {SCHEMA_FILE}: {problems[0]}")
-    text = dump_inventory(data)
-    target = root / INVENTORY_FILE
+    files = split_inventory(data)
+    target = root / INVENTORY_DIR
+    total = data["summary"]["total"]
     if not check:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        target.mkdir(parents=True, exist_ok=True)
+        for stale in target.glob("*.json"):
+            if stale.name not in files:
+                stale.unlink()
+        for name, text in files.items():
+            (target / name).write_text(text, encoding="utf-8")
         report = check_bindings(root, data["items"], schema)
         return "\n".join(
-            [f"eval-inventory: wrote {INVENTORY_FILE}, {data['summary']['total']} items", *report.lines()]
+            [f"eval-inventory: wrote {len(files)} files to {INVENTORY_DIR}, {total} items", *report.lines()]
         )
-    committed = target.read_text(encoding="utf-8") if target.is_file() else None
-    if committed != text:
-        raise InventoryError(f"{INVENTORY_FILE} is out of date{_differences(committed, data)}; {REGENERATE}")
+    committed = {file.name: file.read_text(encoding="utf-8") for file in target.glob("*.json")}
+    if committed != files:
+        raise InventoryError(f"{INVENTORY_DIR} is out of date{_differences(committed, data)}; {REGENERATE}")
     report = check_bindings(root, data["items"], schema)
     if report.drifted:
         raise BindingError("the bindings drift from the sources (FR-009)\n" + "\n".join(report.lines()))
-    return "\n".join(
-        [f"eval-inventory: {INVENTORY_FILE} is current, {data['summary']['total']} items", *report.lines()]
-    )
+    return "\n".join([f"eval-inventory: {INVENTORY_DIR} is current, {total} items", *report.lines()])
 
 
-def _differences(committed: str | None, fresh: dict) -> str:
-    """The ids that differ, as ': id, id, ...'; empty when the file is missing or not an inventory."""
-    try:
-        old = {item["id"]: item for item in json.loads(committed or "")["items"]}
-    except (ValueError, KeyError, TypeError):
+def _differences(committed: dict[str, str], fresh: dict) -> str:
+    """The ids that differ, as ': id, id, ...'; empty when no file holds an inventory. A file that is missing,
+    stale or not JSON is named by its file name."""
+    if not committed:
         return ""
+    old: dict[str, dict] = {}
+    broken: list[str] = []
+    for name, text in committed.items():
+        try:
+            old.update({item["id"]: item for item in json.loads(text)["items"]})
+        except (ValueError, KeyError, TypeError):
+            broken.append(name)
     new = {item["id"]: item for item in fresh["items"]}
     changed = sorted(id_ for id_ in old.keys() | new.keys() if old.get(id_) != new.get(id_))
-    if not changed:
+    if not changed and not broken:
         return ""
     more = f" and {len(changed) - SHOWN_DIFFERENCES} more" if len(changed) > SHOWN_DIFFERENCES else ""
-    return ": " + ", ".join(changed[:SHOWN_DIFFERENCES]) + more
+    return ": " + ", ".join([*broken, *changed[:SHOWN_DIFFERENCES]]) + more
 
 
 def _add_agents(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

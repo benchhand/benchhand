@@ -1,0 +1,1519 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "total": 115,
+    "by_kind": {
+      "acceptance-scenario": 30,
+      "edge-case": 14,
+      "fr": 52,
+      "sc": 11,
+      "user-story": 8
+    },
+    "specs": {
+      "002": {
+        "stories": 8,
+        "scenarios": 30,
+        "edge_cases": 14,
+        "frs": 52,
+        "scs": 11
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "S002-US1",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 87,
+        "ref": "US1",
+        "text_sha256": "bb0f9ffe993dec807b940cc24b64219fb8f647726f11a1d59eaaac82130ae234",
+        "text": "User Story 1 - A rule is typed from the contracts, so a typo fails before it runs (Priority: P1)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US1-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 102,
+        "ref": "US1 scenario 1",
+        "text_sha256": "bd0ac6ae7a0d51c933f7f9e39c3f35b7762147cad8c63b8ea2bcef812575fbe6",
+        "text": "**Given** a scope over a sealed record node, **When** an expression reads a field that doesn't exist, compares a string with an integer, reads a field the scope omits or names an undeclared variable, **Then** the check refuses each one with its location.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US1-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 105,
+        "ref": "US1 scenario 2",
+        "text_sha256": "d4e5a878ddad73f5c62fb0ac340aaad9e8dace1ed1c82dc27064718fc61c9eac",
+        "text": "**Given** a scope that reaches a `oneOf` whose branches carry shapes, **When** the environment is generated, **Then** generation fails and names the schema path and the reason.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US1-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 107,
+        "ref": "US1 scenario 3",
+        "text_sha256": "9061fc16d84d4b9a4d6c571975c8ebd6def246b840fcbfe4e0b3f026d00c3303",
+        "text": "**Given** a generated environment, **When** someone edits a generated file by hand, **Then** the drift check fails.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US1-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 109,
+        "ref": "US1 scenario 4",
+        "text_sha256": "aa926b11150edf4269128a34cc38766f14c913489829f3418e5647c717fefddd",
+        "text": "**Given** one manifest, **When** the host and the compile tool compute its digest, **Then** both give the committed test vector's canonical bytes and digest exactly.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US2",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 114,
+        "ref": "US2",
+        "text_sha256": "d0c7b941068d18798f25bcbb3b12b2b43aa4bdd494343f9ce53b41be3468ba3b",
+        "text": "User Story 2 - Each rule list compiles into its own bundle, and a stale shipped bundle fails CI (Priority: P1)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US2-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 130,
+        "ref": "US2 scenario 1",
+        "text_sha256": "7b7dff9ccfad86c489e0b64503057b90c8d8dbc0cc9f3235d9573d28e9e34681",
+        "text": "**Given** a list that uses `variables`, `aggregate`, a nested `rule` or `imports`, **When** it is compiled, **Then** compilation fails before the policy compiler runs.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US2-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 132,
+        "ref": "US2 scenario 2",
+        "text_sha256": "ea22f1e7dd1acda01acc93e80f387c59ab07df722d410458fb84cc34962f225d",
+        "text": "**Given** a `dispatch` list whose outputs are all lists, **When** it is compiled, **Then** compilation fails because the result type isn't the kind's `string`.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US2-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 134,
+        "ref": "US2 scenario 3",
+        "text_sha256": "c679682dcdacf6c6271ce151dd972dee35e4df37d9e6a687239560c221302402",
+        "text": "**Given** a list in which only some choices have an `explanation`, or one whose explanation isn't a `string`, **When** it is compiled, **Then** compilation fails.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US2-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 136,
+        "ref": "US2 scenario 4",
+        "text_sha256": "9a544700e8657e16653105d06d68b1822d63fe44b1d657593fb2d294578ec3ac",
+        "text": "**Given** a compiled list, **When** any byte of its source changes, **Then** its old bundle is stale through `source_sha256` (FR-024). **When** the profile digest changes, **Then** the old bundle is stale through `profile_sha256`, separately (FR-024).",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US3",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 142,
+        "ref": "US3",
+        "text_sha256": "03413b73d5da95128c8861a7563acfdd6189066b3240a7b41924e96f6dad3a82",
+        "text": "User Story 3 - The host runs only a verified bundle, and a project's own list compiles itself (Priority: P1)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US3-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 162,
+        "ref": "US3 scenario 1",
+        "text_sha256": "c6933d7bfb44388a6a436bebc23421211cc3aac69762e382fdb924b1b2763a68",
+        "text": "**Given** a provider bundle compiled against another profile's digest, **When** the host loads it, **Then** the load stops with a refusal that names the bundle file and `benchhand rules compile`.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US3-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 164,
+        "ref": "US3 scenario 2",
+        "text_sha256": "5761e109cd6afadf1d967f107579b2532308e2f86c990e8d42072a476df82487",
+        "text": "**Given** a provider bundle whose checker isn't of record in the manifest, **When** the host loads it, **Then** the load is refused.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US3-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 166,
+        "ref": "US3 scenario 3",
+        "text_sha256": "ec9e756810e9274bb96f195f4394174c2a36d8abbbc0a0f202d73333f0405772",
+        "text": "**Given** a provider's rule-list source edited after compilation, or a provider list with no bundle, **When** the host loads it, **Then** the load is refused and names that list.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US3-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 168,
+        "ref": "US3 scenario 4",
+        "text_sha256": "1f8d081e15063d1a416ec14d5fcf23dbcace9443f2055a3aa23cd375817a9828",
+        "text": "**Given** a project's own list with no bundle, or with a bundle that is malformed, stale or bound to another list, **When** the host loads it, **Then** the host compiles the list, writes the bundle under `.benchhand/rules/`, evaluates the new bundle and reports the compile with the list and the reason.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US3-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 171,
+        "ref": "US3 scenario 5",
+        "text_sha256": "24f0e453d98d31b46d7830850c7ff6c259f17ed3e90969a1ff7d5413d084eb5a",
+        "text": "**Given** a project's own list that doesn't compile, **When** the host loads it, **Then** the load stops with the compile's findings, and no old bundle of that list is evaluated.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US3-AS6",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 173,
+        "ref": "US3 scenario 6",
+        "text_sha256": "86de086c81474e5dc74b74108e510aace90438596ea355da0eee105a299f7ce4",
+        "text": "**Given** a descriptor set whose bytes differ from the manifest's SHA-256, **When** the host starts, **Then** it refuses before it builds any environment.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US4",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 178,
+        "ref": "US4",
+        "text_sha256": "56a26e02aec2acdb791bd910716ef8783ae0984886a6ab4b259706c50b010d6d",
+        "text": "User Story 4 - A rule that can't decide never passes (Priority: P2)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US4-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 193,
+        "ref": "US4 scenario 1",
+        "text_sha256": "51b6d1faeb2936f270e5cad751d959e357404e94dc1ff032c41fe9ab6a816b64",
+        "text": "**Given** a rule whose evaluation fails, **When** the host evaluates it, **Then** the result is a finding with UNKNOWN coverage.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US4-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 195,
+        "ref": "US4 scenario 2",
+        "text_sha256": "f4834c1b9b4bb6a519d6b4256b4e2674b5cca870bd9f94f1d174c01d38ec0f24",
+        "text": "**Given** a matching choice with an explanation, **When** the host evaluates the list, **Then** the finding's text is the result of the explanation, evaluated on the same input as the output.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US4-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 197,
+        "ref": "US4 scenario 3",
+        "text_sha256": "2476a2b986ef96dcfc68187a7e1b9d0e70a07ea1cc090e4475861671b904edbe",
+        "text": "**Given** a record that its schema refuses, such as an explicit `null` on a field that forbids it, **When** it would enter a rule, **Then** validation stops it with a named finding first.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US5",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 202,
+        "ref": "US5",
+        "text_sha256": "e70edf4909724b62ba3d0f182e76e0bf56328977622e42c4f95f5bd8bcbe4f9d",
+        "text": "User Story 5 - benchhand's rule lists reproduce the prototype's tables (Priority: P2)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US5-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 216,
+        "ref": "US5 scenario 1",
+        "text_sha256": "29635b11fd47eeedffb27d4224883fd1170bf26d0620e4b1958afd024e2f245f",
+        "text": "**Given** a commit iteration at the `parts` stage, **When** the checks-by-iteration list is evaluated, **Then** it gives the form check and the changed-only check, in that order.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US5-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 218,
+        "ref": "US5 scenario 2",
+        "text_sha256": "3be3d4788cce1fa304807976de082810213214e4cda2869f28e339e0ea3b5b63",
+        "text": "**Given** a process, operation and material with no handler, **When** the dispatch list is evaluated, **Then** it gives `\"unknown\"`.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US5-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 220,
+        "ref": "US5 scenario 3",
+        "text_sha256": "7ee0fbca3411de2686eb37d04aa6347eba133b9de4120250bc9a49a74e400df0",
+        "text": "**Given** any stage the fidelity list doesn't name, **When** it is evaluated, **Then** it gives its explicit default, `\"F0\"`.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US6",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 225,
+        "ref": "US6",
+        "text_sha256": "d0b7c7a127f33894d838f2182306ac201ded91f259c19bf9d1855e37b2ea78f6",
+        "text": "User Story 6 - A read that can't tell a value from its absence is refused (Priority: P2)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US6-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 240,
+        "ref": "US6 scenario 1",
+        "text_sha256": "8a93543b285afb0b7a656bf22d93380802664354ef6670173a137aadd207337a",
+        "text": "**Given** a bare read of a nullable or an optional field, **When** the lint runs, **Then** it flags the read with its location.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US6-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 242,
+        "ref": "US6 scenario 2",
+        "text_sha256": "3508f0f1bf44cd7f6aac704b1bd41e192dfcf602a9eeb0bd0e40ab93924877f1",
+        "text": "**Given** the same read inside a `has()` guard, or written as an optional read such as `a.?b.orValue(0)`, **When** the lint runs, **Then** it doesn't flag it.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US6-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 244,
+        "ref": "US6 scenario 3",
+        "text_sha256": "31b9a4c88aa104ac50d70898b2f3e9ccafdad2a8a89652b8e8b1ec9aef11d69b",
+        "text": "**Given** a `has()` on a required scalar, **When** the lint runs, **Then** it flags it.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US6-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 245,
+        "ref": "US6 scenario 4",
+        "text_sha256": "9fcdb124fe7fb8a1ef8b2e592fe83e12138454d9277b4e280debdb2b17fd3a92",
+        "text": "**Given** a flagged standalone expression, **When** the flow loads, **Then** the load stops. **Given** a flagged rule list, **When** it is compiled, **Then** compilation fails.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US7",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 250,
+        "ref": "US7",
+        "text_sha256": "7aa21ce6ae725dab2c2437fec2ed92b04397ae988ec31830718780d283e0323c",
+        "text": "User Story 7 - CI proves that both engines agree (Priority: P3)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US7-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 266,
+        "ref": "US7 scenario 1",
+        "text_sha256": "93a88f21f62c07fcafbdccb89e4f2f6e264efe91bdf09e7e5d8d1461a9a0fb93",
+        "text": "**Given** a fixture expression whose output type differs between the two checkers, **When** CI runs, **Then** it fails.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US7-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 268,
+        "ref": "US7 scenario 2",
+        "text_sha256": "c3ce2ae0a26be00fad4ca7cc5c63752aafaae6926a79786ebd22b6d5a3117541",
+        "text": "**Given** a new failure or a new pass outside the baseline, **When** the specification tests run, **Then** CI fails.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US7-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 270,
+        "ref": "US7 scenario 3",
+        "text_sha256": "64064fd85137cd9e8918edfacedff189da0c2a58bb9067338f733e0e3aa05e01",
+        "text": "**Given** an unknown extension version in a manifest, **When** either engine loads it, **Then** it is refused.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US7-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 272,
+        "ref": "US7 scenario 4",
+        "text_sha256": "84c22d20ff508ff201c3c4ddaa51ede0ef7557285747946718512b76b25fe4d6",
+        "text": "**Given** an enabled extension whose cases fail on one engine, **When** CI runs, **Then** it fails with a named finding that names the extension, its version and the engine, and the extension stays in the profile until the owner decides.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US8",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 278,
+        "ref": "US8",
+        "text_sha256": "b379f5364976916db2234001a84ba3c1f52f979e78e7972f7b1f4dc7792d0b8a",
+        "text": "User Story 8 - A policy provider's rule lists load from its package (Priority: P3)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US8-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 291,
+        "ref": "US8 scenario 1",
+        "text_sha256": "3e066de98536dff9c295539283c0f1a067d3350e4e79aa35e3ff17ce18a2f4e1",
+        "text": "**Given** a provider list with its bundle next to it, **When** the flow loads, **Then** the host verifies the bundle and hands the list to the flow engine.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-US8-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 293,
+        "ref": "US8 scenario 2",
+        "text_sha256": "7654685990f4a3b578bb866b87d6d5a822dff90bff2cf4d61c180bfd0b36b571",
+        "text": "**Given** a provider bundle compiled before a benchhand upgrade changed its scope, **When** the flow loads, **Then** the host refuses it, names `benchhand rules compile`, and writes no bundle into the provider's package.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-1-840a1d",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 301,
+        "ref": "edge case 1",
+        "text_sha256": "840a1d7851b95a24d52d6588106487689a64dd8272daf1a7612084c9049b8216",
+        "text": "A contract change alters a scope. Its profile digest changes, so every bundle in that profile is stale. CI recompiles benchhand's own, the host recompiles a project's at its next load, and the host refuses a provider's until its author ships a recompiled one.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-2-5e2f33",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 304,
+        "ref": "edge case 2",
+        "text_sha256": "5e2f338e19d3909742d1b4e02c64967cec755dce55790d57fd6d418e15856050",
+        "text": "A project's bundle is present but its payload hash doesn't match: the host treats it as stale and recompiles it, because the list's source is the record and the bundle is derived from it.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-3-6d264e",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 306,
+        "ref": "edge case 3",
+        "text_sha256": "6d264e6d7cbe7f489dc6b46c6171d09335562a99e954f628dd0e55d7db4b506b",
+        "text": "The compile tool is missing from the install: a project list that needs compiling stops the load with a finding that names the missing tool, and a list whose bundle verifies still loads.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-4-e207f6",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 308,
+        "ref": "edge case 4",
+        "text_sha256": "e207f61c97e8fbbb2fe40052bdfa2f42b1d1abab274e413a7a8f902265343eb6",
+        "text": "No profile enables `bindings`: a rule that uses `cel.bind` fails the check.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-5-1d2265",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 309,
+        "ref": "edge case 5",
+        "text_sha256": "1d226589b199e3939ccf0e9791029f9a4c3be343b58bec9eb99284157483cb01",
+        "text": "A manifest holds a float, a non-ASCII string or an integer beyond 2^53 - 1 in either sign: generation fails.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-6-6f5f1f",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 310,
+        "ref": "edge case 6",
+        "text_sha256": "6f5f1fd5ba2020ba37c545b609ebbf801ffe6e25d17d618f581a20d1c0507128",
+        "text": "The canonical bytes end at the closing brace, although some encoders append a newline.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-7-168d1c",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 311,
+        "ref": "edge case 7",
+        "text_sha256": "168d1cab226301bcac3783086fa4c87cb6469691c2d617ba3ed0104e4b9d652d",
+        "text": "A list has an explanation on its final choice only: compilation fails, because that explanation would explain every output.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-8-754bb8",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 313,
+        "ref": "edge case 8",
+        "text_sha256": "754bb864fcf0304d34e72cd44e60920cc6668f57dbeda327c5dac78a705a5eaf",
+        "text": "A condition that is always false without being the literal `false` compiles. That is a known limit of the policy compiler.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-9-1dca5f",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 315,
+        "ref": "edge case 9",
+        "text_sha256": "1dca5f44e176c1bea11eaf8134d5a2ac48c47f0b771748cdbe7dcc3d1ee3901a",
+        "text": "A comparison with an enum value that doesn't exist, such as `decision.status == \"aproved\"`, passes the check and is always false. The checker doesn't check enum values, and no enum lint is decided.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-10-753d41",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 317,
+        "ref": "edge case 10",
+        "text_sha256": "753d41e7ae5fe476281bdf3190758100d01ff99d69c07619432bd2b80f0f5efc",
+        "text": "A required scalar at its zero value can't be told from missing. `has()` on it is refused (story 6).",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-11-3449d9",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 318,
+        "ref": "edge case 11",
+        "text_sha256": "3449d998a84498e964833c1f1304c49ae42c9c1f2b4074ea5d47d3e9a31f1dde",
+        "text": "A record field holds an explicit `null`. For a nullable scalar or a message it means absent. Where the schema forbids `null`, validation refuses the record before activation.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-12-e3d362",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 320,
+        "ref": "edge case 12",
+        "text_sha256": "e3d362165b864f3baab2bfef3c53d6944c63e1637d86e602eb38409304fa2fac",
+        "text": "A cel-go version that isn't a checker of record compiled the bundle: the host refuses a provider's bundle, and recompiles a project's.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-13-195d4d",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 322,
+        "ref": "edge case 13",
+        "text_sha256": "195d4d93f249e617d897fa31960ccd3b6b717c20d93e14951eee5d6f9e8cd2dc",
+        "text": "A project's `.benchhand/rules/` is copied from another machine: a bundle whose recorded source and profile digests match is used, and any other is stale and compiles once (FR-045). No key or MAC is involved.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-EDGE-14-673572",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 325,
+        "ref": "edge case 14",
+        "text_sha256": "673572341ad50968114e6e1c76f68f24f8f3fa99f736f7f4388149d6bebd8241",
+        "text": "A cel-spec test that newly passes fails the run as well, so the baseline stays current.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-001",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 335,
+        "ref": "FR-001",
+        "text_sha256": "0701827074beabdd57380f1662be7abe8cc8bab829bc3f7acd0b5d918093bbcb",
+        "text": "**FR-001**: Each rule scope MUST name the variables a rule sees, each pointing at one node of a published contract schema. A scope MAY omit fields, and a rule that reads an omitted field MUST fail the check. (Source: \"Structural scopes\"; ADR-0017.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-002",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 338,
+        "ref": "FR-002",
+        "text_sha256": "23541167645c5acb21e26d4fba6b5c527cefbe98b33720036f4d7620282f1c5e",
+        "text": "**FR-002**: Scopes MUST exist for every standalone-expression slot of the flow (gate requirements, edge guards, the VOID scope, the stage-check conditions and the approval-scope selector) and for each of the four rule-list kinds. (Source: \"Standalone expressions\"; design plan, Phase 2; spec 001, FR-045.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-044",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 341,
+        "ref": "FR-044",
+        "text_sha256": "e4577124c99a2a2a62916ecf78a8b51ea2d74714903e21243b4e5b9196d00cd0",
+        "text": "**FR-044**: A scope MUST exist for rules across one part's design parameters, over that part's `parameters`. Each parameter's `default`, `min` and `max` MUST be read in its dimension's canonical unit, which spec 005's normalization gives (`record/units.py`, `to_canonical`), so that a rule never compares values in two units. A rule across parameters, such as a hole that must stay clear of a boss, MUST be a condition-and-message pair in the part record; there is no fifth rule-list kind. The pipeline MUST check each condition, with the presence lint, when the flow loads, and evaluate it there: - a condition that doesn't check, and one that compares, adds or subtracts two parameters of different dimensions, MUST stop the load like a refused standalone expression, with `cel.parameters.dimension_mismatch` for the second, naming the part, the rule and both parameters; - a condition that evaluates to `true` gives no finding; - a condition that evaluates to `false` MUST give an error finding `cel.parameters.rule_failed` whose message is the rule's, naming the part and the rule. The load goes on, so the author can correct the part; - a condition that can't decide MUST give UNKNOWN (FR-028), never a pass. (Source: decision bead `bhn-hdy4`; spec 005, FR-067; lead decision 002-Q2; ledger 002-M10.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-003",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 356,
+        "ref": "FR-003",
+        "text_sha256": "606eaff4e2c8cab303b17c279c3ae5133bca7d1d4013773c0bcebde6af86f542",
+        "text": "**FR-003**: The generator MUST refuse a scope that reaches a node with more than one shape, and report the path and the reason. It refuses a `oneOf` or `anyOf` whose branches carry shapes, an `allOf` that merges shapes, an untyped node, an unsealed object with properties, a map of lists, a nullable message, and a field named with a CEL reserved word. No reachable path MAY be typed `dyn`, and there is no exception list. (Source: \"Structural scopes\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-004",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 361,
+        "ref": "FR-004",
+        "text_sha256": "4ce6729868ae895678260fa83e72cc8c1707d14193e17300f4339349a9ee1c50",
+        "text": "**FR-004**: The generator MUST ignore validation-only keywords (`pattern`, bounds, `if`/`then`/`else`, `not` and a `oneOf` of `required` clauses), and MUST type a two-branch union of a scalar and `null` as a nullable scalar. (Source: \"Structural scopes\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-005",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 364,
+        "ref": "FR-005",
+        "text_sha256": "dc72a427323284cbdb9f5f5b7ee9d1f30fdacf096e38af12a12577916bbbc1cb",
+        "text": "**FR-005**: The generator MUST type each schema node by the mapping table of ADR-0020. A nullable scalar reads `null` when absent, and an `enum` of strings is typed `string` with its values unchecked. (Source: \"Structural scopes\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-006",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 367,
+        "ref": "FR-006",
+        "text_sha256": "73be3ec1cd62a969acca265cd62361d6860f89bdaf09b8316825d91e310651a5",
+        "text": "**FR-006**: For each scope, the contracts generator MUST produce the descriptor set, the environment profile manifest and the cel-go env YAML, under the drift check. Nobody writes them by hand. (Source: \"The environment profile manifest\"; constitution II; design plan, Phase 2.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-007",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 370,
+        "ref": "FR-007",
+        "text_sha256": "347524ece985f9d99042d7b0730e798e4776d623a99c2fb7b1dab498da81f1af",
+        "text": "**FR-007**: A manifest MUST hold the descriptor set's name and the SHA-256 of its exact bytes, each variable with its CEL type, each enabled extension with its pinned version, the checker options set explicitly, the checkers of record, the container and the manifest version. `cross_type_numeric_comparisons` and `homogeneous_aggregate_literals` MUST both be `false`. (Source: \"The environment profile manifest\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-008",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 374,
+        "ref": "FR-008",
+        "text_sha256": "1a9e2d471157c1feb39f0773efb302b36af9e6337d0894cb1d92fd06ce931302",
+        "text": "**FR-008**: The first profile MUST enable the `math`, `optional`, `lists` and `sets` extensions, each at a version that both engines implement, and no profile MAY enable `bindings`. An extension that no shipped rule uses MAY be removed later, as a profile change. (Source: owner, 2026-11-28 (clarify); ADR-0020, amended 2026-11-28; \"The environment profile manifest\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-009",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 378,
+        "ref": "FR-009",
+        "text_sha256": "005717cbb46ff800c95775dc0b1c7c9f4654159ae35e0f1eb1bbb80de75af4d1",
+        "text": "**FR-009**: The profile digest MUST be the SHA-256 of the manifest's canonical JSON under RFC 8785, never of protobuf bytes or the env YAML. The generator MUST refuse a manifest with a float, a non-ASCII string or an integer `n` with |n| > 2^53 - 1. (Source: \"The JCS digest\", amended 2026-12-01.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-010",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 381,
+        "ref": "FR-010",
+        "text_sha256": "f22d0dbcadec677e1d2c80ea1f9f1b5fc422cdbba648055ef129696cbfc1da69",
+        "text": "**FR-010**: A committed test vector MUST hold a manifest, its canonical bytes and its digest. It covers key order, escaping, both integer bounds (±(2^53 - 1)) and the absence of a trailing newline. The compile tool and the host MUST each reproduce it byte for byte in CI. (Source: \"The JCS digest\"; design plan, Phase 2.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-011",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 387,
+        "ref": "FR-011",
+        "text_sha256": "02d742d95898cd855666894248820a2c88ca0ba7dbc343e5ef2d04a5de0500f6",
+        "text": "**FR-011**: The environment profile manifest, the rules bundle and the rule-scope file MUST each be a contract with its one source in `contracts/`, provisional at `0.1.0`. Their models, types and reference pages MUST be generated from that source. (Source: ADR-0017; constitution II; \"Compilation and the rules bundle\"; owner, 2026-11-28 (clarify sign-off).)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-012",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 391,
+        "ref": "FR-012",
+        "text_sha256": "fad767969d50dbda867cb4e0ea1ee6285142006ebbbd6d781cd578fb489fc8e2",
+        "text": "**FR-012**: Each rule list MUST have its own bundle. A bundle's identity MUST be the profile digest, the checker (the cel-go version and the tool's version) and the SHA-256 of the exact payload bytes of its expressions, the explanation's included when the list has one. The bundle MUST also carry the rule list's path relative to its origin's root (FR-046): benchhand's installed package data, the provider's package folder, or `design/rules/` for a project's list, whose bundle sits elsewhere. It also carries the list's output type and the SHA-256 of its exact source bytes. (Source: \"Compilation and the rules bundle\", amended 2026-11-28; analyze check C1.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-013",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 398,
+        "ref": "FR-013",
+        "text_sha256": "03ec3c6e9fb547e97ec89d30d9f295a27a56f4b6aa1fadf8fbfc236ec3e1082a",
+        "text": "**FR-013**: The bundle of one of benchhand's own lists, and of a policy provider's, MUST sit next to its `.celpolicy` file. A project's own lists MUST live in `design/rules/`. The host MUST write a project list's bundle under `.benchhand/rules/`, at the list's path relative to `design/rules/` with the bundle's file name. So no generated output goes into `design/` (lead decision 002-Q1; spec 003, FR-001; ADR-0023). The bundle contract MUST name the bundle's file name, derived from the list's. The choice MUST be recorded in ADR-0020's open items as decided. (Source: owner, 2026-11-28 (clarify); lead decision 002-Q1, 2026-11-28; \"Open items\"; capability question `user-bundle-location`.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-014",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 405,
+        "ref": "FR-014",
+        "text_sha256": "a5873e58ccd66d927266d2a8f11292b53b57654db414c4a17f809abc5bab2f5f",
+        "text": "**FR-014**: A scope MUST be declared in a scope file next to the contracts. The file points each variable at a schema node and lists the fields the scope leaves out, and the generator reads scopes only from it. The choice MUST be recorded in ADR-0020's open items as decided. (Source: owner, 2026-11-28 (clarify); \"Open items\"; capability question `user-bundle-location`.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-043",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 409,
+        "ref": "FR-043",
+        "text_sha256": "13dffa282df8f6ff7d783053380514b7b93d47df05c14dbbd5e723af1ad23062",
+        "text": "**FR-043**: The rule-scope contract MUST describe a scope file: each scope's name, each variable with the schema node it points at, and the fields the scope leaves out. The generator MUST validate the scope file against it before it reads any scope, and MUST refuse a file that fails with a named finding. (Source: owner, 2026-11-28 (clarify sign-off); ADR-0017; RULE-08.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-015",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 416,
+        "ref": "FR-015",
+        "text_sha256": "c289db961e26b13efd8b6962726d96a51d49ca41ad7d5b8237dd7e98645b48e9",
+        "text": "**FR-015**: One compile tool MUST be pinned to one cel-go version and its matching policy module. Before it builds an environment, it MUST verify the descriptor-set bytes against the manifest and refuse a mismatch. It MUST build its environment from the manifest with explicit options and append no extension. (Source: ADR-0020, \"Compilation and the rules bundle\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-016",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 420,
+        "ref": "FR-016",
+        "text_sha256": "71855eb8893a5ca155b0d275ef1aabf0b46a78d7ccf7eee4cb5e9581e97d21f1",
+        "text": "**FR-016**: The compile tool MUST refuse an extension version outside its own inventory and a manifest option it can't set. (Source: \"The environment profile manifest\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-017",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 422,
+        "ref": "FR-017",
+        "text_sha256": "22d5f4a123bf381f90d9c96d5fc463ad20b496c358f8b40c33137bebb6dabde8",
+        "text": "**FR-017**: The compile tool MUST compile only the restricted profile: a `name` and a `rule` with one first-match `match` block, in which every choice has an `output`, every choice but the final one has a `condition`, and the final one has none. It MUST refuse `variables`, `aggregate`, a nested `rule`, `imports` and every other excluded field before the policy compiler runs. (Source: \"The restricted cel-policy profile\"; `docs/contract/flow.md`, \"Rule lists\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-018",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 427,
+        "ref": "FR-018",
+        "text_sha256": "a62fda3e9ad83ab70a9813e238d3eb1596b285c5103633538b1188942fdc2d59",
+        "text": "**FR-018**: The compile tool MUST refuse a list whose compiled result type differs from its kind's slot type: `list(string)` for `checks_by_iteration` and `rigor`, and `string` for `dispatch` and `fidelity`. (Source: \"The restricted cel-policy profile\"; `docs/contract/flow.md`, \"Rule lists\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-019",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 430,
+        "ref": "FR-019",
+        "text_sha256": "be610118596e361f763187479bea2bcbe0321c317d730e6e99480a77a44cc8bf",
+        "text": "**FR-019**: The compile tool MUST refuse a list in which only some choices have an `explanation`. For a list whose choices all have one, it MUST compile the explanations as a second checked expression and refuse it when its result type isn't `string`. (Source: ADR-0020, amended 2026-11-27 by the owner.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-020",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 433,
+        "ref": "FR-020",
+        "text_sha256": "01fe98c38a9f14f95d1a444b218962a25b13120114cb5bc6bcfa8cb208f06f33",
+        "text": "**FR-020**: The compile tool MUST write each compiled list into its own bundle of the bundle contract, with the identity and the fields of FR-012, at the destination FR-013 gives its origin: next to the list for benchhand's and a provider's lists, and under `.benchhand/rules/` when the host compiles a project's list. (Source: \"Compilation and the rules bundle\", amended 2026-11-28; lead decision 002-Q1.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-021",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 437,
+        "ref": "FR-021",
+        "text_sha256": "aefe8b1793d3ea58370245faea31ab058eb6518b5045521cdeebc7f25008d2d4",
+        "text": "**FR-021**: CI MUST compile benchhand's own rule lists into their shipped bundles, and MUST fail when a shipped bundle is stale. (Source: \"Compilation and the rules bundle\"; design plan, Phase 2.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-041",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 439,
+        "ref": "FR-041",
+        "text_sha256": "45ac28c19ed4b9d3dd08cdc2f86507b49dbb3a668e4c24727c0fec87cf480a95",
+        "text": "**FR-041**: Compiling a rule list MUST be one operation, run by the same pinned tool at the same version whether CI, the host (FR-040) or `benchhand rules compile` runs it. It covers FR-015 to FR-020 and the presence lint of FR-031, and it writes the list's bundle. Its callers differ by origin: - CI compiles benchhand's own lists, and writes each bundle next to its list; - a provider's author compiles the provider's lists with `benchhand rules compile` in the provider's source folder, and writes each bundle next to its list. The host refuses a provider's stale bundle instead of compiling it (FR-024); - the host compiles a project's own lists, at a load (FR-040) or when `benchhand rules compile` names the project, and writes each bundle under `.benchhand/rules/` (FR-013, FR-045). Spec 009 owns the command and its interface, and distribution (list item 42) ships the tool. (Source: owner, 2026-11-28 (clarify); ADR-0020, amended 2026-11-28; analyze check T4.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-022",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 454,
+        "ref": "FR-022",
+        "text_sha256": "cbff2d53613f4c2420c2c167abc27d4e563b4867de2d0f133904e9a27c631cb7",
+        "text": "**FR-022**: The host MUST check standalone expressions and evaluate every rule with `cel-expr-python`, behind one adapter with the operations `load`, `check`, `program`, `eval` and `identity`. No other CEL engine MAY run in benchhand. The compile tool MUST run on the host's load path only to compile a project's own list (FR-040), and never evaluates a rule. (Source: \"Engine roles\", amended 2026-11-28; design plan, \"CEL pipeline\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-023",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 459,
+        "ref": "FR-023",
+        "text_sha256": "89a02a1cb7c55cfff5e7335a3f55be7bf2a606372e41e7efe5a8353ff1c4f323",
+        "text": "**FR-023**: Before it builds an environment, the adapter MUST hash the descriptor-set bytes it loaded and refuse them when they differ from the manifest's SHA-256. It MUST refuse an extension version outside its own inventory and an option it can't set. (Source: \"The environment profile manifest\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-024",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 462,
+        "ref": "FR-024",
+        "text_sha256": "e5eae1069110c7220091820c7d3c7e4fca2ff52c313923b36eec7e1a57c35196",
+        "text": "**FR-024**: At load, the host MUST: 1. refuse a descriptor set that doesn't match the manifest, and stop the load. The refusal names the file and reinstalling benchhand as the action, because no command repairs an installed file; 2. build its environment and compute the profile digest; 3. judge each rule list's bundle. FR-045 alone sets the order of the checks and the one recovery table, each judgement with its own reason: `missing`, `malformed`, `wrong_list`, then the stale judgements (profile digest, checker of record, source SHA-256) and `payload_mismatch`. For one of benchhand's own lists or a policy provider's, a bundle that fails any judgement of that table MUST stop the load. The refusal names the file and `benchhand rules compile`. A project's own list follows FR-040 instead. (Source: \"Compilation and the rules bundle\", amended 2026-11-28; owner, 2026-11-28 (clarify); RULE-08.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-025",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 473,
+        "ref": "FR-025",
+        "text_sha256": "6d7e57fecac4b0f9b74c4b864ad2b4c1e3913c92ad381a8d94b3d9a3f0acb8a0",
+        "text": "**FR-025**: After those checks, the host MUST evaluate each compiled expression without checking it again. (Source: \"Compilation and the rules bundle\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-026",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 475,
+        "ref": "FR-026",
+        "text_sha256": "4c945705b2d5ad00b76eba1c524a6a02fdfa5b4b92880b3c9af69d744b4e6a2f",
+        "text": "**FR-026**: The adapter MUST check a standalone expression against its scope's manifest. It MUST return every issue with its line and column, and the expression's checked output type, so that the flow loader can report all issues in one pass and check each slot's type. Standalone expressions MUST NOT enter a rules bundle. (Source: \"Standalone expressions\". The loader's reporting is spec 001's FR-004.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-027",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 479,
+        "ref": "FR-027",
+        "text_sha256": "f9976f92d8066dc1be2a2151769781ada647964c84688af25d8402b0e72ccf9e",
+        "text": "**FR-027**: Before a rule runs, the adapter MUST validate the activation against its scope's schema: each variable against the schema node the scope file points it at, before the variable is read as the scope's typed message with unknown fields ignored. An activation that fails MUST give a named finding without reaching the rule. The records the activation is built from are validated by spec 001 (its FR-007), through the record store's contract read (`record/store.py`, `read_record`, on the Phase 1 validator); the adapter doesn't validate them again. (Source: \"Presence semantics\"; RULE-08; ledger 002-M4, 002-M8, 007-M5.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-028",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 485,
+        "ref": "FR-028",
+        "text_sha256": "16e46bc96eba144928584acd5ef35608b3598763419c423cc277b7915aa1094a",
+        "text": "**FR-028**: A rule whose evaluation fails MUST give a finding with UNKNOWN coverage, never a pass. (Source: \"Engine roles\"; RULE-05; constitution V.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-029",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 487,
+        "ref": "FR-029",
+        "text_sha256": "29a3415925c90f9e745a51b16ee6b08dd9c8c7388c008570f291c8dc4035c2e8",
+        "text": "**FR-029**: When the matching choice of a list has an explanation, the host MUST evaluate the explanation's compiled expression on the same input as the output's. The finding's text MUST be its result. (Source: ADR-0020, amended 2026-11-27.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-030",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 490,
+        "ref": "FR-030",
+        "text_sha256": "f3a8fc3fdaac68dc6b39dcc0ac1369987817da301de091fdfe1b001b8104d2e4",
+        "text": "**FR-030**: Each list's result MUST carry its own finding: a dispatch `\"unknown\"` gives `cel.dispatch.unknown`, and a failed evaluation gives `cel.eval.unknown` (FR-028). UNKNOWN coverage, never a pass, MUST be recorded for the result that spec 001's merge gives. A contributed list's `\"unknown\"` is a no-match that the merge lets fall through to the next list. A failed evaluation is never a no-match and never falls through. (Source: \"The restricted cel-policy profile\"; design plan, \"Rule lists\", with RULE-05 and ledger 002-M9; `docs/contract/policy.md`, \"Provider contributions\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-031",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 500,
+        "ref": "FR-031",
+        "text_sha256": "69c7a0cadeccfdbff72ec550dda1abeb01dc4e1612d458d9a04c8ed1b1c90d63",
+        "text": "**FR-031**: The presence lint MUST refuse a bare read of an optional or a nullable field that no `has()` guard protects, and a `has()` on a required scalar. A read through the optional syntax, such as `a.?b`, and a value taken with `orValue`, count as guarded. The lint MUST run on standalone expressions and on rule-list sources, and report each refusal with its location. A refused standalone expression MUST stop the load, and a refused rule list MUST fail its compile. A read is guarded only where its own `has()` decides it: in the right operand of `&&` after `has(p)`, in the right operand of `||` after `!has(p)`, in the first branch of `has(p) ? x : y`, or in the second branch of `!has(p) ? x : y`. A guard protects only its own path: `has(a.b.c)` doesn't guard a read of an optional `a.b`, and every optional or nullable field on a read's path needs its own guard or an optional read. Both lints MUST run one shared case file covering short-circuit guards, negated guards, optional ancestors and optional reads with a fallback, and give the same verdict on each case. (Source: \"Presence semantics\"; owner, 2026-11-28 (clarify); critique C4.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-032",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 515,
+        "ref": "FR-032",
+        "text_sha256": "9dea86deb432d7c5f18f30b857546771c396307fcc1ece0622179be04f91f015",
+        "text": "**FR-032**: benchhand MUST ship one rule list of each kind: `checks_by_iteration`, `dispatch`, `fidelity` and `rigor`. Each has the output type and the last choice of the flow contract's table. Every list but dispatch MUST end with an explicit default of its output type, and dispatch MUST end with `\"unknown\"`. (Source: design plan, \"Rule lists\"; `docs/contract/flow.md`, \"Rule lists\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-033",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 519,
+        "ref": "FR-033",
+        "text_sha256": "86b9ad256ebd9d8e0f3b03a2a6e72e49a3a649b0f993ff9c0695dcf97dad4d81",
+        "text": "**FR-033**: The shipped lists MUST carry the prototype's tables as the fixture of the reference commit writes them. The ported oracle cases MUST give the prototype's values through the compiled bundles. The lists SHOULD use the enabled extensions where an extension makes a rule clearer. (Source: constitution VIII; ADR-0012; owner, 2026-11-28 (clarify); `reference/skills/cad-record/tests/test_fail_fast.py:93`, `reference/skills/cad-record/tests/test_fail_fast.py:103`, `reference/skills/cad-design/tests/test_process_checks.py:862`.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-034",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 525,
+        "ref": "FR-034",
+        "text_sha256": "f2140de87d3a3a8da978c697ed36d8c06ccd9a945b36acee9d98b17c1c2a5a8c",
+        "text": "**FR-034**: The test stand-in that evaluates rule lists with every variable untyped MUST be replaced by the typed environment and the compiled bundles. (Source: \"The supported-profile gate\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-035",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 530,
+        "ref": "FR-035",
+        "text_sha256": "37e9e6627ee60b5fc8ea973260d141f549dbd06d80bf2a36861f57a4b279da78",
+        "text": "**FR-035**: For every profile, the compile tool MUST pass in CI: - the accept, reject, profile and presence cases; - the reject cases for a wrong field, a wrong operand type, an omitted field and an undeclared variable; - a refusal fixture for each excluded cel-policy feature and for a wrong slot type; - the explanation cases; - the three stale-bundle cases: an edited source, another profile's digest and a checker not of record. The host MUST pass the same typed cases, with the presence cases run through the activation path. It MUST also refuse the stale bundles of a provider, recompile those of a project (FR-040), and evaluate every compiled expression the tool shipped to its expected value, explanations included. The tamper cases are dropped (ADR-0026). (Source: \"The supported-profile gate\"; owner, 2026-11-28 (clarify); ADR-0026.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-036",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 538,
+        "ref": "FR-036",
+        "text_sha256": "6192b9d6c0d11bd9ef77e3f461c5a150e8f78257cb7eb181ab0a7dc4320e5f01",
+        "text": "**FR-036**: Both checkers of record MUST check every standalone expression that benchhand ships, and both MUST accept it with its slot's output type. CI MUST fail when they disagree on whether it checks or on its output type, when both refuse it, and when both accept it with a type other than its slot's. (Source: \"The supported-profile gate\"; critique C2. The shipped expressions come from spec 001's flow definition.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-037",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 542,
+        "ref": "FR-037",
+        "text_sha256": "bcff3b0b6785cef7b4117826a09de2d945cc29286cb375b6ebb454f614211404",
+        "text": "**FR-037**: The CEL specification's simple tests MUST run on both engines against a committed failure baseline. The suite starts as the research's subset of 1,640 tests. A missing engine, a new failure or a new pass MUST fail the run. (Source: \"The supported-profile gate\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-038",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 545,
+        "ref": "FR-038",
+        "text_sha256": "6e5109ef9575f71c7fedc0f79b2900a7acb041036a15184a61b1cbca8bd04673",
+        "text": "**FR-038**: Each adapter MUST have a test that it refuses an unknown extension version at load, and a refusal fixture for descriptor-set bytes that differ from the manifest, refused before any environment is built. (Source: \"The supported-profile gate\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-042",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 548,
+        "ref": "FR-042",
+        "text_sha256": "2787af892be995ed49f36825ef7e4e4a96715478be2163df9673eb764aca8536",
+        "text": "**FR-042**: Before a profile ships, the conformance run MUST prove each enabled extension on both engines, with cases that check and evaluate its functions on each. An extension that fails on either engine MUST give a named finding that names the extension, its version and the engine, and MUST fail CI. The finding MUST be reported to the owner, and the extension MUST NOT leave the profile without the owner's decision. (Source: owner, 2026-11-28 (clarify).)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-039",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 556,
+        "ref": "FR-039",
+        "text_sha256": "467a3a0f773c25602e91be44acd37f033f42d5c135b2e6fb5cbec3e441286201",
+        "text": "**FR-039**: The host MUST read the bundle of a policy provider's list from next to the list, and of a project's list from `.benchhand/rules/` (FR-013), and judge it by FR-024 before it hands the list to the flow engine. It MUST NOT write into a provider's package. (Source: \"Compilation and the rules bundle\", amended 2026-11-28; lead decision 002-Q1; `docs/contract/policy.md`, \"Provider contributions\"; design plan, \"Policy providers\".)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-040",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 561,
+        "ref": "FR-040",
+        "text_sha256": "579431bb898543a771834e2670fe4eb5e12bef6205ddc621074a6f981de503fa",
+        "text": "**FR-040**: When the host loads a project's own rule list whose bundle is missing, malformed, stale or bound to another list (the table of FR-045), it MUST compile the list once (FR-041), write the bundle under `.benchhand/rules/` (FR-013) and evaluate the new bundle. The load MUST report each list it compiled, with the reason. A list that doesn't compile, or a compile tool that is missing from the install, MUST stop the load with a finding that names the list and the reason, and no older bundle of that list MAY be evaluated. A load, the compile included, MUST leave `design/`, sealed and released output and the flow state unchanged. Its only writes are the bundles under `.benchhand/rules/`. There is no MAC, no per-user key and no `cel.bundle.key_unavailable` warning (ADR-0026). (Source: owner, 2026-11-28 (clarify), and ADR-0020 as amended then; constitution VI; lead decision 002-Q1 and spec 011 conformance item 3.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-045",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 573,
+        "ref": "FR-045",
+        "text_sha256": "4c9d74bb100b4e8d853b5184a39dded531abf885dafdea7b5add46d06e74da1e",
+        "text": "**FR-045**: The host MUST judge a compiled bundle in one fixed order and recover from each judgement by the same table. Before it deserializes a payload, it checks in this order: 1. the bundle's size against the fixed artifact cap (FR-048). The cap stops the read, and the table below governs the recovery: an oversized project bundle is judged `malformed`, and an oversized benchhand or provider bundle is refused with `cel.limit.exceeded`; 2. its JSON against the bundle contract, each payload's base64 form included, reason `malformed` (`cel.bundle.malformed`); 3. its `rule_list` against the expected list path, scope, kind and output type, reason `wrong_list` (`cel.bundle.wrong_list`); 4. the profile, checker and source judgements of FR-024 step 3: the recorded `profile_sha256` against the computed profile digest (which already binds the descriptor set), the checker against the manifest's checkers of record, and the recorded `source_sha256` against the SHA-256 of the list's bytes. A difference is stale, with the reason `profile_changed`, `checker_changed` or `source_changed`; 5. each payload's SHA-256 over its base64-decoded bytes, reason `payload_mismatch`. A payload that then fails to deserialize as a `CheckedExpr` is `malformed` too. A bundle with no file is `missing`. `RulesBundle` carries no descriptor-set digest, so none is compared here. The host checks the loaded descriptor set against the manifest (FR-023, FR-024 step 1) before any bundle, and a mismatch refuses the load with its own finding and the action \"reinstall benchhand\", for every origin. It never triggers a recompile. Recovery, one table for every judgement above (`missing`, `malformed`, `wrong_list`, any stale reason and `payload_mismatch`): | Origin of the list | Outcome | | --- | --- | | A project's own list | Recompile once (FR-040), write the bundle under `.benchhand/rules/` and evaluate the new bundle. The load reports each compile with its reason. An oversized project bundle is rebuilt once, with the reason `malformed`. A compile that fails stops the load (FR-040). | | One of benchhand's own lists, or a provider's list | Refuse the load with a finding that names the file and `benchhand rules compile`. An oversized bundle is refused with `cel.limit.exceeded` naming the cap. | A bundle isn't signed: there is no MAC and no per-user key. (Source: ADR-0026; ADR-0020, stale-bundle cases; analyze check C1, as history.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-046",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 590,
+        "ref": "FR-046",
+        "text_sha256": "10ab2e3be07a7c05f8d5592d4861ed8a7884ec3f4ebc9514e292cd110924f563",
+        "text": "**FR-046**: The host and the compile tool MUST read and write only paths that resolve inside the root their origin allows, and read only regular files. The roots are benchhand's installed package data for its own lists, manifests and descriptor sets; the provider's package folder for a provider's lists and bundles; `design/rules/` for a project's lists; and `.benchhand/rules/` for a project's bundles. A path outside its root, or a file that isn't regular, MUST be refused with `cel.path.outside_root` naming the path as given. Within a tool call, the loader reads each input it reports (FR-050) through the file handle that spec 011's step interface returns (its FR-065). The host MUST read a project list's bytes once, pass those bytes to the compile tool, and check that the published `source_sha256` is the SHA-256 of those bytes. A bundle MUST be published whole: written to a temporary file in its folder, then renamed into place. A reader or a concurrent compile never sees a partial bundle. No compile MAY write to a list source, `design/`, sealed or released output, or a provider's package. (Source: ADR-0026; spec 011, FR-065.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-047",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 591,
+        "ref": "FR-047",
+        "text_sha256": "e7c32f0879f71c03578b2ee64de682a4864990be4d6158d5dfa5d9352965d044",
+        "text": "**FR-047**: The host MUST run only a compile tool whose origin it trusts, and MUST establish that before it runs the tool's `version`. It MUST look in this order: 1. the absolute path that the installed `benchhand-celcheck` distribution lists; 2. a development build, only when one is explicitly selected: the path in the environment variable `BENCHHAND_CELCHECK`. A selected path MUST be absolute, a regular file and outside the loaded project; 3. otherwise none, which gives `infra.celcheck.missing` naming `BENCHHAND_CELCHECK`. The host MUST NOT find a tool in benchhand's source checkout without that selection, and MUST NOT take one from the loaded project, the working folder or `PATH`. It MUST launch the tool with a list of arguments and no shell, in a fresh temporary working folder, with an environment holding only the variables the tool needs. (Source: security review S3; CWE-426; spec 009, research R9; lead decision on the analyze check's tool-lookup item.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-048",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 603,
+        "ref": "FR-048",
+        "text_sha256": "8f1499abc8f3483a7019abe09f0660385795ea3db04824495fef30c19189fc8d",
+        "text": "**FR-048**: The pipeline MUST bound what it reads and runs, and refuse past a bound with `cel.limit.exceeded` naming the bound, before a partial result exists. The bounds are: - a rule-list source: the fixed 4 MiB text-read cap, shared with record and flow reads; - a bundle, manifest or descriptor set: a fixed 4 MiB. The cap stops the read. For an oversized project bundle, FR-045 governs the recovery and the cache is rebuilt once; for an oversized benchhand or provider bundle, manifest or descriptor set, the load refuses with `cel.limit.exceeded`; - the JSON nesting depth: a fixed 64; - the expression nesting depth: a fixed 32, the limit of cel-expr-python's parser, which the host reports as `cel.limit.exceeded` (bead bhn-ronp). - a compile's time: a fixed 10 seconds; - the tool's output: a fixed 1 MiB; - the tool's error stream: a fixed 64 KiB. No bound is a setting. Every bound is a constant in code (ADR-0024, amendment; ADR-0026, cut 8 and security cut S25; `benchhand_core.cel.limits`), and the old keys (`cel.max_source_bytes`, `cel.max_artifact_bytes`, `cel.max_json_depth`, `cel.max_expression_depth`, `cel.compile_timeout_seconds`, `cel.max_output_bytes`, `cel.max_error_bytes` and `cel.max_authored_text_bytes`) are retired. The host stops a compile tool that runs past its time and refuses with `cel.compile.timeout`. It stops one whose output passes its bound and refuses with `cel.limit.exceeded`. In both cases it evaluates no bundle from that compile. The host cuts the error stream at its bound and drops it (FR-049), and the compile goes on. No bound caps the size of an activation list: spec 001 retired its activation-entry bound (its FR-063, ADR-0026). So even a local, trusted rule can stall a load. Evaluation cost bounds are deferred under the open question `cel-evaluation-cost`. They go to the spec that first lets a less-trusted party supply a rule or an activation, which no phase of the design plan holds yet, and that spec MUST add them first. In Phase 2 every rule comes from benchhand, an installed provider or the project's own author, and every activation from the local record. (Source: security review S4, with CWE-400 and CWE-770; design plan, \"Kubernetes controls\", and ADR-0020; the lead's limits and evaluation-cost rulings at the analyze check.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-049",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 632,
+        "ref": "FR-049",
+        "text_sha256": "e1bd16478ffcd8fa62a33c3f006314fce69655ed5bc7844444c1171bab9d19d0",
+        "text": "**FR-049**: A finding MUST carry its code, its file, its line and column where they apply, and a message built from the scope's names and types. It MUST NOT carry the compile tool's raw error stream, an activation value, or source text beyond the names of the identifiers involved. The host MUST drop the tool's error stream after its bound and keep only its structured findings. Authored text is the one exception, and one policy covers both kinds: - an explanation's result (FR-029) may show a value the explanation reads on purpose. That is the one documented interpolation of an activation value; - a design-parameter rule's message (FR-044) is a literal of the part record. Its finding adds the names of the part, the rule and the parameters, never their values. The host MUST bound authored text to a fixed 1 KiB (a constant, not a setting; key `cel.max_authored_text_bytes` is retired, security cut S25), and escape control characters in it. No contract that a scope points at holds a credential, so authored text shows design data. The host doesn't scan or mask it (ADR-0026). (Source: security review S5; CWE-532; analyze check S5.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-050",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 644,
+        "ref": "FR-050",
+        "text_sha256": "46e3a3c315d6f91b9f9b4d584cc7889700eac2c8156ad063ef0ff76e340ce463",
+        "text": "**FR-050**: A load MUST return a `RuleLoadReport` to its caller, a refused load included. It lists every rule list, bundle, manifest and descriptor set the load read, each by its spec 011 root (the project folder, `package` for benchhand's installed files, `provider` for a provider's) and a path relative to it; every bundle it wrote; and each policy provider whose lists it applied. A refused load lists every input read before the refusal. The loader reads each input once, through the handle of FR-046, and evaluates only the bytes it read there, so the calling tool's stamp is a digest of the bytes the load used. The calling tool stamps the inputs; the adapter neither stamps nor audits. (Source: critique C7; spec 011, FR-051 and FR-065; spec 011 conformance item 8; analyze check C7.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-051",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 652,
+        "ref": "FR-051",
+        "text_sha256": "0a576e57e864e48cfa49c1781dbe1ce8ceab957f5d6c555f98e0d9a8352b167a",
+        "text": "**FR-051**: The adapter MUST refuse an activation value that its typed message can't hold, such as a JSON integer outside the 64-bit range of its field, with `cel.activation.unrepresentable` naming the variable and the field path, and MUST NOT evaluate the rule. It MUST NOT round or truncate such a value. (Source: critique C10.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-FR-052",
+      "source": {
+        "kind": "fr",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 656,
+        "ref": "FR-052",
+        "text_sha256": "9ee2080f083d6846db9b73ef0b5c48cb3b7d0b0240164de660d0d68e84dec225",
+        "text": "**FR-052**: The compile time of FR-048 is a fixed constant, not a setting, and `benchhand.toml` holds no `cel` table (security cut S25). The supported way to select the development build of FR-047 is the environment variable `BENCHHAND_CELCHECK`. `Cel.Settings.CelSettings` from `contracts/cel/settings.tsp` keeps the optional `celcheck_path` field, which no `benchhand.toml` composes and the host's lookup doesn't read. A project's `benchhand.toml` MUST NOT select the development build, because a project is data: it can't pick the program that compiles it. (Source: lead decisions on the analyze check's limits and tool-lookup items; lead review rulings, 2026-11-29.)",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-001",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 695,
+        "ref": "SC-001",
+        "text_sha256": "1bad6a953d478a21ccfc5ac52fa51251a17ce314688d5a2c9195d58c527e71c9",
+        "text": "**SC-001**: All four reject cases (a wrong field, a wrong operand type, a read of an omitted field and an undeclared variable) are refused by both checkers in every shipped scope, and none of them is ever evaluated.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-002",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 697,
+        "ref": "SC-002",
+        "text_sha256": "bb6e13d7a6832b5e32dcd374996beded8a49cc024cc0db4df79d535a2a69cce0",
+        "text": "**SC-002**: Each of the seven non-structural shapes gives exactly one refusal that names its path and reason, and no path in a shipped scope is typed `dyn`.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-003",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 699,
+        "ref": "SC-003",
+        "text_sha256": "e55bb42630a091fe6a055631722b670f57d64d3deb47c4ace668eeebeb241f11",
+        "text": "**SC-003**: Every stale-bundle case of story 3 (an edited source, another profile, a checker not of record, a malformed bundle, a payload that differs from its digest) is refused at load with a finding naming the file, for a provider's bundle. So are a list with no bundle and a bundle bound to another list. Each bundle refusal names `benchhand rules compile`. A descriptor set that differs from its manifest is a separate refusal for every origin and names reinstalling benchhand (FR-024).",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-004",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 700,
+        "ref": "SC-004",
+        "text_sha256": "90e3f8b3574bd0852949cda2b41675b7dffdd2c66f01f16b8834e6112b88a977",
+        "text": "**SC-004**: The ported prototype oracle cases give the prototype's values through the shipped bundles.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-005",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 701,
+        "ref": "SC-005",
+        "text_sha256": "4b218f05601cf8c69725a953e8ca1352125b947a712317091c74ac90da006bb6",
+        "text": "**SC-005**: Across the conformance suite, no rule whose evaluation fails, and no dispatch result of `\"unknown\"`, is recorded as a pass.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-006",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 703,
+        "ref": "SC-006",
+        "text_sha256": "a8d3aae4a2474355a21411fa454fbb4685cbb99c1e52252a5cb6b4ec5dfc49ec",
+        "text": "**SC-006**: Both engines reproduce the test vector byte for byte. Both checkers agree, on whether it checks and on its output type, for every standalone expression that benchhand ships.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-007",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 705,
+        "ref": "SC-007",
+        "text_sha256": "7041ff5867cc072917f4176e8d7e4dbd96364f66ec63d3838d1c64e77d5df3b1",
+        "text": "**SC-007**: Editing any shipped rule list without recompiling fails CI.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-008",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 706,
+        "ref": "SC-008",
+        "text_sha256": "f0dc25ec3f35767d2c41015a691a1263879f0fc8490b923301bdf4f97fad1efd",
+        "text": "**SC-008**: The CEL specification run shows no change against the committed baseline on either engine.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-009",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 707,
+        "ref": "SC-009",
+        "text_sha256": "99d090ee592992db8ac3cc0cf14844b9a9370db4643f2489908b17b378e13752",
+        "text": "**SC-009**: A maintainer can act on each refusal from its fields and its message: the file is in `path` or `host_path` and the location in `line` and `column`, where one applies, the message names the cause and not the place, and `action` names the command to run. A standalone expression has no file, so its message states the position and its finding has no path, line or column.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-010",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 711,
+        "ref": "SC-010",
+        "text_sha256": "415ecca8610ed3687312a734da7b20c48080e8d914d1fb2094c1c0d8b964ca13",
+        "text": "**SC-010**: A project list with no bundle, and one with each other judgement of FR-045's table (a malformed bundle, a bundle bound to another list, each stale reason and a payload that differs from its digest), loads after one compile by the host with no command run by hand. Every such compile appears in the load's report. A project whose descriptor set differs from the manifest is refused instead, with the reinstall action.",
+        "spec": "002"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S002-SC-011",
+      "source": {
+        "kind": "sc",
+        "file": "specs/002-cel-rules-pipeline/spec.md",
+        "line": 715,
+        "ref": "SC-011",
+        "text_sha256": "f78acad73b204d11b7a9599f24fc37d3b823c4c6fcf23908b84c9de26fabc2f5",
+        "text": "**SC-011**: Each of the four enabled extensions passes its conformance cases on both engines, or the run fails with a finding that names it.",
+        "spec": "002"
+      },
+      "report_only": false
+    }
+  ]
+}

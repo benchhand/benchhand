@@ -1,0 +1,1571 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "total": 119,
+    "by_kind": {
+      "acceptance-scenario": 23,
+      "edge-case": 15,
+      "fr": 64,
+      "sc": 10,
+      "user-story": 7
+    },
+    "specs": {
+      "014": {
+        "stories": 7,
+        "scenarios": 23,
+        "edge_cases": 15,
+        "frs": 64,
+        "scs": 10
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "S014-US1",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 64,
+        "ref": "US1",
+        "text_sha256": "51f17b266248b94a15bfba71c14cac552dd65d66ff20c1e1235261ca61e2db35",
+        "text": "User Story 1 - The agent connects and is guided (Priority: P1)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US1-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 74,
+        "ref": "US1 scenario 1",
+        "text_sha256": "569992dc8adf27e58139c700b7085eb7b44fcdad76979e6dfad33ee5a8d61de0",
+        "text": "**Given** a host config that runs `benchhand mcp`, **When** the client sends `initialize`, **Then** the server answers before provider warm-up finishes, with the instructions of spec 008 unchanged.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US1-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 75,
+        "ref": "US1 scenario 2",
+        "text_sha256": "d9c402b88a7211d1eb35d4701ded66e1aefd7cc14a0bc57d78c92c041232c5c4",
+        "text": "**Given** a started server, **When** the client lists tools, **Then** the list holds every tool of the registry's `mcp` view and no `admin` tool, each with its bundled input and output schema.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US1-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 76,
+        "ref": "US1 scenario 3",
+        "text_sha256": "9461a6cdd0ed99369b56bce38ad9a2a5434bbac377e1bf41888e7df17b8bcda4",
+        "text": "**Given** a client on protocol revision 2025-06-18, 2025-11-25 or 2026-07-28, **When** it connects, **Then** the server negotiates that revision and serves the same tools.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US2",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 80,
+        "ref": "US2",
+        "text_sha256": "44dfeba74e4845ad597ff9c5a40e7703276dff329bf255889635bbd2946b0aad",
+        "text": "User Story 2 - Every call takes the one path (Priority: P1)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US2-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 90,
+        "ref": "US2 scenario 1",
+        "text_sha256": "6d3894d8badfbffc4cdb27ed47a52d5b4818b2a3eedf783225d612918be566b8",
+        "text": "**Given** a registered tool, **When** the client calls it, **Then** the chain receives the call's original argument bytes with surface `mcp`, and the result carries the envelope as structured content.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US2-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 91,
+        "ref": "US2 scenario 2",
+        "text_sha256": "eb0b396b573454c01b21ae81190a68d5ca5a2030f55c0bed8d354569e30bee46",
+        "text": "**Given** an unknown tool name or an `admin` tool name, **When** the client calls it, **Then** the answer is the chain's `error` envelope (`chain.dispatch.unknown_tool` or `chain.dispatch.admin_refused`), not a protocol error.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US2-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 92,
+        "ref": "US2 scenario 3",
+        "text_sha256": "902caf16d5edc343cc7926d3bb04c0e3913c6246d5bfcadbf9d3505a01c13318",
+        "text": "**Given** a registry in which a body has no descriptor, **When** the server starts, **Then** it refuses to start, says why on stderr and exits non-zero.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US3",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 96,
+        "ref": "US3",
+        "text_sha256": "c7eab43d18702936216892cb72201f94527fc462d176603acb2d3ec38574bc0a",
+        "text": "User Story 3 - The server resolves its project (Priority: P1)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US3-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 106,
+        "ref": "US3 scenario 1",
+        "text_sha256": "7512d429d8c0d352885b1217c20d24d2eff09a04830c4dc840e84882fc66a989",
+        "text": "**Given** `--project DIR` naming a project, **When** the server starts, **Then** the session's project is DIR, whatever the working directory or the roots say.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US3-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 107,
+        "ref": "US3 scenario 2",
+        "text_sha256": "cd12ef1c01bc9299113006e76cc60c446dbe9a56e2831945a1b0988f6fca5d86",
+        "text": "**Given** no option and a working directory with no project, **When** a client sends one root that holds a project, **Then** the session's project is that root.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US3-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 108,
+        "ref": "US3 scenario 3",
+        "text_sha256": "cbc1c979e2820a34ec49c761e1e42aaabde305a6763f20fc09635876b4cb879e",
+        "text": "**Given** no project from any source, **When** the agent calls `flow.guide`, **Then** the answer names `project.open` as the next action, and a `project.open` call with a project folder binds the session to it.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US3-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 109,
+        "ref": "US3 scenario 4",
+        "text_sha256": "b80e3f9252c19ec5d1e2409f94b3072dbe2274e5d1f5a83a0e564999b5bb58dd",
+        "text": "**Given** a host that reports a read-only sandbox, **When** the agent calls `project.open`, **Then** the payload says that the project is read-only.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US3-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 110,
+        "ref": "US3 scenario 5",
+        "text_sha256": "c76f7fc2af8aec6058668b5e6906536195963d105055db369d45334799e63f27",
+        "text": "**Given** a bound project, **When** the agent calls `project.open` with another folder, **Then** the call is refused with a reason, and the session's project doesn't change.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US4",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 114,
+        "ref": "US4",
+        "text_sha256": "b1e84b91c8d5a8837ef6c7873becf0679739f9d316c7393112fd809aa655b334",
+        "text": "User Story 4 - Long work survives a dropped call (Priority: P2)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US4-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 124,
+        "ref": "US4 scenario 1",
+        "text_sha256": "cc29f0df8737b6802f381d5295feb07c8e9d7d84d2f218b7e6395a67a5da722b",
+        "text": "**Given** a running job, **When** the call that started or awaits it is dropped, **Then** the job keeps running, and a later `jobs.status` call with its id answers its state.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US4-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 125,
+        "ref": "US4 scenario 2",
+        "text_sha256": "184b9569e562fe4fa2e86206d24c2809eebe83b24ab219173465351b6f9161fc",
+        "text": "**Given** a `jobs.start` replay with the same key while the job runs (Phase 4), **When** the chain returns, **Then** the result is `pending` with the existing handle. With a succeeded job, it is `ok` with the handle and a `jobs.result` next action.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US4-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 126,
+        "ref": "US4 scenario 3",
+        "text_sha256": "a29d4bc900c3c5e7918a98e7f752a9677d899ac2f67d66cc68d0eaf93b1626de",
+        "text": "**Given** a finished job, **When** the agent calls `jobs.result`, **Then** that call gets its own audit entry and stamp, and the kept result inside it keeps the sha256 its finaliser wrote.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US5",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 130,
+        "ref": "US5",
+        "text_sha256": "aedc238f0e07a0ed766117d6b4b5166a44baee879f52cf7b5a72cbaa0e58077b",
+        "text": "User Story 5 - Guides and the record as resources and prompts (Priority: P2)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US5-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 140,
+        "ref": "US5 scenario 1",
+        "text_sha256": "502b8c892c630aff525cf68bd1a07187ecf5034626d13ef9e878ef49a19afc01",
+        "text": "**Given** a project at stage `ground`, **When** the client reads `guide://stage/ground`, **Then** the content equals what `flow.guide` returns for that stage.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US5-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 141,
+        "ref": "US5 scenario 2",
+        "text_sha256": "1cb1885808a06c6b5a976da5dc2563ad68a6774936f054f78957b077a9644114",
+        "text": "**Given** a baseline tool that isn't registered, **When** the client lists resources, **Then** the resources over it aren't listed.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US5-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 142,
+        "ref": "US5 scenario 3",
+        "text_sha256": "08cd7b027fff8e8f9bea0abeacdf821ba9869d7d44440c0584de3c2cf2728f2b",
+        "text": "**Given** a published schema, **When** the client reads its schema resource, **Then** the content equals what `contracts.describe` returns for its `$id`.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US6",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 146,
+        "ref": "US6",
+        "text_sha256": "d46777c641e16473ebeb7532ca8f9cd500bdc3fb3202b65bf949e5e3ec62d489",
+        "text": "User Story 6 - A clean end (Priority: P2)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US6-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 156,
+        "ref": "US6 scenario 1",
+        "text_sha256": "d7bdf58eff7969ed30797bdefd866f6312bf92f7f9adbe1d444259fc2c4e08f7",
+        "text": "**Given** a running job, **When** the client closes stdin, **Then** the server stops taking calls, ends the job's process group and every provider, and exits 0.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US6-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 157,
+        "ref": "US6 scenario 2",
+        "text_sha256": "6c2a1ea43efc8b8541e53b601b6a9b1f80d132cdcd0840ce848b7131d0e91e54",
+        "text": "**Given** SIGTERM, **When** it arrives during a call, **Then** the server ends the same way within the shutdown grace.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US6-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 158,
+        "ref": "US6 scenario 3",
+        "text_sha256": "21c13292ac89335271f4640e687d12c1f8873fd9ad9cb235d15318f4b48af550",
+        "text": "**Given** a call whose body is still blocked when the grace ends, **When** the grace ends, **Then** the server still ends every job and provider and exits 0.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US7",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 162,
+        "ref": "US7",
+        "text_sha256": "33c7ace1d34aafbf9ab8d7fb4e6ab0f44ee4f0265242f1a228968cd3370eb6ed",
+        "text": "User Story 7 - One shared server on loopback (Priority: P3)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US7-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 172,
+        "ref": "US7 scenario 1",
+        "text_sha256": "917e6f0ab06d98a5e54e23ffcc6ae3aabf8b5b08f0687683fe68bc8641425ad9",
+        "text": "**Given** `--http`, **When** the server starts, **Then** it listens on a loopback address only, and prints the URL and where the token is on stderr.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US7-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 173,
+        "ref": "US7 scenario 2",
+        "text_sha256": "181980620854fe873d81df67257c852e8745d9f35f17b3ae634baa2ef61397da",
+        "text": "**Given** a request with no token or a wrong one, **When** it arrives, **Then** it is refused before any MCP handling.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-US7-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 174,
+        "ref": "US7 scenario 3",
+        "text_sha256": "88b98dc6067e98710fc13ac158cad2b077483f20dcaed2d694d1a92bcf97a2a4",
+        "text": "**Given** a running job of the session, **When** a second client calls `jobs.status` and then `jobs.cancel` with its id, **Then** both calls act on that job.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-1-d968f3",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 180,
+        "ref": "edge case 1",
+        "text_sha256": "d968f3bf344e039c9450a1a30a8183ee6486e8e1d8989e6f27ec87266fe69634",
+        "text": "The transport hands the edge arguments it has already parsed, without the original bytes: the edge serialises the parsed value, and the duplicate-key check can't run for that call. This is a named gap (bead `bhn-3ca0` note from 011 PR #16).",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-2-651807",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 181,
+        "ref": "edge case 2",
+        "text_sha256": "651807fa0582a51d182089d6d0b480250ec7f771e5b3d49d1372b3d109d365e6",
+        "text": "A request larger than the request bound: the server drops it without reading it whole, and answers a protocol error when the request id is readable in the first 64 KiB. A later id gets no answer, a bounded tradeoff. The request doesn't reach the chain, and the server keeps serving the next request.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-3-c6f562",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 182,
+        "ref": "edge case 3",
+        "text_sha256": "c6f562333ba933be6adc3e7cef0d1c56325212b8b07eab11bf092974465ab9df",
+        "text": "A call with no `arguments` member: the chain gets the bytes of an empty object.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-4-b70b67",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 183,
+        "ref": "edge case 4",
+        "text_sha256": "b70b671aff8e814beb8aff07d3f2edb423fbde229c2d6d15878267fecd8567e4",
+        "text": "The client cancels a synchronous call: the body isn't interrupted, the call completes and keeps its audit entry, and its response is dropped. A job is cancelled only through `jobs.cancel`.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-5-b6ef43",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 184,
+        "ref": "edge case 5",
+        "text_sha256": "b6ef4389abac454a55f9266b900f51a1c4b26bcb237ecbe9097b9c51cb3cfe43",
+        "text": "A call still blocked when the shutdown grace ends: the server ends its jobs and providers and exits without waiting for it (FR-006).",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-6-5d5f39",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 185,
+        "ref": "edge case 6",
+        "text_sha256": "5d5f39f4ff185cf04ea9e1b503a02506d9f67440092fa2c3279e1d53d4cdd052",
+        "text": "A job operation queued behind a slow `jobs.cancel` when shutdown starts: it never runs, and its call gets a refusal (FR-006).",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-7-2a3edf",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 186,
+        "ref": "edge case 7",
+        "text_sha256": "2a3edf6c45fe0cea88f08e611438075299742a0e3d55054e400ce36848f53f2d",
+        "text": "A project bound after start whose file lowers a `server.*` limit: the lower value applies from the binding on (FR-040).",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-8-5b2b42",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 187,
+        "ref": "edge case 8",
+        "text_sha256": "5b2b42c645d3e4a50a84547240552d1d0d997f7844d096cac9804a8788d91e1a",
+        "text": "A client advertises roots but answers late: the working directory doesn't bind first, and a root that holds a record wins (FR-026).",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-9-d7bbbe",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 188,
+        "ref": "edge case 9",
+        "text_sha256": "d7bbbe41d32611541b5cc7485c7cc9a2711444cb8e8a2952ff238f3bbe9ade97",
+        "text": "More calls than the in-flight budget: the rest wait in arrival order, and a cancelled waiting call never runs.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-10-56f2d4",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 189,
+        "ref": "edge case 10",
+        "text_sha256": "56f2d42e9358be44e32313e38017167ad86a173b3ace18c914af15a25f1a73af",
+        "text": "Two roots each hold a project, and none is the working directory: no project is bound, and `project.open` is the next action.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-11-ad5684",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 190,
+        "ref": "edge case 11",
+        "text_sha256": "ad5684f5fe6dd6b8a63ee6bdae6e084ae8973072dd6b489991d02bc07c12c52d",
+        "text": "A `project.open` folder that holds no record: refused, with `flow.guide` as the next action until the GROUND spec's create tool is registered (FR-028).",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-12-f566dc",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 191,
+        "ref": "edge case 12",
+        "text_sha256": "f566dc735917f67672b86747c0df854e5b329e308fb31e320f29b78f0259fa75",
+        "text": "A `project.open` folder other than the bound project: refused, and the session keeps its project (FR-028).",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-13-8ad2ba",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 192,
+        "ref": "edge case 13",
+        "text_sha256": "8ad2ba0842fcf9f47597e12cc6b33ed04038cd31c5f56d4e0ee33f6bd9fc96d2",
+        "text": "A host that shortens the instructions to 512 characters: the shortened text still holds spec 008's whole message.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-14-4f7144",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 193,
+        "ref": "edge case 14",
+        "text_sha256": "4f714452527cb87a09d38007bf4495a4d1f5a845e3a1e169803f26ea359373da",
+        "text": "A write to stdout by any library in the server process: it must not reach the protocol stream.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-EDGE-15-07bfa4",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 194,
+        "ref": "edge case 15",
+        "text_sha256": "07bfa4c1a1472a8ed8caa479ba8d43cc8a947e9f38a1bb1ad99a22fc17243a85",
+        "text": "The SDK raises inside a handler: the client gets a protocol error with no argument values, and the server keeps serving.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-001",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 202,
+        "ref": "FR-001",
+        "text_sha256": "5da1196e0ee9764dbd456d0fa92b74652ab82035b187682729623c90cf764b5a",
+        "text": "**FR-001**: `benchhand mcp` MUST start one server process that speaks MCP on its stdin and stdout. Spec 009's CLI parses the command and hands over; this spec's entry takes the project option, `--http` and the `--limit` values. (Source: design plan D2, D10, §7; ADR-0010; 009 FR-003.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-002",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 203,
+        "ref": "FR-002",
+        "text_sha256": "a15b1c0c3659c18548f14f24fc888643e04dccaae497af66335cfbf4aff24533",
+        "text": "**FR-002**: The server process MUST be the runner: it supervises the jobs and the provider workers, and later hosts the preview pages. It MUST live as long as the session. (Source: ADR-0004; design plan D4.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-003",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 204,
+        "ref": "FR-003",
+        "text_sha256": "c55fcd7eb8e693ec6830c307d79d16bc5edffe4e75b8eb651eb1634794ded096",
+        "text": "**FR-003**: The server MUST answer `initialize` before provider warm-up finishes. Warm-up MUST NOT delay any call that needs no provider. Warm-up is spec 010's background warmer (010 FR-036), started for the runnable provider selection of the bound configuration once a project binds (FR-054). With no bound project, or no runnable provider selected, nothing warms. The server adds no scheduler of its own. (Source: design plan §8, first start; critique C8.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-004",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 205,
+        "ref": "FR-004",
+        "text_sha256": "ca775d1c5b58dc764acd7f98ab7cb1384ebacea7d61b00e454a12cecbdf65ae1",
+        "text": "**FR-004**: The server MUST load the registry at start, and MUST refuse to start when loading fails for any reason of 011 FR-070, including a body with no descriptor. It MUST then exit non-zero, write the finding codes to stderr, and serve no tool. (Source: 011 FR-056, FR-070, SC-001.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-005",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 206,
+        "ref": "FR-005",
+        "text_sha256": "2cd7caa2ce95f35e1466be05a22e94a35b19db31da13c801f474c6e2c4d5e317",
+        "text": "**FR-005**: Standard output MUST carry only protocol messages. The server MUST route every other write by its own code or its libraries away from that stream, and write diagnostics to stderr. Diagnostics MUST carry no argument value, secret, or path above the project or a named root. (Source: ADR-0010; constitution X; 011 FR-066.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-006",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 207,
+        "ref": "FR-006",
+        "text_sha256": "103a99b687b80b0c462ee6cfd5619783db332da50ce2366cd2730f60e85a05b4",
+        "text": "**FR-006**: On end of input, SIGTERM, SIGINT or SIGHUP, the server MUST: 1. stop taking calls; 2. let calls in flight finish within the shutdown grace, and wait no longer for a call that is still running; 3. end every job through spec 004 and every provider through spec 010, also when a call is still running at the end of the grace; 4. exit, with status 0 on end of input and on a signal it handled. The grace is a registered limit, `server.shutdown_grace_s`, default 10 s. Shutdown MUST NOT depend on a client's cancel, and a client's cancel MUST NOT start shutdown (FR-020). At the first end signal the server MUST fix one exit deadline: the grace plus spec 004's stop allowance, the longest one job stop takes. At that signal it MUST stop HTTP intake, remove the `--http` token file and start no queued job operation. It MUST exit by that deadline even when a call, a job operation or a cleanup step is still running, and no log flush MAY hold the exit. A second end signal MUST move the exit deadline to now. The acceptance MUST test each of two guarantees with its own deadline: - **Normal stop**: when cleanup finishes before the exit deadline, no process of the session remains when the server exits. - **Forced stop**: when the server exits at the deadline, or on a second signal, with a child still running, spec 004's job supervisor and spec 010's provider supervisor end each remaining process group within their own TERM-to-KILL grace after the exit (004 FR-031; 010 FR-024). The server adds no supervisor of its own. A call still running when the server exits gets no audit entry, and the Phase 3 checklist MUST name that gap. (Source: ADR-0004, 004 FR-001 and FR-031, 010 FR-024, design plan §8 (container termination, inside the container), plan review rounds 1 and 2, security review S6.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-007",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 221,
+        "ref": "FR-007",
+        "text_sha256": "d757e87cd03272dea98eb6466b053cdfecb9175ff6b060d7088f234d73c43565",
+        "text": "**FR-007**: The server MUST be built on the MCP Python SDK v2. It MUST negotiate each protocol revision that SDK supports: 2026-07-28, and the earlier ones that the hosts tested at release use (2025-06-18 and 2025-11-25 in run 1). A client that asks for a revision the server doesn't support MUST get the latest revision the server supports in its `initialize` result, as the MCP lifecycle defines. Whether to go on is then the client's choice. (Source: design plan §11; `docs/client-support.md` run 1; checklist transport CHK011.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-008",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 222,
+        "ref": "FR-008",
+        "text_sha256": "c34b20178eae53ff8ff5f2ebbcedf1a48e3b6b1c7d2f9b6998a7598137591959",
+        "text": "**FR-008**: The server MUST read the client's capabilities and identity on 2026-07-28 from each request's own metadata, for that request only. On an earlier revision it MUST record them from `initialize` for that logical MCP session: the stdio connection, or one MCP session id over HTTP, never a network connection. It MUST make them available to the interaction layer (list item 26), and MUST hold the overrides for clients known to advertise wrongly in one place. A legacy profile MUST be removed when the SDK ends or expires its logical MCP session, never on a TCP disconnect. No client's profile MAY reach another client's calls. (Source: design plan §11; ADR-0008; plan review round 1, Q8; security review S7.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-009",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 223,
+        "ref": "FR-009",
+        "text_sha256": "76e99cc50af2837ad756786c67d73486e45b54aad091bdd94ce5e0dad346e610",
+        "text": "**FR-009**: The server MUST NOT send form or URL elicitation, sampling requests, or a request in the middle of a call. It advertises tools, resources and prompts, and not `logging`, so spec 010's host keeps every provider `$/log` in its own log (010 FR-012). (Source: ADR-0018; `docs/client-support.md`, `NoBackChannelError` on 2026-07-28; ledger 010-M7.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-010",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 224,
+        "ref": "FR-010",
+        "text_sha256": "84bb007b1c26a6e86ed503e5453eea2b347e0fc285f2fcd75c82e5d5183a3675",
+        "text": "**FR-010**: The server MUST deliver spec 008's server instructions text, byte for byte, as the `instructions` of its `initialize` result. (Source: ADR-0011; 008 FR-029, SC-008.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-011",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 228,
+        "ref": "FR-011",
+        "text_sha256": "05a0dd5e1b6f53e543e332294afe7270ae14ed286a1de6bcc318825e90094891",
+        "text": "**FR-011**: The listed tools MUST be exactly `ToolRegistry.view(mcp)` of the flag-on registry: every descriptor whose access isn't `admin`. Each listing MUST take its name, title and description from the descriptor, and its input and output schemas from the bundled schemas of its registry entry, structurally equal to the parsed bundled schema. FR-062 says which tools the view may hold. (Source: ADR-0017; 011 FR-064; epic `bhn-3ca0` note, PR #16 review; critique C3, C7.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-012",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 229,
+        "ref": "FR-012",
+        "text_sha256": "4d896f7ea744117f1d6c270edb8302eafa5fa002fda07210650edba0215e211f",
+        "text": "**FR-012**: Each listed tool's annotations MUST come from its descriptor's annotations: read-only, destructive, idempotent and open world. (Source: 011, descriptor annotations; constitution II.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-013",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 230,
+        "ref": "FR-013",
+        "text_sha256": "011326f618a84267aac5fd9e70ae30f092f1e310572b40a8938fe843e5bc3efa",
+        "text": "**FR-013**: The server MUST build the chain once at start over `ToolRegistry.tools()`, the whole flag-on registry, so that dispatch, not the listing, refuses an `admin` tool. (Source: epic `bhn-3ca0` note, PR #16 review; 011 FR-064.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-014",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 231,
+        "ref": "FR-014",
+        "text_sha256": "4f0ff024057e174ff0a4d8e4c9d4a3e717003df65ef715eda514ec08de4c7106",
+        "text": "**FR-014**: No server module MAY import a tool body. The server reaches a body only through the registry and the chain. (Source: 011 FR-022, FR-060, bead `bhn-aeb9`.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-015",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 235,
+        "ref": "FR-015",
+        "text_sha256": "e126bdf3dc05e34fbdb164d9e941c2b6981a49fda13f1e339d38d19d977d685e",
+        "text": "**FR-015**: For a tool call, the edge MUST pass the chain the tool name as sent, the original bytes of the request's `arguments` member where the transport keeps them, and a call context with surface `mcp`. The original bytes MUST be the member's bytes as the client sent them, never a re-serialised form, so the chain's argument bound counts what was sent. An `arguments` member that isn't an object MUST still reach the chain, which gives its audited refusal: the SDK's own params check MUST NOT answer it. A missing `arguments` member MUST be passed as the bytes of an empty object. (Source: 011 FR-036, FR-064, FR-067, FR-069; epic `bhn-3ca0` note; plan review rounds 1 and 2.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-016",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 236,
+        "ref": "FR-016",
+        "text_sha256": "97bf74307644d3410e5d567992993119e190edb2aa62a280cfb90fbeb0b5d09d",
+        "text": "**FR-016**: Where the transport keeps no original bytes, the edge MUST pass the RFC 8785 bytes of the parsed value. The phase doc MUST name the gap: a duplicate key in such a request can't be detected at that edge. (Source: epic `bhn-3ca0` note, 011 PR #16 supervisor ruling.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-017",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 237,
+        "ref": "FR-017",
+        "text_sha256": "d609654a7533b847a7ef0aa7cb5bb05b7037e73b3af4f8a0a97d368af1b94154",
+        "text": "**FR-017**: An unknown or `admin` tool name MUST go to the chain like any other name, so the answer is the chain's envelope with its audit entry. The server MUST NOT answer such a call with a protocol error. (Source: 011 FR-064.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-018",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 238,
+        "ref": "FR-018",
+        "text_sha256": "3162169ebfae801c40e062cd7cd530066355c46a2b68d9f11a9f81aa6ddbccda",
+        "text": "**FR-018**: The call context MUST hold these fields: - the session's project root, or none; - the session id and a fresh call id; - the benchhand version and surface `mcp`; - the folders of the named roots `user-config`, `package` and `provider`. No client value MAY set the surface or a root. (Source: 011 FR-064, FR-065.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-019",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 245,
+        "ref": "FR-019",
+        "text_sha256": "d2459ddd755dd39b92c07cf736bcd92a29e189333662f2e08f0c5f5ad00ce49e",
+        "text": "**FR-019**: The server and spec 009's `debug call` MUST build their registry and chain through the one existing seam: `build_chain` with its `RunInputs`, called by spec 009's edge builder. Spec 009 owns the in-process `debug` entry (009 FR-046), which needs no MCP client, and its parity test compares that entry with this server's `mcp` entry (bead `bhn-ne1a`). This spec adds no second debug entry. No server module MAY import a body factory, or hold a second configuration or error-mapping path. (Source: ADR-0001; 009 FR-046; 011 FR-060; critique C1.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-020",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 246,
+        "ref": "FR-020",
+        "text_sha256": "8021ce1ecdf5d6893e0f21aabb7bf861a925d8f486a61ef6098921a98d4f3f18",
+        "text": "**FR-020**: A client's cancel of a synchronous call MUST NOT interrupt its body. The call MUST complete with its audit entry and stamp, and the server MAY drop the response. A job is cancelled only by `jobs.cancel`. (Source: 011 FR-043, audit of every call; 004 FR-047.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-021",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 250,
+        "ref": "FR-021",
+        "text_sha256": "0ea2a5045b6a0c14e1ff1f224ea371a23a256c02791706ab0ab4edeb46e95199",
+        "text": "**FR-021**: Every tool result MUST carry the chain's envelope as its structured content, valid against the tool's output schema. (Source: design plan §6a; ADR-0017.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-022",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 251,
+        "ref": "FR-022",
+        "text_sha256": "7d0f503f107d20d84468be9c06b72aeae6eb1c77817140b1466ff7d9a1630fd9",
+        "text": "**FR-022**: A result MUST be marked as a tool error exactly when the envelope's status is `error`. `refused`, `pending` and `ok` are not tool errors. (Source: 008, envelope statuses; constitution V.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-023",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 252,
+        "ref": "FR-023",
+        "text_sha256": "729e7b819d06f3baa89dc39445d6c0290e995f8cb71d2e2a6b39a2b60736e547",
+        "text": "**FR-023**: Every tool result MUST also carry one text block that holds the same envelope as compact JSON, because the baseline host has plain tool calls and text results only. Spec 008's result bound applies to the envelope value. It isn't a bound on the message on the wire: the structured copy, the text copy with its JSON string escaping and the protocol framing come on top of it. (Source: owner, 2026-12-03, clarify Q4; 008 FR-033, FR-037, ADR-0018, `docs/client-support.md`, critique C7.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-024",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 253,
+        "ref": "FR-024",
+        "text_sha256": "30de3aa1bc3c8f424921b046e9ed9a4a7ef511b7e15ab89046c40d458b1923f7",
+        "text": "**FR-024**: The server MUST NOT change or cut the envelope value the chain returns. It serialises that one value twice, as structured content and as the text block, and changes nothing in it. Spec 008's cut and spec 011's fallback decide its size. (Source: 008 FR-037; 011 FR-063; critique C7.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-025",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 257,
+        "ref": "FR-025",
+        "text_sha256": "764807705b421cb1827ac7ee45e7477b0e2dffa99746a518490fbe741f3a4394",
+        "text": "**FR-025**: Each server process MUST have one session, with a random id made at start, holding no path, time or count. The session ends when the process ends. Jobs and retrieve handles live as long as it. (Source: 004 FR-001; 008 FR-040; 011 FR-069.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-026",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 258,
+        "ref": "FR-026",
+        "text_sha256": "44b4565e404a2c21e31fe1ad36410dfc01233425ed876da9931fb431981f93f1",
+        "text": "**FR-026**: The server MUST resolve the session's project from these sources in order, taking the first that holds a record as spec 003 defines it: 1. `--project`; 2. the one client root that holds a record, or, when several do, the root equal to the working directory; 3. the working directory. A `--project` folder that holds no record MUST be a start error. The working directory MUST NOT bind until the client's roots are known or shown to be unavailable, and it MUST wait no later than one discovery deadline, set by the registered limit `server.roots_discovery_timeout_s`, default 2 s. The deadline starts at the client's `initialized` notification on a revision before 2026-07-28, and at the first request on 2026-07-28, whose requests carry their roots in their own metadata. The server MUST ask for the roots outside any tool call, so a client on an earlier revision that sends them only on request is still heard. The first binding MUST be one atomic step: when two sources or two clients race, one binding wins and stays for the session (FR-028). Each candidate MUST pass the containment check of FR-055. (Source: design plan §8, steps 1 and host notes; capability `project-session`; plan review rounds 1 and 2; security review S2, S7.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-027",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 264,
+        "ref": "FR-027",
+        "text_sha256": "0077e8bab10eaa9c7e067e84677c8231c5432904be4b9e32996c7d01f532c16e",
+        "text": "**FR-027**: `project.open` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. With no argument it MUST report the bound project; with an absolute folder it MUST bind the session to that folder when none is bound and the folder holds a record. A call that names the folder already bound MUST return `ok` with the bound project's payload, its `source` unchanged. Its payload MUST name the project root, the source that set it, and whether the project is read-only. Its input and payload contracts MUST have one TypeSpec source. (Source: catalogue `project.open`; capability `project-session`; ADR-0017; 011 FR-057.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-028",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 265,
+        "ref": "FR-028",
+        "text_sha256": "657b862538267466b6a7052b36335828d323142494ee28b34af77eaffbfcf9fd",
+        "text": "**FR-028**: `project.open` MUST be refused with a reason and a next action, never a raised error, in two cases: - the folder holds no record. The next action MUST be `flow.guide`. The GROUND spec's change that registers its create tool names that tool here as the next action (FR-053); - a project is bound and the folder is a different one. The session keeps its project, and the reason says to start the server in the other project. (Source: owner, 2026-12-03, clarify Q1 and Q2; 011 FR-064 refusal form; 008 next actions.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-029",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 270,
+        "ref": "FR-029",
+        "text_sha256": "1d7675e283b0daca18d5e1c790ac0a86fda6e804b65a5a07cebc999020c4a293",
+        "text": "**FR-029**: The server MUST read Codex's `codex/sandbox-state` capability when present, and report a read-only project in `project.open` from the profile of the client that made the call (FR-008). One client's sandbox state MUST NOT be reported to another. The server MUST NOT refuse a write tool for it, because gates and steering aren't security controls. (Source: design plan §8; design plan D3; ADR-0003; security review S7.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-030",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 274,
+        "ref": "FR-030",
+        "text_sha256": "8b91a9236859356ffcc0b6fc6c726762ebe2018d959f9883f8ca7cae46c787bb",
+        "text": "**FR-030**: Each resource and prompt MUST be an enhancement over a baseline tool that returns the same content. The server MUST list a resource or prompt only when its baseline tool is in the `mcp` view. (Source: ADR-0018; catalogue \"MCP resources, prompts and Apps\".)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-031",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 275,
+        "ref": "FR-031",
+        "text_sha256": "f7ae940a5e05a0519ae3990da4e648be5bf6ef5f959d0794fbf2178435706e49",
+        "text": "**FR-031**: A resource read or a prompt get MUST run as a call of its baseline tool through the chain, with surface `mcp`, so it gets the same validation, audit and provenance. (Source: 011 FR-022; constitution I.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-032",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 276,
+        "ref": "FR-032",
+        "text_sha256": "1d8bb028da33f88a91d8dce3a297df3fb345d2d5ad282caddeb63ae71683b16c",
+        "text": "**FR-032**: Phase 3 MUST serve `guide://stage/<stage>` resources and a `stage` prompt, shown as `/benchhand:stage`, over `flow.guide`, publishing spec 008's one guide source. A read of `guide://stage/<stage>` MUST call `flow.guide` with that stage as its optional `stage` argument, which spec 008 adds to its guide request. Until that argument exists, only the project's current stage MAY be served, and with no bound project no guide resource is listed. Once it exists, the server lists one `guide://stage/<stage>` for each stage of the shipped flow. For a stage other than the current one, spec 008 defines the answer as reference guidance, marked as not the current stage, with no live gate or transition advice for that stage. The server passes that answer on unchanged and holds no guide logic. The server MUST send the resource list-changed notification after a project binds. (Source: design plan §9, 008 FR-028, catalogue `guide-service`, lead ruling D1 of 2026-12-03, critique C5.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-033",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 277,
+        "ref": "FR-033",
+        "text_sha256": "41fe854b5a7bad58efa143e339424e300b86f1744aed2c59c8795ddd45ba811b",
+        "text": "**FR-033**: The server MUST serve the record as resources once `record.read` is in the `mcp` view. The typed record operations spec (epic `bhn-32ac`) owns `record.read`, and until it lands no record resource is listed. (Source: owner, 2026-12-03, clarify Q5; design plan Phase 3; catalogue `record-store`, `record-ops`.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-034",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 278,
+        "ref": "FR-034",
+        "text_sha256": "622179f6fb81d089d0eacb2d0e47e70913b0617cd536dd6157217a48f2e32e76",
+        "text": "**FR-034**: No guidance or workflow step MAY depend on a resource or prompt reaching the model. (Source: 008 FR-033; ADR-0018.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-035",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 282,
+        "ref": "FR-035",
+        "text_sha256": "7ac9ce68e42a720c3e67de9b5e2fd9820a29a66c4128c7614a5496c66587a99c",
+        "text": "**FR-035**: The server MUST bind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` from their registry entries to spec 004's operations, and turn each typed outcome into an envelope with spec 008's builder. The replay outcomes MUST follow User Story 4, scenario 2. `jobs.start` MUST sit behind the feature flag `jobs-start` on its spec 004 descriptor. That flag is off by default until Phase 4. With the flag off, `jobs.start` MUST NOT be listed or callable. This spec MUST NOT bind a `jobs.start` body, and no shipped registry MAY hold `jobs.start`'s entry, until its descriptor carries that flag. `jobs.status`, `jobs.result` and `jobs.cancel` MUST NOT wait on `jobs.start`. (Source: bead `bhn-3ca0.1`, 004 FR-021, FR-046, FR-047 and LD2; 011 FR-013; lead ruling D2, 2026-12-03.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-036",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 283,
+        "ref": "FR-036",
+        "text_sha256": "cfd3b0288cc4d30a28a095bcc045eed1135b78ee41af64712c214e601be39d3c",
+        "text": "**FR-036**: A job MUST keep running when its starting call drops or its client disconnects, and a later connection MUST fetch its status and result by id. (Source: 004 FR-029, FR-030.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-037",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 284,
+        "ref": "FR-037",
+        "text_sha256": "fd577faf2fa9479dc10354ecda6bc5c5925aeee8c8ec83f7eb696d868859ea00",
+        "text": "**FR-037**: The `jobs.result` call MUST get its own audit entry and stamp, and the kept result inside it MUST keep the RFC 8785 sha256 its finaliser wrote. (Source: 004 FR-049; 011 A4; bead `bhn-3ca0.1`.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-038",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 288,
+        "ref": "FR-038",
+        "text_sha256": "dc300457080774422efc48082bf1f3ae9b1a60512a72244b82f58deb81333711",
+        "text": "**FR-038**: The server MUST refuse a request message over its request bound before parsing it whole, without reaching the chain, and keep serving. The bound is the registered limit `server.max_request_bytes`, default 2 MiB, ceiling 32 MiB. It MUST be at least the argument bound the chain enforces plus 64 KiB, so that arguments between the two get the chain's audited `chain.validation.arguments_too_large` refusal. A lower value MUST be refused at start with `settings.limit_out_of_range`. A refused request MUST get the JSON-RPC error `-32600` with `data.code` `server.request_too_large` when its `id` is readable in its first 64 KiB. Over HTTP the response has status 413 and the same body. The bound in force MUST be the only request bound on each transport: no library default MAY refuse a smaller request first. (Source: 011 FR-069; epic `bhn-3ca0` note; ADR-0024; CWE-400.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-039",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 289,
+        "ref": "FR-039",
+        "text_sha256": "233e5f7bbd09cc0832f44b21d2f281674af8accba52ec78ce3dc983eaa719ce9",
+        "text": "**FR-039**: The server MUST run at most `server.max_in_flight_calls` calls at once, default 8, ceiling 64. Further calls MUST wait in arrival order, at most `server.max_waiting_calls`, default 64, ceiling 1024. A call beyond that MUST get the JSON-RPC error `-32000` with the message and `data.code` `server.busy`, logged on stderr, over HTTP in the response body. Resource reads and prompt gets are calls of their baseline tools and count against both budgets (FR-031). Four call outcomes get no audit entry, and the phase doc MUST name each: the `server.busy` refusal, a request over the request bound (FR-038), a waiting call that its client cancels before it is admitted, and a call still running when the server exits (FR-006). (Source: 011 FR-069; ADR-0024; CWE-770; checklist transport CHK007 to CHK009.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-040",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 290,
+        "ref": "FR-040",
+        "text_sha256": "9822481e7912019b29a2a8d9c93d06770985471e2d14bb5b566b878083be204e",
+        "text": "**FR-040**: Every `server.*` limit MUST be registered in spec 009's limit registry. Every layer follows spec 009's plain precedence within the entry's ceiling, with `--limit` above the project's file for the life of the process (009 FR-072, FR-074). A project's values MUST apply whenever its project binds, at start or later through a root, the working directory or `project.open`, as part of the binding snapshot of FR-056. Two limits never rise above their startup values, because the HTTP body cap and the worker pool are fixed at start: `server.max_request_bytes` and `server.max_in_flight_calls`. The FR-038 cross-check MUST compare the request bound with the argument bound of the chain that the binding installs. A project value that fails that cross-check MUST be ignored for that limit only, with `settings.limit_out_of_range`, and the binding goes ahead. A project file that fails spec 009's loader check (009 FR-073) is a different case: the binding is refused with the loader's findings, and the session stays unbound. (Source: ADR-0024 decisions 2 and 3 and its amendment, ADR-0026, plan review rounds 1 and 2, critique C2, task review T4.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-041",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 294,
+        "ref": "FR-041",
+        "text_sha256": "1f26a92991b8bf08ff4d5c87dbd2de5e1c6624a18d0ba6fb16f39536f6ec9b97",
+        "text": "**FR-041**: With `--http`, the server MUST serve MCP's streamable HTTP transport on a loopback address only, never on another interface. Phase 3 MUST offer no option that sets the listen address. (Source: owner, 2026-12-03, clarify Q3; ADR-0010; design plan §3.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-042",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 295,
+        "ref": "FR-042",
+        "text_sha256": "a584f147dd56012cfc3c12d0c6db1c571aaa149dc1af3a3a0e4b0c3917e96040",
+        "text": "**FR-042**: With `--http`, every request MUST carry a bearer token, made at start from a secure random source. The server MUST refuse these requests before any MCP handling: - a request without the token, or with a wrong one; - a request whose `Host` isn't `127.0.0.1:<port>` or `localhost:<port>`; - a request with an `Origin` header other than `http://127.0.0.1:<port>` or `http://localhost:<port>`. A request with no `Origin` header, as native clients send, passes this check. The token MUST be written only to a file private to the user, mode 0600, and never put in a URL. FR-063 keeps it out of every other sink. (Sources: ADR-0010 consequences, design plan §3, MCP transport security, constitution X, CWE-346 and CWE-352; security review S5.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-043",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 304,
+        "ref": "FR-043",
+        "text_sha256": "7e995eecf4e9bc7df07dfb9efe89de588f741709cf4ba24e37b20b5f98e5b70b",
+        "text": "**FR-043**: The server MUST define the boundary of spec 011's telemetry slot: it carries only the fields of 011 FR-066's allowlist. Nothing MAY leave the machine unless the user's own file enables an exporter; a project's file MUST NOT enable one. Phase 3 ships no exporter, so the slot passes every call through unchanged. (Source: 011 FR-054, FR-066; ADR-0024, decision 5; constitution X.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-044",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 308,
+        "ref": "FR-044",
+        "text_sha256": "d67e0ca7714770baf8650755756a0a33d519674cb0f341f8942be0661e3e1691",
+        "text": "**FR-044**: The server's acceptance MUST call every tool of the `mcp` view through a scripted stdio client. It MUST first check that view against the expected Phase 3 tool inventory, which the phase doc lists: a missing tool and an unexpected one each fail the run. Each tool gets: - one valid call from a named fixture state, with its expected status and payload, never `tool.not_built`. A call that changes the record runs on its own fresh fixture copy; - one invalid variant generated from its input contract, which MUST give the chain's validation finding and leave no effect of the body. In these healthy fixtures each call MUST have an envelope that validates, its audit entry and its stamp. The named failure outcomes are tested apart: a provenance warning in place of a stamp (008 FR-045) and an audit append that fails (011 FR-068). (Source: 011 FR-056, FR-060, SC-002; critique C9; task review T3.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-045",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 313,
+        "ref": "FR-045",
+        "text_sha256": "361e784983ca423460c4c59b7b1ac9895a60d0268eff3a4b10ea874b86e9b5cb",
+        "text": "**FR-045**: The acceptance MUST show that a server start with a body lacking a descriptor is refused. (Source: 011 FR-056, SC-001.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-046",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 314,
+        "ref": "FR-046",
+        "text_sha256": "4a5646214b23c8327825462679d123da70088c2070ad37a36bb1820fd8ae0af7",
+        "text": "**FR-046**: The acceptance MUST run once per supported protocol revision of FR-007, and MUST use mock client profiles for the capability cases. (Source: ADR-0008, consequences; ADR-0009.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-047",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 315,
+        "ref": "FR-047",
+        "text_sha256": "5e3cddc7295a63e2f4a401dc20d7ca498e3214acf701739945a04d9d3712022b",
+        "text": "**FR-047**: Removed (ADR-0026).",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-048",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 319,
+        "ref": "FR-048",
+        "text_sha256": "63442456df808be44fc9a165677ce6d6a8d0433db1baba8cfe95e25ba49c0421",
+        "text": "**FR-048**: `contracts.describe` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. Given a published schema's `$id`, it MUST return that schema. Given an enumerated field of a published schema, it MUST return the field's accepted values. It MUST read only the schemas bundled with the installed package, and MUST refuse an `$id` or field that isn't published, with a reason and a next action. Its input and payload contracts MUST have one TypeSpec source. (Source: owner, 2026-12-03, clarify Q5; ADR-0017; ADR-0018; 011 FR-057.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-049",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 320,
+        "ref": "FR-049",
+        "text_sha256": "4346dae6357266805300e0925157996fc5cf1586785da031d4ddcd130d792eb4",
+        "text": "**FR-049**: The server MUST serve the published schemas and the accepted values as resources over `contracts.describe`, by FR-030 and FR-031. (Source: owner, 2026-12-03, clarify Q5; design plan Phase 3; catalogue `record-ops`.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-050",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 321,
+        "ref": "FR-050",
+        "text_sha256": "f9edbfea564c71942043cb6a1734239cdff581b2ffd84dfaddeb5905b71ac4d6",
+        "text": "**FR-050**: With `--http`, every client of one server process MUST share its one session: its project, its jobs and its retrieve handles. A job started by one client MUST answer `jobs.status`, `jobs.result` and `jobs.cancel` from another. (Source: owner, 2026-12-03, clarify Q3; ADR-0004; 004 FR-030, FR-031; bead `bhn-3ca0.1`.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-051",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 322,
+        "ref": "FR-051",
+        "text_sha256": "8fb63212c3147371ab7320c5e74f9f3b0f3a2474b86bdba1c68a4606e17fa2fe",
+        "text": "**FR-051**: The acceptance MUST include the second-connection cases of User Story 7 over `--http`. In Phase 3 the job MUST be started through spec 004's job service of the same session, because `jobs.start` is off. Starting it through MCP, and the `jobs.start` replay cases, belong to Phase 4. (Source: bead `bhn-3ca0.1`; 004 FR-030; lead ruling D2; plan review round 1.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-052",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 323,
+        "ref": "FR-052",
+        "text_sha256": "9a361806796e504be1937f4f1cdafc9ac2198bd49b42c3b1b19d89061faa8cf5",
+        "text": "**FR-052**: The server MUST NOT read a project's record files itself to serve a resource. Every record resource MUST go through `record.read` (FR-031). (Source: owner, 2026-12-03, clarify Q5; 011 FR-022.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-053",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 324,
+        "ref": "FR-053",
+        "text_sha256": "2e7ba0c399e8afe06d857b82741255ae81ba83e5b68644b24dc7472348393f3f",
+        "text": "**FR-053**: This spec MUST NOT declare a tool that creates a project's record. (Source: owner, 2026-12-03, clarify Q1.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-054",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 328,
+        "ref": "FR-054",
+        "text_sha256": "dfbae702dd034569611fcae415058fc36e9ecbc1dfc6bc2929c57340bb4059c5",
+        "text": "**FR-054**: The provider host the server uses MUST come from the binding snapshot (FR-056), built by spec 009's loader and spec 010's host. Provider authority comes only from installed plugins and the user's `providers.manifests`, and the project narrows it with `providers.select` (010 FR-074; ADR-0026, decision 6.1). Only that runnable selection warms (FR-003). A provider that only a project's manifest names, or one that isn't selected, MUST cause no install, build, warm-up or spawn. The server adds no provider trust store, hash pin or sandbox. (Source: security review S1; critique C8.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-055",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 329,
+        "ref": "FR-055",
+        "text_sha256": "2377b16277a100a370146d4f977a166f9cd48b5ef5764b83557deb1a53e29a2e",
+        "text": "**FR-055**: `--project`, a `file:` client root and `project.open` MUST only select a canonical folder. None of them sets a named root: only the edge or the provider host supplies those (FR-018). A candidate holds a record only when spec 003's product file, with its links resolved, is a regular file inside the resolved folder. A candidate that is malformed, or whose product file is a special file or resolves outside the folder, MUST be refused without reading that file. `contracts.describe` and its resources MUST look a schema up by its exact `$id` or URI in the packaged schema inventory: no `$id` is fetched, and no pointer becomes a file path. (Source: security review S2.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-056",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 330,
+        "ref": "FR-056",
+        "text_sha256": "d234d8e44eaf3696ca138de8ed3a280ffd116cb182fb9f7099e7c5094ffabe5b",
+        "text": "**FR-056**: A binding, at start or later, MUST publish one snapshot through spec 009's edge builder: the loaded configuration, the resolved limits with the process's `--limit` values on top, the registry and chain that `build_chain` binds to that project (FR-019), the provider host of FR-054, and the request budget. The snapshot and the binding MUST be swapped in one step. A call MUST read the snapshot once, when it is admitted, and keep it to the end, so no call mixes two configurations. (Source: critique C2; task review T4; 009 FR-072 to FR-074.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-057",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 331,
+        "ref": "FR-057",
+        "text_sha256": "887cc259119108051e56113f98bedeedf83ba69f3aaddb869e6d6a11114235fc",
+        "text": "**FR-057**: The original argument bytes of a call MUST travel with the request they came from, owned by the server, and be freed when that request ends: answered, refused, cancelled or disconnected. A table keyed by request id, if one is used, MUST refuse with a protocol error a second request whose `id` is still in flight in the same logical session. The reader MUST hand the SDK the placeholder before the SDK parses or validates the arguments, and MUST NOT parse the arguments a second time. A line that isn't JSON gets the JSON-RPC error `-32700`, and a `tools/call` whose `name` isn't a string gets `-32602`. Every `arguments` value that the outer scan can delimit reaches the chain's parser (011 FR-036, FR-067). (Source: security review S4.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-058",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 332,
+        "ref": "FR-058",
+        "text_sha256": "eb263e9483833ecff4ef9411d195e74237da6abb751f42ef1df4bc371fd4fccc",
+        "text": "**FR-058**: The request memory the server holds MUST be bounded. It holds at most `server.max_in_flight_calls` plus `server.max_waiting_calls` requests, each within the request bound. An HTTP body being read counts as a waiting call, so a body beyond the waiting budget gets `server.busy` before it is read. An over-bound stdio line MUST be discarded without being kept, and reading resumes at its next newline. End of input during the discard starts shutdown as usual. (Source: security review S3; ADR-0026.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-059",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 333,
+        "ref": "FR-059",
+        "text_sha256": "53f5add6e9abf6ea0133027a957dd6a7e7bbf64bdf331ad5d4a4f7e2f4b35441",
+        "text": "**FR-059**: The chain the server builds MUST carry spec 001's stage check in its policy slot, through spec 011's swap (bead `bhn-ibwg`). Until that swap lands, the default refusal of `seal`, `freeze` and `release` calls stays, and the server adds no stage rule. The acceptance MUST show over MCP that `version.seal` is refused out of stage without running its body, and reaches its operation at a permitted stage. (Source: critique C4; 011 FR-040.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-060",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 334,
+        "ref": "FR-060",
+        "text_sha256": "1f43a0f60907b9f7fd843f5960529760e74a08c17a69de65174fa7156f5c1c17",
+        "text": "**FR-060**: A resource read or a prompt get MUST return its baseline call's envelope as one JSON text content, in the compact form of the tool result's text block, whatever its status, so a refusal keeps its reason and next action. An unlisted resource URI MUST get the JSON-RPC error `-32002`, and an unlisted prompt name `-32602`, with no chain call. Parity with the baseline tool (SC-009) compares the two envelopes with their call-specific fields left out: `provenance`, and the retrieve handle in `truncated`. (Source: critique C6; task review T10.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-061",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 335,
+        "ref": "FR-061",
+        "text_sha256": "1235e54080bd347717eeac6ce333139565acc4d2880294676a924700eb9adc44",
+        "text": "**FR-061**: The acceptance MUST include the chat-only slice of SC-010. A scripted client on a mock chat-only profile (FR-046) goes from `flow.guide` through one `record.write_decision` to one `flow.transition` with `channel: chat`, through MCP tools only. Spec 012 owns the `channel` argument. (Source: design plan Phase 3; checklist api CHK021.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-062",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 336,
+        "ref": "FR-062",
+        "text_sha256": "6e1177c3eefebf42c27f579ad417c532fd29fe4a3bafcc252e982aba428d55e3",
+        "text": "**FR-062**: At the Phase 3 gate, the `mcp` view MUST hold no tool of a later phase and no tool whose body isn't built. A body not yet built MUST be bound as the registry's hidden placeholder (`PlaceholderBody`), never as a listed body that answers `tool.not_built`. Each tool's owning spec does that for its own tools, and this spec adds no second allowlist. (Source: critique C3; task review T8.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-063",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 337,
+        "ref": "FR-063",
+        "text_sha256": "9d950acab95bccacd80865cc99db85a3063ee36de7876f9c1707a31031e6cc30",
+        "text": "**FR-063**: The `--http` bearer token MUST stay in the transport. It MUST NOT reach a call context, an envelope, a finding, a provider's environment, the audit, telemetry or a log. Transport refusals MUST use fixed codes and server-owned fields, never a request header or body. The HTTP server's access log MUST be off. A test MUST check that the generated token is absent from each of those sinks after a successful call, a refused request and a handler fault. (Source: security review S5; constitution X.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-FR-064",
+      "source": {
+        "kind": "fr",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 338,
+        "ref": "FR-064",
+        "text_sha256": "7167615e9707cc0850a97b5fd04395cafa318c3ea9726748bed4fe7d2decaf87",
+        "text": "**FR-064**: Before the Phase 3 review, the dev probe MUST show that a dotted tool name reaches the model in each host tested at release, and the phase doc MUST link that result. (Source: Assumptions; ADR-0016; task review T9.)",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-001",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 354,
+        "ref": "SC-001",
+        "text_sha256": "56de95af3141bf5195c210929f5556677604e6854eb3f13c8a99d47f992c275f",
+        "text": "**SC-001**: In the conformance run, the `mcp` view equals the expected Phase 3 inventory, and 100% of the calls to its tools give their expected outcome of FR-044, with an envelope that validates against the tool's output schema, an audit entry and a stamp. 0 calls give a protocol error or `tool.not_built`.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-002",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 355,
+        "ref": "SC-002",
+        "text_sha256": "268d70db1bd5e79f6842fb68b1e62997bc7478fdadfb77a4754d54b299d9ef70",
+        "text": "**SC-002**: The tool list equals the registry's `mcp` view in 100% of runs: 0 `admin` tools listed, 0 tools missing, and every listed schema structurally equal to its parsed bundled schema.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-003",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 356,
+        "ref": "SC-003",
+        "text_sha256": "48d1c14d9ca314fba59f8b6bb6f85b25aa98e81e64f3b70e646cb1ec5730087d",
+        "text": "**SC-003**: 100% of server starts with a body lacking a descriptor exit non-zero and list no tool.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-004",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 357,
+        "ref": "SC-004",
+        "text_sha256": "1e812b1fc50750f193ada01df314d88ed807aa7c342057cdebfb6997cd49cb98",
+        "text": "**SC-004**: With warm caches on the CI runner, the server answers `initialize` within 3 s of process start in 95% of 20 runs (estimate, to be measured). With a synthetic warm-up held open, `initialize` and a call that needs no provider both finish before it is released.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-005",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 358,
+        "ref": "SC-005",
+        "text_sha256": "08d31e4e899b8c68703b94f5e1f621174e8e54b9c2574e5f9995f9eb61e57582",
+        "text": "**SC-005**: After end of input, SIGTERM, SIGINT or SIGHUP with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, across 20 runs of each. With a blocked call or job operation, the server exits by the exit deadline of FR-006, and no process of the session remains once the supervisors' TERM-to-KILL grace after that exit has passed.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-006",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 359,
+        "ref": "SC-006",
+        "text_sha256": "a492350a9970648530810d9c7207591cbce462477db71082a9f80ca3f3f49f8f",
+        "text": "**SC-006**: Over the conformance run, stdout holds 0 bytes that aren't protocol messages.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-007",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 360,
+        "ref": "SC-007",
+        "text_sha256": "3bdbf125c9b8fc340c904b9caa352c741a2953bddbb8351e88e42fd99014700b",
+        "text": "**SC-007**: Removed (ADR-0026).",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-008",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 361,
+        "ref": "SC-008",
+        "text_sha256": "cd23bc8eaad4a0db86bdc6e7eb04ef8eb0404bd7eac83e9ebba3753fcf9ae8a1",
+        "text": "**SC-008**: The jobs scenarios of User Story 4 pass: a dropped call and a reconnect fetch status and result by id, and a cancel from a second connection ends the job. In Phase 3 the job is started through spec 004's job service; the `jobs.start` replay scenario passes in Phase 4.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-009",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 362,
+        "ref": "SC-009",
+        "text_sha256": "a92e40b76495b0a0b20e773158924369b45dff5c992b1cc54efff8cf1c31c777",
+        "text": "**SC-009**: Each resource and prompt's content equals its baseline tool's result for the same project under the comparison of FR-060 in 100% of the cases tested, a success, a refusal and a cut result among them, and each read has its own audit entry and stamp.",
+        "spec": "014"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S014-SC-010",
+      "source": {
+        "kind": "sc",
+        "file": "specs/014-mcp-server/spec.md",
+        "line": 363,
+        "ref": "SC-010",
+        "text_sha256": "7180302f83db256314580564eac995750837142574b534a70fec4a4432f899d3",
+        "text": "**SC-010**: A scripted client on the chat-only profile goes from `flow.guide` through one record write to one `flow.transition` with `channel: chat`, through MCP tools only (FR-061).",
+        "spec": "014"
+      },
+      "report_only": false
+    }
+  ]
+}

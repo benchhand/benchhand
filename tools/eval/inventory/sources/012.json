@@ -1,0 +1,1818 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "total": 138,
+    "by_kind": {
+      "acceptance-scenario": 35,
+      "edge-case": 13,
+      "fr": 73,
+      "sc": 10,
+      "user-story": 7
+    },
+    "specs": {
+      "012": {
+        "stories": 7,
+        "scenarios": 35,
+        "edge_cases": 13,
+        "frs": 73,
+        "scs": 10
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "S012-US1",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 107,
+        "ref": "US1",
+        "text_sha256": "6b787954fc870f692e84e2bcc891a0dcf38ce4ec085745798cc20aad5e0ad808",
+        "text": "User Story 1 - The engine records every gate decision through one request (Priority: P1)",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US1-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 122,
+        "ref": "US1 scenario 1",
+        "text_sha256": "15625379a04b95aa0fba0e35f03186fe54af6b646dae7007a125e158d5868f04",
+        "text": "**Given** an empty decisions folder, **When** the engine records its first decision, **Then** the file is `DR-001-<slug>.md`, its front matter `id` is `DR-001`, and the index lists it.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US1-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 124,
+        "ref": "US1 scenario 2",
+        "text_sha256": "acceede707d73166ce59baa8e53aa0f27db9fa22f136fcb3986c136b8bc721d5",
+        "text": "**Given** decisions DR-001, DR-002 and DR-005, **When** the engine records a new decision, **Then** it is DR-006.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US1-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 125,
+        "ref": "US1 scenario 3",
+        "text_sha256": "f2566fd744c5e1113b8e0f18a2808bbee9bfb55ee4877356e637a31d78de95eb",
+        "text": "**Given** a human gate under mode `ask`, **When** the request carries `approval {channel: chat, by, quote}`, **Then** the decision records that channel, who and the quoted words, and the transition `from` and `to`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US1-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 127,
+        "ref": "US1 scenario 4",
+        "text_sha256": "be48fb84b30c3319d5e67100a764d83e53b838c056c7401f2b3e36aac066e112",
+        "text": "**Given** a human gate, **When** the request carries channel `form`, or a quote that is only whitespace, **Then** it is refused, the refusal names the field, and no file changes.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US1-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 129,
+        "ref": "US1 scenario 5",
+        "text_sha256": "1f61f11df1d4760fea70595e1eec1e0059c5426809aa022fa7b64562bef3e1d9",
+        "text": "**Given** a provisional decision, **When** the user names a VOID with `approval {channel: chat, by, quote}`, **Then** the `void` decision keeps that approval and cites the provisional; an engine VOID after a failing full check carries no approval.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US1-AS6",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 132,
+        "ref": "US1 scenario 6",
+        "text_sha256": "e982f78a415c456d7148669cb81f02d686cc6b2b3d341e88de96d2f7cc54b5c8",
+        "text": "**Given** a flow with two edges through one gate, **When** a decision approves one edge, **Then** it doesn't authorise the other.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US1-AS7",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 134,
+        "ref": "US1 scenario 7",
+        "text_sha256": "95552ce8b9d4c61d468aa6319d19b1560361c7565b81a3a59f60418058b15453",
+        "text": "**Given** a decision in the record for a backward gate the flow doesn't declare, **When** validate runs, **Then** one finding names the decision and its transition; the same decision sent to the writer is refused.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US1-AS8",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 136,
+        "ref": "US1 scenario 8",
+        "text_sha256": "c5f7524c7099a6730206666bc423cfd2196b50b95b582a949f56ece82b3e3f7d",
+        "text": "**Given** a hand edit of `hw/decisions/index.md`, **When** the next decision is written, **Then** the index is regenerated from the decisions.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US1-AS9",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 138,
+        "ref": "US1 scenario 9",
+        "text_sha256": "d6499a8752244146d7699bf6793b19c7defaf19ac866a5c85ebf4b982fcd5d3c",
+        "text": "**Given** a frozen version at stage `release`, **When** the user approves the release gate, **Then** the writer records a gate decision with no `transition` and validate reports nothing; the same decision without a transition for any other gate is refused by the writer and reported by validate (FR-054).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US2",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 144,
+        "ref": "US2",
+        "text_sha256": "f66d519882867966da5d411fb4219b920f5e08e24d8be88c42d0a2662fb5e894",
+        "text": "User Story 2 - A provisional step is recorded only on passing, current fast checks (Priority: P1)",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US2-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 157,
+        "ref": "US2 scenario 1",
+        "text_sha256": "93f7088c491cd0b8de78b0feef375849f1e5993f6ba720f24bbf74500613976e",
+        "text": "**Given** passing, current fast checks for version v3, **When** the provisional step runs for v3, **Then** one provisional decision with channel `auto` cites the evidence.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US2-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 159,
+        "ref": "US2 scenario 2",
+        "text_sha256": "45ba8d282bbf6609d41f461934e27c3128707cb3fedb099f15cda2e280790ddf",
+        "text": "**Given** that decision, **When** the same step runs again for the same gate and version, **Then** nothing is written and the existing decision is returned.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US2-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 161,
+        "ref": "US2 scenario 3",
+        "text_sha256": "86190ab5dc4eced9bdc231620d49f12590c2570b1fdbfbfca169620bd5038263",
+        "text": "**Given** a failing fast check, or a passing one whose input fingerprints no longer match, **When** the step runs, **Then** it is refused, and `next_actions` names the check to run.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US2-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 163,
+        "ref": "US2 scenario 4",
+        "text_sha256": "63ec064e450d41f52399645335b1714e14fe89051097f1dd6f66172401e21934",
+        "text": "**Given** a step without `version`, or one with an `approval`, **When** it is sent, **Then** it is refused.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US3",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 167,
+        "ref": "US3",
+        "text_sha256": "84e440722d161cb3856aee28541aa5950a1de6955117870c3bc0a34f07b05bf4",
+        "text": "User Story 3 - An approval names what it covers, and a change reopens only that (Priority: P1)",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US3-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 182,
+        "ref": "US3 scenario 1",
+        "text_sha256": "ef22a0f031ab21f49a451b0b667f7f78bffee3f90f660bba8d94a4c3ec5eefdc",
+        "text": "**Given** a record whose approved version holds two interfaces and one part, and no item of the other six kinds of FR-058, **When** the gate is approved, **Then** the decision lists exactly those three items with their kinds, ids and fingerprints; the request names no items.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US3-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 185,
+        "ref": "US3 scenario 2",
+        "text_sha256": "fa5a4c71445525514b351b73abe2b8d4cdaddf3898e83a1450a7538f3acd8d42",
+        "text": "**Given** an approved item, **When** one byte of a file it relies on changes, **Then** its fingerprint changes; a touched modification time with the same bytes keeps it.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US3-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 187,
+        "ref": "US3 scenario 3",
+        "text_sha256": "c9d9e24db00233cd89a110b7772eedcb5a0585e9f5416fd774b27b2b785f99d7",
+        "text": "**Given** an approval, **When** an evidence file it relied on changes and the record is reloaded, **Then** the approval no longer authorises the advance.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US3-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 189,
+        "ref": "US3 scenario 4",
+        "text_sha256": "5f2f664185ee52f5fd3e9b68c05d5c07d4b5b0d3c455592326137a523f2b9e9b",
+        "text": "**Given** two approved interfaces, **When** one changes, **Then** only that one is `changed_since_approval`, and `flow.stage` is unchanged.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US3-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 191,
+        "ref": "US3 scenario 5",
+        "text_sha256": "5c0be2b1440353095acedf89531c8d51d93635de86861fbf2e15ca08926f3a09",
+        "text": "**Given** an approval, **When** a new part is added, **Then** it is an addition for the current stage's checks and the next gate, and no earlier stage reopens.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US3-AS6",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 193,
+        "ref": "US3 scenario 6",
+        "text_sha256": "df0c6c096cf2a9893b723ffdc1e67a3ae37a4af1e8aee4c7cba7eb335c568189",
+        "text": "**Given** a `reapproval_scope` in `flow.yaml` that doesn't compile, **When** the flow loads, **Then** loading fails with a finding that names the expression.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US3-AS7",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 195,
+        "ref": "US3 scenario 7",
+        "text_sha256": "69227803123390b169c7e2acaecb3bab56e82b9eb6e35f81029aef47af9ce046",
+        "text": "**Given** an approved version with no item of the kinds of FR-058, **When** the gate is approved, **Then** the decision records `scope` with an empty `items` list, needs no confirmation, and isn't listed as an unscoped decision; a migrated decision with no `scope` key is (FR-057).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US4",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 201,
+        "ref": "US4",
+        "text_sha256": "9d983cda0a73bafb6bda5c4a17b1da8baa67caf60670367bdfeabe7c76fc813a",
+        "text": "User Story 4 - The next human gate confirms each changed item, and a freeze waits for it (Priority: P2)",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US4-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 213,
+        "ref": "US4 scenario 1",
+        "text_sha256": "e485d3a5eba355129db064336c0a0017b6bb09e1731b9653f5c5c30d63c73c12",
+        "text": "**Given** one item `changed_since_approval`, **When** the next human gate is reached, **Then** the gate lists the item with a diff against the approved values.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US4-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 215,
+        "ref": "US4 scenario 2",
+        "text_sha256": "4c166ccbcf4ca0fef701b77b96f5187bdb086b7cb6ea3a2d0aa2bcbcafdd5f8c",
+        "text": "**Given** that gate, **When** the user approves it, **Then** the new decision re-approves the item with its new fingerprint and cites the original decision.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US4-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 217,
+        "ref": "US4 scenario 3",
+        "text_sha256": "13d7cd31635eacb672e0aec6ea8e1a10712c0e16ce427b179661adc015f887d6",
+        "text": "**Given** an unconfirmed item, **When** a freeze is asked for, **Then** it is refused and the refusal names the item; after the confirmation the freeze goes through.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US4-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 219,
+        "ref": "US4 scenario 4",
+        "text_sha256": "4ee2c97d3678b555fde6dcf0bce1b4e945d78ba5f2d6b8875bb5b1126c882f75",
+        "text": "**Given** the unconfirmed-items service, **When** it is read before and after the confirmation, **Then** it lists the item before and nothing after.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US4-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 221,
+        "ref": "US4 scenario 5",
+        "text_sha256": "bacfebe5a1754439ff2decec4f8780870f3009fbb012743978db8e5c67c08883",
+        "text": "**Given** an approved part that is deleted, **When** a freeze is asked for, **Then** it is refused naming the part as `removed`; after the next gate's approval confirms the removal, the freeze goes through (FR-056).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US5",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 226,
+        "ref": "US5",
+        "text_sha256": "179c1a334621895af8c615f12173e17a11558249ead495ef4aaf8693293a9945",
+        "text": "User Story 5 - Migrated gate approvals are confirmed at the next human gate (Priority: P2)",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US5-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 240,
+        "ref": "US5 scenario 1",
+        "text_sha256": "a9e0fb8265a0b3bb83a02fbf0a813bf792b068a206cc1f15cf2718db32f31753",
+        "text": "**Given** a migrated record, **When** it is reloaded, **Then** the engine finds the former gate approvals and treats each as covering no items.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US5-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 242,
+        "ref": "US5 scenario 2",
+        "text_sha256": "ba192dbee8a01f607324b34381fe0aeef69b300d3817e212f7d251203e2990e3",
+        "text": "**Given** the next human gate, **When** its gate card is built, **Then** it lists the former gate approvals and not the ordinary design decision.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US5-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 244,
+        "ref": "US5 scenario 3",
+        "text_sha256": "32f8f39ba758a94fa49b73e866c1f27b53eca32931c6af2054b1dc048234734c",
+        "text": "**Given** that gate, **When** the user approves it through `flow.transition`, **Then** the decision written lists the migrated decisions it confirmed in its `confirms` field.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US5-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 246,
+        "ref": "US5 scenario 4",
+        "text_sha256": "8302e852bd330ac373039aea81aa0b6bb4ed94abd7fdec6ba1a3339475a63968",
+        "text": "**Given** an unconfirmed migrated decision, **When** a freeze is asked for, **Then** it is refused and the refusal names the decision.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US6",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 251,
+        "ref": "US6",
+        "text_sha256": "6f380f09d1e511519471347738bf1598b5f5a621eab20c284658cd8405b7187b",
+        "text": "User Story 6 - Decisions are retitled, superseded and rewritten without broken citations (Priority: P2)",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US6-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 264,
+        "ref": "US6 scenario 1",
+        "text_sha256": "8992db27870ca007efa93f0db8c34dd7e1b206827a7ee8923dbd7a9bde3f475c",
+        "text": "**Given** a decision cited from another document and from the index, **When** it is retitled, **Then** its file is renamed, every link to the old name is rewritten, and the index is regenerated.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US6-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 266,
+        "ref": "US6 scenario 2",
+        "text_sha256": "db7dacb582488618806a32c00c1a454cde75f2b64aafcd7c3bc797940cd38b98",
+        "text": "**Given** a design decision, **When** its status changes to `superseded` with `superseded_by`, **Then** the decision is rewritten through the same call and validates.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US6-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 268,
+        "ref": "US6 scenario 3",
+        "text_sha256": "3d0d66f75169c46c9aebb79873e51c99fce56b1a039163407a371c9002fe9e78",
+        "text": "**Given** a superseding decision, **When** it is rewritten in place, **Then** the superseded decision stays valid.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US6-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 269,
+        "ref": "US6 scenario 4",
+        "text_sha256": "285cd5568acc201ccae1fd79924894a407e0cd8880a3820920290909081c9697",
+        "text": "**Given** decisions DR-001 to DR-004, **When** DR-002 is rewritten, **Then** it keeps the number DR-002; the next new decision is DR-005.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US7",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 274,
+        "ref": "US7",
+        "text_sha256": "f4c599f7e131703ef9458d348e05aab6496289851aafbffbcb38be60ffdfaab9",
+        "text": "User Story 7 - A design decision holds several chosen options and a carry-forward disposition (Priority: P3)",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US7-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 285,
+        "ref": "US7 scenario 1",
+        "text_sha256": "1b9023629527f82f8dc5f6567feb439b35ab54b8c69198a3d3b0d125be377b0a",
+        "text": "**Given** a design decision with two chosen options and a carry-forward disposition, **When** it is written and read back, **Then** both are kept.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-US7-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 287,
+        "ref": "US7 scenario 2",
+        "text_sha256": "8de4f1285d1401f11d61a3c4be479a1ea683e34b79883cd0552ddaf417146747",
+        "text": "**Given** the contract change, **When** the contract check runs, **Then** it records a minor bump, and the migrate reference test still passes.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-1-dfd89b",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 294,
+        "ref": "edge case 1",
+        "text_sha256": "dfd89bb4625f3cc9b33ce841310df8405ecd85a648e2572a4612daa143baf282",
+        "text": "A request names a number that is taken: refused, and the directory is unchanged (REQ-1).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-2-83d8fc",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 295,
+        "ref": "edge case 2",
+        "text_sha256": "83d8fca4d7d3941b44bda14da8fb4f1c66f9bd4c523f5e7372c82f5d1f9cc4cb",
+        "text": "A number above 999: refused (oracle `test_a_number_above_999_is_refused`).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-3-f923b1",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 296,
+        "ref": "edge case 3",
+        "text_sha256": "f923b10da99853e384d7aa1af7a144d80a621e725bc6bd842cacf3caed3119c7",
+        "text": "Two decision files share one number: the reader refuses them, and the writer writes nothing until it is fixed.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-4-6e63d9",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 297,
+        "ref": "edge case 4",
+        "text_sha256": "6e63d9387f938460b3b71cb7ac4725a3a4cd199d961e6e7511fd024e6744c552",
+        "text": "A decision file that doesn't read: the writer still numbers after the highest number in any file name, so it never reuses the number of an unreadable file.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-5-14af15",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 299,
+        "ref": "edge case 5",
+        "text_sha256": "14af1508dab72886465d3dfef48ae29d44757dbd5158ce40f162a2d0265fb6be",
+        "text": "A user-named VOID with no provisional decision for that gate and version: refused.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-6-2521d7",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 300,
+        "ref": "edge case 6",
+        "text_sha256": "2521d73dfa8a8d17267a25efe23831b8efae174279f3981b5f81665a10c9ffe3",
+        "text": "A gate whose mode is `auto`: the engine records `channel: auto` and takes no approval; the design-freeze and release gates are never `auto` (`docs/contract/flow.md`, decided 2026-11-28).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-7-683a22",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 302,
+        "ref": "edge case 7",
+        "text_sha256": "683a2215618c6d141af3ab118bd5d7b5150d397a26f50971bba277a983f0a707",
+        "text": "Interval acceptance: the engine cites the accepting decision on the decided version, never one on an earlier version (REQ-4).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-8-ed7e75",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 304,
+        "ref": "edge case 8",
+        "text_sha256": "ed7e75dcac5b39c8e7c2db6f22dcbf72042ecfb5c6bc089356b2be903fd0e6fa",
+        "text": "An approved item that is deleted from the record: it is `removed`, with no current fingerprint, and the next gate confirms the removal explicitly (FR-056, assumption A-4).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-9-758c59",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 306,
+        "ref": "edge case 9",
+        "text_sha256": "758c599d239992dcebe971e9b4fb7a07df1f743e4915ed3c0c29915756ac0db5",
+        "text": "A file an item relies on is moved without a change of bytes: the fingerprint changes, and the item asks for re-approval (REQ-9).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-10-0ee942",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 308,
+        "ref": "edge case 10",
+        "text_sha256": "0ee942618635d9fb4ad4b94a1e65506d396e4e8ee551c86dc1b77406d1ba5c2b",
+        "text": "An item changes and is changed back before the next gate: its fingerprint matches again and it is `approved`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-11-535d3d",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 309,
+        "ref": "edge case 11",
+        "text_sha256": "535d3d09c5e6147641fb2cd5d6ab518d11175185e4d5dd2948e3c7e906edd1fc",
+        "text": "A decision edited by hand in a way the contract refuses: validate reports it; the writer refuses to update it until it reads.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-12-30f279",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 311,
+        "ref": "edge case 12",
+        "text_sha256": "30f27914210143acc08a8daf9cad63242099e75221c133e4f89438f20f2a052c",
+        "text": "A retitle whose new slug is the old slug: no rename, the title is rewritten.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-EDGE-13-460270",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 312,
+        "ref": "edge case 13",
+        "text_sha256": "4602709d06e8d0040614364d32d1595c911c07cf25535cb85b77c00b46f5094e",
+        "text": "A link in a code span or a fenced block: left alone (assumption A-6, research R7). Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, checklist data CHK005).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-001",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 322,
+        "ref": "FR-001",
+        "text_sha256": "9ff30a7613ab1abd86c4bdf61f3cc8e2ecdb65e220ed3f3a6c09812f27e47da1",
+        "text": "**FR-001**: The flow contract MUST publish `TransitionRequest`, `{to?, version?, decision?, approval?, listing_sha256?}`, as the request of `flow.transition`, and MUST remove `GateDecisionRequest`. `to` names the stage, `version` the built version, `decision` a `void` or spec 001's release marker (FR-062), `approval` the human channel, who decided and their words, and `listing_sha256` the gate listing the user saw (FR-065). The generated files and the reference pages MUST follow. Superseded by FR-062 (bead `bhn-px53.speckit.analyze`, review r2 of PR #330): `decision` also takes spec 001's release marker `{gate: release, status: approved}`. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-001): the request gains `listing_sha256`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-002",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 334,
+        "ref": "FR-002",
+        "text_sha256": "6c3f5a94fbb7a9c093d4d0d01ea4b46806e4111a4acdf8d8982f0f89c7c8eaa3",
+        "text": "**FR-002**: The request's approval MUST accept only channel `chat` or `app`. It MUST refuse channel `form` and channel `auto`, and a `by` or `quote` that is empty or only `White_Space`. Only the engine records `auto` (FR-009, FR-022). The record contract still accepts `form` for existing records. Source: REQ-2, ADR-0018. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C2, checklist API CHK003): the request refuses `auto` too.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-003",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 339,
+        "ref": "FR-003",
+        "text_sha256": "04c61d4c69dc869a7816693524db52ada4a2a44a33ec34eefcead3ddd382a7b5",
+        "text": "**FR-003**: The envelope contract's example that names `flow.record_provisional` MUST name `flow.transition`, and the catalogue's `flow.transition` entry MUST name FR-001's request as its input. `flow.record_decision` and `flow.record_provisional` MUST stay dropped. Source: `docs/specs/decisions-approvals.md` Interfaces, owner 2026-11-27.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-004",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 343,
+        "ref": "FR-004",
+        "text_sha256": "d1e61ad0750b37997face6f6b68c44892a80ff3455f7a9625597c8ba66cea407",
+        "text": "**FR-004**: The request MUST have no field for the decision that accepts unproved between-sample intervals. Source: REQ-4, owner 2026-11-27.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-005",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 348,
+        "ref": "FR-005",
+        "text_sha256": "3c0c462ae037e9cc3b120c53c7ed29a69df8306e7d124827c5a1db787cc98435",
+        "text": "**FR-005**: One decision writer MUST write every decision as `hw/decisions/DR-###-<slug>.md` in the record version 3 shape, with front matter `id` matching the file name, `title`, `date` and `kind`. It MUST reuse the record store's decision checks and rendering (the file name, front matter and id checks behind `render_new_decision`), and MUST NOT call `save_decision` or take any lock itself. The renderer is lock-free. `decisions/` has one lock, the project lock on `.benchhand/lock` (spec 003 FR-069; spec 001 FR-061). Each caller publishes through its own single transaction under it, with no nested lock. The callers are spec 001's write boundary, for the flow engine's gate decisions, its own VOIDs and provisional decisions and spec 001's policy service (plan D1, research R1); and spec 005's `RecordTransaction`, for the profile recorder's decision with its profile, which takes that same lock whenever it writes `decisions/` (spec 005 task `bhn-6rao`). A contention test MUST run the profile-recorder path and a spec 001 boundary gate-decision write together and show no duplicate and no skipped decision id. Source: REQ-1, `docs/design-plan.md` D3 and line 38, spec 001 FR-018, FR-030 and FR-061, spec 005 FR-081, review rounds 1 to 3, lead ruling 2026-12-03 (option A).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-006",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 360,
+        "ref": "FR-006",
+        "text_sha256": "6e87d836ce73cb872413ac8712b40a3c78799d811bd3b357084ee256c851142a",
+        "text": "**FR-006**: A new decision MUST take the number after the highest number of any decision file name, starting at DR-001, and the writer's documentation and result MUST state that rule. An explicit number that is taken MUST be refused, and a number above 999 MUST be refused. Source: REQ-1, REQ-22, IR-240, `reference/skills/cad-record/tests/test_decision_records.py:83-124`, `:343`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-007",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 364,
+        "ref": "FR-007",
+        "text_sha256": "b2dba8296350d8fc4f0bce7373355b46ec01498e42f172ef97b5fbff91886394",
+        "text": "**FR-007**: A refused write MUST leave `hw/decisions/` byte-identical, and MUST name the refused field or rule in a finding. Source: REQ-1, RULE-05, oracle `test_invalid_input_is_refused_before_anything_is_written`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-008",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 366,
+        "ref": "FR-008",
+        "text_sha256": "b1d8f7ea342b241d23da75ce12fa04763695a838b867471224035f30a4a266c6",
+        "text": "**FR-008**: Every write MUST regenerate `hw/decisions/index.md` from the decisions in number order, overwriting a hand edit. The index MUST NOT be read as a decision. Source: oracle `test_decision_records.py:411-440`, `:216`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-009",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 368,
+        "ref": "FR-009",
+        "text_sha256": "69e2e48fc87a84731847d4092d5730f41eb155a9a3d73092b07be17194ddbb87",
+        "text": "**FR-009**: A human gate's decision MUST carry the request's approval: channel `chat` or `app`, `by` and `quote`, unless the flow engine's resolved approval requirement for the step says none is needed. That requirement is spec 001's: the profile's `asks_user`, the gate's mode, and any project-policy override, such as a policy that sets an agent-owned step back to `ask` (spec 001 FR-011, FR-032 and FR-074). When none is needed, the engine records `channel: auto`, takes no approval, and cites the profile or the mode. The writer MUST consume that resolved requirement from spec 001's engine, never compute it from the profile alone and never take it from the request. A test MUST show that a default hybrid step with `asks_user: false`, such as the `detail` gate's, is written with `channel: auto` and no approval, and that a commitment step without an approval is refused. A test MUST show that a project policy setting the `detail` step to `ask` refuses a request without an approval. A human gate without an approval MUST be refused, and the refusal MUST name the missing approval in `next_actions`. Source: REQ-2, REQ-3, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, spec 001 FR-011, FR-032 and FR-074, review rounds 2 and 3.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-010",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 379,
+        "ref": "FR-010",
+        "text_sha256": "4a71fe5dae7278374cf93edd9a8bc6536883dd003972bbe92ab6340b2cf89e01",
+        "text": "**FR-010**: A `void` the user names MUST carry an approval and MUST cite the provisional decision it withdraws, which the engine finds by gate and version. The written `void` decision MUST keep that approval (FR-047). A `void` with no such provisional MUST be refused. The engine's own VOIDs, after a failing full check or a MAJOR light-review finding, carry no approval. Source: REQ-2, REQ-3, `docs/contract/flow.md#gate-decisions`, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, owner 2026-12-03 (Q2).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-011",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 383,
+        "ref": "FR-011",
+        "text_sha256": "e233696c6503b153e7057154f323846e0817804f87e9c6f0c1a568d8d6842b57",
+        "text": "**FR-011**: When a gate decision needs the citation of the decision that accepts unproved between-sample intervals, the engine MUST supply the accepting decision on the same version from the record, and MUST NOT cite one on an earlier version. Source: REQ-4, `docs/phases/phase-0-1.md:132`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-012",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 386,
+        "ref": "FR-012",
+        "text_sha256": "50306d5fe14f4a29715fc0a333ee22087816151644aab1e43f7a58b7358b58ad",
+        "text": "**FR-012**: A written decision MUST read back equal to what the writer was given. Source: oracle `test_a_written_record_reads_back_equal_to_its_input`; constitution VI.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-013",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 388,
+        "ref": "FR-013",
+        "text_sha256": "363cfcf491a9b023fd8124754a8437d19872350629ad2f85ff8ff93f8bb6d93a",
+        "text": "**FR-013**: The writer MUST update an existing decision in the same call for a retitle and a status change. A retitle whose slug changes MUST rename the file and rewrite every link to the old file name in the record and the index. A status change to `superseded` MUST write `superseded_by`, whose entries name other existing decisions. A superseding decision rewritten in place MUST leave the decisions it supersedes valid. Source: REQ-21, IR-214, bead `bhn-uoi`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-014",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 393,
+        "ref": "FR-014",
+        "text_sha256": "8ab7ce22c99e4efe506b10d694c8e341bd424b9d6350b973394ca8aa90ebd5b1",
+        "text": "**FR-014**: A rewrite of a decision MUST go through FR-013's update, keep its number, and keep every citation of it resolving. Nothing is deleted to rewrite a decision. Source: REQ-22, IR-240, bead `bhn-pl62`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-015",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 398,
+        "ref": "FR-015",
+        "text_sha256": "ceced093c5881f65acdcf7a857d4c47377e22b21d635399a542297f21387c92c",
+        "text": "**FR-015**: `gate_decision` MUST gain `transition`, the `from` and `to` stages of the declared edge it approves. It MUST be optional in the contract, so a migrated record stays valid, and the writer MUST fill it on every gate decision for a gate on an edge. The edgeless release gate is the exception of FR-054: a minor bump. Source: REQ-19, RULE-35, owner 2026-11-28.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-016",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 402,
+        "ref": "FR-016",
+        "text_sha256": "78ea7c828384ef6bcc3cfb1239ab696acf196e39f98c4a159619df7b8821dc33",
+        "text": "**FR-016**: The writer MUST refuse a gate decision whose transition the loaded flow doesn't declare, such as a backward gate, naming the gate and the transition. It MUST also refuse a gate decision without a transition for any gate other than the edgeless release gate (FR-054). Source: REQ-5, IR-081.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-017",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 405,
+        "ref": "FR-017",
+        "text_sha256": "92d3e801708ace10e9850dbce42575bb3e7a1bcb2bd3c073da96d464ead643c8",
+        "text": "**FR-017**: Validate MUST report, as one error finding, a gate decision in the record whose transition the flow doesn't declare. It MUST report a gate decision without a transition for a gate on an edge as FR-063 says. A decision for one edge through a gate MUST NOT authorise another edge through it. Source: REQ-5, RULE-35, IR-081. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C3): a missing transition is FR-063's warning, not an error.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-018",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 414,
+        "ref": "FR-018",
+        "text_sha256": "8c61c9fa4e732c70f16846ae48f5c5ce2b0ef47f889793c4f9c6df671b1ffbbe",
+        "text": "**FR-018**: `design_decision` MUST gain two optional fields, a minor bump. `chosen_options` lists the options the decision chose, each a non-blank name, at least one and each once. `carry_forward` is the carry-forward disposition, `{version, evidence}`: the version the decision carries evidence onto and the evidence ids it carries, at least one and each once. Evidence the decision doesn't list isn't carried. Release packaging reads it in Phase 4 (IR-053), and spec 013's carry-forward candidates are what a user picks from. Source: REQ-6, IR-084, owner 2026-11-28. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C7, checklist API CHK004): the names and the disposition's content are set here.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-019",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 423,
+        "ref": "FR-019",
+        "text_sha256": "8d25312c88d1c32c92e69bc165ebd6e599b1085a5f2b070bec7d5a80d66abd7a",
+        "text": "**FR-019**: The writer and the reader MUST keep both through a write and a read, and the migrate reference test MUST still pass. Source: REQ-6, IR-084.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-020",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 428,
+        "ref": "FR-020",
+        "text_sha256": "86484b41858ef9b83af637132526aee7dfe1c818b00259ae719571b65fc0114a",
+        "text": "**FR-020**: The provisional step of a staged gate MUST be `flow.transition` with a `version` and no `approval`. It MUST be refused without `version` and refused with an `approval`. Source: REQ-7, spec 001 FR-014.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-021",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 430,
+        "ref": "FR-021",
+        "text_sha256": "e600e40d0fa26ae54e2f43dc825540676ef7966218850450dce0074a4434e6b6",
+        "text": "**FR-021**: The step MUST be refused unless every fast check for that version passed and is current, their input fingerprints matching. The refusal MUST name the check to run in `next_actions`. FR-070 defines the set of checks, its empty case and a missing result. Source: REQ-7, `docs/design-plan.md:621`, RULE-05.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-022",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 433,
+        "ref": "FR-022",
+        "text_sha256": "a385576dd6a26c1368ff1084f00c996e048d210d620f59ce0a2e9230a492b869",
+        "text": "**FR-022**: On success the engine MUST write one provisional decision with `channel: auto` that cites the evidence it relied on. Source: REQ-7, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-023",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 435,
+        "ref": "FR-023",
+        "text_sha256": "5ea829d3514bf630cbe1affa692c92c0d1ab8abc735c1e58fa87a1d9e8597b23",
+        "text": "**FR-023**: The step MUST be idempotent per gate and version: a repeat writes nothing and returns the existing decision while FR-070 still allows it. Source: REQ-7. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-004): a repeat returns the existing decision only under FR-070.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-024",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 442,
+        "ref": "FR-024",
+        "text_sha256": "febd5ccee0fea926ee10d4757f143944f71d365ac86b64a2146f0252e3995f86",
+        "text": "**FR-024**: Each human-gate approval MUST record the items it approved, each with its kind, id and fingerprint at approval time, and `gate_decision` MUST refer to `ApprovalScope` for it: a minor bump. The approval MUST cover every item of the kinds `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and `scores` (FR-058) that exists in the record at the approved version; the request names no items, and the user approves the gate as a whole. When no such item exists, the approval MUST record an explicit empty scope (FR-057). Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, owner 2026-12-03 (Q3).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-025",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 448,
+        "ref": "FR-025",
+        "text_sha256": "20acba857eadd27c1b9026901e7a48f3423cef83a4590e2d7d0ed73e77318fef",
+        "text": "**FR-025**: An item's fingerprint MUST be computed by the one shared function `digest()` in `benchhand_core.record.evidence.fingerprints` (plan D6). For a concept, envelope, interface, joint or part it is `digest()` over the evidence service's per-domain fingerprints of that item, taken unchanged: the record's values per domain, with each relied-on file's SHA-256 under its path, and no modification time. Changed bytes and a moved file each change it. Source: REQ-9, `record/evidence/fingerprints.py:223-228`, `:513`, owner 2026-12-03 (Q3).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-026",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 453,
+        "ref": "FR-026",
+        "text_sha256": "07a46c20de40a4b401a54edb87da521403fd5c8eefe9eaefe590f677399bef7e",
+        "text": "**FR-026**: Making the fingerprint also cover the digest of the code that computed the evidence is NOT this spec's. It goes to `evidence-assessment` with a compatibility review. Source: REQ-9, owner 2026-11-28.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-027",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 455,
+        "ref": "FR-027",
+        "text_sha256": "06bc95c24050564c1d29be77b6d9526797735c01a6c472ef0d6db3614bb976b7",
+        "text": "**FR-027**: An approval's optional `manifest_sha256` sits beside the approval scope and is spec 005's (FR-027 to FR-030, capability `decision-manifest-hash`). This spec MUST keep the approval-scope contract open to it and MUST NOT define it. Source: D-31, `docs/design-plan.md:689`, spec 005.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-028",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 461,
+        "ref": "FR-028",
+        "text_sha256": "66c5344f7c30afc91c5fed4f02f0b1f20074f75c61d471e362eb14844a0cefc7",
+        "text": "**FR-028**: The engine MUST compute each approved item's `ApprovedItemState` from the record as read from disk: `approved` while its fingerprint matches the one recorded at approval, `changed_since_approval` otherwise, and `removed` when the item is no longer in the record (FR-056). A restored fingerprint returns an approval item to `approved`; that holds for approval scopes only, and spec 001's commitments keep their own sticky invalidation (FR-055). The fingerprint recorded at approval is the one in the item's baseline (FR-066), and an item that can't be fingerprinted is `unreadable` (FR-069). Source: REQ-10, ADR-0019 §2, `docs/contract/flow.md#approval-scope`, review round 1. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): `approved` while the fingerprint matches holds only when the selector adds nothing; an item the selector picks is `changed_since_approval`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-029",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 470,
+        "ref": "FR-029",
+        "text_sha256": "91b893c5b955cddf29a3e88d120f728e2dcda3129115f2d1fe468758db350f4b",
+        "text": "**FR-029**: A change MUST NOT move the stage or `flow.stage`, and MUST NOT change the state of the other approved items or the validity of their evidence. Source: REQ-10, ADR-0019 §2. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): the other items keep their state only when the selector added none of them.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-030",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 475,
+        "ref": "FR-030",
+        "text_sha256": "a1fa4f01e9f77c479c8442d834a51049c3ab7edc6a33d42b6ef35f38173bb36f",
+        "text": "**FR-030**: `reapproval_scope`, a CEL expression in `flow.yaml`, MUST select the approved items a change affects, and the flow loader MUST check it at start. Source: REQ-11, ADR-0014, ADR-0019, D14.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-031",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 477,
+        "ref": "FR-031",
+        "text_sha256": "91a3b234fcc1f9e5ee9a86956ef7e9d5754d92a44918e310eeae9fc34b3c6364",
+        "text": "**FR-031**: An item of any of the nine kinds of FR-058 that the record holds now and its baseline's scope doesn't list, such as a new requirement or a first chosen `variant`, MUST NOT be a change to an approval. It MUST go through the current stage's checks and show at the next gate as an addition, and no earlier stage reopens. No kind is an exception. Source: REQ-12, ADR-0019 §4. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C6, checklist approvals CHK007): additions cover all nine kinds.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-032",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 483,
+        "ref": "FR-032",
+        "text_sha256": "98a6cce42f925d1702d3fdd0a69b79cca7e43da2f5b91337413beceb078ecdb4",
+        "text": "**FR-032**: `gate_decision` MUST gain `evidence_sha256`, the evidence assessment's canonical digest at the decision, optional in the contract and always filled by the writer: a minor bump. Source: REQ-19, owner 2026-11-28.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-033",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 485,
+        "ref": "FR-033",
+        "text_sha256": "5146c04f9f1e9a8ecaaf7b23fbdc057b5c87781428ae87298ad7bfad4d36deae",
+        "text": "**FR-033**: An approval MUST bind to its gate, transition, version and `evidence_sha256`. An approval whose evidence digest no longer matches, after a reread from disk, MUST NOT authorise the advance, and FR-068 says what the unconfirmed list and the items show. Source: REQ-13, IR-060. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-002, checklist approvals CHK008): the digest governs the advance and the fingerprints govern the item states.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-034",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 494,
+        "ref": "FR-034",
+        "text_sha256": "398a552362a951d0c792597908dd832789b8f04df00725803de736ff11192ae5",
+        "text": "**FR-034**: The next human gate MUST list each `changed_since_approval` item with a diff of its values against the approved ones, and each addition (FR-031). The gate packet's \"changed since approval\" section on screen is the `gate-packet` capability's; this spec supplies the items and the diffs. Source: REQ-14, ADR-0019 §3, `docs/design-plan.md:563`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-035",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 498,
+        "ref": "FR-035",
+        "text_sha256": "b347263c548d76acfa17502470e3267f53b5f2d6e542d527cda68b069c2fb7b6",
+        "text": "**FR-035**: Approving that gate MUST re-approve the listed items with their current fingerprints in the new decision, and each re-approved item MUST name its baseline decision in `reapproves` (FR-066). Source: REQ-14, ADR-0019 §3. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C5, checklist approvals CHK012): the citation is per item, of its baseline.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-036",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 503,
+        "ref": "FR-036",
+        "text_sha256": "4c9fb07f2d87a58626aca57ec5466fafe99c903696e18057f2676b780789e060",
+        "text": "**FR-036**: A freeze MUST be refused while any approved item is `changed_since_approval`, `unreadable` or an unconfirmed `removed`, or an evidence blocker (FR-068) is listed, after the entries its own decision confirms (this spec's FR-061), and the refusal MUST name each such item with `approval.unconfirmed`. Source: REQ-15, ADR-0019 §3, spec 001 FR-024 (removed there, owned here). Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C1, security review SEC-002 and SEC-003): unreadable items and evidence blockers refuse too, and the freeze decision confirms more than removals.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-037",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 511,
+        "ref": "FR-037",
+        "text_sha256": "cc76a7a333342e5b2b3144d7a592e6b25061d8c1e22fae9dc741b00301799ea8",
+        "text": "**FR-037**: A service MUST list the unconfirmed items, so `release-packaging` can refuse a release in Phase 4. Source: REQ-15, `docs/specs/decisions-approvals.md` Non-goals.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-038",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 513,
+        "ref": "FR-038",
+        "text_sha256": "0123086b407c6afec875123b28d5013fc82af345998aa8d558575a22439864da",
+        "text": "**FR-038**: A flow test MUST show that a change to one approved item reopens only that item's approval, and that the next gate shows its diff. Source: REQ-16, `docs/design-plan.md:620`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-039",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 518,
+        "ref": "FR-039",
+        "text_sha256": "98594ca84d20f8ba493017b8eedfc88f4317811d119b63895756a7a82738d6cb",
+        "text": "**FR-039**: After a reload, the engine MUST find the migrated record's former gate approvals from the gate-key trace of FR-053, from the record alone, and MUST treat each as covering no items. It MUST NOT treat one as covering the whole stage. Source: REQ-17, ADR-0019 amendment 2026-11-27, `docs/contract/record-migration.md:137`, owner 003-Q4 (migrate deprecated), lead ruling D5. Lead ruling 2026-12-17 (bead `bhn-4no4a`, spec 012 review-gate finding F2): for the stage-order check of `flow.transition` only (spec 001 FR-018), a migrated gate approval that the trace finds passes the gate of the edge its trace names, so a migrated record past its first gate reaches its next human gate card. It still covers no items, stays unconfirmed until the next human gate's approval confirms it (FR-041), and a freeze stays refused until then (FR-042). An approval that the trace doesn't find, or a gate whose edge its trace doesn't name, still refuses with `flow.stage.unapproved`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-040",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 528,
+        "ref": "FR-040",
+        "text_sha256": "73903c04d3243ddc2988c0a2a6d22f9c5a5544925099a7d9f317aaa04f83bdc4",
+        "text": "**FR-040**: The next human gate's gate card MUST list those decisions, and only those, in its \"migrated decisions\" section. FR-064 governs the rest of the card. Source: REQ-17, owner 2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`). Superseded by FR-064 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): \"only those\" covers the migrated decisions section, not the whole card.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-041",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 533,
+        "ref": "FR-041",
+        "text_sha256": "34cc600e0cebf8e74561705570167b35ecf67ef567064a4c4eb32801077607b5",
+        "text": "**FR-041**: The user's approval at that gate through `flow.transition` MUST confirm them, and the decision it writes MUST list the migrated decisions it confirmed in its `confirms` field (FR-046). Source: REQ-17, owner 2026-11-28, owner 2026-12-03 (Q1).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-042",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 536,
+        "ref": "FR-042",
+        "text_sha256": "c6305dd41fe1b7a739f8d3657cebd7f8b82b5c9fc5f1cadee8ec6c267e175c98",
+        "text": "**FR-042**: A freeze MUST be refused while any migrated decision is unconfirmed, and the refusal MUST name each one. The unconfirmed-items service (FR-037) MUST list them too. Source: REQ-18, owner 2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-043",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 542,
+        "ref": "FR-043",
+        "text_sha256": "5c404c10188bc3da470e50a275d7b3b0898f82474bc485a1a424d52b6f42c8b2",
+        "text": "**FR-043**: This spec MUST define no MCP tool and no CLI command of its own. `flow.transition` is spec 001's tool, declared as a spec 011 descriptor whose input contract is FR-001's request. Its input validation, policy check, audit, provenance, cache and telemetry are spec 011's. FR-013's update is a library service of the writer. Source: spec 001 FR-052, spec 011, brief (owner 2026-11-28), owner 2026-12-03 (Q5).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-044",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 546,
+        "ref": "FR-044",
+        "text_sha256": "79c5383af0fd61758f83b5df2669413c837adeffcfe4d23fc2f73fa92088fc08",
+        "text": "**FR-044**: Every refusal of the writer and the engine steps in this spec MUST be a finding with a stable code, the path and field it concerns, and a `next_actions` entry where a step can fix it, in spec 008's envelope. FR-072 names the codes. Source: RULE-05, constitution I and V, spec 008.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-045",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 549,
+        "ref": "FR-045",
+        "text_sha256": "ade413f68d7ffe587349428408020d1dff4e1d56a1340028317eff9155b73c19",
+        "text": "**FR-045**: The engine MUST NOT sign decisions or prevent a direct edit of `hw/decisions/`; validate reports a hand edit the contract or these rules refuse. Source: `docs/design-plan.md:176` (guidance, not security), D3, spec 001 FR-018.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-046",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 555,
+        "ref": "FR-046",
+        "text_sha256": "6ade7550dd2fc40f98e7f338c3ea276160e6514088fe65ebc6e1b79e5a12f0b2",
+        "text": "**FR-046**: `gate_decision` MUST gain an optional `confirms`, with the name, shape and meaning of `design_decision.confirms`: the migrated decisions the approval confirms. It is a minor bump. The freeze check (FR-042) and the unconfirmed-items service (FR-037) MUST read `confirms` on a decision of either kind. Source: REQ-17, owner 2026-12-03 (Q1).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-047",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 559,
+        "ref": "FR-047",
+        "text_sha256": "5b3cb5e5d17d8276008e0303374ec1354d5f85530d75a1b6196867895e34e155",
+        "text": "**FR-047**: The record contract MUST allow an `approval` on a `void` gate decision, a loosening and a minor bump. Validate MUST report a `void` with an approval through channel `auto`. The writer MUST fill the approval on a VOID the user named and MUST leave it out on the engine's own VOIDs. Source: REQ-2, REQ-3, `docs/design-plan.md:176`, owner 2026-12-03 (Q2).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-048",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 563,
+        "ref": "FR-048",
+        "text_sha256": "a77e92cf5a6a1fd093bf6c75b9b3e6ff07f902664b2309d5df306fb176f53a19",
+        "text": "**FR-048**: The evidence service MUST gain `concept`, `envelope` and `joint` subjects, so every `ApprovedItemKind` has fingerprints. This is spec 007's work. Every existing subject's fingerprint MUST stay byte-identical, so REQ-9's compatibility review isn't triggered. AP-5's fingerprint work for those three kinds waits on spec 007's subject work. Source: ADR-0019 §1, REQ-9, owner 2026-12-03 (Q3).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-049",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 567,
+        "ref": "FR-049",
+        "text_sha256": "11e305dc86fed469eef3fef425e22119d5d8ad0b21aa2737b4030ab3a65d9223",
+        "text": "**FR-049**: The item fingerprint (FR-025) MUST be one shared computation that this spec's approval scopes and spec 001's commitment bases both use, and the unconfirmed-items service (FR-037) MUST be the one list that spec 001's freeze reads. The approval scope stays whole, over the widened kinds of FR-058 (plan D6), and each commitment derives its named subset from its gate decision's scope (FR-060). Each spec keeps its own staleness rule (FR-055). Spec 001 adopts the shared function and the kinds in its task `bhn-o0p6`. Spec 001's re-confirmation act and its commitment records stay spec 001's. Source: ADR-0019, spec 001 FR-069 and FR-075, owner 2026-12-03 (Q4), review round 1.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-050",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 573,
+        "ref": "FR-050",
+        "text_sha256": "856b6e53193917a7d447948edcb6683b7c12389000557ed3d2e4de9abb298193",
+        "text": "**FR-050**: A design-decision tool (write and update design decisions) is deferred to the Phase 3 typed record operations spec, epic `bhn-32ac`, which owns it as bead `bhn-qnui` (owner, 2026-12-03). The catalogue MUST list it as `record.write_decision` under `record-ops`, planned for Phase 3, with that owner. It will wrap FR-005's writer and FR-013's update. Source: IR-214, owner 2026-12-03 (Q5, and the record-ops ruling).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-051",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 580,
+        "ref": "FR-051",
+        "text_sha256": "d0f75092a030aee59a76bb65b1981704058d6ba8a24cf32d636a2ee646d8bd10",
+        "text": "**FR-051**: `gate_decision` MUST gain two optional decision ids that the engine fills: `relaxation`, the decision that set a gate's mode other than `ask` under a key-gates policy, and `accepts_intervals`, the decision that accepts the unproved between-sample intervals of FR-011. The full-check packet MUST stay in `evidence`. Validate MUST report a citation that names no decision, a decision that doesn't approve, or, for `accepts_intervals`, one on another version. It is a minor bump. Source: spec 001 FR-016 and FR-032, REQ-4, lead ruling D3.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-052",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 585,
+        "ref": "FR-052",
+        "text_sha256": "4be69760e02cd35b6d15fb76af61209941a6255061f484c40e0a3d99ee443469",
+        "text": "**FR-052**: A policy change MUST be recorded as a `design_decision` with a new optional `policy` scope: the policy file's sha256 before and after the change. It follows the pattern of `commits` and `accepts`: only a decision with this scope authorises a policy change, and only the one it names. It is a minor bump. Source: spec 001 FR-030, lead ruling D4.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-053",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 589,
+        "ref": "FR-053",
+        "text_sha256": "82dba852adb2fed2524aeaa8816349aee94db8ef418253cf02b7d6f67c01555d",
+        "text": "**FR-053**: `design_decision` MUST gain an optional trace of the prototype gate key, `migrated_gate {from, to}`, which keeps a migrated gate approval findable after a reload (FR-039). Only `record migrate` writes it, an exception to spec 001 FR-018 and FR-061 (the engine as the normal writer, through the write boundary) that `docs/contract/record-migration.md` documents. The engine only reads it. Any other write that adds, changes or removes the trace MUST be refused: a new decision or an update through the boundary with `flow.write.migrated_gate`, and a record-store save with `decision.migrated_gate`. A write that keeps the trace unchanged, such as a retitle, MUST succeed, and the decision stays unconfirmed until a decision confirms it (FR-041). It is a minor bump. Source: REQ-17, ADR-0019 amendment 2026-11-27, lead ruling D5, lead ruling on `bhn-snsr` Q4 (2026-12-03). Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-007, checklist data CHK006): an update that keeps the trace is allowed.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-054",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 602,
+        "ref": "FR-054",
+        "text_sha256": "1bb262f345a188bfaa8fbb9622f1a026de3cacdaaa150402e23b647ea887fe5f",
+        "text": "**FR-054**: The release gate, which sits on no edge (spec 001 FR-057), MUST be recorded as a gate decision with `gate: release`, `stage: release` and no `transition`. The writer MUST accept a new gate decision without a transition only for that gate, and refuses one for any other gate (FR-016). Validate MUST accept the release decision. A stored gate decision without a transition for another gate, a legacy one in the 2.0.0 shape, loads with FR-063's warning and never authorises an edge. Source: spec 001 FR-057, RULE-35, review round 1. Superseded by FR-063 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): validate warns on a legacy decision without a transition, and only new writes are refused.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-055",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 611,
+        "ref": "FR-055",
+        "text_sha256": "ddc64f1ca4070ab209aba0eeba0e76c8f2fcef5c9a6dd64daf19ec433c159758",
+        "text": "**FR-055**: Each spec MUST keep its own staleness rule. An approval item returns to `approved` when its fingerprint matches again (FR-028). A spec 001 commitment stays invalidated after a byte restore until the owner re-confirms (spec 001 FR-069), which is deliberate. This spec MUST NOT change that rule. Until spec 001's task `bhn-o0p6` lands, its commitments keep their current basis items and hashes. Source: spec 001 FR-069, ADR-0019, review round 1, lead ruling D6.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-056",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 616,
+        "ref": "FR-056",
+        "text_sha256": "7671b418172dcd577efc2356d50e76597a7b02630b4e4315a72014b12879272a",
+        "text": "**FR-056**: An approved item that is no longer in the record MUST have state `removed`, with no current fingerprint. It MUST count as unconfirmed (FR-037) and block a freeze (FR-036). The next human gate MUST list it as a removal, and approving that gate MUST confirm the removal explicitly in the new decision, which cites the original. The confirmed removal MUST clear the freeze blocker. A removal that no effective decision later than the item's baseline lists in `removes` (FR-059, FR-066) is unconfirmed, and the next human gate lists it and confirms it (FR-064). When that next human gate is a freeze, this spec's FR-061 orders it. Migration never produces `removed`. Source: ADR-0019 §2 and §3, REQ-15, review round 1, lead ruling D7. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C1, checklist approvals CHK013): an ordinary gate lists and confirms, and doesn't refuse.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-057",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 626,
+        "ref": "FR-057",
+        "text_sha256": "f8e575efbd2d825b21c3e9a5a76ff5a91bc00576ba929024439f4e1fb7b2b4f6",
+        "text": "**FR-057**: `ApprovalScope.items` MUST accept an empty list, which loosens `@minItems(1)` (`contracts/flow/flow.tsp:314`): a minor bump of `flow/flow`. A human-gate approval whose approved version holds no item of the kinds of FR-058 MUST record `scope` with an empty `items` list. A decision with an empty scope covers no items and needs no confirmation. A decision with no `scope` key is unscoped, a migrated or legacy decision (FR-039), and MUST stay distinguishable from it in validate, the item states and the unconfirmed list. Source: REQ-8, ADR-0019, review round 1.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-058",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 635,
+        "ref": "FR-058",
+        "text_sha256": "67996011e488aebfa4f693938828248efb2bf9605adc6ba1f612378092c80acf",
+        "text": "**FR-058**: `ApprovedItemKind` MUST gain `requirement`, `verification`, `variant` and `scores` beside `concept`, `envelope`, `interface`, `joint` and `part`. The ids follow spec 001's basis items: a requirement id for `requirement` and `verification`, `chosen` for `variant`, and a candidate id for `scores`. Their fingerprint is `digest()` over the item's value as spec 001's basis gives it. The change rides B1's single bump; there is no second bump. Source: owner 2026-12-03 (Q4), spec 001 FR-068 and FR-069, lead ruling D6.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-059",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 640,
+        "ref": "FR-059",
+        "text_sha256": "0232cc884d1d4275a068ac7be2ae00055b0e7d9283e987e7b87349151343ca7e",
+        "text": "**FR-059**: `ApprovedItemStatus` MUST gain `removed` and `unreadable` (FR-069), and `ApprovedItemState.fingerprint` MUST be required except when the status is `removed` or `unreadable`, which have none. `ApprovedItem` MUST gain an optional `reapproves`, its baseline decision (FR-066). `gate_decision` MUST gain an optional `removes`, the `{kind, id}` of each removal the approval confirms. All ride B1's single bump of their file. Source: FR-056, lead ruling D7. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-003, critique C5): `unreadable` and `reapproves` added.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-060",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 651,
+        "ref": "FR-060",
+        "text_sha256": "b1e206f48efac06037da528d0316aeba1a987f6fd63a42e056d63f60004fc4bc",
+        "text": "**FR-060**: A commitment's basis MUST be the named subset of its gate decision's approval scope that spec 001 FR-068 gives it, with each item's fingerprint taken from the scope: the brief, its `requirement` and `verification` items; the approach, `variant`, `scores` and `interface` items. A change to an item outside a commitment's subset, such as an interface edit, MUST NOT invalidate it; it still changes that item's state in the scope (FR-028). Freeze and issue keep their sealed-file bindings (spec 001 FR-069), which the scope doesn't replace. Source: spec 001 FR-068 and FR-069, lead ruling D6, review round 2.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-061",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 657,
+        "ref": "FR-061",
+        "text_sha256": "c570929d366ca856bb637f276bb166a9e2a265473e30f2aa6ae20d9fe0c0fbf7",
+        "text": "**FR-061**: A freeze step MUST list every unconfirmed entry of FR-064, and the approving freeze decision MUST confirm every entry it listed, as FR-064 requires, in the same transaction as the freeze: changed items re-approved in its `scope`, removals in its `removes`, migrated decisions in its `confirms`, and an evidence blocker by its own `evidence_sha256`. Before the freeze check looks at what remains unconfirmed, it MUST apply the confirmations of the draft approval, the decision the step is about to write. It then checks what remains: any entry the decision doesn't confirm, and any `unreadable` item, still refuses it (FR-036, FR-042, FR-069). An entry the owner wasn't shown MUST NOT be confirmed (FR-065). One test MUST cover the order: an item approved at analysis and deleted before design freeze, a second, changed item, and a migrated decision are all confirmed by the same freeze decision, and the freeze goes through, with no human gate between. An entry that appeared after the listing refuses it with `approval.view_stale`. Source: ADR-0019 §3, REQ-15, review round 2, review r1 of PR #330. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C1, checklist approvals CHK014): the freeze confirms what it listed, not only removals, so a freeze that is the next human gate can pass. Review r1 of PR #330 made its \"MAY confirm\" a MUST, matching FR-064, and put the three entries in one test.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-062",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 679,
+        "ref": "FR-062",
+        "text_sha256": "bf7107331467fbed93c609577133cd60f1b12bb0e69d7e1bdbaa0727fb553e4b",
+        "text": "**FR-062**: The engine MUST resolve a request's target in this order. Source: critique C2, checklist API CHK002, reviews r1 and r2 of PR #330. 1. **The release gate.** The edgeless release gate (FR-054) is the one target that sits on no edge, and the one exception to edge selection. A request with `to: release` at stage `release` MUST run as spec 001's release step (spec 001 FR-057) and never go through edge selection. The request MUST accept spec 001's release marker, `decision: {gate: release, status: approved}`, the one `decision` value besides `void`, so spec 001's release next action passes request validation unchanged (`specs/001-flow-engine-gate-policy/spec.md:215`, `:519`). FR-062 keeps the release target, not the old one-call approval: the release approval needs `listing_sha256` like every human-gate approval (FR-065). A release approval without it MUST be refused with `approval.view_stale` and the fresh `gate_view`, so the caller replays once (FR-073). A test MUST send the exact action of spec 001: it passes request validation, is refused with the fresh view, and its replay with the fresh digest passes. 2. **A recorded step.** An approval of a staged gate's human step, a repeat of its provisional step (FR-023) and a user-named VOID (FR-010) MUST resolve against the recorded gate, transition and version first, when the gate's provisional decision on the request's `version` is recorded and has already advanced the stage. A request whose `to` equals the recorded transition's `to` resolves to that step. A request whose `to` names another stage has no recorded step and goes to step 3. In the hybrid fixture, once `layout_freeze`'s provisional step has moved `layout → parts`, its approval, its repeat and its VOID resolve to `layout_freeze` and `layout → parts`, not to the edge that leaves `parts`, which belongs to another gate. A provisional request without `to` is ambiguous when at least one recorded step matches it and more than one candidate matches in all. A candidate is either a repeat of a step already recorded on this version, or the first call for a gate on an edge that leaves the current stage, and a version that has advanced through several staged edges has one recorded candidate per step. An ambiguous request MUST carry `to`. Without it, the request MUST be refused with `flow.transition.target_ambiguous`, naming every candidate edge and writing nothing. A request that matches no recorded step is not covered here: step 3 selects among outgoing edges and gives its own refusal. Once `to` is given, the recorded step comes first as above. In the hybrid fixture, after `layout → parts` on version `v3`, a provisional request for `v3` with `to: parts` returns the existing `layout_freeze` decision and writes nothing. One with `to: detail` starts the `parts` gate's step on `parts → detail`, and one without `to` is refused. After `v3` has also moved `parts → detail`, a provisional request for `v3` without `to` is refused naming `layout → parts`, `parts → detail` and `detail → bom`. With `to: detail` it returns the recorded `parts → detail` decision, and with `to: bom` it starts the `detail` gate's step. B5 tests these requests. 3. **Outgoing-edge selection**, only for a request with no recorded step. The candidates are the flow's declared edges that leave the current stage. With one candidate, `to` MAY be omitted and selects it. With two or more, `to` MUST name one, and a request without it MUST be refused with `decision.target_ambiguous`, writing nothing, with one `next_actions` entry per candidate stage. A `to` that names neither the recorded step nor a candidate MUST be refused with `decision.transition_undeclared` (FR-016). A test MUST cover each recorded-step call after the stage advanced, on the hybrid fixture's `layout_freeze`: the approval (B9), the repeat (B5) and the VOID (B2).",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-063",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 720,
+        "ref": "FR-063",
+        "text_sha256": "79f0786cc0b79c986e9df9510b46b80850792cb9b4f4dcb2277240d75b275f13",
+        "text": "**FR-063**: A gate decision for a gate on an edge that has no `transition`, as every gate decision written in the `record/decision` 2.0.0 shape has, MUST still load. Validate MUST report it as one warning, `decision.transition_missing`, naming the decision and its gate. It keeps its status in the gate's history and MUST authorise no transition: the engine MUST NOT infer its edge from its gate name, and an advance that needs that gate's approval needs a new decision with its transition. The writer still refuses a new gate decision without a transition (FR-016). Source: critique C3.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-064",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 726,
+        "ref": "FR-064",
+        "text_sha256": "280d761a05060a9bd8cdfef1e82d40fe681f2640a955a6284e1d8d3c158c9d8b",
+        "text": "**FR-064**: Every human gate MUST list every unconfirmed entry of FR-037: each `changed_since_approval` and `unreadable` item, each unconfirmed removal, each unconfirmed migrated decision and each evidence blocker (FR-068). A person's approval of that gate MUST confirm every entry it listed in its own decision: changed items re-approved in `scope` (FR-035), removals in `removes`, migrated decisions in `confirms`, and an evidence blocker by its own `evidence_sha256`. A human gate MUST NOT refuse because an entry is unconfirmed, except that a freeze checks what remains (FR-061), the release refusal reads the list (FR-037), and an `unreadable` item or an `incomplete_scope` entry refuses an approval (FR-069). It refuses a stale view (FR-065) and a missing evidence digest (FR-068). The gate card's \"migrated decisions\" section holds the migrated decisions alone (FR-040). A decision through channel `auto` confirms nothing, and every entry stays listed for the next gate with a person's approval. Source: critique C1, checklist approvals CHK013 and CHK014.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-065",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 736,
+        "ref": "FR-065",
+        "text_sha256": "17f3d01607236a8ccb276f1c684c31f1e48c3f373fd4a1fefce8338fb49289d0",
+        "text": "**FR-065**: The gate listing of FR-034, published as a `GateView` (FR-073), MUST carry `listing_sha256`, the sha256 of the canonical JSON (FR-025's `digest()`) of the whole view the user sees, every section included, with only `listing_sha256` itself left out. The view holds the gate id, the resolved transition `{from, to}` (none on the edgeless release gate), the version, the evidence digest (FR-068) and four typed sections that match the card: - `items`: each item `{kind, id, status, baseline?, fingerprint?, diff, truncated}`, with status `changed`, `added`, `removed` or `unreadable`. `baseline` is `{decision, version, fingerprint}`, the item's baseline decision (FR-066) with its version and fingerprint. It is present on a `changed`, `removed` and `unreadable` item and absent on an `added` one, which has no baseline, and no value is ever made up for it. `fingerprint` is the current fingerprint, absent on a `removed` or `unreadable` item. `diff` is the item's rendered diff as text, inline, so the caller needs no other source: baseline values against current values, an added or removed item against nothing, and for an `unreadable` item the file that doesn't read. Each `diff` is cut at a per-item cap that is a constant, so one record gives one view and one digest, and `truncated` is true when it was cut. - `migrated_decisions`: each unconfirmed migrated decision (FR-040, FR-042), by its id and its gate-key trace. - `evidence_blockers`: each evidence blocker (FR-068), by the decision it names and that decision's stored `evidence_sha256`. - `incomplete_scope`: each never-approved item that can't be fingerprinted (FR-069). A request that approves a human gate MUST carry the `listing_sha256` of the view the user saw. Inside the write boundary's lock span the engine MUST rebuild the view from the record as read there and compare the two digests. A request without it, or with one that differs, MUST be refused with `approval.view_stale`, writing nothing, and the refusal carries the fresh view and its digest (FR-073). Tests MUST cover an edit of an approved item after the view and before the request, a newly removed item, a newly listed migrated decision, a request for another edge through the same gate, a baseline that changed while the item's current fingerprint stayed the same, an `added` item that hashes with no baseline, and a change to the `migrated_decisions` list alone that changes the digest. Source: security review SEC-001, reviews r1 and r2 of PR #330.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-066",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 762,
+        "ref": "FR-066",
+        "text_sha256": "9411db688b905a898f747799fdd32ea88cca51a2b104766c8604c81bd6789294",
+        "text": "**FR-066**: An effective decision is a gate decision with status `approved` that no `void` withdraws, or a design decision with status `accepted`. Only an effective gate decision with a person's approval (channel `chat` or `app`), or an accepted design decision, confirms anything. Its `scope`, `removes` and `confirms` count. Those of a provisional, void, rejected, superseded or `auto` decision don't. An approved item's baseline is the highest-numbered such decision whose scope lists it: its state (FR-028) compares with that scope's fingerprint, and its diff (FR-034) with that decision's version. Each item a decision re-approves MUST name its baseline in `reapproves`, and an item approved for the first time has none. A `removes` entry confirms a removal only when its decision is later than the item's baseline, so an item that came back and was re-approved needs its next removal confirmed again. Source: critique C5, security review SEC-005, checklist approvals CHK012.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-067",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 771,
+        "ref": "FR-067",
+        "text_sha256": "da47ea488092261f06064ca2d871cb99f8cb24dacaad5cd786754542710e8614",
+        "text": "**FR-067**: `reapproval_scope` MUST be checked and evaluated over the activation model that B1 adds to `contracts/flow/activation.tsp` (lead ruling 002-M11, bead `bhn-8pg19`). It has two variables: `item`, one approved item `{kind, id, fingerprint}` of the nine kinds, and `change`, a message whose `items` holds the `{kind, id}` of each item whose fingerprint differs from its baseline. It gives a `bool`, true when the change affects the item. An item's own fingerprint governs its state: an item whose fingerprint differs is `changed_since_approval` whatever the selector gives. The selector only adds: an item whose fingerprint matches is `changed_since_approval` when the selector gives true for it. An evaluation error for an item MUST make that item `changed_since_approval`, with the finding `approval.selector_failed` naming the expression and the item. Without a `reapproval_scope`, only the item's own fingerprint counts. The selector MUST run once per approval and once per gate view, over every approved item in scope, also when `change.items` is empty. An item it picked returns to `approved` once it gives false for the item and the item's fingerprint matches, as when the change that set it is undone. FR-028's fingerprint-only state, FR-029's \"the other approved items keep their state\" and SC-005's \"exactly 1 item\" hold only when the selector added no item. Tests MUST cover that restore and an evaluation error with an empty `change.items`. Source: critique C4, security review SEC-002, checklists API CHK005 and approvals CHK006, review r1 of PR #330.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-068",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 786,
+        "ref": "FR-068",
+        "text_sha256": "ef210ab0deb0e32381565295365d9c3d79eb2b9209d573e7a76ec5a4f069bf1c",
+        "text": "**FR-068**: The evidence digest governs the advance and the item fingerprints govern the item states. When the `evidence_sha256` of the highest-numbered effective decision with a person's approval no longer matches the assessment's canonical digest after a reread, FR-033 applies, and the unconfirmed-items service MUST list an evidence blocker, `approval.evidence_changed`, naming the decision, whether or not an item's fingerprint changed. Items whose fingerprints changed are `changed_since_approval` by FR-028, and the stage stays (FR-029). The evidence mismatch itself changes no item's state. FR-067 still governs the selector's additions, and both can come from the same reread: an item the selector picks on that reread is `changed_since_approval` by FR-067, and the blocker is listed by this FR. A test MUST cover both on one reread. A freeze and the release refusal MUST refuse while the blocker is listed. The next human gate lists it, and that gate's approval, which records the current digest, clears it (FR-064). When spec 007 gives no current digest, as for a failed read (spec 007 FR-041 and FR-044: no partial digest), an approval MUST be refused with `approval.evidence_unavailable`, writing nothing, and the gate view has no `evidence_sha256`. Two cases stay apart: a decision with no stored `evidence_sha256`, a legacy one in the 2.0.0 shape, is accepted with FR-063's warning and gives no blocker; a decision whose stored digest was checked and matched gives no blocker and no warning. Source: security review SEC-002, checklist approvals CHK008, reviews r1 and r2 of PR #330.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-069",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 801,
+        "ref": "FR-069",
+        "text_sha256": "a4ff5112c086050c60b354ec60e7cdbeb874422d4aaa5602d0e12159273bc52f",
+        "text": "**FR-069**: An item the record holds whose fingerprint can't be computed, because a file it relies on doesn't read or its kind has no evidence subject yet (FR-048, bead `bhn-og48l`), MUST NOT be left out, or read as `approved` or as `removed`, and it gets the finding `approval.item_unreadable` naming the item and the path. An item with a baseline (FR-066) has state `unreadable`, with no fingerprint, and counts as unconfirmed (FR-037). An item that was never approved has no baseline, so it MUST NOT appear in `ApprovedItemState` with a made-up one. It goes in the gate view's separate `incomplete_scope` list, `{kind, id, path?}`. A human-gate approval MUST be refused with `approval.scope_incomplete`, naming each item and writing nothing, while an approved item is `unreadable` or `incomplete_scope` isn't empty. Once the file reads again, or its producer is available, the item's state follows FR-028 or it becomes an addition (FR-031), and the approval can be written. Tests MUST cover a refused first approval with an item in `incomplete_scope`, and its recovery once the producer is available. Source: security review SEC-003, checklist approvals CHK003, review r1 of PR #330.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-070",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 812,
+        "ref": "FR-070",
+        "text_sha256": "d5e677dfdf59858a9365eb6065bdd4e705adafb9efcd72bfed62d89a0216113f",
+        "text": "**FR-070**: The fast checks of FR-021 are the set `version.provisional_checks` of spec 001's activation (spec 001 FR-014): the checks the pinned `checks_by_iteration` list selects for the staged gate. While that set isn't derived, the step MUST be refused with `approval.provisional_checks_unknown`. An empty set requires no check. Each check of the set MUST have a result in `version.fast_checks` that passed and is current. A check with no result, a failed one or a stale one MUST be refused with `approval.provisional_check`, naming it in `next_actions`. A repeat returns the existing provisional decision only while no `void` withdraws it and its set still passes and is current. A repeat after an input changed is refused as above. A repeat after a `void` on the same gate and version MUST be refused with `approval.provisional_voided`, naming the VOID. Source: security review SEC-004, checklist approvals CHK018.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-071",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 821,
+        "ref": "FR-071",
+        "text_sha256": "743334e7b4b8c0b2f14cd1ac110a94f09976f83c95934d5dcd9a5d8147ae5c46",
+        "text": "**FR-071**: A retitle's link rewrites outside `hw/decisions/` MUST publish in the decision's record transaction (plan D1). A refused retitle MUST leave every document it would rewrite byte-identical. After an interrupted publish, the transaction's recovery MUST give one of three outcomes. It gives matching file names, links and index, with the whole retitle or none of it. If a linked document was edited after the partial publish, recovery MUST instead leave the journal and every file untouched and refuse writes with `record.recovery_conflict`, naming the paths (spec 005 FR-081, `specs/005-record-model-extensions/spec.md:813-818`). A linked document edited after the retitle read it, and caught before publication, MUST give `flow.write.conflict` and keep the editor's change. No second journal or lock is added. Source: security review SEC-006, checklist data CHK008, review r1 of PR #330.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-072",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 830,
+        "ref": "FR-072",
+        "text_sha256": "0cc3309c08db3cba15b42b2b95b21b254a99d6c05ff3a4734ee7600c2c77e65b",
+        "text": "**FR-072**: The new refusals and findings MUST use these codes, and the list holds only the codes the writer, validate and the engine steps produce. Input-shape errors are caught before the writer runs: an invalid request channel (`form` or `auto`) and a blank `by` or `quote` (FR-002) break the request contract, and spec 011's validation step refuses them with `chain.validation.argument_invalid` and the argument's JSON Pointer (spec 011 FR-035). Writer and validate: `decision.target_ambiguous` (FR-062), `decision.transition_undeclared` (FR-016, FR-062), `decision.transition_missing` (the writer's refusal of FR-016 and validate's warning of FR-063), `decision.evidence_digest_missing` (the writer's refusal of a gate decision with no evidence digest, FR-032), `decision.void_unmatched` (FR-010), `decision.void_auto` (FR-047), `decision.intervals_version` (FR-051), `decision.policy_scope` (FR-052), `decision.migrated_gate` (FR-053) and `flow.write.kind_changed` (an update that turns a decision into another kind). The existing `decision.approval_missing`, `decision.reference`, `decision.not_approving`, `flow.write.migrated_gate`, `flow.write.conflict` and `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_version_missing` and `approval.provisional_approval_given` (FR-020), `approval.provisional_checks_unknown`, `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and `approval.item_unreadable` (FR-069), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042), `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068), `approval.selector_failed` (FR-067) and `flow.transition.target_ambiguous` (FR-062, an ambiguous provisional request). Each boundary has its test in the row that owns it. B1's request-contract test refuses the four shape errors against the `TransitionRequest` schema that spec 011's validation applies. The real `flow.transition` chain test of those four cases is spec 001's, in bead `bhn-mol-g7o.16` under spec 001's B11, which creates the tool. Each writer, validate or engine code has its test in its own row. Source: checklist API CHK006, reviews r1 and r2 of PR #330. Superseded by bead `bhn-xuc` (AP-4, lead ruling 2026-12-12): FR-020's two refusals, a provisional step without `version` and one with an `approval`, get the codes `approval.provisional_version_missing` and `approval.provisional_approval_given`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-FR-073",
+      "source": {
+        "kind": "fr",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 856,
+        "ref": "FR-073",
+        "text_sha256": "3c7a68348cee409309b71a48879f98739e862da148ad9098ec42375aa1d01db5",
+        "text": "**FR-073**: The gate view MUST reach the caller through named contract surfaces. B1 adds `GateView` to `flow/flow`, `{gate, transition?, version, items, migrated_decisions, evidence_blockers, incomplete_scope, evidence_sha256?, listing_sha256}` (FR-065), and spec 001's `TransitionPayload` gains an optional `gate_view`, a `GateView`. That field is spec 001's, in bead `bhn-mol-g7o.16`, and `common/finding` doesn't change. Spec 001's human-gate next action, the `flow.transition` call with `needs_user` true that already names the transition to replay, MUST carry the view's `listing_sha256` in its `arguments`. The `flow.transition` result that offers it MUST carry the view in `gate_view`. The `approval.view_stale` refusal MUST carry the fresh view in `gate_view` and a replay next action whose `arguments` hold the fresh `listing_sha256`, so a chat caller can show the view again and replay it in one more call. This is a 0.x break of the provisional `flow/flow` request, which `docs/contract/versioning.md` announces with B1's bump. An approval that omits the digest is refused, and the refusal gives the digest. So a caller that sends only the approval, as spec 001's callers do today (spec 001 FR-013, FR-057), needs one replay. That includes the release next action of the stage check, which carries no view (FR-062 step 1). B9's service test MUST show the view, an edit after it, the refusal with the fresh view, the replay with the fresh digest, and the approval passing. The same sequence through the real `flow.transition` tool, with the view in `TransitionPayload.gate_view`, is bead `bhn-mol-g7o.16`'s test. A `GateView` can outgrow the chat surface even with each `diff` capped. Under spec 008's ordinary cut, next actions stay whole and only lists that a contract marks for slicing are cut (spec 008 FR-037, FR-039). On retrieval, an item or unmarked field that can't fit even in an empty part is replaced in that retrieved part with `envelope.part_unshowable`, and the part is lossy (spec 008 FR-049). So `items`, `migrated_decisions`, `evidence_blockers` and `incomplete_scope` MUST be marked for bounded retrieval under spec 008. Each item keeps its inline `diff`. A caller MUST assemble the whole view before it asks the user to approve, and MUST NOT offer the approval replay from a partial view. When a section can't be retrieved whole, the caller shows what it has and offers no approval. The engine can't see what the caller displayed. It returns `approval.view_stale` when the digest is missing or doesn't match the view it rebuilds (FR-065), and its other refusals, such as FR-069's, still apply, so the no-replay rule binds the caller. The chain case of a view that is too large, cut on the first call and then fetched whole before the approval, is bead `bhn-mol-g7o.16`'s test. Source: reviews r1, r2 and r3 of PR #330.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-001",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 915,
+        "ref": "SC-001",
+        "text_sha256": "e016ca4c373d7a1a4b70428902b96f7f8504ff84f2509648fb790214abb0f520",
+        "text": "**SC-001**: In the flow end-to-end test, 100% of decision files are written by the writer; 0 are written by hand or by the agent.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-002",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 917,
+        "ref": "SC-002",
+        "text_sha256": "cd3d2e8b71b8f08bc6ea890d01fa65e7995cf6c075051aaadfead33bb9f32828",
+        "text": "**SC-002**: 100% of the ported oracle write, numbering and index cases of `test_decision_records.py` pass against the version 3 shape, and every refused write leaves `hw/decisions/` byte-identical.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-003",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 919,
+        "ref": "SC-003",
+        "text_sha256": "0abcfde7ab9583b6a2e625de9d731706c4f584f19251f58e77be1af70bbc0e2c",
+        "text": "**SC-003**: 100% of written gate decisions carry `evidence_sha256`, every one except the edgeless release decision (FR-054) carries its transition, and every human-gate approval carries its approval scope.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-004",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 921,
+        "ref": "SC-004",
+        "text_sha256": "1315040c178d82f9d3e2894bde546282f3b1f41ae2509d696d32c70704213fc8",
+        "text": "**SC-004**: 0 provisional decisions are written for a version with a failing or stale fast check, and a repeated step writes 0 files.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-005",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 923,
+        "ref": "SC-005",
+        "text_sha256": "7afc1d5489b780a682714cfa49598dec2a01a804d042de9606b0a107bad219ee",
+        "text": "**SC-005**: In the REQ-16 flow test, with no `reapproval_scope` adding items, changing 1 of N approved items marks exactly 1 item `changed_since_approval`, and `flow.stage` is unchanged. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): the count holds only when the selector adds nothing.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-006",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 927,
+        "ref": "SC-006",
+        "text_sha256": "301522af18686769837bb109a01d481656230ecc6e09fe5f3228ffe1418a3188",
+        "text": "**SC-006**: 0 freezes go through while an item or a migrated gate approval is unconfirmed, and every refusal names each unconfirmed item.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-007",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 929,
+        "ref": "SC-007",
+        "text_sha256": "b33351e5c7e7fcc0b3d65f5d519759f1ece5606112f3b801eb7352e099802812",
+        "text": "**SC-007**: After a retitle, 0 links in the record or the index point at the old file name, and after a rewrite the decision keeps its number.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-008",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 931,
+        "ref": "SC-008",
+        "text_sha256": "57b266a53dd95f939f9d1fd3ba8dc321e36ebcb95fc5d66f87358cb80b27f538",
+        "text": "**SC-008**: The IR-060, IR-081, IR-084, IR-214 and IR-240 tests named in `docs/specs/decisions-approvals.md` pass.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-009",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 932,
+        "ref": "SC-009",
+        "text_sha256": "a612d0df89d6e867b1de9cf6fc5a003915b22af02a7ec2d7cae5106bb4c0f441",
+        "text": "**SC-009**: Every contract change is recorded by the contract check with the bump this spec names: minor for `record/decision`, and the provisional rule for `flow/flow`.",
+        "spec": "012"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S012-SC-010",
+      "source": {
+        "kind": "sc",
+        "file": "specs/012-decisions-approvals/spec.md",
+        "line": 934,
+        "ref": "SC-010",
+        "text_sha256": "5c307b341ec8b9c0fd5056f796a81dcddea823d19bf05ebc1660e0d5f02c4dc1",
+        "text": "**SC-010**: A migrated reference record still validates after every contract change in this spec.",
+        "spec": "012"
+      },
+      "report_only": false
+    }
+  ]
+}

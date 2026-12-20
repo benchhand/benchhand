@@ -1,0 +1,2976 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "total": 247,
+    "by_kind": {
+      "register": 247
+    },
+    "specs": {}
+  },
+  "items": [
+    {
+      "id": "R-IR-001",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 563,
+        "ref": "IR-001",
+        "text_sha256": "29a9058bf83fd00d8b1f7771c88eb8b36548c8f52bfc1dacf9dcd3f86a6b74a2",
+        "text": "The gate's form judge ignores approved waivers and dispositions, so an accepted waiver can't settle a fail at any gate."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-002",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 588,
+        "ref": "IR-002",
+        "text_sha256": "15e2ea5655cdd7b4a293b47360034a6dd57020e271efd3a10b64358b790e9ea6",
+        "text": "The mounting check fails a bought part placed more than once before its stage, where a single placement is unknown."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-003",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 610,
+        "ref": "IR-003",
+        "text_sha256": "a8a3f5d2aad2fad1c8d94b48ebe43174033d46daf4ce7312e7ac0e2602141051",
+        "text": "No category for customer-furnished reference geometry, which then needs purchase facts and ships in the product export, BOM and release."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-004",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 653,
+        "ref": "IR-004",
+        "text_sha256": "d62010afead1ce5fe72791472e4dd7cb774b1ac52d5f2b8e9491ddafb80e940a",
+        "text": "A harness permission classifier blocked the prose-lint priming command, so session prose went unlinted."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-005",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 669,
+        "ref": "IR-005",
+        "text_sha256": "7c2ddfac6b98d37e5404e151a77777766967c12696ab5c2dfc5636ca1f4bc739",
+        "text": "The assembly order allows one base, so a subassembly built on the bench and then joined as a unit can't be recorded."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-006",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 698,
+        "ref": "IR-006",
+        "text_sha256": "7de8e1572bdc931e97534d7cce5107eda4112a1847ec112cb73d30c6811f6372",
+        "text": "Free-text step instructions and hand work have no field, so every named tool counts as an unmodelled envelope and access stays unknown."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-007",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 735,
+        "ref": "IR-007",
+        "text_sha256": "2aa9ba120a685e01db6be5e45b531b96a22311b104bf49f424b3ee80c0bcbe7f",
+        "text": "Every installing step except closing is a joint, so a washer, sleeve or located ring needs a retention source that can never exist."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-008",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 762,
+        "ref": "IR-008",
+        "text_sha256": "551053e99a81143ca5e20f7fe20c3a420d539e4c2e0a26bccfefcb936846f61b",
+        "text": "Drawings order a chamfer's legs two ways, print a partial bore's fit as a radius, and print ±0 on seats with no tolerance."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-009",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 798,
+        "ref": "IR-009",
+        "text_sha256": "c157384df171d1243fddfafa7b19a831cee889dc5136db75e351867aa0274120",
+        "text": "The access check moves rigid bodies only, so a flexible part that closes around others (a cable tie, strap or belt) can never pass."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-010",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 824,
+        "ref": "IR-010",
+        "text_sha256": "f36545cd170537fd855732ff3d7da3ea0eb51a43fd8266bdd1a525db6ebbe898",
+        "text": "Several stations or size classes in one record put each other in every access path and tool approach."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-011",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 853,
+        "ref": "IR-011",
+        "text_sha256": "e5790ae00eb6cbcf3b848040d4ab6e47069f29caba2393f6f32278b7f76a5c04",
+        "text": "A tool that engages a part other than the operated one (a key holding a bolt) collides with it, because bought fasteners have no drive socket."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-012",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 875,
+        "ref": "IR-012",
+        "text_sha256": "6f5d3d2b2350430eda45a750f1af8a9fa5fc2561e01b304e8de7b0d4e4d036be",
+        "text": "OS metadata files enter version snapshots and make sealed versions stale; the tools have no project ignore rules."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-013",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 919,
+        "ref": "IR-013",
+        "text_sha256": "16751d58e0ba6ea31bd21c4fabad08a7a4a51dc92137c0e5815a4d48f990cef9",
+        "text": "With no printer calibration every printed part is unknown at detail, so no gate passes until physical coupons are measured."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-014",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 960,
+        "ref": "IR-014",
+        "text_sha256": "fcfb90b8414324e63404cb6d5e4cbd731cfd40c7ba6f6cfd3ea79c8081f3e643",
+        "text": "A press or locating fit must carry an ISO 286 class, so a crush-rib or vendor-limit interference has no truthful form."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-015",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 993,
+        "ref": "IR-015",
+        "text_sha256": "ba48c67411bbbf784c4d486a0f603fd5dd07523f0d310f750fea0d318709b25a",
+        "text": "A retaining-ring groove bound to a feature needs an ISO groove class, so a printed groove with explicit limits is refused."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-016",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1015,
+        "ref": "IR-016",
+        "text_sha256": "ae042ad3d13b39d55c0396dfe091c47f5fcd49c30c8b89113e739006071ce5af",
+        "text": "Scratch delivery refuses a regenerated BOM, and a unit can neither take in another unit's delivery nor drop parts a decision retired."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-017",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1055,
+        "ref": "IR-017",
+        "text_sha256": "9c47a9fd31d01310f5f51ad85aea2658a527119f4b2a92a3284d51721424e7f0",
+        "text": "A unit can't propose retiring a part it replaced, so it parks stand-ins in the assembly to keep its build passing."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-018",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1076,
+        "ref": "IR-018",
+        "text_sha256": "c3b6e13f7fc8b3d750c302d7492a3ba8d5aea49b40b63bdf322b6cbf2842a779",
+        "text": "Drawings dimension only features along the frame axes, so an inclined bore or plane can be neither located nor sized."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-019",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1119,
+        "ref": "IR-019",
+        "text_sha256": "1ac08e73b1385614eb78d4fb6de73ecc43be52a837e66c0bae26f8c1e470cbe8",
+        "text": "A datum axis can position its own feature, so a feature set as its own datum passes coverage unlocated."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-020",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1138,
+        "ref": "IR-020",
+        "text_sha256": "b264473a5253e920b8ae0e2fa1b5cc3e05df664f12640c56a4fe57e0cb8df163",
+        "text": "The machine profile has no field for a printer's calibration state (standard built-in or custom)."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-021",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1169,
+        "ref": "IR-021",
+        "text_sha256": "5712e10aba48ae0b1652e24f21e4205891baaa45061392a44da6d1322cac2226",
+        "text": "The static check's overlap volume for an allowed pair changes between runs, and mirror-image placements differ."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-022",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1196,
+        "ref": "IR-022",
+        "text_sha256": "e9e72734429dc2b4e11a504464929b9e6a7050c8a19313d80344e244c32dbf09",
+        "text": "A depth or thickness request on a stop face is refused unless the seat feature owns that face."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-023",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1216,
+        "ref": "IR-023",
+        "text_sha256": "b81d77176dca0573d2f4c03aea33556b8f80348a7f2a79e5b183e031912423cb",
+        "text": "The docs allow procurement evidence in the shared manufacturing sources folder but validate refuses it, and the BOM specification mismatch gives no clear remedy."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-024",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1247,
+        "ref": "IR-024",
+        "text_sha256": "58d06b4ceb9ebe4d794c41afed718e76b21d1d5738ccb462aa18e15c183838cf",
+        "text": "No working helical thread in the model build, and no drawing callout for a non-standard printed thread."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-025",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1277,
+        "ref": "IR-025",
+        "text_sha256": "e68984c9dd7f8ebd1afc1446e6cf5a647bbf99864cfe346ded0f01f8082282cb",
+        "text": "A loose kit item (a shipped tool or a length option) must be placed in the assembly, which puts it in the checks, the sweep and the access plan."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-026",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1320,
+        "ref": "IR-026",
+        "text_sha256": "b5150a6fd5bddaab847980242a3796b0c05ac84c0cf2b4e388429c8b3e09fb58",
+        "text": "Parallel work units pick the same next free record ids, so a merge by id reports false conflicts or takes the wrong entry."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-027",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1346,
+        "ref": "IR-027",
+        "text_sha256": "3f5da9ca06b0e5f339bfac5123cfe59095fd86bd708773a9ffb354f598526faa",
+        "text": "A unit that adds a placement of an existing part can't run drawings, because the BOM quantity then differs and deliver refuses a changed BOM."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-028",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1370,
+        "ref": "IR-028",
+        "text_sha256": "9709312d9819e53d1dbefc733463e4f2a0d2ca9023e0776426010e1f8d472df4",
+        "text": "A fixed joint silently ignores a non-zero value, so a placement offset given there is lost."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-029",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1394,
+        "ref": "IR-029",
+        "text_sha256": "42a57b4cf110f6015bf903cf53b1b3224527cb1eae500d9bf9734c8f8ab32f26",
+        "text": "There is no way to offset a whole subassembly without editing every child placement."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-030",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1416,
+        "ref": "IR-030",
+        "text_sha256": "0c8aa6bb409819400c7834013bc8eb82dfb91659326dbb7c5acecd5b0564d2fd",
+        "text": "A passing sweep can leave thousands of intervals between samples unproved, so a pass covers the samples, not the motion."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-031",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1440,
+        "ref": "IR-031",
+        "text_sha256": "1f12b8539ef3c99b759715d45eea706170a44a2a017ba7f6347f443f83a4f377",
+        "text": "The detail gate asks for purchased parts as bought, but no check reads it, so every bought part passes as an envelope."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-032",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1469,
+        "ref": "IR-032",
+        "text_sha256": "098c52f997472fb0b3ae442c8f1bc796a7184dca331f5dee39195fed2b7de975",
+        "text": "No plan for geometry libraries and external tools that would raise model fidelity (thread and fastener libraries, supplier CAD, slicers, other modelling surfaces)."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-033",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1500,
+        "ref": "IR-033",
+        "text_sha256": "c0bd85fa3aa66e3fe35cb334fcfdd9318665da5f5094cb23010e892cbf1d72fe",
+        "text": "The island rule flags a thread flank supported along its lowest edge, and reports only a kernel face id."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-034",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1523,
+        "ref": "IR-034",
+        "text_sha256": "0eacd1c04473e82dd77504200fe5323da756018077b680754124eab2f1575c5d",
+        "text": "The drawing draft proposes a datum pair that the drawing check rejects (two planes and no origin on a revolved part)."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-035",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1546,
+        "ref": "IR-035",
+        "text_sha256": "7fbd4a72030b58aff8451362797b58599ccca02a2e122011b255f11fbb14e34a",
+        "text": "The support check has no bridge allowance, so a short flat roof between supported flanks is an unplanned support region, and the workaround cascades."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-036",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1571,
+        "ref": "IR-036",
+        "text_sha256": "ac93e69ddd3678cd00304c68728952cad93f5c6a64c8e9e3db14bc038e643904",
+        "text": "There are no assembly configurations, so a sweep can't cover alternative operating envelopes such as several bundle sizes."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-037",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1597,
+        "ref": "IR-037",
+        "text_sha256": "602e43b6cf3e31f959d098d2ca47616fa84beaaad0b70ea79dcff89384ade632",
+        "text": "The process and access checks read a version's frozen record, so a record-only fix shows no effect until a rebuild, and neither the finding nor the result says which record was read."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-038",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1633,
+        "ref": "IR-038",
+        "text_sha256": "993cd8a349008acbdb9c1a0f19c613cba9b563f5826a0f14c23920b24fc2c6f5",
+        "text": "Scratch and drawing tools hide a build's cause in a log, refuse an undocumented output folder, dump the whole failure output and list unchanged files as delivered."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-039",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1668,
+        "ref": "IR-039",
+        "text_sha256": "d85e8e8ac73b0cce7779eaa1fb8f5850b05a2dad30f45060c58785cd261f74e2",
+        "text": "Validate accepts an operation acceptance with the wrong feature count for its kind, which the access check then refuses."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-040",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1691,
+        "ref": "IR-040",
+        "text_sha256": "a2860f01db447dfac077676de89f26abf088810860462165d2398a115a1145f6",
+        "text": "The support-start remedy names the surface to record without saying it is the standing surface, not the supported feature."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-041",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1715,
+        "ref": "IR-041",
+        "text_sha256": "6224a5689adf564b5e5d4f2f304220396d0c663cf8db5587175b5df1f8860057",
+        "text": "A renamed or split model feature leaves stale feature references that validate, drawing and delivery all pass."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-042",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1739,
+        "ref": "IR-042",
+        "text_sha256": "a41debcc2e40bc3904535f57124e466c8714ac7b42a119693e1c40b96d05e5ea",
+        "text": "Some generated obligations have no producer or record path (intended fit, datum of a locating part), and the flow text misstates which ones."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-043",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1767,
+        "ref": "IR-043",
+        "text_sha256": "0b437fdcb096421bd03a15d84bcd2b643db367c3de6b0ccba7a0d02b82368cef",
+        "text": "The commit-scope evidence run stops at the first failing step, so later producers never run and their obligations show as unknown."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-044",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1787,
+        "ref": "IR-044",
+        "text_sha256": "a44fec17085e49a9feb3e2e52c188ca83a979bcb97e35ff33691351e40fbbe5e",
+        "text": "The prototype's development harness stalled agents on unanswerable permission prompts, lost landing receipts, released ledger claims and restarted often."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-045",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1809,
+        "ref": "IR-045",
+        "text_sha256": "db2b7e00a203eddf0dfaf2a3a936de7c015037edebd61a32893fa3166ab65b2c",
+        "text": "The prototype lead's working rules (merge queue, push route, review rounds, long jobs as services, worktrees) are process, not product behaviour."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-046",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1828,
+        "ref": "IR-046",
+        "text_sha256": "7f60cbe70e18a63d285e52279155f7e67b9680d1bfbf4abf65097a49e73d28a1",
+        "text": "A record document that fails to parse or to match its schema is reported as missing, crashes a later check, lets a digest pass, or is never read unless something cites it."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-047",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1876,
+        "ref": "IR-047",
+        "text_sha256": "dc832f158a290f351c1790f4c9dc04415545ebbd6c861e485bc578b393cda599",
+        "text": "A catalogue or standard part needs a frozen, hashed copy of its specification even when nothing can be frozen or the standard is paywalled."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-048",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1928,
+        "ref": "IR-048",
+        "text_sha256": "11b4549d696478faab3c7a3bb3284d83a5225caac42c9ebcde957cb1cbd22910",
+        "text": "Service-class scope is applied only at release, so a fit-only prototype must prove service strength before design freeze."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-049",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1961,
+        "ref": "IR-049",
+        "text_sha256": "f4851ea12b7f3d2dd93d93b5acb4269b95cf2573c8a56aa7c98687ae4c2ec1d3",
+        "text": "The service-class rules live as code and prose in several copies, and two lists of the service classes can drift apart."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-050",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 1991,
+        "ref": "IR-050",
+        "text_sha256": "b908782787ddfc7ffa6a9157f07d3257a063e22891e8d60257a83dcf0ee15dd7",
+        "text": "A CAD-and-simulation release can't close a physical obligation as checked before use."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-051",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2017,
+        "ref": "IR-051",
+        "text_sha256": "420008cea11e17344baf9697f2763bd10ad1e6792137b82cf971bae2804c6b27",
+        "text": "After a release, the next change is validated against the released version's rules and frozen digest, so it can't add a planned row."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-052",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2039,
+        "ref": "IR-052",
+        "text_sha256": "b58963f6ca51864a6ead45c3c28d8937ac8b21bd7b489dfaa16e55bc2cedf370",
+        "text": "An expired waiver from an earlier version blocks a part that has since been tested."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-053",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2059,
+        "ref": "IR-053",
+        "text_sha256": "00f46f1a4bbb33d3a89efa2cbf15fe4f9323f19489c8bf48169f8148948a5e8f",
+        "text": "Release refuses approved carry-forward evidence because it judges staleness by version number alone."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-054",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2081,
+        "ref": "IR-054",
+        "text_sha256": "781285c04f40b83b5c7bcf0e8bc1f28c689253add3d4c90ab6957a80d1c074ce",
+        "text": "A waived verification row can't cite the result or decision that justified the waiver."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-055",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2102,
+        "ref": "IR-055",
+        "text_sha256": "71a4eb861075fd1acdc13567347e1a14380df719e3300b9a13155180a6f5436a",
+        "text": "The verification record has no not-applicable result, so an inapplicable requirement can never be closed."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-056",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2125,
+        "ref": "IR-056",
+        "text_sha256": "a1aab01914ef8fe188543b9ca30c3ed6fe9b62012de20e94c1bf879e773c4a3f",
+        "text": "The verification CSV reader needs an exact column order and drops every row when the file starts with a byte-order mark."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-057",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2147,
+        "ref": "IR-057",
+        "text_sha256": "e5a13cd59b8c77ec4d55366568dcac2682140abcc267b0e980abaa9c189914ce",
+        "text": "A route can't start from a bought blank, so a machined catalogue part can't be declared and a drilled stock plate has no primary process."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-058",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2174,
+        "ref": "IR-058",
+        "text_sha256": "cd3061ea4d6b0eb61c3f494549c0bd706fcef427814c679cb0cef06687680a8f",
+        "text": "Ledger credit ignores the entry's evidence level, so CAD evidence can satisfy a physical test, plus four smaller evidence gaps."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-059",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2200,
+        "ref": "IR-059",
+        "text_sha256": "70572ab080e3dee44051a2e02b21cf1c81bb8b8eced422914e08c976a4e0e6aa",
+        "text": "A waiver limited to a change outlives that change."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-060",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2218,
+        "ref": "IR-060",
+        "text_sha256": "eb950ace51e2506ba49b245c1551cc483ecd57138c4f9449c053dff8fdab073a",
+        "text": "An earlier approval authorises evidence that has changed since."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-061",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2240,
+        "ref": "IR-061",
+        "text_sha256": "822984b661313f9b3c9400ddcfc0a96db0aca36164c95c1278b12cbaf2044c11",
+        "text": "Under the key-gates approval profile, the middle gates still wait for the user."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-062",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2266,
+        "ref": "IR-062",
+        "text_sha256": "8c7046f1eb6a99ced8fbdef6d1709f96d95158d5bb3a6e580e3fcd249d59317b",
+        "text": "The evidence digest exits 2 on a missing or overlong cited file, and its refusal output is not checked against its schema."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-063",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2294,
+        "ref": "IR-063",
+        "text_sha256": "9ce33a78d967be3e4b8e9f6acf5d1719a9a722a78011f963cb05fbfc5fcae140",
+        "text": "Evidence paths with a trailing colon or placeholder text pass validation and the commit check; only release refuses them."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-064",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2315,
+        "ref": "IR-064",
+        "text_sha256": "6d033eb7c2b7d4b7f819b594a44c140e95e492acdbc8f7a7a8c0bd4f32820f67",
+        "text": "A dropped physical not-assessed outcome leaves no trace, and validate doesn't check a stated not-assessed result."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-065",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2337,
+        "ref": "IR-065",
+        "text_sha256": "324057cf7339df134eafbda9d1be457060f9bc154c3db81808340995a0460ae1",
+        "text": "Selection matches results and approvals by operation kind and material, so a rejected shop eliminates the approved one, engraving approval counts for cutting, and a result matches without its dimension state or conditions."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-066",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2373,
+        "ref": "IR-066",
+        "text_sha256": "3a129eeb4478b8553ea955407b62cbbf7699c57b724e0eb0cc900d86ebedb9c5",
+        "text": "Candidate-only declarations vanish from selection, and a candidate's supplier evidence is read from the current route."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-067",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2393,
+        "ref": "IR-067",
+        "text_sha256": "0816c7f9a306d3d7079bcf9855c73615eff4f3ba5a643abf0dce153a8cf215d4",
+        "text": "A translucent diffuser is eliminated by the transparent-window rule for any additive step."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-068",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2415,
+        "ref": "IR-068",
+        "text_sha256": "846c3c0a7f278e0dca0ce2940d162d30f19b675738335d8f84e5b95b469d5af8",
+        "text": "References that name a part by occurrence are not resolved everywhere, so selection, change impact, the heat-set check and drawing intent drop or misjudge them."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-069",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2451,
+        "ref": "IR-069",
+        "text_sha256": "2fce3dfb314a895988370ce4e6ad2862d63063c72082476678eb07c35edaae75",
+        "text": "An authored pass overrides a computed unknown allowable with no basis."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-070",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2473,
+        "ref": "IR-070",
+        "text_sha256": "b4268706d59ba63e579dbf807b26e16009f153665128eccd05cf49abbf4b0187",
+        "text": "Selection coverage is the union of every alternative, so a rejected alternative counts as covered."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-071",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2495,
+        "ref": "IR-071",
+        "text_sha256": "0277ce849d1df86084202dd4911ad2fb0a5b1512fecdd8241e1f7809f7777ed0",
+        "text": "Two obligations of the same kind on one feature, or two policy requirements at one level, collapse into one and the second is lost silently."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-072",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2522,
+        "ref": "IR-072",
+        "text_sha256": "d8b345c2f2b08f1d41c2d91848f385975b366a9049873bb178b649bd04e1b576",
+        "text": "A populated loads list hides a load whose magnitude is unknown."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-073",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2544,
+        "ref": "IR-073",
+        "text_sha256": "bbc8dbd682f1227be07798fc2c805cc64983e54171d4725de807fefaf1c75b68",
+        "text": "The unit vocabulary has no electrical, pressure or inch units, and a load can only be a force or torque along one direction."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-074",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2572,
+        "ref": "IR-074",
+        "text_sha256": "78a835f1b17b20b659a34b05b038ad2edbc398bca7229d79963ff9621e2ece75",
+        "text": "Each check accepts its own subset of criterion operators, so strict bounds and upper-only bounds are refused or not evaluated."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-075",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2601,
+        "ref": "IR-075",
+        "text_sha256": "b1e694464b286bc1deafd9dfddd477732c56a7e584ad00244bed0dd9ab675c9e",
+        "text": "A multi-material part is judged on one part-level material."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-076",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2622,
+        "ref": "IR-076",
+        "text_sha256": "5ea7fe152b33c0f7f440e6a1164798d6ace74b329c47822875191b641de98539",
+        "text": "A misspelled limit key passes the schema and silently drops the inspection obligation it would create."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-077",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2642,
+        "ref": "IR-077",
+        "text_sha256": "03f002e1d23e323574a9500d4f496a59c5f17b7410cfc898e8c21522b88eae08",
+        "text": "A new project deadlocks at the start, because validate demands records before the stage that writes them and selection needs a digest only a valid run gives."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-078",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2665,
+        "ref": "IR-078",
+        "text_sha256": "31d4416fea528aa290cfbd351fcfafefcbbc6b1dba61b529de4dae036824e802",
+        "text": "A headline status is stronger than its weakest part, such as a form check that passes while its manufacturing result is unknown, or a sweep reported complete that skips pairs."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-079",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2687,
+        "ref": "IR-079",
+        "text_sha256": "2cab8d231bb29edc208b67ce23c679e31fb5538fb1b2237b8ff1f0a0bacee6a9",
+        "text": "The quantity reader overflows on huge integers and labels a non-finite number a units error because of the message text."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-080",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2707,
+        "ref": "IR-080",
+        "text_sha256": "1533677abf2a4ba5a5ffe393f3c6b6ed93a1d6a77760995fbc815ffe128f3d8b",
+        "text": "Selection crashes on a list-valued recommendation role when candidates exist."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-081",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2727,
+        "ref": "IR-081",
+        "text_sha256": "11a9d0dc290baf2eda43b78dfcaf0bcdc1dcf922e08d3e00c2a124d6cd7ea386",
+        "text": "The decision records accept a gate whose from-stage comes after its to-stage."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-082",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2748,
+        "ref": "IR-082",
+        "text_sha256": "6435cc83f373a2af8487522fc99098d706a2ca62aa5b16e2348f7812ecfff5d8",
+        "text": "A not-assessed reason stays in the vocabulary although nothing emits it."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-083",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2771,
+        "ref": "IR-083",
+        "text_sha256": "e70d7632dd965255c557e49e8898faaf2dd3f018dc31f8e0910c761a0b093f7a",
+        "text": "Stage advance, decision records, the selection digest, the concept handoff and the layout render have no command, so the agent edits records by hand."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-084",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2794,
+        "ref": "IR-084",
+        "text_sha256": "7362f5782d900a42ba4d30a0e92ccd09c41f18b6b6a3bcbfffd06b13a252888d",
+        "text": "A decision record can't hold several chosen options or a carry-forward disposition."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-085",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2813,
+        "ref": "IR-085",
+        "text_sha256": "e3cb53599614ed845f43176731f5c15014e4d66636509a0e0ec287cdfc26e772",
+        "text": "Errors print raw structures without line numbers, exit codes don't match the outcome, and tools return differently shaped results."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-086",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2841,
+        "ref": "IR-086",
+        "text_sha256": "3c1162b0ad22c412262515ae06c03533bdb009d558c6ba8f5013bc2508366fce",
+        "text": "Release compares file drift with the built snapshot when no design freeze exists, which invites calling the build frozen."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-087",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2860,
+        "ref": "IR-087",
+        "text_sha256": "6a5c2d3304b3d88971f0948f18f857a511bff9c0a1257aa3b65285952e70a717",
+        "text": "Recheck stamps compared dates, so a decision at 23:59 and a recheck at 00:01 failed, and malformed stamp or gate input exits 2."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-088",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2886,
+        "ref": "IR-088",
+        "text_sha256": "5d8351e4d6329128301b8cd32d7983f4f8a20cd7cfc59f319213fb5413dcb075",
+        "text": "An install on a multi-part bench sub-build is always unknown at access, because only the base is swept."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-089",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2911,
+        "ref": "IR-089",
+        "text_sha256": "8d754771f69149ccd22d8b8381407e6648419d1699458945fd3fc55985198aa4",
+        "text": "An existing host part can't give the temperature limit of a joint, because its material can only come through make intent."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-090",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2935,
+        "ref": "IR-090",
+        "text_sha256": "3c38185dbc2fdb2498b3d154047b5dc77fbd60eb3e3e6e55dee9e91feabd7fb7",
+        "text": "Print-in-place members are reported as never installed."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-091",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2954,
+        "ref": "IR-091",
+        "text_sha256": "6932d42e5df60d37897f1555bc7229a9f9fe69adade03347fa284624205ad311",
+        "text": "Removing a cover never reopens access to the parts behind it."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-092",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2974,
+        "ref": "IR-092",
+        "text_sha256": "a3ebe36bbf365406fa41b79fda7ed55891df097bac63afae1a7932ae17f7f1e0",
+        "text": "Hard schema maxima act as plausibility checks, capping pair clearance and margin at small values."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-093",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 2998,
+        "ref": "IR-093",
+        "text_sha256": "104fd6acea06397f70b6dbe5cd998db5dcf0407dd230e650a91e7df52427833c",
+        "text": "Each check keeps its own short list of qualifying source kinds, so a retention calculation or a guideline value can't be a source."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-094",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3023,
+        "ref": "IR-094",
+        "text_sha256": "bdce9a48071159eef76a0fb7d5964e5a4cf453cb14b1017a394580fc9f1b2754",
+        "text": "A welded, brazed or soldered torque path can't be declared."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-095",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3043,
+        "ref": "IR-095",
+        "text_sha256": "c6ef6ec3f9bcbe63476fffc2cfa8ccc937ffeeacb225d84fc6f66872e2faf387",
+        "text": "Designation parsers disagree and are incomplete, so JIS screws, Unified threads and fine-pitch metric threads are refused, and a blank standard crashes the BOM."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-096",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3087,
+        "ref": "IR-096",
+        "text_sha256": "90d2b8860ab3d1f972dfd58195a44be79da58c5c61c2fea51a332c1d932db71c",
+        "text": "A cosmetic purchase needs a functional rating, and a not-applicable rating with a reason still counts as unknown."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-097",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3111,
+        "ref": "IR-097",
+        "text_sha256": "0a7f9a94fe870f3b5da430bd58454f7473818bcff6886fa381c7d4da26065de1",
+        "text": "Zero thread engagement passes the engagement check."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-098",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3129,
+        "ref": "IR-098",
+        "text_sha256": "c4b3069bf63abdee0b0623b8ab04a2291b3c25eabe0d788c55b523f20b69979a",
+        "text": "The build guide of an old version uses the current instructions, drops recorded inspection, adjustment and disassembly steps, and can order a different screw from the BOM."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-099",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3156,
+        "ref": "IR-099",
+        "text_sha256": "162853a74b0e215e4f5d1b894788610d2604e32b27de829db8e491714690b305",
+        "text": "A plain steel pin in an ISO press fit is reported unknown, with a printed-coupon remedy."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-100",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3180,
+        "ref": "IR-100",
+        "text_sha256": "5a21ba395e142a707e5c86b0214d60482ae355071d0a01ccaf4b755bfb3294b2",
+        "text": "A process check judges the whole component per operation, so opposite-side features fail both setups and a profile is lost after a cross drill."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-101",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3201,
+        "ref": "IR-101",
+        "text_sha256": "c2f7c44e37da131aa42b58a929bea79e1cb9874f16380976fcef8aedee6ecec4",
+        "text": "A supported resin print fails the first-layer check, which needs flat bed contact."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-102",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3220,
+        "ref": "IR-102",
+        "text_sha256": "cc443ec2b5a53d77fcac5c8c3b3bfb0113115433be157f4456dd314e64576c1a",
+        "text": "The sheet minimum-web check measures the stock gauge where the in-plane ligament governs."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-103",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3239,
+        "ref": "IR-103",
+        "text_sha256": "006aecda56b7dfe46169b4b890155ff85c3f135335173021d30c1e2cd8f0d685",
+        "text": "Access probes use only six axis directions, so an angled drilling fixture bore fails."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-104",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3260,
+        "ref": "IR-104",
+        "text_sha256": "ab5b595a47a5cf6c9c7cd606c78177410b3e13fe7cb7083430c389dccc27775c",
+        "text": "A coated bore is asked to be reamed, and inspecting a milled feature asks for stock."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-105",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3281,
+        "ref": "IR-105",
+        "text_sha256": "549f5669a85400021d47edb1c24b53971487a67fd2b4960c3bc9bf3eb85e8772",
+        "text": "The sanding-allowance check on a flat seal face looks for a hole axis and is unknown."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-106",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3300,
+        "ref": "IR-106",
+        "text_sha256": "94909f0867fc85497b9c511d7aa44266f13eda2d59ca3584c0f7bcdd6885def0",
+        "text": "Producers demand production evidence whatever the service class, such as clamp force for a rigid prototype block, distortion for a cold join and measurement uncertainty below production."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-107",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3335,
+        "ref": "IR-107",
+        "text_sha256": "7328e31e813cb7bb4102f5358b1aa336898d9a3dad711d7ffa902b0fc1b66d78",
+        "text": "A drill too short for the depth discards a viable end-mill route."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-108",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3354,
+        "ref": "IR-108",
+        "text_sha256": "82ef9e8a9dd31dca8bc306f86d6eb9164f778bb41328b2e744b284fd086deb15",
+        "text": "A cited guideline value becomes unknown when calibration is switched on."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-109",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3373,
+        "ref": "IR-109",
+        "text_sha256": "a3831850fcb410ae12dd1ddff03382c3abd913cee8542b5e3e8bdb46386ff1c7",
+        "text": "A stack-up effect written as a mapping crashes the stack-up."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-110",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3391,
+        "ref": "IR-110",
+        "text_sha256": "2b3c0bd873b41e76fbd0fcd5a0b185d84ac7cb7f84719b08dc5e0b63624a6a8b",
+        "text": "A resin flatness criterion is not applicable with no finding, because only filament printing registers thermal distortion."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-111",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3414,
+        "ref": "IR-111",
+        "text_sha256": "a8a351e68e2f3ee8ca08e51d61d60d595d989ee5d0b7bed33ef636faaa288076",
+        "text": "Supplied resin minimum-wall guidelines are never read."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-112",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3433,
+        "ref": "IR-112",
+        "text_sha256": "c1d842d9876a43b9f30ccbd509e234995881b54a6d8ec81c2e3c1912e56b5067",
+        "text": "A process check with no stated limit passes; more such checks remain after the first fixes."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-113",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3458,
+        "ref": "IR-113",
+        "text_sha256": "a118909168fbec8a188013443bd601cebbda62c26740a0771b661c5805529a81",
+        "text": "The filament wall check is orientation-blind, so thin plates printed flat and thin horizontal skins (a pocket roof, a bed-face skin) fail the structural-wall minimum."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-114",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3493,
+        "ref": "IR-114",
+        "text_sha256": "66dbfafa1f8a79f60065dd9e19e23344d37246dbafa13121b023356ef2ef1a1d",
+        "text": "The stack-up passes no size to the calibration scope lookup, so a small coupon can qualify a larger contributor."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-115",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3513,
+        "ref": "IR-115",
+        "text_sha256": "c9a176aac8ddd862f77245f8e406d66b0b1cf37ef75d96a05045813e6cb2a1a1",
+        "text": "Access and sweep disagree on locating fits, and a fit drawn at basic size fails as not realised, because fits are classified by label in many places."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-116",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3546,
+        "ref": "IR-116",
+        "text_sha256": "ca796c2f19c2ad154d8f55f3f390dd323adc390433071aa20402e57b2c1dc804",
+        "text": "The heat-set check accepts any cylindrical hole as the insert's seat."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-117",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3569,
+        "ref": "IR-117",
+        "text_sha256": "02389fbc71d25dd04698b2baac1993db28391cb8f7700b05b30ed47aa54501ab",
+        "text": "Contact is allowed per whole pair, not per contacting feature, so a fit pair hides overlap elsewhere and a cam on declared faces fails."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-118",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3594,
+        "ref": "IR-118",
+        "text_sha256": "3f710c80ff06c570e9ba256d751def98be0230363f54db747cd0b8b974ad8d0b",
+        "text": "A part with the process `other` crashes the readback packet and exits 2."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-119",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3615,
+        "ref": "IR-119",
+        "text_sha256": "851e02937159f8dbb9b4e9654f6c66c5f6aef80a85c108be0250f8a638f273b9",
+        "text": "A cut component in a print-led kit is asked for a print orientation, which blocks release."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-120",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3635,
+        "ref": "IR-120",
+        "text_sha256": "0c7217df5a90e4f4e0323dc270dcf7ea8bae396d78ffefe898d5af88fe35a9fa",
+        "text": "A nearer neighbour invalidates a real movable joint, such as two parts on a shared hinge pin."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-121",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3654,
+        "ref": "IR-121",
+        "text_sha256": "de55e35f071e1d9fb835ae31b191ac6a429a096f44ca985651190db8d8799f40",
+        "text": "A quick recheck overwrites the full-check evidence of the same version."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-122",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3673,
+        "ref": "IR-122",
+        "text_sha256": "ec94cf4e709adae3cdf78af03ab03af0243ec07b0bcba268fe778c448f03bdf1",
+        "text": "The viewer crashes on a pair whose measurement failed, because the volume is null."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-123",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3693,
+        "ref": "IR-123",
+        "text_sha256": "094cc9877026f9284f7c86d8d15019dfb405177ce8bddaa95b0c82f95cf8436c",
+        "text": "A render of a thin rod is graded blank."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-124",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3712,
+        "ref": "IR-124",
+        "text_sha256": "1156eb836db45c85e53f12abb1378e233452965b74ef1368ebf87efd87083b9e",
+        "text": "The flat-state hook loses the pinned font and crashes."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-125",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3731,
+        "ref": "IR-125",
+        "text_sha256": "3c017b4e215647015fb99df1e401415f56bdb38b0c0fcb28017382a622e402a1",
+        "text": "A small valid boolean intersection is judged empty against a large operand."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-126",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3751,
+        "ref": "IR-126",
+        "text_sha256": "c4f16be00a5ae4e401778615f1c79518fc2818fbcec68e8832874e8c2ecc9217",
+        "text": "The front-visibility requirement may be tested from an elevated camera instead of a front view (a hypothesis)."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-127",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3772,
+        "ref": "IR-127",
+        "text_sha256": "3f3c41501a9186d3cd9d2916c2baa507d7ad5b1cff078c97da26f19da71d5cbc",
+        "text": "Ghosting an opaque cover turns a failed visibility requirement into a pass."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-128",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3794,
+        "ref": "IR-128",
+        "text_sha256": "39fae4cd5bc574ff81b95d8073cb79364fd4d60898dcebaf8ca0d1e1ce29d048",
+        "text": "A functional fillet silently shrinks after the kernel refuses its radius."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-129",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3817,
+        "ref": "IR-129",
+        "text_sha256": "975e654875f4c2c304225af6bb0d3d910bfeb5be665b220022efcea1407d0cd7",
+        "text": "A known mass interval shows as 0 g lacking density."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-130",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3836,
+        "ref": "IR-130",
+        "text_sha256": "c7a66c3d1018217f068096e505cf82cd7d236ce54df89dcd58969655c923bac8",
+        "text": "A supplier STEP can only be used through a Python wrapper; a part can't declare a STEP as its model."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-131",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3857,
+        "ref": "IR-131",
+        "text_sha256": "8a67828a7225174fda7eeb6e9836b1c7aae4efcb43a59ce9e9046ffb5a92ab06",
+        "text": "The sweep rejected its own end point by rounding, and the access travel grid can round at its far end."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-132",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3882,
+        "ref": "IR-132",
+        "text_sha256": "5b0a86145f26a5ace5af2be69442dacdc69649c0d74aecd26878a5928c605aab",
+        "text": "A flush landing against an installed washer stays unknown at every refinement."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-133",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3901,
+        "ref": "IR-133",
+        "text_sha256": "d82cd05e4f315a170597c1e4bd27a2e8ad1504f5322553c1b3d1e959a97efc65",
+        "text": "Service access is only checked in the nominal posture, with no per-operation joint pose."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-134",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3921,
+        "ref": "IR-134",
+        "text_sha256": "677e65e72716cb55bc368f1da5376e03b42a78813e6f33afc3174a607a3eb9d5",
+        "text": "Removal paths can't use the waypoints that insertion accepts."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-135",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3942,
+        "ref": "IR-135",
+        "text_sha256": "b87c6aa542f574410b54a724deaac57c6bdde41acdb3268c2e47d44b7cf6a564",
+        "text": "A four-bar linkage's closing pivot is rejected, because the joints must form a tree."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-136",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3968,
+        "ref": "IR-136",
+        "text_sha256": "2d4ba749d0d65e6f47387b07fd1203b591a49fb351a092ac870468326093efea",
+        "text": "A cylindrical joint, sliding and rotating on one pair, is rejected."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-137",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 3992,
+        "ref": "IR-137",
+        "text_sha256": "692b75a3be13426ea5b561ad5b30f5968cca9166f24d4756f62cb4cfa6fdf9ec",
+        "text": "A second clearance requirement on one pair crashes the policy, and a reversed pair on the command line crashes the sweep."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-138",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4013,
+        "ref": "IR-138",
+        "text_sha256": "1ff7cb1d4967d33c25d0736b79f5922c73382c044e92bc06fe2c3b8a7cf63be5",
+        "text": "Play needs a direct joint between the contacting parts, so a cam with a guided follower gets no verdict."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-139",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4034,
+        "ref": "IR-139",
+        "text_sha256": "787a6352e089d42ac59f63f0f4a946724ccbe9e88364f513c3da99b8c2930fc3",
+        "text": "A receiver wall is invisible to insertion, so a blind pocket entered from the closed side clears with no samples."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-140",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4054,
+        "ref": "IR-140",
+        "text_sha256": "bf5f7c4d8e0ef1ee58c5d16414d83b641737339faa7c79686d47f032a72296a7",
+        "text": "Play passes with every pose skipped."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-141",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4074,
+        "ref": "IR-141",
+        "text_sha256": "59dbeada1f3e7f0a630a36445787a4ead5939db2b53f6e324e1da6625ed58cd1",
+        "text": "Motion-plan validation in the scratch tool and the motion-plan schema disagree on step bounds."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-142",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4094,
+        "ref": "IR-142",
+        "text_sha256": "53eba2595dbf7d698bb00e72a17e4a0e16e32c571bc3f836242078ec72de5018",
+        "text": "A stale feature locator crashes the drawing run and loses which locator failed."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-143",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4118,
+        "ref": "IR-143",
+        "text_sha256": "c899292333fb4b5082ed83b88142675571a494122bf39541ec84d321f9ab1b68",
+        "text": "An as-printed finish can't be declared sufficient, so a printed part's drawing needs edge limits and a roughness value."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-144",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4143,
+        "ref": "IR-144",
+        "text_sha256": "ac246e793a5bee661c6fec16fd88161f9ccc006e314878c6cc962f1107eb45f3",
+        "text": "V-cut engraving crashes the drawing run, and the V-groove depth on inclined faces depends on face order."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-145",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4168,
+        "ref": "IR-145",
+        "text_sha256": "b9602f2bcf72f781f195961c741a3ad8dc0732a54eb14fa1267c059ed10c0eaa",
+        "text": "A single print operation that names a feature counts as finishing it."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-146",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4187,
+        "ref": "IR-146",
+        "text_sha256": "4f3c5a55b6ff4995bf6d83b1f99d4d9b5e5f54118f54e9182928e3406870709e",
+        "text": "Decorative ribs need individual dimensions."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-147",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4209,
+        "ref": "IR-147",
+        "text_sha256": "563512cdd1c931265ce17dc9ac0f579ec985c7fef6db6a680f7b9b5b0772c7f0",
+        "text": "A declared centre plane can't set the drawing origin."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-148",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4226,
+        "ref": "IR-148",
+        "text_sha256": "49e6c1a14e6fa533cd395c3fcff549df4ced58b46808d97097bd20291fff9615",
+        "text": "A dimension request silently erases a tighter interface tolerance."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-149",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4245,
+        "ref": "IR-149",
+        "text_sha256": "0874e8597024c0d42bcd29c7e410c195643d5a8babc35ddf0df029105c0af9cb",
+        "text": "Two coaxial blind holes from opposite ends are recognised as one through hole."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-150",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4265,
+        "ref": "IR-150",
+        "text_sha256": "5f1b9ae196ca73e98fd53917d0504f4d9966ca6d6a627dd8e09ed29647ff770d",
+        "text": "Release ignores drawing readiness and passes on the content manifest."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-151",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4285,
+        "ref": "IR-151",
+        "text_sha256": "251bbc9ef106fbf5992557ccba0603efef49207d7ae304840d397c24474896c4",
+        "text": "The assembly acceptance check judges a retaining ring at the part level and ignores its named groove."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-152",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4305,
+        "ref": "IR-152",
+        "text_sha256": "76a9f09127b88d50ad8b871839f1fba4bf5bc53a9150d730d92e3901446111f1",
+        "text": "Angular dimensions inherit the millimetre tolerance as degrees."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-153",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4326,
+        "ref": "IR-153",
+        "text_sha256": "757d654cddf64c9becaa69d02a7d1dcaff81a07b44b73e3c60ce7df2b52c6182",
+        "text": "The assembly-drawing guide's own worked example is rejected by the record checks."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-154",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4345,
+        "ref": "IR-154",
+        "text_sha256": "ed2d22fada6be5b29a5e00de540afedfc689232cecf8f74381f4aace03727309",
+        "text": "A bore with a fit class prints its modelled value instead of nominal plus fit, and an explicit centre distance between two bores can't be presented."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-155",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4366,
+        "ref": "IR-155",
+        "text_sha256": "b0f270e608f9817ef65f14a410eb8a095aa3384f97271f76aabeb2885f3774d5",
+        "text": "Drawing locators refuse an assembly-frame locator for a part in its own frame, which the model contract implies is allowed."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-156",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4385,
+        "ref": "IR-156",
+        "text_sha256": "66b0cb93bc11b228dc9864e228a605a544dfd3368e9cbdf8ad43d6dd00d916d9",
+        "text": "Part drawings have no isometric view kind."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-157",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4401,
+        "ref": "IR-157",
+        "text_sha256": "842e3b2e2ed760716a5e7255b7e68b386ca8f16f87a8fe0f0d28d04d4e4c2340",
+        "text": "The exploded view separates parts only along joint-tree gaps, gives one material per part number, and has no per-part highlight or user axes."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-158",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4423,
+        "ref": "IR-158",
+        "text_sha256": "3478a67fda9f60d11aa9c285845d01563ab01264e55b652d2637f8045773ade1",
+        "text": "A GLB node's mesh field is taken as proof that its mesh exists."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-159",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4443,
+        "ref": "IR-159",
+        "text_sha256": "7b7609a7efce5ad3948ff2ca442170507b31b41a137af2579438af9d089e7a3d",
+        "text": "The joint check accepts any bore on a joint member whatever its role, and misses bores on the joint axis in some built parts."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-160",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4470,
+        "ref": "IR-160",
+        "text_sha256": "a7ca262d56803ca2310be83781c0312aadbb476e85968cc13c81cbd44c9b2b3f",
+        "text": "A fixed joint needs the parts to touch, so a flexible member such as a belt has no honest mount."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-161",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4490,
+        "ref": "IR-161",
+        "text_sha256": "065e338725434eea7c2e1da573ea8bd7585bf34781acbb60bef0323cfe310bcd",
+        "text": "The sweep's default time limit fails mid-size assemblies with no hint."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-162",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4519,
+        "ref": "IR-162",
+        "text_sha256": "0bb9a990797541538f60886069de5d48c406d2a6714879a9b5b26858b276694f",
+        "text": "The connection check reports assembly structure errors one build at a time."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-163",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4538,
+        "ref": "IR-163",
+        "text_sha256": "7fbc43066788e823cf9dbeef4e0765fdb1c4dfc24851404d851a2a24a1a8aaba",
+        "text": "A misordered command-line argument gives only an error that names an extra argument."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-164",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4557,
+        "ref": "IR-164",
+        "text_sha256": "115d577fe87102752b813523791666f7c4d7d1e5b049518a170ebc7b19105740",
+        "text": "Setup requires the FEA solver at the start, before FEA is chosen, and the preflight profile check lacks regression cases."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-165",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4584,
+        "ref": "IR-165",
+        "text_sha256": "283fe68b91d3329c3d7661dda83e9cea199abde2e63f133143fe5add5706f9ad",
+        "text": "The start questions are not chosen by applicability, so a project with no printing is asked every filament setting, and a skipped option is not named when an answer is also missing."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-166",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4612,
+        "ref": "IR-166",
+        "text_sha256": "b00fd322368eb5e83e90d2e267729be8ccea82b750adfcfe01a8b978ed264c00",
+        "text": "Approved profile choices, such as no FEA, no stack-up or light critique, are ignored by the stage instructions."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-167",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4635,
+        "ref": "IR-167",
+        "text_sha256": "7aa7334fcd97db7a7e6f7c2a73fbdf2356c9576383f60b575605da12302996fa",
+        "text": "A prismatic slide with a stop owes a revolute-stop calculation and stays unknown."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-168",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4658,
+        "ref": "IR-168",
+        "text_sha256": "54dadaab0e5797c90d696db0691c707e0fa0f9a8cdaf912487db64d6984472bc",
+        "text": "Separate operating loads must all be in every FEA case, because the record has no notion of load combination."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-169",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4682,
+        "ref": "IR-169",
+        "text_sha256": "06c90b9e412195a92fe0b9884455da336b719b7b4184184162007d3ead9eb367",
+        "text": "A stiffness-only FEA case demands yield strength and peak-stress convergence."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-170",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4707,
+        "ref": "IR-170",
+        "text_sha256": "f8b873e692c4d949840190f2a7320b12a933b817e903fcde83d9f757065491ba",
+        "text": "Analysis remedies point to tools that can't satisfy them, a solver mode without contact for a stop and a mode that can't pass strength for a fast case."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-171",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4732,
+        "ref": "IR-171",
+        "text_sha256": "2b082fa42fa14a39a79d81e09da4dbb8595ce6bec681129503f6c3a1c4e500bc",
+        "text": "The printer question still offers to wait for a test print."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-172",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4753,
+        "ref": "IR-172",
+        "text_sha256": "298af548108b47e3b5efcc24aafaf43e7ead6b90e6b07095b88ea6c93a308aed",
+        "text": "An unapproved concept can be exported as the chosen handoff."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-173",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4771,
+        "ref": "IR-173",
+        "text_sha256": "156416630eb6359f902bc99cbc2320f0e27af9a12f8927f7609e7f56210175c3",
+        "text": "The use-case questions are one fixed list, so an appearance-only project is asked about cyclic load, wear life and standards."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-174",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4796,
+        "ref": "IR-174",
+        "text_sha256": "00afa80f258004ca4a09c66232aef3bfc938bf0b3c068f908885d915f03a4c5a",
+        "text": "The profile writer exits 2 on an inline flow mapping, and replacing a quoted profile key writes a duplicate."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-175",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4819,
+        "ref": "IR-175",
+        "text_sha256": "752d436aa0328a456ecaea2d3e1d3aafe59791206dd9297739434d8c5a1e0006",
+        "text": "The start questions don't ask whether the product targets one model or a class of equipment, or which power and data routes are allowed."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-176",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4840,
+        "ref": "IR-176",
+        "text_sha256": "d72534a0295411dd7fe0930a451a0dccd56c5640373f2258297457416d02871e",
+        "text": "The flow asks for and blocks on a printer profile, and rejects a machine identity the user declares."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-177",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4869,
+        "ref": "IR-177",
+        "text_sha256": "d3bc6d38cf38337e9168b1005380633011e8697e3d4d6a81d42dda1dc7e9716e",
+        "text": "There is no guided machine setup that builds a capability profile from published specifications."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-178",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4898,
+        "ref": "IR-178",
+        "text_sha256": "6228f8afdeb76a3649c49b4d4038d051af9fe3ab03f1069082e8b3baaeb3ff5b",
+        "text": "There is no register of shipped material, printer and nozzle profiles, no personal library across projects, and no import from slicer profiles."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-179",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4924,
+        "ref": "IR-179",
+        "text_sha256": "dea9f2671ec75a31fc4640d9c285650d250ed21316c22b2a888a7ab8836355c4",
+        "text": "Calibration has no recorded form, so measured limits can't override guideline values."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-180",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4947,
+        "ref": "IR-180",
+        "text_sha256": "8f08eddae06a6a7713e173636b5fcba6139a852aca5be3da4b91b61666e6a7ed",
+        "text": "The sourcing researcher refuses a brief without part numbers, agents don't report missing tools up front, and the concept designer never hands back."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-181",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 4971,
+        "ref": "IR-181",
+        "text_sha256": "634068f7412562aa87719e59484d69c6736978b60bd7162d1a4d5b7959dd77b1",
+        "text": "The sourcing researcher has no web search on some hosts, and fetched-page summaries misread spanned tables, so sourced dimensions can be wrong."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-182",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5007,
+        "ref": "IR-182",
+        "text_sha256": "43c2fa30f7cc9175c92f5ac190c575f947730cef82fbdba8ab3bab4e41117d51",
+        "text": "An independent review is not possible when the reviewer agents aren't installed, so the coder writes its own reviews."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-183",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5027,
+        "ref": "IR-183",
+        "text_sha256": "b8b4106ffaa19d023ee5ddf54880f3fc5ac30ceede1a78411829d7ebe7561f1d",
+        "text": "The fit tables lack class e8, the occurrence hint names the wrong field, and review verdicts have no storage path."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-184",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5049,
+        "ref": "IR-184",
+        "text_sha256": "709f22117dff989545ac811ded9d0bc9cb28a02150b66fcb508e01469d59cbd9",
+        "text": "A long preview runs until the tool time limit with no progress and no fast path."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-185",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5068,
+        "ref": "IR-185",
+        "text_sha256": "5cc5ee62fa66524d59b47ea03bb5e0438efc3e705004ccc05ca4901761427788",
+        "text": "Every rebuild builds every part, the smoke sweep's limits aren't stated, and the agent writes its own render script."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-186",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5089,
+        "ref": "IR-186",
+        "text_sha256": "da08ba9d3a45d03711a095f30fa428b85d805fc57dae1e91a671a68c7b9a15e0",
+        "text": "The concept viewer exits when idle and moves to a new port on restart, scene nodes can't be hidden, a stale startup scene list can overwrite a newer scene, and its reconnect, save-race and stale-load tests pass with the guarded code removed."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-187",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5125,
+        "ref": "IR-187",
+        "text_sha256": "866cdcf4acb3eb8b6bbc85fb414c93860423d2fe1abbb37cc0ac3d56b68038af",
+        "text": "The concept viewer computes its scene digest with a browser API that plain-HTTP remote pages lack, and a scene with a byte-order mark can conflict."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-188",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5148,
+        "ref": "IR-188",
+        "text_sha256": "b084d04ca636d04c79129a5eb6458ff0a420b13e83e8cdae7054ac7a705638e5",
+        "text": "The near-support check for metals stays behind a feature flag although its removal condition is met for only some metal profiles."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-189",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5179,
+        "ref": "IR-189",
+        "text_sha256": "725678a83ca7fee4a6af4fbf3fb42a3b14e34bab998cfb53d18a2cebbeba6e40",
+        "text": "Model code that the agent writes runs with host permissions, and launchers accept arguments that write shared record files."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-190",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5203,
+        "ref": "IR-190",
+        "text_sha256": "ee084fd1a189f1e1c833db296ad8a829db730ec94a8e86b8b99cfd3c19ff09a2",
+        "text": "Scratch delivery copies and renames by path name, so a linked parts folder can redirect publication outside the record."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-191",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5225,
+        "ref": "IR-191",
+        "text_sha256": "7b453061ca98042e4726705d09ffb7e20c0425beb75a5ab9401a31ae8f3679bc",
+        "text": "The store's verified-object cache is keyed by inode, size and modification time, so a same-size rewrite can be reused."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-192",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5246,
+        "ref": "IR-192",
+        "text_sha256": "633cd17811d0bade08908254f209ed7fe136e85c6571ff3427c7dc3ea04e58ca",
+        "text": "No worked example records or accepted values reach the agent, so it writes minimal records and iterates on validator errors."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-193",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5269,
+        "ref": "IR-193",
+        "text_sha256": "60d24fe2180ded12f1233d7851d0fc4f38f2b70975ac909cc8bd0dcb41dd599c",
+        "text": "Pi support is unfinished, and its profile-drift repair can't overwrite modified files and targets project scope."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-194",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5297,
+        "ref": "IR-194",
+        "text_sha256": "50b3e3342980f7d553f611171fe03737b22d7206872d1289a98b18a0512b92b8",
+        "text": "The checked scene STEP stays flat because many readers build occurrence paths from its tree, so it can't be grouped by sourcing."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-195",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5320,
+        "ref": "IR-195",
+        "text_sha256": "227a7145dca3bbc00107b1e0a69d15265b3bcfe396b4969fd55bf726d88a93ba",
+        "text": "A part model keeps its own copy of a mating part's dimension, so its self-check passes on a stale value while the assembly clashes."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-196",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5349,
+        "ref": "IR-196",
+        "text_sha256": "4c1ca6c673f887ce3d9147dff735e6d158b41105268ba0e1153838f680b65852",
+        "text": "No sweep output gives the free space that moving parts leave around an axis, so fixed parts are laid out with ad-hoc scripts."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-197",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5376,
+        "ref": "IR-197",
+        "text_sha256": "0c2f4eb35ed76013d6baa296f1f844bb0186184c4390467c32bc6ea325bd2d35",
+        "text": "A study cannot run a read-only geometry probe in the tool's pinned environment, so it pins an unaudited second copy of the kernel environment."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-198",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5404,
+        "ref": "IR-198",
+        "text_sha256": "9ed3034e40e577393b451f491a45b6dd144a878ff01b6804846d1dad0bd7d6d8",
+        "text": "The assembly drawing given a relative output folder reports sheet paths that don't exist, because it resolves them against the project root."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-199",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5426,
+        "ref": "IR-199",
+        "text_sha256": "afb0960285f81bdf320df3fe784d8c101d2c9183214be356529cc36c9422fdf2",
+        "text": "The iso product render is upside down, because its camera up vector has a negative Z component."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-200",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5446,
+        "ref": "IR-200",
+        "text_sha256": "b48cd9675eb31ca675d9f5daeb8039f3794ce5ba4ce81e84c4178540c0c765ac",
+        "text": "The short result of a build or a check hides what to act on, the failing pair and its mm³ or a build error's part and line, so the agent opens the full JSON."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-201",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5472,
+        "ref": "IR-201",
+        "text_sha256": "f11f5f26a59469fbed67ad091f17f336dbc17fefc3e1deb808418515793d45c5",
+        "text": "A successful diff that finds changes reports status unknown, because the emitter takes a verdict from fields a diff doesn't have."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-202",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5493,
+        "ref": "IR-202",
+        "text_sha256": "adaca0c121489b3930815af9e5452c30f37f5b85578e2b3a8a5fa594549c8d2e",
+        "text": "A killed build leaves its staging folder behind for good, and while it is there the store's garbage collection refuses to run."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-203",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5516,
+        "ref": "IR-203",
+        "text_sha256": "05168e897bdce0bd474fc45abf710d09da6e52631eedd8dc1f38ed582b30f40c",
+        "text": "Every STEP write puts OCCT transfer banners with ANSI colour codes on stderr."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-204",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5536,
+        "ref": "IR-204",
+        "text_sha256": "3a05af808df2297f7e256f0fe14bb4c73f30393dd00e925d25bba53e22fe7676",
+        "text": "The assembly drawing prints about 24 KB of indented JSON instead of the short summary and handle the other producers use."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-205",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5556,
+        "ref": "IR-205",
+        "text_sha256": "56e657ee492e6eb30537235f9dcc22e336515dcd089ac0535ccb3d1609f1c454",
+        "text": "A changed-only check re-runs every check other than pair geometry on the unchanged parts, so it takes as long as a full check."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-206",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5587,
+        "ref": "IR-206",
+        "text_sha256": "71c812bb62532a91f42a1356f7c276b89caabdbc5b786cf0c90304c50ce94483",
+        "text": "Every check hashes the whole code closure again, although the code can't change while the process runs."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-207",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5608,
+        "ref": "IR-207",
+        "text_sha256": "05ed2c81104c71ca0a64a81d78a9b57ebf2614229c7a1427d3d655d1cf9dbe4e",
+        "text": "Every build starts a fresh kernel process that imports the kernel again, about 3 s each time."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-208",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5632,
+        "ref": "IR-208",
+        "text_sha256": "31ee02307ea0f922c363b217618350f6fcfe41eaf0462e0001b355f9da965f8c",
+        "text": "The edit loop takes three calls, a build, a check and a diff, and the diff reloads every STEP file."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-209",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5655,
+        "ref": "IR-209",
+        "text_sha256": "e6a25f26ea9394420e8ef18d4bc0478ebe2219208f120fbfed18b4639bae5818",
+        "text": "The first start builds the kernel environments one after the other, about 4 minutes cold."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-210",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5674,
+        "ref": "IR-210",
+        "text_sha256": "c17b9b7af43c377c022a6a4269e6b9390c8566cf48dd13e3303e7e8fdc1a974a",
+        "text": "A product render of four views takes about 18 s, and nobody knows where the time goes."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-211",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5696,
+        "ref": "IR-211",
+        "text_sha256": "31082ff81e3d276aa97bb7c806f02f9e4f8f901b4f770c7a92941db9d0533899",
+        "text": "A build killed with its caller loses its work, and a retry can't tell a replay from a new build."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-212",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5725,
+        "ref": "IR-212",
+        "text_sha256": "986f3ec3b36a6a1c1b06d60ea944cebb81fb4af8c306858513a083cb55c2d756",
+        "text": "No test checks a declared and an undeclared overlap in the same assembly."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-213",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5754,
+        "ref": "IR-213",
+        "text_sha256": "a5295723dbb04c12c9383b7d3111d2d284001a6d339f5a7826054756ca486f7c",
+        "text": "No tool shows a design alternative on a built version, so layout questions are answered with unchecked one-off render scripts."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-214",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5783,
+        "ref": "IR-214",
+        "text_sha256": "9873f3603a4c3026ccc98e19a5cc5093462aca4d655bfe400bc18920b0dc676f",
+        "text": "A decision record can't be retitled or have its status changed through the tool, and rewriting a superseding record makes the whole decision folder unreadable."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-215",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5811,
+        "ref": "IR-215",
+        "text_sha256": "bfbcba0d52d16e13fb699effd563e83e839450886b9d4309b89e218fefbac67e",
+        "text": "The build's refusal for files changed during the build names no file and no record root."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-216",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5831,
+        "ref": "IR-216",
+        "text_sha256": "d4fd3687c827dcf769b47e114b1f694a79af894f6c8258d5333bbe08db6d8232",
+        "text": "Generated agent definitions give every command through an environment variable that agent shells don't set, so each command fails as written."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-217",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5856,
+        "ref": "IR-217",
+        "text_sha256": "52eeae1f2ea12791dbee8817a083cdcc4d9d2e6082b96dd088c149e205d6c6b7",
+        "text": "A build or scratch-build summary gives finding codes only, without the failing subject, the measured value, the limit or the full result's path."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-218",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5880,
+        "ref": "IR-218",
+        "text_sha256": "4f86cd513dab4277142f223971f1b1b186ed7c731e1ce5ba8ef3914a3722be5b",
+        "text": "Validate passes a part folder that no occurrence uses, which the build refuses, and a placed part with no BOM row."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-219",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5902,
+        "ref": "IR-219",
+        "text_sha256": "27ce65eabb40233eec76d8992a5ff801a7bb8e3bcca1ca393260b13571ba9968",
+        "text": "A part model's printed output is not in the build log, so its own self-check values can't be read."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-220",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5925,
+        "ref": "IR-220",
+        "text_sha256": "fa1f8d9cdf001ea4a96c376af137cf6c60b69cedf29f7e524e8fecca93bcbc69",
+        "text": "An operation's direction is in the receiving part's frame, and nothing flags one given in the assembly frame; the default path also starts far beyond a hand-turned part's real travel."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-221",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5951,
+        "ref": "IR-221",
+        "text_sha256": "58070525b0cf9a2f11c69147cb5535db9748b370cac35c2e05e5a7ef0d02dd99",
+        "text": "Drawing layout failures give no sheet, view or position, and the section-plane rules are undocumented."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-222",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5974,
+        "ref": "IR-222",
+        "text_sha256": "92330f6dd6fb2b78ee67d78ba18320d2ff3c9841ef16c43609854b736220a0d4",
+        "text": "A drawing's title-block scale may differ from the scale its views are drawn at, on a sheet that passes."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-223",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 5997,
+        "ref": "IR-223",
+        "text_sha256": "f5448e9287a0fff7cd1481bc6f96e24b2b9894f846e7d0fc512d45de8a1bb6f7",
+        "text": "No characteristic can be assigned to a view, cutting-plane letters always land on the front view, and detail views fail on dense parts."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-224",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6024,
+        "ref": "IR-224",
+        "text_sha256": "6b84aab447be6d4a7959a42b0fd6a546972afe72ca4cd662862124a984f38d70",
+        "text": "A scratch output with a versioned access run is refused only after the full run, the help doesn't say so, and a failing run's status line lands inside its JSON output."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-225",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6060,
+        "ref": "IR-225",
+        "text_sha256": "733a20bacb708cfe1a08f588bf11f742138710589065bed40e0d5890dc738290",
+        "text": "Access can't prove a fasten whose end pose is the designed contact, or a part pressed through a locating fit along its path; both stay unknown."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-226",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6087,
+        "ref": "IR-226",
+        "text_sha256": "d8726a2b60ec465cd9fdf595d367ece2677f432a21ef6f83f77695737bc20e01",
+        "text": "The verification matrix repeats each requirement's criteria as free text, and validate passes rows that have drifted from the requirement."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-227",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6110,
+        "ref": "IR-227",
+        "text_sha256": "a6cd9a167b144939d9a94ce497502c61b4c9de1f5e9aa8c7e9217dbbcf4c3b5a",
+        "text": "The only assembly a build writes is the check scene, with context equipment, fitting tools and every variant in it, so there is no product export."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-228",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6155,
+        "ref": "IR-228",
+        "text_sha256": "c7474bfec1997664d271dec96b1011c95287b740a7b8148d3c2a86db0921a104",
+        "text": "Separate projects can't share a part, so a product split into projects duplicates its common parts and interfaces with no drift check."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-229",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6185,
+        "ref": "IR-229",
+        "text_sha256": "554491e9b4aa4d6bef9677c436a9f7a430b4fad3f9f935f09259c24760f92b95",
+        "text": "The product id can't be renamed, because the concept scene's file name and its hashed handoff embed it."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-230",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6207,
+        "ref": "IR-230",
+        "text_sha256": "b9584980362b083e7cdf134282c0639956a3d0aac7e14a0daae548684d1bdf27",
+        "text": "The build guide lists no assembly steps without an assembly drawing, leaves out the tools recorded for access, and lists customer equipment as parts to buy."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-231",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6233,
+        "ref": "IR-231",
+        "text_sha256": "9b87d1211f20e5624dc3d35f5e10451820732f4eb0481effdf3175747ed2cba2",
+        "text": "The Boolean wrappers accept a cut or fuse that changed nothing, and a fuse that kept its tool as a separate solid, and they drop the kernel's warnings."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-232",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6260,
+        "ref": "IR-232",
+        "text_sha256": "3e3988e9238df2546f381f66ab1b72fa52a0df84309f7a3bee8f6dbd33b63bd9",
+        "text": "The FEA mesh record states a mesh setting that the mesher never received."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-233",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6280,
+        "ref": "IR-233",
+        "text_sha256": "aa7540bbc73bf2455cac0d6eb96d8dc7394d100b9490e7dd753a034d295bb2a9",
+        "text": "The build guide and release documents claim a format they don't follow, name product fields the schema lacks, write unknown values into a manifest, and filter on one example's drawing number."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-234",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6310,
+        "ref": "IR-234",
+        "text_sha256": "a4fc5ddb148a286dda365a41bd2ff04c0bbe5dc94b2b68f04785e6dd7a7b70c5",
+        "text": "The version diff has no time budget, so one slow exact Boolean leaves it unbounded."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-235",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6333,
+        "ref": "IR-235",
+        "text_sha256": "59f4366c39029f391b5600ab81f42ea18550cf4ca1824b0edc46d6ad2111a904",
+        "text": "The wall check ignores the minimum wall that the user set in the project profile, and judges every printed wall against the shipped guideline."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-236",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6366,
+        "ref": "IR-236",
+        "text_sha256": "9b29cdc058d8582e8658010c86df00399f38dae325dd02465421c66ebdb4be82",
+        "text": "The wall scan measures only between nearly opposite faces, so a thin skin between a sloped face and a flat one passes unmeasured."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-237",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6394,
+        "ref": "IR-237",
+        "text_sha256": "4037f6cea9fe867c9fb9139d30694441eac053f1255637888ca4f887aca6e8d1",
+        "text": "A printed tool's access envelope must cite a byte-exact copy of the tool's built STEP with its digest, and no tool makes that copy."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-238",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6428,
+        "ref": "IR-238",
+        "text_sha256": "c38939e9d1348efd8134f2d8312dfc19599a2fef5a6d85e72fed40c6e934a144",
+        "text": "Scratch commands resolve a relative record path against the shell's working directory, so a unit can start in another project, for a part that record lacks, with no warning and no way to discard it."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-239",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6461,
+        "ref": "IR-239",
+        "text_sha256": "f46f03c7a09aeb448c33af2c2019276c3830d45688862d9427331545a7fafe9c",
+        "text": "The drawing check needs a planar face for the frame's x datum, so a body of revolution gets a flat with no function just to be drawn."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-240",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6489,
+        "ref": "IR-240",
+        "text_sha256": "ad96243dd5ae5802be759473b8892532397ddaa0474df8ba704aee291d2390c2",
+        "text": "The decision writer documents the next free number but takes the one after the highest, so a decision deleted to be rewritten comes back under a new number and its citations break."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-241",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6517,
+        "ref": "IR-241",
+        "text_sha256": "a832ee01514c1e481408b8ed50cc98d6725fc4dfc1e63f2dbd9510144bf50816",
+        "text": "A standalone form check writes its result outside the record, so an approved waiver of one of its findings has no check bundle to bind to."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-242",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6545,
+        "ref": "IR-242",
+        "text_sha256": "d221a750c33b0906dd43b51bf41c0981286b9d4972c070756e2ab5833d01d3f6",
+        "text": "A tool envelope is placed in the operated part's frame, which nothing documents, so an envelope modelled in assembly coordinates lands offset and reports a false collision."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-243",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6575,
+        "ref": "IR-243",
+        "text_sha256": "db222939810f2032d87201144922124b0357d3cd49bb3c33c512a436317dceb2",
+        "text": "A printed part has no record of its slicer settings, so the strength the design relies on is tied to no recorded setting and the build guide can't list them."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-244",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6609,
+        "ref": "IR-244",
+        "text_sha256": "3a1def81dd6cbbcc67a390b19d311fae6a33356bafc0c09b3bd6179656ba3eaa",
+        "text": "The drawing check asks every arc for an axis location, so a concave in-plane fillet passes only when it is misnamed as a bore, and equal fillets can't share one radius dimension."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-245",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6637,
+        "ref": "IR-245",
+        "text_sha256": "fe8fef983ab44ad1f6a03304332e262354240757c265e4bbe3bf804ebe99d980",
+        "text": "The sweep's default time limit is fixed, so a full sweep of a large record stops before it finishes and doesn't say which limit stopped it."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-246",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6664,
+        "ref": "IR-246",
+        "text_sha256": "133dcf57bdcf2be031333f588738d97ca475befa6ed1d7a67901307e557b77d5",
+        "text": "The bookkeeping agent is described as editing the record, but its rules forbid any record write, so a brief to edit the record is refused."
+      },
+      "report_only": false
+    },
+    {
+      "id": "R-IR-247",
+      "source": {
+        "kind": "register",
+        "file": "docs/migration/issue-register.yaml",
+        "line": 6691,
+        "ref": "IR-247",
+        "text_sha256": "1dad05bedeece47b46a17543e9e067e988dd4591d4b6e7872a89c65b82d37203",
+        "text": "The print-pose ranking ignores appearance, so support scars land on a face that is visible in use."
+      },
+      "report_only": false
+    }
+  ]
+}

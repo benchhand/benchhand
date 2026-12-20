@@ -1,0 +1,1404 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "total": 116,
+    "by_kind": {
+      "skill": 116
+    },
+    "specs": {}
+  },
+  "items": [
+    {
+      "id": "P-cad-analysis-test_fea_conditions",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_fea_conditions.py",
+        "line": 1,
+        "ref": "test_fea_conditions",
+        "text_sha256": "0bdba10c332d308f2d99ddb1c19ebc55134dc5ae7327f74f2def41feb2a96f93",
+        "text": "reference/skills/cad-analysis/tests/test_fea_conditions.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_fea_fast_mode",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_fea_fast_mode.py",
+        "line": 1,
+        "ref": "test_fea_fast_mode",
+        "text_sha256": "34b0703835bf6ecbac34e1392ec20b2a9cc7b2a8a27950d737e5c2475952d0c1",
+        "text": "reference/skills/cad-analysis/tests/test_fea_fast_mode.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_fea_linearise",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_fea_linearise.py",
+        "line": 1,
+        "ref": "test_fea_linearise",
+        "text_sha256": "163e9d72729fcee89ddd62f9ca3f835dd94ec241f87c51f75df33afaf6a4b887",
+        "text": "reference/skills/cad-analysis/tests/test_fea_linearise.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_fea_near_support",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_fea_near_support.py",
+        "line": 1,
+        "ref": "test_fea_near_support",
+        "text_sha256": "df562f91ff287b36bfa5b8fd7cb5d9738bb29742e6cda665df81155409afe9c0",
+        "text": "reference/skills/cad-analysis/tests/test_fea_near_support.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_fea_part_fixtures",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_fea_part_fixtures.py",
+        "line": 1,
+        "ref": "test_fea_part_fixtures",
+        "text_sha256": "08999ce614a1d76cbb92453f2a2bfe63b57f41cb8d70147d5fbd628bf038dfd0",
+        "text": "reference/skills/cad-analysis/tests/test_fea_part_fixtures.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_fea_reaction",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_fea_reaction.py",
+        "line": 1,
+        "ref": "test_fea_reaction",
+        "text_sha256": "f380225f79e8385cbbda8fc58b7d7dc1cac4fabd52db1ec900c16eec4c9ae3fa",
+        "text": "reference/skills/cad-analysis/tests/test_fea_reaction.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_fea_static",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_fea_static.py",
+        "line": 1,
+        "ref": "test_fea_static",
+        "text_sha256": "b83f65db88139b99407b3abd4d81f0863a4692bbbe605f95c7a83eb2bc7856f4",
+        "text": "reference/skills/cad-analysis/tests/test_fea_static.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_fea_stress",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_fea_stress.py",
+        "line": 1,
+        "ref": "test_fea_stress",
+        "text_sha256": "7d160aae8573581cde3e54d5a0a45206ebd2de24a345db5d753821122c30cf30",
+        "text": "reference/skills/cad-analysis/tests/test_fea_stress.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_fea_stress_mode",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_fea_stress_mode.py",
+        "line": 1,
+        "ref": "test_fea_stress_mode",
+        "text_sha256": "36ff3e1992b5ca8ea4773c2efb341f717fba36a68957d04373248faa857aa2c5",
+        "text": "reference/skills/cad-analysis/tests/test_fea_stress_mode.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_mesh_quality",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_mesh_quality.py",
+        "line": 1,
+        "ref": "test_mesh_quality",
+        "text_sha256": "ecdaf9c3f1c6a0b998371b7d75e5b156ae0e43216249fe675ce15f03d88bbed7",
+        "text": "reference/skills/cad-analysis/tests/test_mesh_quality.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_stop_reaction",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_stop_reaction.py",
+        "line": 1,
+        "ref": "test_stop_reaction",
+        "text_sha256": "bec39480b2e4aa7dddf55ea38825b90c5b7bdf12bb60edc33cb2566bd94d7bf6",
+        "text": "reference/skills/cad-analysis/tests/test_stop_reaction.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-analysis-test_stop_statics",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-analysis/tests/test_stop_statics.py",
+        "line": 1,
+        "ref": "test_stop_statics",
+        "text_sha256": "4ade2a5cef2754b89608863d851d802ba3b331882ba29be3df4ab5866d665761",
+        "text": "reference/skills/cad-analysis/tests/test_stop_statics.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-bom-test_bom",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-bom/tests/test_bom.py",
+        "line": 1,
+        "ref": "test_bom",
+        "text_sha256": "31b1624759105804e2ea8cfd095f03ed4f6e35a357bc1efa86d71b2b3ab2a55f",
+        "text": "reference/skills/cad-bom/tests/test_bom.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-concept-test_concept",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-concept/tests/test_concept.py",
+        "line": 1,
+        "ref": "test_concept",
+        "text_sha256": "c8112f0070afbfb5a3dd5f45c1ffcb9247dbc4805bf5d7e5f8d54d142a1c1436",
+        "text": "reference/skills/cad-concept/tests/test_concept.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-design-test_design",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-design/tests/test_design.py",
+        "line": 1,
+        "ref": "test_design",
+        "text_sha256": "49584992936e2e504545afcbcbb762426a36996009460825a93f12766cac9193",
+        "text": "reference/skills/cad-design/tests/test_design.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-design-test_lamp_arm_h2d",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-design/tests/test_lamp_arm_h2d.py",
+        "line": 1,
+        "ref": "test_lamp_arm_h2d",
+        "text_sha256": "76a4f2d004f5b0da68f0714ba8d163488cf43e939bb726ee36317e3296f009db",
+        "text": "reference/skills/cad-design/tests/test_lamp_arm_h2d.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-design-test_mfg_corpus",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-design/tests/test_mfg_corpus.py",
+        "line": 1,
+        "ref": "test_mfg_corpus",
+        "text_sha256": "ef1c227f9ed541f42b7a79dc718819f1bf2fed42c3b641e79e19957314a495ad",
+        "text": "reference/skills/cad-design/tests/test_mfg_corpus.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-design-test_overhang_boundary",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-design/tests/test_overhang_boundary.py",
+        "line": 1,
+        "ref": "test_overhang_boundary",
+        "text_sha256": "f6ba7de08ae34331b1cec1ca5841a2ce7bcd026819175affa33140a2522b35b4",
+        "text": "reference/skills/cad-design/tests/test_overhang_boundary.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-design-test_process_checks",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-design/tests/test_process_checks.py",
+        "line": 1,
+        "ref": "test_process_checks",
+        "text_sha256": "2cad657ac2fead90cc6e40017821b6b58ed52fb4fbcd66ddb8d975b7b19c648b",
+        "text": "reference/skills/cad-design/tests/test_process_checks.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-design-test_review_render",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-design/tests/test_review_render.py",
+        "line": 1,
+        "ref": "test_review_render",
+        "text_sha256": "5a13906d4ed8a3baa80949e4a845aadd06dd64ada68175530740841c3d373b54",
+        "text": "reference/skills/cad-design/tests/test_review_render.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-design-test_route_operation_plan",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-design/tests/test_route_operation_plan.py",
+        "line": 1,
+        "ref": "test_route_operation_plan",
+        "text_sha256": "26a00b39a3da7cd456029d7bf3aeae869f8508c33cbad68f2f87df365d1902c9",
+        "text": "reference/skills/cad-design/tests/test_route_operation_plan.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_assembly_drawing",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_assembly_drawing.py",
+        "line": 1,
+        "ref": "test_assembly_drawing",
+        "text_sha256": "9f3301fbf7de203dd3c039274d5576d5f596eb24413ee6dbb0898442f9fd6913",
+        "text": "reference/skills/cad-drawings/tests/test_assembly_drawing.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_assembly_end_to_end",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_assembly_end_to_end.py",
+        "line": 1,
+        "ref": "test_assembly_end_to_end",
+        "text_sha256": "c3befccb7c81f537a715725556a9713fd06048ba59007ad4db116ffd79c690ca",
+        "text": "reference/skills/cad-drawings/tests/test_assembly_end_to_end.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_drawing",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_drawing.py",
+        "line": 1,
+        "ref": "test_drawing",
+        "text_sha256": "09a8039d430df0601b749db5e6f631be371ffbef830fe51c40d21d0cce227b08",
+        "text": "reference/skills/cad-drawings/tests/test_drawing.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_drawing_framework",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_drawing_framework.py",
+        "line": 1,
+        "ref": "test_drawing_framework",
+        "text_sha256": "93211244d55e697e4ef28970e9002b1fa338ec4dd51ae219485a0fd69827018c",
+        "text": "reference/skills/cad-drawings/tests/test_drawing_framework.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_drawing_merge",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_drawing_merge.py",
+        "line": 1,
+        "ref": "test_drawing_merge",
+        "text_sha256": "91313552fb98fcceb5fafdea0560485d5020c8b2c9da372df3a33d23e643fae9",
+        "text": "reference/skills/cad-drawings/tests/test_drawing_merge.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_feature_recognition",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_feature_recognition.py",
+        "line": 1,
+        "ref": "test_feature_recognition",
+        "text_sha256": "998b9ecc091e834a28ebadc1d3e5512b4d0bdd3777bf143c44a82042d7b1c744",
+        "text": "reference/skills/cad-drawings/tests/test_feature_recognition.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_layout_transform",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_layout_transform.py",
+        "line": 1,
+        "ref": "test_layout_transform",
+        "text_sha256": "8b23c89a8e49ba3aae6300e66d27d17b133a15f76b89a3d9037e2f680ea20466",
+        "text": "reference/skills/cad-drawings/tests/test_layout_transform.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_part_drawings",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_part_drawings.py",
+        "line": 1,
+        "ref": "test_part_drawings",
+        "text_sha256": "deb3ffb1d7d4ae999514bbeb76d85d6a499febd4bfe1c5de9218563a60fa3351",
+        "text": "reference/skills/cad-drawings/tests/test_part_drawings.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_section_hatch",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_section_hatch.py",
+        "line": 1,
+        "ref": "test_section_hatch",
+        "text_sha256": "379ec377110d271146a82cba6164ec5eb0709475192d896a686eb626fccd1d9d",
+        "text": "reference/skills/cad-drawings/tests/test_section_hatch.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_shared_module",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_shared_module.py",
+        "line": 1,
+        "ref": "test_shared_module",
+        "text_sha256": "9e81a03a234e49f90a1e00dcd3f781298e3c30dfa6469f75762eb1cd52717717",
+        "text": "reference/skills/cad-drawings/tests/test_shared_module.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_view_planning",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_view_planning.py",
+        "line": 1,
+        "ref": "test_view_planning",
+        "text_sha256": "37535bc17d00d5b37559a70729e7da5d3341d14cb9c0c6bcf7ff3a40fb07357c",
+        "text": "reference/skills/cad-drawings/tests/test_view_planning.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-drawings-test_view_tokens",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-drawings/tests/test_view_tokens.py",
+        "line": 1,
+        "ref": "test_view_tokens",
+        "text_sha256": "8a22af77bb9e67e96864307635e71090ace9ca1cc055363511a1a9c1dc0bcd7d",
+        "text": "reference/skills/cad-drawings/tests/test_view_tokens.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-fits-test_fits",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-fits/tests/test_fits.py",
+        "line": 1,
+        "ref": "test_fits",
+        "text_sha256": "cae9640c0e63de1c74ee6adac027c0a114bc5c93a33c2dbd22ad7fde5526fe22",
+        "text": "reference/skills/cad-fits/tests/test_fits.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-fits-test_fits_properties",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-fits/tests/test_fits_properties.py",
+        "line": 1,
+        "ref": "test_fits_properties",
+        "text_sha256": "84b6e047b24e3b8417dfc2517b7953e47c9a4e54881fe8c0f27757537c22976c",
+        "text": "reference/skills/cad-fits/tests/test_fits_properties.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-fits-test_stackup",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-fits/tests/test_stackup.py",
+        "line": 1,
+        "ref": "test_stackup",
+        "text_sha256": "05ce6f12a5cef2d9f3c06907cae4bab2d2880a9579b50fc1c413fd2ff59459f9",
+        "text": "reference/skills/cad-fits/tests/test_stackup.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-flow-test_clean_envs",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-flow/tests/test_clean_envs.py",
+        "line": 1,
+        "ref": "test_clean_envs",
+        "text_sha256": "7018b5584fbcf3879d507b9377bcf50d19730e6f58ec003a7b13f36feb08b402",
+        "text": "reference/skills/cad-flow/tests/test_clean_envs.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-flow-test_fea_solvers",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-flow/tests/test_fea_solvers.py",
+        "line": 1,
+        "ref": "test_fea_solvers",
+        "text_sha256": "9df4f44ad556c582cd3256cd189f9666cf9458214cc3942bf8f8c515516cec5c",
+        "text": "reference/skills/cad-flow/tests/test_fea_solvers.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-flow-test_flow_profile",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-flow/tests/test_flow_profile.py",
+        "line": 1,
+        "ref": "test_flow_profile",
+        "text_sha256": "7dfcfba69f18fe541b028525e6c77f939910c58615a9c5f65bcef72a51a7723e",
+        "text": "reference/skills/cad-flow/tests/test_flow_profile.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-flow-test_preflight",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-flow/tests/test_preflight.py",
+        "line": 1,
+        "ref": "test_preflight",
+        "text_sha256": "23adbe292bf482b728f318ba5a8a605d4a065e00fd68b3d0ded42b211cfe527c",
+        "text": "reference/skills/cad-flow/tests/test_preflight.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-flow-test_process_lifecycle",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-flow/tests/test_process_lifecycle.py",
+        "line": 1,
+        "ref": "test_process_lifecycle",
+        "text_sha256": "a3ec5390666fce332e918cffd864cd2b02a0890e14eae909e22a72f2d67ce6a7",
+        "text": "reference/skills/cad-flow/tests/test_process_lifecycle.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-flow-test_scratch",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-flow/tests/test_scratch.py",
+        "line": 1,
+        "ref": "test_scratch",
+        "text_sha256": "f972828fe881f4ee449e89cbe91f2a99c8ddce23fdfed0a7c1c1b36700d06b2e",
+        "text": "reference/skills/cad-flow/tests/test_scratch.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-flow-test_setup",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-flow/tests/test_setup.py",
+        "line": 1,
+        "ref": "test_setup",
+        "text_sha256": "855374aca1e56b47e807c2a3a6646ff69c321236e7f309eb10d6d1cf43d4390b",
+        "text": "reference/skills/cad-flow/tests/test_setup.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_agreement",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_agreement.py",
+        "line": 1,
+        "ref": "test_agreement",
+        "text_sha256": "42c4f893a23c1c02f3f9e43c29057646ed1d1aecfe7d8c1c8af9f786b2cedde9",
+        "text": "reference/skills/cad-model/tests/test_agreement.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_agreement_reference",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_agreement_reference.py",
+        "line": 1,
+        "ref": "test_agreement_reference",
+        "text_sha256": "f63b2f10404acae5d2fd750d94259911e858d817aa6c3bacaa99d86a15998980",
+        "text": "reference/skills/cad-model/tests/test_agreement_reference.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_cad_model",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_cad_model.py",
+        "line": 1,
+        "ref": "test_cad_model",
+        "text_sha256": "2ad446649f1ee714205226fb829efdad6957dcdafa75da660dff74d7656df772",
+        "text": "reference/skills/cad-model/tests/test_cad_model.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_check_recipe",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_check_recipe.py",
+        "line": 1,
+        "ref": "test_check_recipe",
+        "text_sha256": "dd6e9c078b596c37492a3959bf30ae3dcc4f7778171ac1e3307469794d9f733b",
+        "text": "reference/skills/cad-model/tests/test_check_recipe.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_cli_surface",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_cli_surface.py",
+        "line": 1,
+        "ref": "test_cli_surface",
+        "text_sha256": "18e2441ce1c44db4728842cb1d153b1d952c050e9a204f5b353f617036fe744f",
+        "text": "reference/skills/cad-model/tests/test_cli_surface.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_drawing_features",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_drawing_features.py",
+        "line": 1,
+        "ref": "test_drawing_features",
+        "text_sha256": "15f1a3482cb661877bd47f48df4d65086ad6caac36496110b91006cf3e5faad7",
+        "text": "reference/skills/cad-model/tests/test_drawing_features.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_fillets",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_fillets.py",
+        "line": 1,
+        "ref": "test_fillets",
+        "text_sha256": "e77819ea06c700e3c3aa392a2bc4333e2050387c3a545e5e7c10b4fc0c2cda59",
+        "text": "reference/skills/cad-model/tests/test_fillets.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_holes",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_holes.py",
+        "line": 1,
+        "ref": "test_holes",
+        "text_sha256": "e58fe91c0694b0eddeb5c353dbda8b87b56876269681baed134389dc7514f13d",
+        "text": "reference/skills/cad-model/tests/test_holes.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_mfg_key_location",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_mfg_key_location.py",
+        "line": 1,
+        "ref": "test_mfg_key_location",
+        "text_sha256": "0a4598c1189376307ddc77bbdae076611084bba8404ed9f59f772107fe5bd2e5",
+        "text": "reference/skills/cad-model/tests/test_mfg_key_location.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_occ_derived",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_occ_derived.py",
+        "line": 1,
+        "ref": "test_occ_derived",
+        "text_sha256": "487495f05c75eaa8a43698e21ca4437b826a042645b83723372a91b4b8d0a1ea",
+        "text": "reference/skills/cad-model/tests/test_occ_derived.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_output_budget",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_output_budget.py",
+        "line": 1,
+        "ref": "test_output_budget",
+        "text_sha256": "8cced592f47d2a435f40aa331e7ec6f6741e4686a0817c2acc45003b9cb76240",
+        "text": "reference/skills/cad-model/tests/test_output_budget.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_runner_parallel",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_runner_parallel.py",
+        "line": 1,
+        "ref": "test_runner_parallel",
+        "text_sha256": "25c8a1499d4ea73c0d2fbb2ca4c5069c22a7b04ae9f8ed3d017511cad98ce14c",
+        "text": "reference/skills/cad-model/tests/test_runner_parallel.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_safe_edits",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_safe_edits.py",
+        "line": 1,
+        "ref": "test_safe_edits",
+        "text_sha256": "bbf0b0823d0a8c7c29821287bfbbeab5c04b34a17658627056bb56f19fb3744a",
+        "text": "reference/skills/cad-model/tests/test_safe_edits.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_scriptenv",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_scriptenv.py",
+        "line": 1,
+        "ref": "test_scriptenv",
+        "text_sha256": "b2dfec6511f8811ccfdfbe57d9d90e81aee9d9a4d82a669707a2a379206d2b35",
+        "text": "reference/skills/cad-model/tests/test_scriptenv.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_store",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_store.py",
+        "line": 1,
+        "ref": "test_store",
+        "text_sha256": "c7c9632dece340814a1a11d7c2db15392881de721f9ac45778775585004a555c",
+        "text": "reference/skills/cad-model/tests/test_store.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-model-test_threemf",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-model/tests/test_threemf.py",
+        "line": 1,
+        "ref": "test_threemf",
+        "text_sha256": "1c358893213bc0d46d4a8984924c556b9dc55bfbd95206662fa798fa97b31ed1",
+        "text": "reference/skills/cad-model/tests/test_threemf.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_access",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_access.py",
+        "line": 1,
+        "ref": "test_access",
+        "text_sha256": "82a3f165b80ac0f3020b2bc037adbc5b7b1b251474e98e4005637026d595099d",
+        "text": "reference/skills/cad-motion/tests/test_access.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_continuous",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_continuous.py",
+        "line": 1,
+        "ref": "test_continuous",
+        "text_sha256": "69d8e83d6477d4afe24d585b5f4b6ea9ff326de34b39bc1265c1ee766443589e",
+        "text": "reference/skills/cad-motion/tests/test_continuous.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_coupling",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_coupling.py",
+        "line": 1,
+        "ref": "test_coupling",
+        "text_sha256": "d1e50fdeb3cb3e8c39a5a569074dac98d9742928c0cd4b5285bb12d13be20d8d",
+        "text": "reference/skills/cad-motion/tests/test_coupling.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_engagement",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_engagement.py",
+        "line": 1,
+        "ref": "test_engagement",
+        "text_sha256": "ce1e09d0ce0152c2d11498cece674f442d1f713092396c661a0f032b3ffdc847",
+        "text": "reference/skills/cad-motion/tests/test_engagement.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_freecad_assembly",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_freecad_assembly.py",
+        "line": 1,
+        "ref": "test_freecad_assembly",
+        "text_sha256": "905c1d983b682af21f2348a8680c685d7caaf51ef36cf7d800c8e1c4d7128468",
+        "text": "reference/skills/cad-motion/tests/test_freecad_assembly.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_incremental",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_incremental.py",
+        "line": 1,
+        "ref": "test_incremental",
+        "text_sha256": "d41b49fa3636a5f10ac87b57e57cfb68cf389f7248d73e09dd1d4ad125beaeff",
+        "text": "reference/skills/cad-motion/tests/test_incremental.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_motion",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_motion.py",
+        "line": 1,
+        "ref": "test_motion",
+        "text_sha256": "692a622a848290b8064561a8d1dcd92b6452676b70ec69d0a7f9ec3e1116fc4e",
+        "text": "reference/skills/cad-motion/tests/test_motion.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_motion_render",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_motion_render.py",
+        "line": 1,
+        "ref": "test_motion_render",
+        "text_sha256": "adfc4b5786392f3230dcb4904fdfa35ef7ac3a2eda61584ac76703d0e363e77f",
+        "text": "reference/skills/cad-motion/tests/test_motion_render.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_pair_results_v2",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_pair_results_v2.py",
+        "line": 1,
+        "ref": "test_pair_results_v2",
+        "text_sha256": "7edaeccadf32ba03d41fc07af3957b0b0407b885d76f4130432db7c88e22ced3",
+        "text": "reference/skills/cad-motion/tests/test_pair_results_v2.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_play",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_play.py",
+        "line": 1,
+        "ref": "test_play",
+        "text_sha256": "f67f7b19d0ea2728e715fae3669a11e8aa9da01681d03d1e992b0a5d58b2355a",
+        "text": "reference/skills/cad-motion/tests/test_play.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_producer_code",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_producer_code.py",
+        "line": 1,
+        "ref": "test_producer_code",
+        "text_sha256": "dfbf69a901886e9b1e73642c3fad8aa41982d54bc1f6de94fa7c69b5a31f85d3",
+        "text": "reference/skills/cad-motion/tests/test_producer_code.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_stale_bundles",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_stale_bundles.py",
+        "line": 1,
+        "ref": "test_stale_bundles",
+        "text_sha256": "04e1bf62f4e2634bcbfacd18cc4875d6435f882c075b56261b6ec447c60f4e69",
+        "text": "reference/skills/cad-motion/tests/test_stale_bundles.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_step_header",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_step_header.py",
+        "line": 1,
+        "ref": "test_step_header",
+        "text_sha256": "1d3c3022b6419bb9d10be6a7f9f60e17d7b5ced6067613d98ae1c74bf58f3b19",
+        "text": "reference/skills/cad-motion/tests/test_step_header.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_step_validation",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_step_validation.py",
+        "line": 1,
+        "ref": "test_step_validation",
+        "text_sha256": "7a29701ac7106c5e33693ff360342462f3dfcbfdb29279bc145bcab541855187",
+        "text": "reference/skills/cad-motion/tests/test_step_validation.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-motion-test_sweep_v2",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-motion/tests/test_sweep_v2.py",
+        "line": 1,
+        "ref": "test_sweep_v2",
+        "text_sha256": "700f16f707564fff195963b4d4fcaee0046b90fe0ce31ec6605f8f2ecb7b6d72",
+        "text": "reference/skills/cad-motion/tests/test_sweep_v2.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-recheck-test_recheck",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-recheck/tests/test_recheck.py",
+        "line": 1,
+        "ref": "test_recheck",
+        "text_sha256": "a2525b7602a7ce9423a38fb79d65fb8774dbf06f6507f22044387c1d6e9e3b9d",
+        "text": "reference/skills/cad-recheck/tests/test_recheck.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_assembly_operations",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_assembly_operations.py",
+        "line": 1,
+        "ref": "test_assembly_operations",
+        "text_sha256": "fa6ccb2ed06f70f048f236d0981f54de1e6602c8e4d970cada46fbd2a72e7b52",
+        "text": "reference/skills/cad-record/tests/test_assembly_operations.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_build_guide",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_build_guide.py",
+        "line": 1,
+        "ref": "test_build_guide",
+        "text_sha256": "b83537d4f080368ff4205bd56c73a4cd98d9d4dd116dbe4e45eba9960cf40559",
+        "text": "reference/skills/cad-record/tests/test_build_guide.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_cli",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_cli.py",
+        "line": 1,
+        "ref": "test_cli",
+        "text_sha256": "927bba83d986889784f2bbcdaf23f1e276b84a922e595a08fd1af5a8c4bc1522",
+        "text": "reference/skills/cad-record/tests/test_cli.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_decision_records",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_decision_records.py",
+        "line": 1,
+        "ref": "test_decision_records",
+        "text_sha256": "ac0ea28dc3a7e32cecc9d6f856c7bfe23f695c09127e6ea20398d4f878e343c2",
+        "text": "reference/skills/cad-record/tests/test_decision_records.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_design_rules",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_design_rules.py",
+        "line": 1,
+        "ref": "test_design_rules",
+        "text_sha256": "79cb7d58b19dbb59ee0e074bab0beb8edd99c0f0e70db44da4195b27d68d05cb",
+        "text": "reference/skills/cad-record/tests/test_design_rules.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_emit",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_emit.py",
+        "line": 1,
+        "ref": "test_emit",
+        "text_sha256": "5f7645cc62509f9bfa2e557bde653f16d1a956f3cb814386fc73847425edf2e6",
+        "text": "reference/skills/cad-record/tests/test_emit.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_evidence",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_evidence.py",
+        "line": 1,
+        "ref": "test_evidence",
+        "text_sha256": "902e29c66243d678a8fd369732583e33f444f3bd0aab15a69661c59cec6264d5",
+        "text": "reference/skills/cad-record/tests/test_evidence.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_evidence_paths",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_evidence_paths.py",
+        "line": 1,
+        "ref": "test_evidence_paths",
+        "text_sha256": "2c35d3e55223d89465c7053a03cc090c6c8f793de53199cfcfb304a11848ae50",
+        "text": "reference/skills/cad-record/tests/test_evidence_paths.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_fail_fast",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_fail_fast.py",
+        "line": 1,
+        "ref": "test_fail_fast",
+        "text_sha256": "56d851eae024c35ff8f6ae07a70f33aceb523d33f1d8e6d15ca4109a9d26f2eb",
+        "text": "reference/skills/cad-record/tests/test_fail_fast.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_fixture_threads",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_fixture_threads.py",
+        "line": 1,
+        "ref": "test_fixture_threads",
+        "text_sha256": "14afa4761fab895e524d943122c38f1b3387c0de6cb846cc3a46bc623b094bb6",
+        "text": "reference/skills/cad-record/tests/test_fixture_threads.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_flow_profile_gate",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_flow_profile_gate.py",
+        "line": 1,
+        "ref": "test_flow_profile_gate",
+        "text_sha256": "effd817bedb814f2ec16f1c525aac57fa3a11278c87ad72e5db025a501b34745",
+        "text": "reference/skills/cad-record/tests/test_flow_profile_gate.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_guideline_assets",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_guideline_assets.py",
+        "line": 1,
+        "ref": "test_guideline_assets",
+        "text_sha256": "1f8948954d9806bbf20bf9af0e237edd34941ada053d44c8a7d943890b5059c1",
+        "text": "reference/skills/cad-record/tests/test_guideline_assets.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_guideline_material_staleness",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_guideline_material_staleness.py",
+        "line": 1,
+        "ref": "test_guideline_material_staleness",
+        "text_sha256": "aa3fe0f42356550a41a4f8efac5ebf7f0a2a13de4f224dcae06a65cb136043c8",
+        "text": "reference/skills/cad-record/tests/test_guideline_material_staleness.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_guideline_readers",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_guideline_readers.py",
+        "line": 1,
+        "ref": "test_guideline_readers",
+        "text_sha256": "41f56fdd9cb826e6f18baf928e38d1f26e18ebbaffa9275c5bbb1c98f6d0203b",
+        "text": "reference/skills/cad-record/tests/test_guideline_readers.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_guideline_snapshot_readers",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_guideline_snapshot_readers.py",
+        "line": 1,
+        "ref": "test_guideline_snapshot_readers",
+        "text_sha256": "5da6d11cdb14400dddb8651c1568838c3af673ca7ac0cdd2a3d3fbc71043f37d",
+        "text": "reference/skills/cad-record/tests/test_guideline_snapshot_readers.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_guideline_staleness",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_guideline_staleness.py",
+        "line": 1,
+        "ref": "test_guideline_staleness",
+        "text_sha256": "de965a69ddbc28063473c3ff2f0d5530a25c2ab67832d8d5966f3f48b44b922b",
+        "text": "reference/skills/cad-record/tests/test_guideline_staleness.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_guidelines",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_guidelines.py",
+        "line": 1,
+        "ref": "test_guidelines",
+        "text_sha256": "b6b177a4b2d334726176dc2df70a137c1f955d62385f22324f1f7459a6a67e6e",
+        "text": "reference/skills/cad-record/tests/test_guidelines.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_impact",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_impact.py",
+        "line": 1,
+        "ref": "test_impact",
+        "text_sha256": "f1bb9f9d884068035130fd4fa07aa7439dcf386f89d1d9fa7e355a398a073bdc",
+        "text": "reference/skills/cad-record/tests/test_impact.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_layout",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_layout.py",
+        "line": 1,
+        "ref": "test_layout",
+        "text_sha256": "2df04ec4ce37ee4d2693434a214a21a0e6b453aff7f9129227ff180e9f5c4d71",
+        "text": "reference/skills/cad-record/tests/test_layout.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_machine_profile",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_machine_profile.py",
+        "line": 1,
+        "ref": "test_machine_profile",
+        "text_sha256": "7900e4d2ed0735cefdf77550428f4f01337fe5f72663ad2b6def29ea9db1fa99",
+        "text": "reference/skills/cad-record/tests/test_machine_profile.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_manufacturing_intent",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_manufacturing_intent.py",
+        "line": 1,
+        "ref": "test_manufacturing_intent",
+        "text_sha256": "0d4914411a7f98dd58430e86343a4bf39d813c80905c920b73e5a85f12eac077",
+        "text": "reference/skills/cad-record/tests/test_manufacturing_intent.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_migration_plan",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_migration_plan.py",
+        "line": 1,
+        "ref": "test_migration_plan",
+        "text_sha256": "c0b106277201d6fccc67f0cd067f2daf44d63876a9e5b35af4fbac90929b36bf",
+        "text": "reference/skills/cad-record/tests/test_migration_plan.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_release",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_release.py",
+        "line": 1,
+        "ref": "test_release",
+        "text_sha256": "64b3d6f94b99ceb5c52e82b4f80c8c8c6a2854d7800469f0b0907b5730440b6e",
+        "text": "reference/skills/cad-record/tests/test_release.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_sarif",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_sarif.py",
+        "line": 1,
+        "ref": "test_sarif",
+        "text_sha256": "79b977d01d7cbf40d45b55144ca2b833365017e8054f72c05ec12db204bd8b90",
+        "text": "reference/skills/cad-record/tests/test_sarif.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_schema_bounds",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_schema_bounds.py",
+        "line": 1,
+        "ref": "test_schema_bounds",
+        "text_sha256": "f2979d3521b9743ee09ce683bc04e4e3574a278f701f2b7c9c4f800306862b47",
+        "text": "reference/skills/cad-record/tests/test_schema_bounds.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_schema_defaults",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_schema_defaults.py",
+        "line": 1,
+        "ref": "test_schema_defaults",
+        "text_sha256": "aac96258f963c70b1825a18d7be91ed0716b724ad9e8a8a22091e7de0cf8a419",
+        "text": "reference/skills/cad-record/tests/test_schema_defaults.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_schema_drawing",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_schema_drawing.py",
+        "line": 1,
+        "ref": "test_schema_drawing",
+        "text_sha256": "ac4279b35b3977eedccf39c33bdadb94eba138f62dc934f0016d777c36a2bd81",
+        "text": "reference/skills/cad-record/tests/test_schema_drawing.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_schema_finding",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_schema_finding.py",
+        "line": 1,
+        "ref": "test_schema_finding",
+        "text_sha256": "7a1d1a2e7dd1e3c39b9a24a6e0e3016e4d2dfedb53e2b4a3d6ef4747f410b7bc",
+        "text": "reference/skills/cad-record/tests/test_schema_finding.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_schema_guideline",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_schema_guideline.py",
+        "line": 1,
+        "ref": "test_schema_guideline",
+        "text_sha256": "f93d55093d06a15a0ce761e39aae50140e3bede4defeeead30af35bc2f56498c",
+        "text": "reference/skills/cad-record/tests/test_schema_guideline.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_schema_manufacturing",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_schema_manufacturing.py",
+        "line": 1,
+        "ref": "test_schema_manufacturing",
+        "text_sha256": "38a97b96122e3b8f960cf949ba42c8fc77ac56c033350b689c95ce18174bbd18",
+        "text": "reference/skills/cad-record/tests/test_schema_manufacturing.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_schema_registry",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_schema_registry.py",
+        "line": 1,
+        "ref": "test_schema_registry",
+        "text_sha256": "346e2f788c3b20a70f01c3bc0c3f29f4cfde792b4e866267d0776c68d5a5c131",
+        "text": "reference/skills/cad-record/tests/test_schema_registry.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_selection",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_selection.py",
+        "line": 1,
+        "ref": "test_selection",
+        "text_sha256": "ff44e5436fb8d99286b504b348c05f05c7c8ecaeb0140db266cb9907a0e2f998",
+        "text": "reference/skills/cad-record/tests/test_selection.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_store",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_store.py",
+        "line": 1,
+        "ref": "test_store",
+        "text_sha256": "1b489f0cc4efc8870e94867a58a5a417e9ba5362caff640cac48fc2de743935d",
+        "text": "reference/skills/cad-record/tests/test_store.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_validate",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_validate.py",
+        "line": 1,
+        "ref": "test_validate",
+        "text_sha256": "928098b743b7fe3831f836c872280f10c050c1eef1a7b904eeb0400ae1ca37d6",
+        "text": "reference/skills/cad-record/tests/test_validate.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-record-test_yaml_loader",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-record/tests/test_yaml_loader.py",
+        "line": 1,
+        "ref": "test_yaml_loader",
+        "text_sha256": "4d2b8fa21fc1c0a27f5915e679bedd763499ec5a98a292bd37c708f2a8de0448",
+        "text": "reference/skills/cad-record/tests/test_yaml_loader.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-render-test_compare_renders",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-render/tests/test_compare_renders.py",
+        "line": 1,
+        "ref": "test_compare_renders",
+        "text_sha256": "12492c82754b86edcc58ce44dac3524c84bcf1c1b81539f666dda18e592b4287",
+        "text": "reference/skills/cad-render/tests/test_compare_renders.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-render-test_render",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-render/tests/test_render.py",
+        "line": 1,
+        "ref": "test_render",
+        "text_sha256": "720edbd72c826b65f5cae9cccc8a4e995ac5e177ac15d3b22c8d0c96ff08f846",
+        "text": "reference/skills/cad-render/tests/test_render.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-review-dfm",
+      "source": {
+        "kind": "skill",
+        "file": null,
+        "line": null,
+        "ref": "cad-review-dfm",
+        "text_sha256": "d33b3f2996d929f8692e56034e355d3f2d6895fd5e3a9541c298f9ba6a493b74",
+        "text": "cad-review-dfm has no test under reference/skills/"
+      },
+      "report_only": true
+    },
+    {
+      "id": "P-cad-review-mech",
+      "source": {
+        "kind": "skill",
+        "file": null,
+        "line": null,
+        "ref": "cad-review-mech",
+        "text_sha256": "aa8361fe4aa7227402f410c6f9fa0611b33af36a1109c1052f7fc2d5b180c316",
+        "text": "cad-review-mech has no test under reference/skills/"
+      },
+      "report_only": true
+    },
+    {
+      "id": "P-cad-viewer-test_gallery",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-viewer/tests/test_gallery.py",
+        "line": 1,
+        "ref": "test_gallery",
+        "text_sha256": "741fad55d16c420f36afbb301ce1028f1792f3317cd8967c98ab2ebed3d77b66",
+        "text": "reference/skills/cad-viewer/tests/test_gallery.py"
+      },
+      "report_only": false
+    },
+    {
+      "id": "P-cad-viewer-test_viewer",
+      "source": {
+        "kind": "skill",
+        "file": "reference/skills/cad-viewer/tests/test_viewer.py",
+        "line": 1,
+        "ref": "test_viewer",
+        "text_sha256": "2b472a6f58e0b60f58b79d6356ada2a048660dcc2eb3b01a3ed6e70a64bb79ee",
+        "text": "reference/skills/cad-viewer/tests/test_viewer.py"
+      },
+      "report_only": false
+    }
+  ]
+}

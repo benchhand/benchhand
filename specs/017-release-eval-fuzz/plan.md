@@ -156,7 +156,7 @@ tools/eval/
 ├── case-inventory.schema.json
 ├── finding.schema.json
 ├── inventory/
-│   ├── sources.json              # generated; drift-checked like prototype-inventory
+│   ├── sources/<group>.json      # generated, one file per spec and per kind; drift-checked
 │   └── bindings/NNN.yaml         # authored, one file per source spec or kind
 ├── agent/
 │   ├── tasks/<task>.yaml         # prompt, project, scripted replies, budgets, record oracle
@@ -286,7 +286,7 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
 
 ## The case inventory format
 
-`sources.json` is generated. Each source item:
+`sources/*.json` is generated. Each source item:
 
 ```yaml
 id: S013-US2-AS3                 # S<spec>-<kind id>; R-IR-065; D-VER-07; P-cad-fits-02

@@ -1,0 +1,1467 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "total": 111,
+    "by_kind": {
+      "acceptance-scenario": 25,
+      "edge-case": 10,
+      "fr": 59,
+      "sc": 11,
+      "user-story": 6
+    },
+    "specs": {
+      "004": {
+        "stories": 6,
+        "scenarios": 25,
+        "edge_cases": 10,
+        "frs": 59,
+        "scs": 11
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "S004-US1",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/004-jobs/spec.md",
+        "line": 48,
+        "ref": "US1",
+        "text_sha256": "5e368da5229e6294442febcbc6c65a0f53e68e6067bd98e31ecc8d747e1eb94c",
+        "text": "User Story 1 - A job leaves a journal entry, and no per-job files (Priority: P1)",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US1-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 58,
+        "ref": "US1 scenario 1",
+        "text_sha256": "f07b099983da423fb0ed91aeb804e9c9d9f5161480dc700c4ee31ca94050a545",
+        "text": "**Given** a running server, **When** a job starts, **Then** the journal has an entry for it before `start` returns, with its kind, arguments, arguments digest, owner identity and start time.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US1-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 59,
+        "ref": "US1 scenario 2",
+        "text_sha256": "915cdfcb95f92a814ad0f44dd4ba4569a9b88f1a2e02cd40f4475e329d614831",
+        "text": "**Given** a running job, **When** it exits 0, **Then** its entry records the finish, the exit code and the result location, and `status` answers `succeeded`.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US1-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 60,
+        "ref": "US1 scenario 3",
+        "text_sha256": "81fd8a379a922626df1fa5471b8f30140e27ac5d0856244195640bb466d1ea04",
+        "text": "**Given** a running job, **When** it exits non-zero, **Then** its entry records the failure and the error text, and `status` answers `failed`.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US1-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 61,
+        "ref": "US1 scenario 4",
+        "text_sha256": "cd4a1452d90b8da13d5163ef31ea267757377ca375f7a704632511adde172f30",
+        "text": "**Given** the state database file is deleted while jobs run, **When** a job is started, asked about or cancelled, **Then** the call still works from memory, and only replay and restart answers are lost.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US2",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/004-jobs/spec.md",
+        "line": 65,
+        "ref": "US2",
+        "text_sha256": "4da35345607d5e58f708c535308dbe9e6d6262c8e5ee374926ba345338a24653",
+        "text": "User Story 2 - A restart tells the agent what was interrupted (Priority: P1)",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US2-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 75,
+        "ref": "US2 scenario 1",
+        "text_sha256": "7534bfc1c0573953c9ae0f3fcc204acd776a8e35ee65a07de840d075c51c933e",
+        "text": "**Given** a journal entry that has a start and no finish or failure, and whose owner process is gone, **When** `status` is asked after a restart, **Then** it answers `interrupted` with the re-run call as its next action.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US2-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 76,
+        "ref": "US2 scenario 2",
+        "text_sha256": "9ab4372d75649cc2e44169dcd63f013a6731490774ca8363ef13eac8aa977617",
+        "text": "**Given** that answer, **When** the agent makes the re-run call, **Then** the job starts again with the same kind and arguments.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US2-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 77,
+        "ref": "US2 scenario 3",
+        "text_sha256": "520bc9c9b40033edf42032aa38ca61599d19f4d6dd62b2fcead1b75e91c686fe",
+        "text": "**Given** two servers on the same project, **When** the second asks about a job the first still runs, **Then** it does not answer `interrupted`.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US2-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 78,
+        "ref": "US2 scenario 4",
+        "text_sha256": "9119108b6a4da1eb9b6accc23d7ba26d122034daf991b9e80db16ace935d9d3b",
+        "text": "**Given** the owner's pid was reused by another process, **When** the entry is judged, **Then** the service treats the owner as gone, and signals nothing.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US3",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/004-jobs/spec.md",
+        "line": 82,
+        "ref": "US3",
+        "text_sha256": "bba6b5bd59b984d5d6d1257f4a93cd3a6f2534f610e64c884b90283a5d8eef13",
+        "text": "User Story 3 - A repeated start replays instead of running twice (Priority: P1)",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US3-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 92,
+        "ref": "US3 scenario 1",
+        "text_sha256": "f7c773334824894571b586f4b8367a49560df962c4d284205109b81de871cc9f",
+        "text": "**Given** a job started with a key that runs or succeeded, **When** `start` is called again with the same key and the same inputs, **Then** it returns the existing job's handle and starts no second process.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US3-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 93,
+        "ref": "US3 scenario 2",
+        "text_sha256": "160b77620f01e3eb543da4ce4e4877b0412dbd5502d3c9a3944f5a3555d3f281",
+        "text": "**Given** that key, **When** `start` is called with the same key and different inputs, **Then** the result is `refused`, with a reason that names the key and a `next_actions` entry.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US3-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 94,
+        "ref": "US3 scenario 3",
+        "text_sha256": "bf42d37b17c4e7e5119d1ee6a6e913b1a91ebe0ae220e69d569ebdd2cc19f2c0",
+        "text": "**Given** two concurrent starts with the same key and inputs, **When** both run, **Then** exactly one process starts.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US3-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 95,
+        "ref": "US3 scenario 4",
+        "text_sha256": "24be54e5dad2be5c9e8ca46230b4aa9d9444d6e0eb6be22eec68d6920ca0e4ad",
+        "text": "**Given** a start whose program can't be launched, **When** it fails, **Then** the key is still free for a later start.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US3-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 96,
+        "ref": "US3 scenario 5",
+        "text_sha256": "809a33fc76c39cd702fd551804a85f301cace34072a949a80f175f7e270153a6",
+        "text": "**Given** a key whose job ended `failed`, `cancelled` or `interrupted`, **When** `start` is called with the same key and inputs, **Then** a fresh run starts under that key.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US4",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/004-jobs/spec.md",
+        "line": 100,
+        "ref": "US4",
+        "text_sha256": "f6be5318e5862f840138b694742b7dd927bd96e87c0ce5e43238bbccc092c422",
+        "text": "User Story 4 - A dropped call or a disconnect does not lose the job (Priority: P2)",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US4-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 110,
+        "ref": "US4 scenario 1",
+        "text_sha256": "053f8257f4e7ff7ffad8e90b4a0443b3f1d3a595999a068f7b012f0e2dda9172",
+        "text": "**Given** a job started by a call that was dropped, **When** `status` is asked by id, **Then** the job is reported.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US4-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 111,
+        "ref": "US4 scenario 2",
+        "text_sha256": "84e68420c882d08ff8bbf08b2bec0f37e11e0ff704482a17bc0f87c7957201fd",
+        "text": "**Given** a job that succeeded while no client was connected, **When** a new connection asks for the result, **Then** it gets the result.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US4-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 112,
+        "ref": "US4 scenario 3",
+        "text_sha256": "f868b2a62f71f982d789cf7f3af7d87e6db7496ee74ebac390ebc1ac896951f5",
+        "text": "**Given** the server ends, **When** the session closes, **Then** no job process survives.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US4-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 113,
+        "ref": "US4 scenario 4",
+        "text_sha256": "dee7da7ace8a6c8a08c91d67a4830690d15ddbc7e16351ba3ac00c87c081acf9",
+        "text": "**Given** a running job, **When** `jobs.cancel` is called by its id, **Then** the job ends with status `cancelled`, and a second call returns the same status.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US5",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/004-jobs/spec.md",
+        "line": 117,
+        "ref": "US5",
+        "text_sha256": "c0d76817f7ea86d8a36860797f35d6daf3feb157928ebecf8a3bd73d0890a628",
+        "text": "User Story 5 - A killed build leaves no staging folder behind (Priority: P2)",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US5-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 127,
+        "ref": "US5 scenario 1",
+        "text_sha256": "53f65f21df7bb7d98276387018d8bb71b9e0e26504ed996040759c7a3acc0be9",
+        "text": "**Given** a staging folder that is not marked complete and whose job's process is gone, **When** the service starts, **Then** the folder is removed.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US5-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 128,
+        "ref": "US5 scenario 2",
+        "text_sha256": "60fb491d8f999ad386d8115c8c435209e0ab0219b2d497de6382149ac6defee0",
+        "text": "**Given** a staging folder whose job still runs, **When** the service starts, **Then** the folder stays.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US5-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 129,
+        "ref": "US5 scenario 3",
+        "text_sha256": "8f965045459d435263d3b86ba28f453b7febd61629a805af6f45bebd2e66504c",
+        "text": "**Given** a folder that the service can't judge, **When** it starts, **Then** the folder stays and the start report names it.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US5-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 130,
+        "ref": "US5 scenario 4",
+        "text_sha256": "c30c8e3a48737f0f43d1eee28ce620de407abeddc8aff386d21525d8d4d0f577",
+        "text": "**Given** the removal, **When** it ends, **Then** every sealed version is unchanged.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US5-AS5",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 131,
+        "ref": "US5 scenario 5",
+        "text_sha256": "b885bb58e3710b35a7cece76d802c7c123b4ad7b9b7a1af34649f56a4d937da8",
+        "text": "**Given** a staging folder that is marked complete and whose job has ended, **When** the service starts, **Then** the folder stays for spec 003 to snapshot and remove.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US6",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/004-jobs/spec.md",
+        "line": 135,
+        "ref": "US6",
+        "text_sha256": "989e13a602110e99bbc6d365608bce2f74d23fc17863749e8d3cb5efe811324e",
+        "text": "User Story 6 - A long job resumes from its checkpoints (Priority: P3)",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US6-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 145,
+        "ref": "US6 scenario 1",
+        "text_sha256": "095147eda9a52e2abaf2788a9c4024bea14f21f71eb178c7f3f589a5e666dcd5",
+        "text": "**Given** a job that recorded six of ten units before it was interrupted, **When** the same inputs run again, **Then** only the four missing units run, and the result reports six resumed.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US6-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 146,
+        "ref": "US6 scenario 2",
+        "text_sha256": "61de8884d3b407441eefb527b26c4cb1c71e6e029da81387b296c9afb61857aa",
+        "text": "**Given** recorded units, **When** the inputs or the producing code differ, **Then** none of them is reused.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-US6-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/004-jobs/spec.md",
+        "line": 147,
+        "ref": "US6 scenario 3",
+        "text_sha256": "52ee33f704b854e9e7dcea10f18dada1ef238744868e02baac996347f875f6f3",
+        "text": "**Given** the checkpoints are deleted, **When** the job runs again, **Then** every unit runs and the result is the same.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-1-f28771",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 153,
+        "ref": "edge case 1",
+        "text_sha256": "f287713389aa1e0e54fe12aa16d0611844a2c158bcd5b6c71817555de71d9c9e",
+        "text": "The state database is missing, torn or read-only at start. The service runs from memory and reports that the journal is unavailable. A database that another server holds locked past the writer wait at start is a transient failure (FR-007). The journal stays on, and the start report names the start-time work it skipped. The next start runs that work.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-2-8e3b5d",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 154,
+        "ref": "edge case 2",
+        "text_sha256": "8e3b5d1a7bd7dccd2d4d6f9e43f7206bcfc9f6d5504cf16b7a8f9fea98d60725",
+        "text": "A journal write fails when a job ends. The job's real outcome stays in memory and the service retries the write, as the built service does.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-3-53acf5",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 155,
+        "ref": "edge case 3",
+        "text_sha256": "53acf559e6355611c7ca86f18589d1378e24273c443ad4665ca806a5c48f2018",
+        "text": "A keyed start arrives while the journal is unavailable. The service refuses it, because it can't promise there is no duplicate.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-4-15574f",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 156,
+        "ref": "edge case 4",
+        "text_sha256": "15574fb677c65cc6409bc64dbb1178cf784fc0502785889c4d1411ba31fda242",
+        "text": "An entry was written by a server on another host (the database sits on a synced or shared folder). The service can't judge it and says so. It answers `unverifiable`, not `interrupted`.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-5-dfc3d1",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 157,
+        "ref": "edge case 5",
+        "text_sha256": "dfc3d1cd7f599b6b361a3aa19f34d18d6eb8864498ad365a0b6ed987dad020be",
+        "text": "The server is killed during a start. Before the commit, nothing is journaled and nothing was spawned, so the job is unknown. After the commit and before the spawn, the entry is `queued` with no process, a gone owner and a free fence, so it answers `interrupted` (FR-050). After the spawn, the worker holds the job's fence until its whole group has exited, so no other service judges the job or starts a replacement while any of it runs (FR-014).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-6-879418",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 158,
+        "ref": "edge case 6",
+        "text_sha256": "8794180cc27769d744fcec23531a6dd1832b2b4dc72039bddc882d8de9e61b49",
+        "text": "A key is sent again after its entry was pruned for age. It starts a new job.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-7-ab0c9b",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 159,
+        "ref": "edge case 7",
+        "text_sha256": "ab0c9b89308ce610ce0dc6c2133b90209c29c6379e3d434b83614d2255cdf170",
+        "text": "Leftover per-job files from a build before this change are in the run folder. The service never reads, judges or deletes them. The start report names the folder once, with the action to delete it (lead decision 004-Q1).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-8-cff60b",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 160,
+        "ref": "edge case 8",
+        "text_sha256": "cff60bf476f8885389e263aa0b0cb37456bcd7baec8a50d17a5f1b0066b9d10b",
+        "text": "Many jobs are journaled over weeks. The journal has a size limit.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-9-a604ad",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 161,
+        "ref": "edge case 9",
+        "text_sha256": "a604ad419c28eb3891b895e8c5a535a80b7b23254ae8301643e4da0d56a263b0",
+        "text": "A checkpoint exists for inputs that differ from the new run's. The run ignores it.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-EDGE-10-6bb362",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/004-jobs/spec.md",
+        "line": 162,
+        "ref": "edge case 10",
+        "text_sha256": "6bb36293ee13576755e17f327386abaea02e28e9a08553573a4d70804f39ed47",
+        "text": "A staging folder's name matches the pattern but belongs to a process that the service can't identify. It stays, and the start report names it with a safe action.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-001",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 170,
+        "ref": "FR-001",
+        "text_sha256": "e89e946ebd6b072ca3bff4354e20afc9179f1e6530f829df7ec54d8ecc0e9fe6",
+        "text": "**FR-001**: The job service MUST keep each live job's state in memory while the server runs, and MUST end every job when the session ends (ADR-0004, ADR-0023 §7, edit-loop Q2).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-002",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 171,
+        "ref": "FR-002",
+        "text_sha256": "48b74252c58f25a35ae08882059f684f9d8fa24d6ffc98fa9b25cef980726613",
+        "text": "**FR-002**: The service MUST NOT write a per-job JSON record file. The journal replaces `.benchhand/runs/<jobId>.json` (ADR-0023 §7, bead bhn-5qa).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-003",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 172,
+        "ref": "FR-003",
+        "text_sha256": "6be38af3161f10470529f99600ee504bff48906b71c4605b26b5adb40df41545",
+        "text": "**FR-003**: The service MUST journal every job in the `jobs` table of the state database: its start, its finish or failure, its arguments, their digest and its idempotency key (ADR-0023 §5, owner decision 2026-11-27).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-004",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 173,
+        "ref": "FR-004",
+        "text_sha256": "0f5ca8d89aedb47cdb7ec5e64f72c9eb99aac9e69e728ff31f7481175eae4314",
+        "text": "**FR-004**: A job's journal entry MUST exist before `start` returns, so that a server killed right after `start` still leaves the entry (ADR-0023 §7).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-005",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 174,
+        "ref": "FR-005",
+        "text_sha256": "52790547cd27671cafbb52d15c960715b1acf24f5409ed6d383c856e28a8d3ce",
+        "text": "**FR-005**: The journal MUST hold the job's owner identity (process id, start identity and host), so that a later start can judge whether the owner is gone (ADR-0004, built identity rules).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-006",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 175,
+        "ref": "FR-006",
+        "text_sha256": "6c59b138340dd50713cad2fde8c2cf70f7508f8f34dd9c30fadbed5a196964a5",
+        "text": "**FR-006**: A job's log MUST stay a file under `.benchhand/logs/`, and the journal MUST hold only its path (ADR-0023 §6 and §7).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-007",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 176,
+        "ref": "FR-007",
+        "text_sha256": "6119111e9ea9948fdd9288ca88c06deccf1c95ba004460ec53bda6ca22526de1",
+        "text": "**FR-007**: The journal MUST NOT be needed to run a job. When the state database is missing, torn or read-only, or can't be opened, the service MUST still start, run, ask about, cancel and end jobs from memory, and MUST report that the journal is unavailable (Constitution VI, ADR-0023 §5). Three cases differ: - A durable failure (a folder that can't be created, a read-only or torn file, a schema mismatch) turns the journal off for the session. - A transient failure (the writer busy or locked past its wait, one failed write) MUST keep the journal on and queue the write for the next call. A lock counts as contention (critique C5). - An admission refusal (`jobs.too_many_running`, FR-055) refuses one start and leaves the journal's state as it was.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-008",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 180,
+        "ref": "FR-008",
+        "text_sha256": "7c46424ca4f6c172949c99e801f3456413e67eb0c82393a0215c2a5c0a124c94",
+        "text": "**FR-008**: When a journal write fails at a job's end, the service MUST keep the job's outcome in memory and MUST report that real outcome to callers. It MUST write the outcome again on the next call (built behaviour, `test_a_failed_final_write_is_retried_with_the_same_outcome`).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-009",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 181,
+        "ref": "FR-009",
+        "text_sha256": "87c5cf596dd140f439788a9b34ccfd72f867bdcdaa463f533da7b0999033f31c",
+        "text": "**FR-009**: The journal MUST NOT grow without bound. Finished entries MUST be pruned by an age limit, default 30 days (registry entry `jobs.journal_retention_days`; ceiling 480) (assumption A-4).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-010",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 182,
+        "ref": "FR-010",
+        "text_sha256": "b273debbdfc3501a286e686c22eeb1dfcb59fd533ef1c9e90596ffba4b2cb016",
+        "text": "**FR-010**: This spec MUST own the shape and the lifecycle rules of the `jobs` table. Spec 003 owns the database file, its location override, its write-ahead mode, its schema versioning and its keep-and-move-aside rule for a corrupt file (spec 003 FR-040, FR-041). The `jobs` table is kept, because losing it loses job handles, retry inputs and idempotency claims: a schema change never drops it, a changed `jobs` table leaves the file in place, and a reset that moves aside a file holding jobs reports them once as `jobs.journal_reset`, with the kept copy's name, and one whose jobs couldn't be checked, because the file's schema or its `jobs` table couldn't be read, reports that instead (spec 003 FR-041). Only storage resets the file; the service never deletes or recreates it. The service MUST use the database through what spec 003 provides (the owner's boundary for this spec).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-011",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 186,
+        "ref": "FR-011",
+        "text_sha256": "4da6e9ea0569e8c9664a75add59d8991bddc09a79ad62f827c89ae52b1d6ae03",
+        "text": "**FR-011**: A job whose entry has a start and no finish or failure, and whose owner process is gone, MUST answer `interrupted` from `jobs.status`, once the service holds the job's fence (FR-014; ADR-0023 §7).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-012",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 187,
+        "ref": "FR-012",
+        "text_sha256": "4204f4d633c634e20afe34c9fd360f63cf4bf57fc72d30827568b260a56d32f7",
+        "text": "**FR-012**: An `interrupted` answer MUST carry the exact re-run call as its next action: the tool, the kind and the arguments, and the idempotency key if the job had one (ADR-0023 §7, envelope `next_actions`).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-013",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 188,
+        "ref": "FR-013",
+        "text_sha256": "45ebf7a57f58754f53242c63ca3e1a0d909db061638d6dc3a1818c2d8a4a33ad",
+        "text": "**FR-013**: A job whose owner still runs, including another live server on the same project, MUST NOT answer `interrupted` (built behaviour, `test_a_second_service_of_the_project_leaves_the_first_ones_jobs`).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-014",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 189,
+        "ref": "FR-014",
+        "text_sha256": "c6919e38a11baca4dee29cbd80ff66e74f8d2ac578fe8393c49ab3fd56bc976a",
+        "text": "**FR-014**: The owner MUST be judged by process id and start identity together. A reused process id MUST count as a gone owner (built identity rules, `contracts/jobs/job.tsp`). That judgement is the fast path for what an answer shows, and it never authorises a transfer. Each job has a fence, always an `fcntl.flock` on `.benchhand/jobs/<jobId>.fence`, a folder this spec owns. It is separate from spec 003's project lock (spec 003 FR-069). The worker holds it (FR-050). The worker is benchhand's job runner, which stays outside the job's process group P and outlives it: it releases the fence only once `os.killpg(P, 0)` raises `ProcessLookupError`, so the lock is free only when P is empty (FR-050 step 4). **Named limit**: a descendant that deliberately leaves P (`setsid`) isn't tracked; job and provider code are trusted under the constitution's single-user model. When the runner itself is killed with SIGKILL, the fence frees while members of P may remain, and a replacement may overlap them; spec 003's conflicting-write handling then decides the outcome (lead decision LD3). A service MUST take the fence exclusive, without waiting, before it writes `interrupted`, moves the key's claim off the row or starts a replacement. The fence serves the job lifecycle and the idempotency claim only: the staging removal of FR-052 takes the project lock and not this fence. While the fence is held, the row keeps its status, whatever the owner's identity says, and a keyed start replays it as `pending`.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-015",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 190,
+        "ref": "FR-015",
+        "text_sha256": "390da4825c0988f8aa591a0c0212a32cdd254cc3770c0d3d281009747cc7cd82",
+        "text": "**FR-015**: The service MUST NOT signal any process whose id it read from the journal. It MAY signal only a supervisor that it started and still holds (built rule, `identity.py`).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-016",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 191,
+        "ref": "FR-016",
+        "text_sha256": "4f9bd0bd2836f9c615385a638e8e65a2987578c361c520c1fc8e51e4cbbb254a",
+        "text": "**FR-016**: An entry written on another host MUST answer as unverifiable, not `interrupted`, and MUST stay as written (built behaviour). Taking its fence doesn't change that: a lock on a synced or shared folder proves nothing about a process on another host, so it never authorises a transfer.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-017",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 192,
+        "ref": "FR-017",
+        "text_sha256": "e774cde014f9bde4ec7ae88589f2fa29b85d99af31daee15c2998fda754d5f47",
+        "text": "**FR-017**: An id that is in neither memory nor the journal MUST give an unknown-job answer. It MUST NOT give a crash (Constitution V).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-018",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 193,
+        "ref": "FR-018",
+        "text_sha256": "fcc441745a67707bbfb85935d259aa4316ce43113f06c8dc39ea5855d0939f19",
+        "text": "**FR-018**: `interrupted` MUST be a final status. Once an entry is judged `interrupted`, the journal MUST hold that status, so that every later answer agrees.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-019",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 197,
+        "ref": "FR-019",
+        "text_sha256": "f540783f423e408bd1d51810c238bdeb75660a8aa10a01538a4a048a85a5b7c4",
+        "text": "**FR-019**: `jobs.start` MUST accept an optional idempotency key in a field named `idempotency_key`, which binds the job's inputs: its kind and its arguments (edit-loop gain 5 item 3, IR-211, bead bhn-55v; the name matches specs 003 and 011).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-020",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 198,
+        "ref": "FR-020",
+        "text_sha256": "841877b7b2327fcbbd9cfb228dc3d4619b76b5826c5e4d780fa2cbf133e228a6",
+        "text": "**FR-020**: The service MUST compute a digest of those inputs and MUST store it with the key. The digest MUST be the sha256 of the kind and the arguments in RFC 8785 (JCS) canonical JSON, computed by the digest function of spec 011 (`benchhand_core.middleware.digest`). The journal's digest and the audit's arguments digest of the same call then agree (ADR-0023 §5; ADR-0020, \"The JCS digest\"; spec 011 FR-049 and plan M5). The evidence service's `fingerprints.digest` (once `canonical_sha`, merged by bhn-aebo) is sorted-key JSON, a different rule, and doesn't apply here.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-021",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 199,
+        "ref": "FR-021",
+        "text_sha256": "8d367a58cb73ae352b88aede6082fbd2cf36eccd1a492040b0c73f3560482f50",
+        "text": "**FR-021**: A start with a key whose job runs or succeeded, and the same inputs digest, MUST return the existing job's handle and MUST NOT start a second process (ADR-0023 §7, IR-211 acceptance).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-022",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 200,
+        "ref": "FR-022",
+        "text_sha256": "1e7b307cd45068dac8c2c0c57d199a2061237b894a77ca9c7f23d3fbd8ab97db",
+        "text": "**FR-022**: A start with a key that exists and a different inputs digest MUST return `refused` with a reason that names the key, and at least one `next_actions` entry (edit-loop gain 5 contract, `docs/contract/envelope.md`).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-023",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 201,
+        "ref": "FR-023",
+        "text_sha256": "4642376599d086b9b2903a7df40508c8a119aeb92bc0f607980dcb58e199193d",
+        "text": "**FR-023**: The journal MUST enforce that a key is unique, so that two concurrent starts with the same key start one job (ADR-0023 §5, UNIQUE constraint).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-024",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 202,
+        "ref": "FR-024",
+        "text_sha256": "9982c861cae7e5cddf0c51b40ef7f92b2383e97c5d2f5b4e1be8e4b491f82b2f",
+        "text": "**FR-024**: A start whose transaction fails before the commit MUST leave no journal entry and MUST leave the key's claim where it was before the start: unclaimed when no row held it, or on the old entry of a fresh run under FR-028. A program that fails to launch after the commit MUST leave its entry `failed` with `jobs.launch_failed`, written in its own transaction (FR-050). A later start with the key and the same inputs then starts a fresh run, as for any failed job. The ported `test_a_program_that_cannot_start_leaves_no_record` changes with this rule (critique C1; lead ruling on the analyze re-check, 2026-11-28).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-025",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 203,
+        "ref": "FR-025",
+        "text_sha256": "0a307f13550b26601fd0e023a1996e8904dfae7a4297ba815fd1df53432ae9aa",
+        "text": "**FR-025**: A keyed start MUST be refused when the journal is unavailable, with a reason that says why. Its next action MUST keep the key and point at restoring the journal or at `jobs.status` of earlier work. A start without the key MAY be offered only as a separate, named choice, because it can run the work twice (security review S6). An unkeyed start MUST still run (assumption A-5).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-026",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 204,
+        "ref": "FR-026",
+        "text_sha256": "6f8019659d6fd76660912ba98d40e869a484aa33c2735b5335e2417291770e34",
+        "text": "**FR-026**: The job contract MUST define the accepted form of an idempotency key. A key outside that form MUST be refused with a named finding that says which rule it broke (Constitution V, RULE-08). Spec 011 runs the input check.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-027",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 205,
+        "ref": "FR-027",
+        "text_sha256": "18a1479720f64dcc0eaa09355ef5d064fc394dbfe67549d03c1e80070348d50e",
+        "text": "**FR-027**: A key that has no entry in the journal, whether it was pruned or its database was deleted, MUST start a new job. This costs a duplicate run at most, never a wrong result (ADR-0023 §5).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-028",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 206,
+        "ref": "FR-028",
+        "text_sha256": "7f11b0c11e42214a8bafa2126b063e4f3e4183ffd24782f113e253740b2e3ff9",
+        "text": "**FR-028**: A start with a key whose job ended `failed`, `cancelled` or `interrupted`, and the same inputs digest, MUST start a fresh run under that key, so that the `interrupted` re-run call, which carries the key, works (assumption A-3). The journal MUST keep a key's request apart from its active claim: the old entry keeps the key it was started with and answers its final status, and only the claim moves to the fresh run. Inside one start transaction the claim moves in this order: clear the old row's claim, insert the new row as `queued` with the claim, commit. The worker is spawned only after that commit is confirmed (FR-050). A transaction that fails before its commit rolls all of it back, so the claim stays with the old entry and the old entry's kept result stays retrievable (critique C1).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-029",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 210,
+        "ref": "FR-029",
+        "text_sha256": "9c862ec8d211f211b4a0317f489bbe296c39b915a6af0008f5a2bab6b9f6a3e5",
+        "text": "**FR-029**: A job MUST keep running when its starting call is dropped or its client disconnects while the server runs (ADR-0018, edit-loop gain 5 item 2 and Q2).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-030",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 211,
+        "ref": "FR-030",
+        "text_sha256": "139f342cc49355a2c139605647fd38acfca8c9e481550ebeee8e900a2d64dd72",
+        "text": "**FR-030**: A new connection MUST fetch that job's status and result by job id (edit-loop gain 5 measurement).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-031",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 212,
+        "ref": "FR-031",
+        "text_sha256": "e7fc41cb69aaf1388d0ceeddec43da0951676e13e05a05aa6fa947213a9fa701",
+        "text": "**FR-031**: A job MUST NOT outlive the server. When the server ends, every job's process group MUST end (ADR-0004, edit-loop Q2, built behaviour).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-032",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 213,
+        "ref": "FR-032",
+        "text_sha256": "df2c79dc61737055065454d115c83a2f8b885e1c496cb08f6de16fed158f3ae5",
+        "text": "**FR-032**: After a restart, a job that finished before it MUST answer its recorded final status. The journal MUST hold the path and the sha256 of the job's finalised result, which the host writes (FR-051). The digest is written once, at finalisation (FR-057), and isn't compared again on read. The service MUST return that result while the file exists and reads as a regular file within the fixed result cap. When a succeeded job's result is missing or can't be read, the next action MUST re-run the original inputs under a fresh key if the job's kind is registered as repeatable, and otherwise MUST be the recovery action that the originating tool gave at start. The service MUST record that choice in the journal entry at start: `recoveryAction`, null for a repeatable kind and otherwise the tool's action. A fresh service after a restart then answers it without the start's in-memory `JobStart` (owner decision, clarify 2026-11-28; critique C3).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-033",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 217,
+        "ref": "FR-033",
+        "text_sha256": "12898a2321d62f7d804eaf2d4afba1ad231b9c74c273eaf4816be0cc3b880f2a",
+        "text": "**FR-033**: On start, the service MUST remove a staging folder that is not marked complete and whose job's owner is known to be gone. The folder is `.benchhand/staging/<jobId>/`, named by job id only, and its complete mark is `build.json`, as spec 003 states them once (spec 003 FR-022, FR-058; ledger 003-M5; ADR-0023 §7, IR-202, bead bhn-l9w). No `.partial-<PID>` name exists. It MUST NOT remove a folder that is marked complete, whether or not its job ended. Spec 003 removes completed staged builds after a seal. The service start MUST NOT run spec 003's garbage collection.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-034",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 218,
+        "ref": "FR-034",
+        "text_sha256": "fcff93b28ee8f3025527280b9a58bd85617c7347745defef64568328d9bb8b40",
+        "text": "**FR-034**: It MUST judge that a job is not running by process identity, never by a bare pid (ADR-0023 §7, edit-loop gain 5 item 1).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-035",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 219,
+        "ref": "FR-035",
+        "text_sha256": "6362e4cd44523754bc54c6b2bea203b025d00eef66625f61406786cee6e8d6d2",
+        "text": "**FR-035**: It MUST keep the staging folder of a job that runs, every folder marked complete, and any folder it can't judge. It MUST name each kept folder that it couldn't judge in its start report, with the reason and a safe operator action: delete the folder by hand once no server runs for the project (IR-202 acceptance, built `Recovery` behaviour; critique C9).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-036",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 220,
+        "ref": "FR-036",
+        "text_sha256": "849e88540b46ef796dcaec3b503efa528c71ccac552e33148699c7ec3117b11d",
+        "text": "**FR-036**: The removal MUST touch only staging folders and MUST leave every sealed version unchanged (IR-202 acceptance). It MUST NOT read or touch `.benchhand/flow/`, which belongs to spec 001 and lies outside `staging/` (spec 001 FR-061; spec 003 FR-022).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-037",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 221,
+        "ref": "FR-037",
+        "text_sha256": "8b0779a1955a7e4eb3541df1f2b362cef445bcb0c516cd40d2316c647213d3fe",
+        "text": "**FR-037**: After the removal, the store's garbage collection MUST NOT be blocked by a leftover staging folder whose owner is known to be gone. A kept folder that couldn't be judged is spec 003's to skip (bead bhn-l9w acceptance; critique C9).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-038",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 222,
+        "ref": "FR-038",
+        "text_sha256": "aa11af41375fcadbd61e5165b78882ee5d0c045014caf7092f8324c0f7a44d83",
+        "text": "**FR-038**: The version store MUST name its staging folders by job id, and MUST mark a folder complete when its build completes. Spec 003 states how a staging folder is named and how the complete mark is written. The job service MUST cite that statement in `docs/contract/jobs.md` and add how a folder's job is told, so that the version store (the `version-snapshots` spec), spec 003 and the service use one rule (owner decision, clarify and spec 003 alignment, 2026-11-28; edit-loop gain 5 item 1; ledger 003-M5).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-039",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 226,
+        "ref": "FR-039",
+        "text_sha256": "45153a3c66b1d275e545f4c0ba85621c9cd34a80f13d1959b7f061e38bf6fb92",
+        "text": "**FR-039**: A long job MUST be able to record each finished unit (a pair, a sample or a case) as a checkpoint, and a re-run of the same inputs MUST skip the recorded units. This spec MUST specify and test the checkpoint interface against a stand-in store. The fact cache stores checkpoints in `facts` in Phase 4 (ADR-0023 §5 and §7, owner decision, clarify 2026-11-28).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-040",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 227,
+        "ref": "FR-040",
+        "text_sha256": "404b4a210b07ebcdb9b9406738b6f132a7f984362e3beda16b44f9fccdf8014e",
+        "text": "**FR-040**: A checkpoint MUST be valid only for the same inputs digest and the same producing code. A mismatch MUST mean the unit runs again (ADR-0023 §5, the `facts` key rule).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-041",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 228,
+        "ref": "FR-041",
+        "text_sha256": "d11cb588451a1d140b3fae312d63405eb67e4db6578f598738ca28ff118ba9f1",
+        "text": "**FR-041**: A checkpoint MUST be derivable. A missing or deleted checkpoint MUST cost time and MUST NOT change the result (Constitution VI).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-042",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 229,
+        "ref": "FR-042",
+        "text_sha256": "d06634ba59bbfdcc715a86bf07032685d84e57cf6ce8ad2668ca77f9a1ed26fd",
+        "text": "**FR-042**: A re-run MUST report how many units it resumed (Constitution V).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-043",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 233,
+        "ref": "FR-043",
+        "text_sha256": "26795b24bf1d62dd8e761a51694a97fa799a6cd495b344d42bf42b45c1d465a0",
+        "text": "**FR-043**: `contracts/jobs/` MUST gain the `interrupted` status, the `idempotency_key` field and the inputs digest, and MUST lose anything that only the per-job files needed. Each step MUST carry a version bump and a migration note (Constitution II, ADR-0017, `docs/contract/versioning.md`). The additions land first, and the removal of `JobRecord` lands with the service that stops using it (task-level review T1).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-044",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 234,
+        "ref": "FR-044",
+        "text_sha256": "9bfb134ababe453c40043e129f5b9252c6abe59497ffda9c06dd1a85a5d9f6ae",
+        "text": "**FR-044**: The job handle MUST show a replayed job as the same job that ran, and MUST show the key and the digest (IR-211 acceptance).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-045",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 235,
+        "ref": "FR-045",
+        "text_sha256": "a6a967c75ee09fd8c7eef53c5d7e12ddbafb2777b6c0348b5941738a5220ffac",
+        "text": "**FR-045**: The service MUST keep every built behaviour of the job lifecycle: - the process group and its anchor; - the TERM, grace and KILL cancel; - progress, the result path and the environment variables; - reaping and closing; - the identity rules. The existing tests MUST pass, ported to the journal where they read the per-job files (Constitution VIII, Current state).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-046",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 243,
+        "ref": "FR-046",
+        "text_sha256": "2f1617fb1b78cad5071a530ea049f08c8f8c79f75e9e581cb94f71c226dafc4d",
+        "text": "**FR-046**: The service operations behind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` MUST return everything those tools need to answer: the handle, the refusal reason and the re-run call. This spec declares the four tool descriptors in `contracts/jobs/tools.tsp`. Spec 011 (`011-tool-contract-middleware`) owns the descriptor model, the validation, policy, audit, provenance, cache and telemetry steps around each call, and the finalisation of a job's result. Spec 24 registers the tools and wires the envelopes. This spec specifies what each job tool does, and nothing about how a call is checked or recorded (lead decision; critique C8).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-047",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 244,
+        "ref": "FR-047",
+        "text_sha256": "f6ff26e7f682ca6d6a34487f06a889f8c2f4cb6712e443a4dcbac07392fd2c09",
+        "text": "**FR-047**: `jobs.cancel` MUST exist as a tool. Its service operation MUST stop a running job (TERM to its group, the grace period, then KILL), MUST answer the job's handle with status `cancelled`, and MUST leave a job that already ended with its recorded status. It MUST be refused with a reason when another live server owns the job, and MUST give an unknown-job answer for an unknown id (owner decision, clarify 2026-11-28; built `cancel`).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-048",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 245,
+        "ref": "FR-048",
+        "text_sha256": "1f4c0e957e2129b579a5873e4062da76670be2e3177cfd5c8a90b32ae89ab74a",
+        "text": "**FR-048**: `jobs.start` MUST refuse any job kind whose work is a seal, freeze or release. The job contract MUST list those kinds. A seal, freeze or release starts only through its own tool's call, which passes spec 011's stage check and may then run as a job, as spec 010 FR-047 does. The refusal MUST be a `refused` result with a finding whose code is `jobs.kind_requires_own_tool`, whose message names the kind and the tool to call, and at least one `next_actions` entry that names that tool. The refusal MUST happen before any journal entry or process exists. The stage check itself stays spec 011's (lead decision on spec 011's plan, M4, 2026-11-28; ADR-0018; spec 011 FR-023).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-049",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 246,
+        "ref": "FR-049",
+        "text_sha256": "35b4584e363bcce27aeb82507e7b8d77849e880d7a24733f30a26e523eabb659",
+        "text": "**FR-049**: `jobs.result` MUST return a finished job's kept result exactly as spec 011's chain finalised it, with the provenance stamp, the audit entry and the output validation already applied, nested in a `JobResult` payload beside the job's handle (lead decision 004-Q4). The chain MUST NOT run again on the kept result, which is never changed, restamped or revalidated. The `jobs.result` call itself passes the chain like any call, with its own audit entry and stamp (spec 011 A4). A `succeeded`, `failed` or `cancelled` job has a kept result, a failed worker with no output included. The one exception is a finalised result over the fixed 8 MiB result cap: it isn't kept, the journal records its `resultSha256` with a null `resultPath`, and `jobs.result` answers `jobs.result_too_large` for it, before and after a restart (FR-055). A `queued`, `running` or `interrupted` job has none, and `jobs.result` refuses it with `jobs.not_finalised` (critique C4). The result file that the journal points to (FR-032) holds the kept result (lead decision on spec 011's plan, M6, 2026-11-28; spec 011 FR-023).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-050",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 247,
+        "ref": "FR-050",
+        "text_sha256": "ac47aad978fcb2707f3437e82cee6dfc0559507af1c7bab559c276848107a282",
+        "text": "**FR-050**: A start MUST spawn its worker only after its row is committed and confirmed (lead ruling on the analyze re-check, 2026-11-28; critique C2). In order: 1. One `BEGIN IMMEDIATE` transaction: clear an old row's claim (FR-028), insert the new row as `queued` with the claim and no process, commit. 2. Reread the row in a new read. A row with this job id, `queued` and this service as owner, confirms the commit. 3. Take the job's fence (FR-014) exclusive without waiting, creating `.benchhand/jobs/<jobId>.fence` with default modes. A fence it can't take means another service judged the row; the start spawns nothing and answers `jobs.start_undetermined`. 4. Spawn the worker, benchhand's job runner, with the fence's file descriptor inherited on purpose, opened without `O_CLOEXEC`. The runner holds the fence and stays outside the job's process group. It spawns the job's first process with `start_new_session=True` (or `process_group=0`), so that process leads a new group P, and the job's code doesn't inherit the fence descriptor. On Linux the runner sets `PR_SET_CHILD_SUBREAPER`, so orphaned descendants are reparented to it and reaped. On every exit path (the code exits, a cancel, the owner's end, an error in the runner), it sends `os.killpg(P, SIGTERM)`, then `os.killpg(P, SIGKILL)` after the grace period, reaps its own children with `waitpid`, and waits until `os.killpg(P, 0)` raises `ProcessLookupError`. Only then does it release the fence and exit (lead decision LD3). Then the service records `running` and the process identity in a transaction of its own. When that write fails, the job runs, and the write is queued for the next call as FR-008 does. A failure before step 2 confirms the row spawns nothing, so no worker can outlive a rolled-back claim: - A transaction that fails before its commit rolls back, and the start answers an error (FR-024). - A commit that raised, or a reread that failed, leaves the outcome undetermined. The start MUST answer an error with the finding `jobs.start_undetermined` and a next action that retries the same call, the key included. The service keeps the job id as an unconfirmed start. - The owning service resolves an unconfirmed start on a retry of the same call and at its next journal access. A confirmed `queued` row that it owns is spawned once, through steps 3 and 4. With no row, the start is dropped, and a retry starts fresh. - Another service that finds the `queued` or `running` row replays it as `pending` and spawns nothing until it holds the row's fence (FR-014). Holding the fence, with the owner gone, it makes the row `interrupted` (FR-011), and the key starts a fresh run. The fence file stays until its row is pruned, and is deleted with the row's other files. It is never deleted while its row is unfinished, so two services can't lock two files of one name. A spawn that fails after a confirmed commit MUST mark the row `failed` with the error code `jobs.launch_failed`, in its own transaction, and the start answers that finding (FR-024).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-051",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 262,
+        "ref": "FR-051",
+        "text_sha256": "e5b81b79c8508394fd2e1cb79d5117bbdcf2d22735f7a99444771704dbcb69f5",
+        "text": "**FR-051**: The finalised result MUST live at `.benchhand/logs/jobs/<jobId>.result.json`, a path the host fixes, written with `write_atomic`. The caller doesn't choose it. `jobs.result` MUST read it as a regular file inside that folder, up to the fixed result cap, and MUST NOT compare its sha256 with the journal's. A file that is missing, isn't a regular file or can't be read MUST give the recovery action of FR-032. A file over the cap MUST give `jobs.result_too_large` (FR-055). The journal's `resultSha256` is kept as written at finalisation, and FR-049's rule that a kept result is never finalised again holds (ADR-0026, decision 3).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-052",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 268,
+        "ref": "FR-052",
+        "text_sha256": "b7406c8d02a144f05cf21d49da3fca798b460820d355280c5d4cb4e401f5013c",
+        "text": "**FR-052**: The staging removal of FR-033 to FR-035 MUST run under the project lock (spec 003 FR-069), touch only the store's staging folders, and remove a folder with `shutil.rmtree`, which doesn't follow links. It removes only a folder whose job's owner it judged gone by process id and start identity (FR-014, FR-034), which alone authorises the removal, and checks again, under the lock, that the folder holds no `build.json`. A folder it can't judge stays, and the start report names it (FR-035). The build writer creates `.benchhand/staging/<jobId>/` once and writes `build.json` last, by atomic rename, under the same lock (spec 003 FR-022, FR-061). The complete mark says the build is ready; spec 003 still verifies its bytes before a seal (security review S2; ADR-0026).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-053",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 276,
+        "ref": "FR-053",
+        "text_sha256": "86a5e710722d44695aafd3fb0d6d2ed49411592183f8daa6223861be1a0d9f23",
+        "text": "**FR-053**: Removed (ADR-0026; owner, item 66 via item 62). Job logs and result files carry what the provider wrote. The host doesn't scan for secrets or replace values in logs, progress, error text or results. The job log (`<jobId>.log`) records the worker's output text as written, up to the log bound of FR-055. Past the bound the log ends with one fixed line, `benchhand: log truncated at <N> bytes`, and nothing more. The output file and the finalised result file are user data: raw files with default modes, not written through spec 003's log writer. - Superseded by security cut (owner item 62).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-054",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 285,
+        "ref": "FR-054",
+        "text_sha256": "f063e664af763da52fcded9d6757eabafc5f5159963906cbf3d6a8636e77546f",
+        "text": "**FR-054**: `jobs.start` MUST run only kinds that host code registered in `JobKinds`, never a command line (lead decision 004-Q3). A registration MUST name a generated argument contract, which the arguments pass before anything is journaled or spawned, and the executables the kind may run. A kind's command MUST run as an argument vector without a shell, in a working folder inside the project root, with an environment built from an allowlist plus `BENCHHAND_JOB_ID` and `BENCHHAND_JOB_RESULT`. A command naming an executable outside its registration MUST be refused with `jobs.executable_not_approved` (security review S4). A kind whose factory returns a `JobWork` MUST instead name the provider ids it may send requests to. A `JobWork` names its provider id, and one outside the registration MUST be refused with `jobs.provider_not_approved` before anything is journaled. Which providers the host may start at all stays spec 010's rule (its FR-001, FR-002); this service never starts a provider.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-055",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 286,
+        "ref": "FR-055",
+        "text_sha256": "51a917cad0db798b260ebd9b57ce6b31af6181a8b2602fc7ac6a6b187db5de58",
+        "text": "**FR-055**: The service MUST bound the running jobs per service, the journal's kept rows beside the age limit, a log's size, and how long a start waits on and holds the database writer, as `JobSettings` fields with defaults. Each over-limit case MUST have the named outcome of the data model's finding table. A result file over the fixed 8 MiB cap MUST be refused before it is read, with the named outcome. A start's argument size is the chain's bound (011 FR-069). Three rules hold within a session: - The row and age limits apply at start and again after each final write, so a long session stays bounded. - A worker output over the fixed 8 MiB cap isn't read. A job that would have succeeded ends `failed`, with an error naming the limit, and every such job is finalised with no output. A finalised result over the cap isn't kept, and `jobs.result` names it durably (FR-049). - `writer_hold_ms` bounds the start transaction of FR-050 step 1, which holds no spawn. A transaction that hasn't committed within it rolls back, and a keyed start spawns nothing and answers `jobs.journal_busy`; an unkeyed start runs from memory (FR-007). The 8 MiB result cap is a constant (ADR-0026, cut 8). `jobs.writer_wait_ms` and `jobs.writer_hold_ms` stay settings, because they bound waits (ADR-0024; security review S5).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-056",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 300,
+        "ref": "FR-056",
+        "text_sha256": "77a32746116dfd1fe3799912ba1b7a7a10cd343055c351a993fcf0783cd98f1c",
+        "text": "**FR-056**: The service MUST run each job's work through a `JobWork` protocol, so that spec 010's provider-request work shares the one job lifecycle (lead decision 004-Q2). During a session, the work's `exited()` decides that it is done. Several jobs MAY share one resident provider's process identity, and that identity is judged only after a restart (ledger 010-M1).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-057",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 301,
+        "ref": "FR-057",
+        "text_sha256": "e629710ac9ee61d93b44484be3b2f002996d73d2d7711d32c8772c4f5e56808f",
+        "text": "**FR-057**: Each start MUST carry a `ResultFinaliser` with one method, `finalise(finished: FinishedJob) -> bytes`. `FinishedJob` holds the job id, the tool, the validated call arguments, the final status (`succeeded`, `failed` or `cancelled`) and the worker's output or none. The service MUST call it once when it reaps a job, MUST NOT call it for an `interrupted` job, and MUST keep the returned bytes, which are RFC 8785 canonical JSON, as the kept result with their sha256 as `resultSha256` (spec 011 FR-062, A1 to A3).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-058",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 302,
+        "ref": "FR-058",
+        "text_sha256": "27bebb6d6b039068e6fb5c0734a203926975e53481ef232fb82e71c4cca5226c",
+        "text": "**FR-058**: A serialised `JobHandle` MUST have a largest size. Every string, timestamp and number in it MUST carry a bound in the contract: timestamps UTC with `Z` and at most three fractional digits, `logPath` and `resultPath` at most 512 characters with no control characters, `error` and `progress.message` at most 500 characters, and `exitCode` within -255 to 255, both ends included. A `JobWork` that isn't a POSIX process reports 0 for success and 1 for failure. This spec defines the budget, `JOB_HANDLE_MAX_BYTES` in `benchhand_core.jobs.limits`, at 11,264 bytes (11 KiB, spec 011's estimate). A contract test MUST build the largest valid handle and show its RFC 8785 size is at most that budget. Spec 011's cut imports the constant from here (spec 011 FR-063, A8). The size proof covers the handle only. `JobJournalEntry` shares the bounded scalars, but no budget covers it. The budget has no entry in spec 009's limit registry, because it is a wire budget that the contract's field bounds fix, not a retired work cap. Spec 011's cut reserves it inside spec 008's bound (ADR-0024, decision 6).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-FR-059",
+      "source": {
+        "kind": "fr",
+        "file": "specs/004-jobs/spec.md",
+        "line": 303,
+        "ref": "FR-059",
+        "text_sha256": "78115703a0fed228153135b29e753643f061979ccce2a4c61caecd1f1b34fd91",
+        "text": "**FR-059**: The kept result's bytes MUST survive a server restart, and repeated `jobs.result` lookups of one job MUST return them unchanged (spec 011 A5).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-001",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 323,
+        "ref": "SC-001",
+        "text_sha256": "917d13178eabdc60c490e09e7326785f4a46244ee7999600d878ec195af6d81b",
+        "text": "**SC-001**: After any number of jobs, the project's run folder holds zero per-job record files written by this service. Every job started while the journal was available has exactly one journal entry until its entry is pruned (critique C6).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-002",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 324,
+        "ref": "SC-002",
+        "text_sha256": "37585d94e1038496bcbf044c91d6ea27d1d1280d54fb4f72da53bcb3b474a284",
+        "text": "**SC-002**: Starting the same keyed job twice with the same inputs starts exactly one process, in 100% of runs, including 20 concurrent starts of one key.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-003",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 325,
+        "ref": "SC-003",
+        "text_sha256": "04aff40f141bd2d3675db179873142096779d1bcdf4dd13724ca1ab14aa35c15",
+        "text": "**SC-003**: A repeat of a key with changed inputs is refused with a reason that names the key and at least one next action in 100% of runs, and starts no process.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-004",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 326,
+        "ref": "SC-004",
+        "text_sha256": "419497c2d707efcd0381f37b50cbe32551df79eaabfbe64f10626ceb90c99458",
+        "text": "**SC-004**: After the server process is killed outright, the first `status` question about each job that was running answers `interrupted` with a re-run call that, when made, starts a job with the same kind and arguments.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-005",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 327,
+        "ref": "SC-005",
+        "text_sha256": "e679125ffbc2955f64f75a0971f474273aa021d0f7de1c296bb82c60815037bd",
+        "text": "**SC-005**: A job that a second live server still runs is never reported `interrupted`, in 100% of runs, and no process is signalled from a journal id.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-006",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 328,
+        "ref": "SC-006",
+        "text_sha256": "5b7782d63c63187db34dd91c35aa194e3347967a66fb64742b120a5f94f067d3",
+        "text": "**SC-006**: After a build is killed mid-run, the next service start leaves zero staging folders that are not marked complete and whose job's owner is known to be gone. It keeps the staging folder of a running job, every folder marked complete and every folder it couldn't judge, and leaves every sealed version byte for byte unchanged (critique C9).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-007",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 329,
+        "ref": "SC-007",
+        "text_sha256": "52bca8dba92a80008306efa6c7a2bcf419548fba496fbca6b0236991271277f8",
+        "text": "**SC-007**: Deleting the state database while the server runs doesn't fail any unkeyed start within the admission limits of FR-055, or any status, result or cancel call. A start over an admission limit is refused with its limit's finding, as it would be with the journal on. A keyed start is refused with `jobs.journal_unavailable` while the journal is unavailable. After the database is rebuilt, an earlier key starts a new job (critique C6).",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-008",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 330,
+        "ref": "SC-008",
+        "text_sha256": "c92665d22ce64421ac416d774ae5e02ffbdf6b2e99018ef9d24f7b1cc24bc591",
+        "text": "**SC-008**: A job that resumes from checkpoints runs only the units that are missing, and a resumed run's result matches a run from scratch for the same inputs.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-009",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 331,
+        "ref": "SC-009",
+        "text_sha256": "0e35f87304932fa323c515bf20f3471a83d3f0c8d200f0836dc5bc407a494129",
+        "text": "**SC-009**: The p95 of 1,000 `job_status` calls over a journal of 10,000 rows is under 200 ms on the CI runner, in a test shard that runs beside the other shards. Each call asks a fresh service for a job it didn't start, so the answer is read from the journal. Building the 10,000 rows is setup and is not timed.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-010",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 333,
+        "ref": "SC-010",
+        "text_sha256": "77fe94f1bfd38b6b363bf13c0f60871d9c781f5283884d401bb2ac308f9970ff",
+        "text": "**SC-010**: Every test of the job service that passes on `main` before this change passes after it, or is replaced by a test of the same behaviour against the journal.",
+        "spec": "004"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S004-SC-011",
+      "source": {
+        "kind": "sc",
+        "file": "specs/004-jobs/spec.md",
+        "line": 334,
+        "ref": "SC-011",
+        "text_sha256": "9b4d4d573f2cf0b25e8193244ac2ea2b6ef41dc2d13dd1dfe969b958a555adcf",
+        "text": "**SC-011**: A `jobs.start` call for a seal, freeze or release kind is refused in 100% of runs, with the finding and the next action of FR-048, and starts no process and writes no journal entry. The kept result inside `jobs.result`'s payload has the same RFC 8785 sha256 as the bytes the finaliser returned, across a restart and repeated lookups (plan M12, FR-059).",
+        "spec": "004"
+      },
+      "report_only": false
+    }
+  ]
+}

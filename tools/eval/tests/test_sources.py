@@ -15,15 +15,17 @@ from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
-from release_eval.cli import INVENTORY_FILE, REPO_ROOT, SCHEMA_FILE, run_inventory
+from release_eval.cli import INVENTORY_DIR, REPO_ROOT, SCHEMA_FILE, run_inventory
 from release_eval.sources import (
     GAP_SKILLS,
     InventoryError,
     build_inventory,
+    read_inventory,
     design_plan_items,
     register_items,
     skill_items,
     spec_items,
+    split_inventory,
 )
 
 PLAN_TABLE_COMMIT = "4eab4a7c"
@@ -274,7 +276,18 @@ def build_committed_like(root: Path) -> dict:
 
 
 def committed() -> dict:
-    return json.loads((REPO_ROOT / INVENTORY_FILE).read_text(encoding="utf-8"))
+    return read_inventory(REPO_ROOT, INVENTORY_DIR)
+
+
+def scratch_repo(tmp_path: Path) -> Path:
+    """A root with its own copy of specs/ and the committed inventory, and the rest borrowed from the checkout."""
+    shutil.copytree(REPO_ROOT / "specs", tmp_path / "specs")
+    shutil.copytree(REPO_ROOT / INVENTORY_DIR, tmp_path / INVENTORY_DIR)
+    (tmp_path / "tools/eval").joinpath(SCHEMA_FILE.rsplit("/", 1)[1]).symlink_to(REPO_ROOT / SCHEMA_FILE)
+    (tmp_path / "tools/eval/inventory/bindings").symlink_to(REPO_ROOT / "tools/eval/inventory/bindings")
+    for name in ("docs", "reference"):
+        (tmp_path / name).symlink_to(REPO_ROOT / name)
+    return tmp_path
 
 
 def test_sources_the_committed_file_is_current_and_valid() -> None:
@@ -284,16 +297,71 @@ def test_sources_the_committed_file_is_current_and_valid() -> None:
 
 
 def test_sources_check_fails_after_one_fr_bullet_of_a_spec_is_edited(tmp_path: Path) -> None:
-    shutil.copytree(REPO_ROOT / "specs", tmp_path / "specs")
-    for name in ("docs", "reference", "tools"):
-        (tmp_path / name).symlink_to(REPO_ROOT / name)
-    run_inventory(tmp_path, check=True)
-    spec = next((tmp_path / "specs").glob("013-*/spec.md"))
+    root = scratch_repo(tmp_path)
+    run_inventory(root, check=True)
+    spec = next((root / "specs").glob("013-*/spec.md"))
     text = spec.read_text(encoding="utf-8")
     assert "- **FR-001**: " in text
     spec.write_text(text.replace("- **FR-001**: ", "- **FR-001**: An extra word. ", 1), encoding="utf-8")
     with pytest.raises(InventoryError, match=r"out of date: S013-FR-001"):
-        run_inventory(tmp_path, check=True)
+        run_inventory(root, check=True)
+
+
+def test_sources_the_inventory_is_one_file_for_each_spec_and_kind() -> None:
+    names = sorted(file.name for file in (REPO_ROOT / INVENTORY_DIR).iterdir())
+    expected = [f"{n:03d}.json" for n in range(1, 17)] + ["design-plan.json", "register.json", "skills.json"]
+    assert names == expected
+    for name in names:
+        part = json.loads((REPO_ROOT / INVENTORY_DIR / name).read_text(encoding="utf-8"))
+        kinds = {item["source"]["kind"] for item in part["items"]}
+        specs = {item["source"].get("spec") for item in part["items"]}
+        if name[0].isdigit():
+            assert specs == {name[:3]}, name
+        else:
+            assert (kinds, specs) == ({name.removesuffix(".json").replace("skills", "skill")}, {None}), name
+
+
+def test_sources_an_edit_to_one_spec_changes_only_that_specs_file(tmp_path: Path) -> None:
+    root = scratch_repo(tmp_path)
+    spec = next((root / "specs").glob("003-*/spec.md"))
+    text = spec.read_text(encoding="utf-8")
+    spec.write_text(text.replace("- **FR-001**: ", "- **FR-001**: An extra word. ", 1), encoding="utf-8")
+    run_inventory(root, check=False)
+    changed = [
+        file.name
+        for file in sorted((root / INVENTORY_DIR).iterdir())
+        if file.read_text(encoding="utf-8") != (REPO_ROOT / INVENTORY_DIR / file.name).read_text(encoding="utf-8")
+    ]
+    assert changed == ["003.json"]
+    assert sorted(file.name for file in (root / INVENTORY_DIR).iterdir()) == sorted(
+        file.name for file in (REPO_ROOT / INVENTORY_DIR).iterdir()
+    )
+
+
+def test_sources_check_fails_on_a_missing_a_stale_and_an_unreadable_file(tmp_path: Path) -> None:
+    root = scratch_repo(tmp_path)
+    folder = root / INVENTORY_DIR
+    (folder / "007.json").unlink()
+    with pytest.raises(InventoryError, match=r"out of date: S007-"):
+        run_inventory(root, check=True)
+    run_inventory(root, check=False)
+    (folder / "099.json").write_text("{}\n", encoding="utf-8")
+    with pytest.raises(InventoryError, match="out of date"):
+        run_inventory(root, check=True)
+    run_inventory(root, check=False)
+    assert not (folder / "099.json").exists()
+    (folder / "002.json").write_text("not json", encoding="utf-8")
+    with pytest.raises(InventoryError, match=r"out of date: 002.json"):
+        run_inventory(root, check=True)
+
+
+def test_sources_the_files_are_sorted_and_split_is_deterministic() -> None:
+    data = build_inventory(REPO_ROOT)
+    files = split_inventory(data)
+    assert list(files) == sorted(files)
+    assert files == split_inventory(build_inventory(REPO_ROOT))
+    for name, text in files.items():
+        assert (REPO_ROOT / INVENTORY_DIR / name).read_text(encoding="utf-8") == text
 
 
 def test_sources_skill_items_are_one_per_test_module_plus_two_gap_items() -> None:

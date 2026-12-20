@@ -32,6 +32,9 @@ GAP_SKILLS = ("cad-review-dfm", "cad-review-mech")
 
 SourceItem = dict[str, Any]
 
+_KIND_FILES = {"register": "register", "design-plan": "design-plan", "skill": "skills"}
+"""The file of each item that belongs to no spec."""
+
 _HEADING = re.compile(r"^(#{1,6}) (.*)")
 _STORY = re.compile(r"^User Story (\d+)\b")
 _SCENARIO = re.compile(r"^(\d+)\. (\*\*Given\*\*.*)")
@@ -72,6 +75,32 @@ def build_inventory(root: Path) -> dict[str, Any]:
 
 def dump_inventory(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def split_inventory(data: dict[str, Any]) -> dict[str, str]:
+    """The inventory as one file per group, as ``{file name: text}``: one for each spec, then ``design-plan``,
+    ``register`` and ``skills``. Each file is a whole inventory document of its own items, so a change to one
+    spec only touches that spec's file. The names and the items inside are sorted by group and source order."""
+    groups: dict[str, list[SourceItem]] = {}
+    for item in data["items"]:
+        source = item["source"]
+        groups.setdefault(source.get("spec") or _KIND_FILES[source["kind"]], []).append(item)
+    return {
+        f"{name}.json": dump_inventory(
+            {"schema_version": data["schema_version"], "summary": summarise(items), "items": items}
+        )
+        for name, items in sorted(groups.items())
+    }
+
+
+def read_inventory(root: Path, folder: str) -> dict[str, Any]:
+    """The committed files of `folder` merged back into one inventory document, in file-name order."""
+    files = sorted((root / folder).glob("*.json"))
+    if not files:
+        raise InventoryError(f"{folder} has no inventory files")
+    parts = [json.loads(file.read_text(encoding="utf-8")) for file in files]
+    items = [item for part in parts for item in part["items"]]
+    return {"schema_version": SCHEMA_VERSION, "summary": summarise(items), "items": items}
 
 
 def summarise(items: list[SourceItem]) -> dict[str, Any]:

@@ -16,7 +16,7 @@ import pytest
 import yaml
 from release_eval.bindings import BINDINGS_DIR, CAPABILITIES_FILE, BindingError, check_bindings, load_bindings
 from release_eval.citations import find_citations, propose_citations
-from release_eval.cli import REPO_ROOT, SCHEMA_FILE, run_inventory
+from release_eval.cli import INVENTORY_DIR, REPO_ROOT, SCHEMA_FILE, run_inventory
 from release_eval.sources import Origin, make_item, spec_items
 
 SPEC = """\
@@ -176,7 +176,7 @@ def test_bindings_check_mode_fails_on_drift_and_names_the_item(tmp_path: Path) -
         (repo / name).symlink_to(REPO_ROOT / name)
     (repo / BINDINGS_DIR).mkdir(parents=True)
     (repo / "tools/eval/case-inventory.schema.json").symlink_to(REPO_ROOT / SCHEMA_FILE)
-    (repo / "tools/eval/inventory/sources.json").symlink_to(REPO_ROOT / "tools/eval/inventory/sources.json")
+    (repo / "tools/eval/inventory/sources").symlink_to(REPO_ROOT / INVENTORY_DIR)
     for path in (REPO_ROOT / BINDINGS_DIR).glob("*.yaml"):
         text = path.read_text(encoding="utf-8")
         if path.name == "013.yaml":

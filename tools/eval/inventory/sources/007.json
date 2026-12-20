@@ -1,0 +1,1363 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "total": 103,
+    "by_kind": {
+      "acceptance-scenario": 24,
+      "edge-case": 14,
+      "fr": 48,
+      "sc": 9,
+      "user-story": 8
+    },
+    "specs": {
+      "007": {
+        "stories": 8,
+        "scenarios": 24,
+        "edge_cases": 14,
+        "frs": 48,
+        "scs": 9
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "S007-US1",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 84,
+        "ref": "US1",
+        "text_sha256": "a0894cd4f9d72d8e42ac972e644cbaf2ab8548a0dca875ace4a0c06af357a7e4",
+        "text": "User Story 1 - The verification matrix is read as written and kept in step with its requirements (Priority: P1)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US1-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 94,
+        "ref": "US1 scenario 1",
+        "text_sha256": "7e0eee8f9ff28801063258c88c79d3a2271b9432c2ae6fbf14838ab9f20e7c64",
+        "text": "**Given** a matrix with shuffled columns and a byte-order mark, **When** validate runs, **Then** every row is read and there is no finding.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US1-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 95,
+        "ref": "US1 scenario 2",
+        "text_sha256": "e4ce44a035079714b31bbe2a4e55f38b1eea247ae2c84139a14b92e8673390e0",
+        "text": "**Given** a matrix with one required column missing, **When** validate runs, **Then** one finding names that column.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US1-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 96,
+        "ref": "US1 scenario 3",
+        "text_sha256": "aa98a5a2316eb01813ac85a57da0d078efa324b855443cf28657eba34c096517",
+        "text": "**Given** a requirement whose criteria changed and a row that still holds the old text, **When** validate runs, **Then** one finding names both texts. After the row is re-based on the new text, validate gives no finding.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US2",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 100,
+        "ref": "US2",
+        "text_sha256": "e11c46a77744b68f88b519bb5866e62b35179f8d387f6aa46bb75420ce0cdd73",
+        "text": "User Story 2 - An inapplicable requirement can be closed with a stated reason (Priority: P1)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US2-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 110,
+        "ref": "US2 scenario 1",
+        "text_sha256": "1a374d10a1ac144c0df5f1f9277d44ba8302584487f014b7d2f3cb303d47a424",
+        "text": "**Given** a `not_applicable` row with a reason, **When** validate runs, **Then** the requirement counts as covered and there is no finding.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US2-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 111,
+        "ref": "US2 scenario 2",
+        "text_sha256": "1d8a458b9921df6dd3d5688453ba6f08125b0caed153c650b447fdc3150a1c1b",
+        "text": "**Given** the same row, **When** the evidence assessment runs its verification check, **Then** it raises no `evidence.csv_unsupported` finding for it.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US2-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 112,
+        "ref": "US2 scenario 3",
+        "text_sha256": "73da51b6d8d481b3567fa4288411a3b296e394595e29d4d531e54b3b5ba699c7",
+        "text": "**Given** a `not_applicable` row with neither a reason nor a decision id, **When** the record is read, **Then** the row fails its contract with a finding.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US2-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 113,
+        "ref": "US2 scenario 4",
+        "text_sha256": "5c6bc6a25e6a7f81a3c7f871d63ecdb02c677ae2cb6968e0ac7a6b8af0632604",
+        "text": "**Given** a `not_applicable` row that cites a decision id that names no decision in the record, **When** the check runs, **Then** one finding names the id.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US3",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 117,
+        "ref": "US3",
+        "text_sha256": "5328d6e92e34e86caded7f3f4b0206b8528d280e3b07be20146256ddf79b7e7d",
+        "text": "User Story 3 - A verification row's evidence names a current file (Priority: P1)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US3-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 127,
+        "ref": "US3 scenario 1",
+        "text_sha256": "bdc5a99f040560278d499883b786bdf7791a976a9aceb7b01a1af64c93c78e14",
+        "text": "**Given** a `pass` row whose evidence ends in a colon, **When** validate runs, **Then** one finding names the row and the path.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US3-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 128,
+        "ref": "US3 scenario 2",
+        "text_sha256": "be0e0ae0ebe34f476e17cb85c8b983ab4c657bcd191426a4b6b89e7c72f65084",
+        "text": "**Given** a `pass` row naming a file that doesn't exist, **When** validate runs, **Then** one finding says the file is missing.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US3-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 129,
+        "ref": "US3 scenario 3",
+        "text_sha256": "28a511af258533402b615bb284e322d7768756c10c5bb3e2e8084a2b62094c78",
+        "text": "**Given** a `pass` row with an empty evidence cell, **When** validate runs, **Then** one finding says the row names no evidence.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US4",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 133,
+        "ref": "US4",
+        "text_sha256": "dfe8fc28028de076265b882dc84e7a6fe6a8896f4331ea086f05bb617a41f92f",
+        "text": "User Story 4 - Validate and the build agree on whether the record is complete (Priority: P2)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US4-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 143,
+        "ref": "US4 scenario 1",
+        "text_sha256": "fbad9b5e0765de5cfbb8e24ff0f079ff02c127b8d6563b886fd71e5ac1f6265e",
+        "text": "**Given** a part folder that no occurrence uses, **When** validate runs, **Then** one finding names the folder.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US4-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 144,
+        "ref": "US4 scenario 2",
+        "text_sha256": "7b312051efdc12945e009f6e3d51d1c2f0357055e6ba3f1eda5d81541d18a1f2",
+        "text": "**Given** a placed part number with no BOM row, **When** validate runs, **Then** one finding names the part number. It is not reported twice when the BOM quantity rule also sees it.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US4-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 145,
+        "ref": "US4 scenario 3",
+        "text_sha256": "0a136f530150e59c5d5885b19f313d8e5b1b465ba9d782dabde49cb386ee7b3e",
+        "text": "**Given** the record with both problems fixed, **When** validate runs, **Then** there are no findings.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US4-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 146,
+        "ref": "US4 scenario 4",
+        "text_sha256": "aa0143ff582800938d519c6b17ae4dcdd8ab848b72be2e7e5bddab3ae2a4290f",
+        "text": "**Given** an INTENT-stage record without the document a later stage produces, **When** validate runs, **Then** there is no finding for it. At the producing stage there is one.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US5",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 150,
+        "ref": "US5",
+        "text_sha256": "f261a910eabcb379c34c9f96916fdfa0a859153810f4db04b5993550d9f798c9",
+        "text": "User Story 5 - Drive trains and axial retention are checked (Priority: P2)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US5-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 167,
+        "ref": "US5 scenario 1",
+        "text_sha256": "98f0127aeebdc70f6033133af6dd8dcc9f6bfbd30ab29f482454dad897c91405",
+        "text": "**Given** a record at the parts stage with an undeclared revolute, **When** validate runs, **Then** the revolute and each undeclared fixed joint on its child are reported in the same run.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US5-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 168,
+        "ref": "US5 scenario 2",
+        "text_sha256": "3402b15692d5884a46e40391e94c8ed41d6e41f5c39cce62da2a5b9414cd73e1",
+        "text": "**Given** the same record at an earlier stage, **When** validate runs, **Then** none of these findings appear.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US5-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 169,
+        "ref": "US5 scenario 3",
+        "text_sha256": "a516b914cda9df3145c5847f3bec42526770e36f6fcc20bf9175a74aba4101a7",
+        "text": "**Given** a welded torque path with its joining operation, **When** validate runs, **Then** there is no finding. Without the joining operation there is one.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US5-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 170,
+        "ref": "US5 scenario 4",
+        "text_sha256": "94b78fc57369d8a699a7a100990554d62cac3a67bd185d9619331e4af98a2510",
+        "text": "**Given** a locating fit with no axial retainer, **When** validate runs at the parts stage, **Then** one finding names the interface and the fit.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US6",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 174,
+        "ref": "US6",
+        "text_sha256": "1225ccc0aa5d3c672f1eb9bd5e135056abac1919191341de0193a91fc82a5589",
+        "text": "User Story 6 - Clearance margins and visibility bindings are checked (Priority: P2)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US6-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 184,
+        "ref": "US6 scenario 1",
+        "text_sha256": "04e75a64085cdf2eaa7b1fd43aa815c3caa791572b597d1943685f3aec27d52b",
+        "text": "**Given** no margin on an interface, **When** the margin is resolved, **Then** the product margin applies, and if the product states none, 0.1 mm applies.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US6-AS2",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 185,
+        "ref": "US6 scenario 2",
+        "text_sha256": "0e35c3df99cf00808ab992221926d0ec1810d96c8a46070f6adc063a5f517a34",
+        "text": "**Given** an interface margin and a product margin, **When** the margin is resolved, **Then** the interface margin wins.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US6-AS3",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 186,
+        "ref": "US6 scenario 3",
+        "text_sha256": "40893ab759ba08bee94f3107c5e87e2010cbe0fb1544be9336a6a1aaa0ea29b5",
+        "text": "**Given** a malformed margin, **When** validate runs, **Then** one named finding results. The rule neither defaults silently nor crashes.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US6-AS4",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 187,
+        "ref": "US6 scenario 4",
+        "text_sha256": "64553862959c4fed36c7da6989b4d9cba83468a4d2edbbeb61493ab6803df7d3",
+        "text": "**Given** a visibility binding with an unknown target, an ambiguous part number or a part that is both window and target, **When** validate runs at any stage, **Then** one error finding names the binding.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US7",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 191,
+        "ref": "US7",
+        "text_sha256": "731a13f594da070cbdc35fb2b15cd2aa340c68f1d2ff4641dba07c27137902c6",
+        "text": "User Story 7 - Clearance margins can be read from a sealed version (Priority: P3)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US7-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 201,
+        "ref": "US7 scenario 1",
+        "text_sha256": "051ad39a9e915e8f7591803926892a06edc292c09d1134650d58b26dc5d7417b",
+        "text": "**Given** a sealed version whose record states a different margin from the working record, **When** the margin rule reads that version, **Then** it applies the sealed version's margin.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US8",
+      "source": {
+        "kind": "user-story",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 205,
+        "ref": "US8",
+        "text_sha256": "5acbdc289ae55825fc19983b270e1100e14528421a0722752d7b81bc937c3c3e",
+        "text": "User Story 8 - New rules never break a record that migration produced (Priority: P2)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-US8-AS1",
+      "source": {
+        "kind": "acceptance-scenario",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 215,
+        "ref": "US8 scenario 1",
+        "text_sha256": "ec1eebf6c018694d127b4a16c4514e6f4dea9078a3c295769a20deaeeede97fc",
+        "text": "**Given** each new rule in this spec, **When** the migrate reference test runs, **Then** both reference records still migrate and validate with no findings.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-1-792757",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 219,
+        "ref": "edge case 1",
+        "text_sha256": "7927577ebfb76bd809860c2757b4ead737317749945d150aaa713cb36bc6f3e9",
+        "text": "A verification CSV with a header only and no rows.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-2-6af940",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 220,
+        "ref": "edge case 2",
+        "text_sha256": "6af94086829005700b1119d162df06aabd679decdd4e22efd228d796322f1249",
+        "text": "A byte-order mark on a file that also has a missing column: one finding for the column, none for the mark.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-3-2b6cf5",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 221,
+        "ref": "edge case 3",
+        "text_sha256": "2b6cf5d2a05f83d6d4f60630a282e17bfc85f88b4549067c82800ecd4101c109",
+        "text": "Two columns with the same name in the header.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-4-b3e66b",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 222,
+        "ref": "edge case 4",
+        "text_sha256": "b3e66babcea13b4a3fa0206f3d9e7d5415546a3d7cd2cb50d91b4d85810faa92",
+        "text": "A requirement with empty criteria, or a row whose criteria equal the requirement's exactly, or extend them.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-5-f082a2",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 223,
+        "ref": "edge case 5",
+        "text_sha256": "f082a2e7a0d5fd014586d1ed580e7f57b9f0264ec14516faec19e129a6763794",
+        "text": "A `not_applicable` row for a requirement that has a second row (duplicate-row rule still applies).",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-6-420858",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 224,
+        "ref": "edge case 6",
+        "text_sha256": "420858963f63111499957804a8327109a84f610fce304f4ddf6a1ed06f811d28",
+        "text": "A `not_applicable` row that cites both a reason and a decision id.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-7-e44d45",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 225,
+        "ref": "edge case 7",
+        "text_sha256": "e44d4542e5c587a3cfae484738d3deb6c74e3612e25ea70bfd5bbd7439e9044b",
+        "text": "An evidence path that is absolute, uses `..`, or points into scratch or a temp directory.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-8-550dff",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 226,
+        "ref": "edge case 8",
+        "text_sha256": "550dff784d74fe47e41e44c59ff262c5073fd3dc93490a96bb9cb41a65bb5ed5",
+        "text": "A placed part number that has a BOM row and an unused part folder with the same number elsewhere.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-9-35aade",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 227,
+        "ref": "edge case 9",
+        "text_sha256": "35aade011716d26f9dae8bcfd2a3b2e1f66457098c25c5673f82b94783232313",
+        "text": "A subassembly's occurrences, which count as use of their parts.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-10-bbcdb7",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 228,
+        "ref": "edge case 10",
+        "text_sha256": "bbcdb75b5783d956cfc08419e214c864c7ef839efe3d61de0aa1f18ea24532e8",
+        "text": "A joint whose parent or child doesn't resolve: the torque rules don't report a second finding for the same cause.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-11-967d10",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 229,
+        "ref": "edge case 11",
+        "text_sha256": "967d10fa927782a5da9aede7ed1d87a65ddd84facc21483e2fb8eb99c00fc5c4",
+        "text": "A drive train that contains a loop of fixed joints.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-12-ae8437",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 230,
+        "ref": "edge case 12",
+        "text_sha256": "ae843759d8495d095e4de15dbe90d8decfaf2020f9eb68a03ad53d4cbdb481b5",
+        "text": "A part referenced by a retainer through an occurrence reference (`@name`) and through a bare part number.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-13-7997ae",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 231,
+        "ref": "edge case 13",
+        "text_sha256": "7997ae07e016a154d4ae1890808fcf0d0a099008f5840be2286c88b5c0afbf7a",
+        "text": "A malformed margin: a string, a negative number, NaN.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-EDGE-14-f623ff",
+      "source": {
+        "kind": "edge-case",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 232,
+        "ref": "edge case 14",
+        "text_sha256": "f623fff34238db98c14cbfef95c60f173924de449d7c1f4f84dd704702cf17a5",
+        "text": "A document that fails to read: rules that need it stay silent instead of adding a second finding.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-001",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 240,
+        "ref": "FR-001",
+        "text_sha256": "22f827601546ccd9721bff3cb165ceaa230a16b166108a5cbb2145c4e8fd8ee0",
+        "text": "**FR-001**: Validate MUST read `verification.csv` rows by header name, in any column order. Source: IR-056, `docs/specs/record-validation.md` REQ-1.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-002",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 241,
+        "ref": "FR-002",
+        "text_sha256": "c940f2b1044c1c8a134501d00584a8d61b0dc66f38599464d3b5fdd4f46c02f1",
+        "text": "**FR-002**: Validate MUST accept a UTF-8 byte-order mark at the start of the file. Source: IR-056.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-003",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 242,
+        "ref": "FR-003",
+        "text_sha256": "4e5fee1e0f891b31ce4687920bb508068ee1aadcc3fbce4d86e581a1da042465",
+        "text": "**FR-003**: A missing or an extra column MUST give one finding that names the column. No row is dropped and nothing crashes. Source: IR-056, RULE-05, RULE-08. Reading a row and accepting it are separate. Every row is read and keeps its own findings, but only a contract-valid row counts toward coverage (FR-006) or as a stated result in the evidence assessment (FR-007): - A column named twice gives one `record.csv_columns` finding. Its values are ambiguous, so every check that needs that column skips and is named as skipped (FR-027). A row whose required column is ambiguous is not contract-valid. - A row with fewer or more fields than the header gives one finding that names the row. It is not contract-valid. - A missing required column makes no row contract-valid. The per-row contract check doesn't repeat that column's violation on each row. - On a row that is not contract-valid, checks that read only its unambiguous fields still run: the requirement id, the criteria and the evidence cell, where each is present and unambiguous. (Critique C3.)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-004",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 252,
+        "ref": "FR-004",
+        "text_sha256": "513bdd8e2ff8c02b58bc9f6fd1a39b72737719d923f0506f4dec63fa99267133",
+        "text": "**FR-004**: A row whose criteria don't start with its requirement's current criteria MUST give one finding that names both texts, quoted as FR-040 bounds them. A row re-based on the current text MUST be clean. Source: IR-226, REQ-9, prototype bead `benchhand-q6w2`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-005",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 256,
+        "ref": "FR-005",
+        "text_sha256": "f797ffd09eb09c2e961bb18b2d120a977aab83edb8f19b6e0b4e52257e6a50f1",
+        "text": "**FR-005**: The verification-row result MUST gain `not_applicable`, which carries a reason or a decision id in two new optional columns, `reason` and `decision` (owner, 2026-11-28). A `not_applicable` row with neither MUST fail its contract. The two optional columns are not \"extra\" under FR-003. The change narrows the `waived` result (FR-031), which the breaking check rejects as a minor bump, so `record/verification-row` goes from 1.0.0 to 2.0.0, with a migration note in `docs/contract/versioning.md` (lead, 2026-11-28, 007-Q3). The generated artefacts are regenerated. Source: IR-055, RULE-05, ADR-0017, `docs/contract/versioning.md`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-006",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 257,
+        "ref": "FR-006",
+        "text_sha256": "e1e9af2cfe9fd3f1cb01e61e5cd387a1370e3c1b0046bbe70570006075c706ff",
+        "text": "**FR-006**: A justified `not_applicable` row MUST count as the row of its requirement in validate's coverage check. Source: IR-055, REQ-2.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-007",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 258,
+        "ref": "FR-007",
+        "text_sha256": "9f5512c986b2b3034d499711f29874dc21b025e3e2d4fbd2c9075bf18fb65393",
+        "text": "**FR-007**: The evidence assessment's verification check MUST accept a justified `not_applicable` row as stated, and MUST keep raising `evidence.csv_unsupported` for an unsupported `pass`, `waived` or `not_assessed`. Source: IR-055, RULE-05.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-008",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 259,
+        "ref": "FR-008",
+        "text_sha256": "4a8c528f757092ae52bf607c2209389711c612e681033c3df1ab8111495c7c57",
+        "text": "**FR-008**: A `not_applicable` row or a `waived` row that cites a decision id naming no decision in the record MUST give one finding naming the id. Both validate and the evidence assessment's verification check report it, through one shared rule (owner, 2026-11-28). Source: REQ-2, RULE-05.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-009",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 260,
+        "ref": "FR-009",
+        "text_sha256": "2353349dde26a015a0595a463888e74d087d4cb8af2c52637676aeaaa8d875cb",
+        "text": "**FR-009**: Release readiness consuming `not_applicable` is out of scope. The result and its reason or decision MUST be in the contract so `release-packaging` can read them in Phase 4. Source: `docs/specs/record-validation.md` Non-goals.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-010",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 264,
+        "ref": "FR-010",
+        "text_sha256": "c9f870f1d3b0dee5016783fa5246b37c6be321b4438237731532d5e1797f0ad2",
+        "text": "**FR-010**: Validate MUST check the form of every filled-in evidence cell, whatever the row's result. A trailing colon and placeholder text each give a finding that names the row and the path. Placeholder text is a cell that is only a template marker, such as `TBD`, `TODO`, `N/A`, `none`, `-` or text in angle brackets (owner, 2026-11-28). Source: IR-063, REQ-3.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-011",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 265,
+        "ref": "FR-011",
+        "text_sha256": "30809205a13a9828a9d27003646b8db1b3b6c43b6ae752cb60aa9c3c54616259",
+        "text": "**FR-011**: Validate MUST give a finding when the named file doesn't exist. Source: IR-063.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-012",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 266,
+        "ref": "FR-012",
+        "text_sha256": "3c7adca358e7c16e7bb77c3ddd1cd3c1b44a8792f90305f1ddfd4df2a19c6d2a",
+        "text": "**FR-012**: A row that states `pass` with an empty evidence cell MUST give one finding. Source: IR-063 (\"a row needs a current artifact to be pass\").",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-013",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 267,
+        "ref": "FR-013",
+        "text_sha256": "b6a0a5a6a9cd2678ccc40168a0cb575e83884905bd266c87e5faee48b42344d6",
+        "text": "**FR-013**: Validate MUST apply the evidence service's rules for where a cited file may lie: inside the project and never in scratch, a temp directory or the home directory. Validate and the assessment share that one definition. Whether git tracks the file stays a judgement of the assessment alone, since validate doesn't call git (owner, 2026-11-28). Source: RV-3 scope (\"with the evidence service's path rules\"), `record/evidence/paths.py`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-014",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 271,
+        "ref": "FR-014",
+        "text_sha256": "5311edcd0fc7a68199a224538a573e07868550fb54487c8f92d3a7e584b81c2a",
+        "text": "**FR-014**: Validate MUST report a missing record document only from the stage that produces it, and MUST NOT report it before that stage. Validate reads the stage that produces a document from the stage outputs in `flow.yaml`, `FlowStage.outputs`, which spec 001 owns (001 FR-058), and keeps no second table (owner, 2026-11-28; lead, 2026-11-28, 001-Q5). Validate takes that map as a named input, `stage_outputs`, built from the loaded flow definition by the one function that the flow engine and `record.validate` both call ([data-model](data-model.md#stage-outputs)). Source: IR-077 (the validate half), REQ-6, ADR-0014. Validate takes the stage outputs as a named input, a map from record document to its producing stage. Its caller builds the map from the loaded flow definition, never from an engine evaluation, so the record validation the flow engine runs before activation (001 FR-007) never needs its own result. The flow engine and the `record.validate` tool build the map through the same function. Until the shipped flow lists its outputs, a caller has no map, and validate reports every missing document at every stage: it over-reports and never under-reports. That fallback is not accepted as shipped behaviour (critique C1).",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-015",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 274,
+        "ref": "FR-015",
+        "text_sha256": "2ddb042cb25e3117a195c37025eeef393ad1afd264f481dc2ad94609f0d74cd0",
+        "text": "**FR-015**: The existing rule for part records (reported from the layout stage on) MUST keep its behaviour. Source: `record/validate.py:28`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-016",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 275,
+        "ref": "FR-016",
+        "text_sha256": "b33b93ae6b97284c3157c445889902f23e93044aa56c7716b15962a09ee02207",
+        "text": "**FR-016**: Validate MUST report each part folder that no occurrence uses as one finding, worded as the build words it. Source: IR-218, REQ-8, prototype bead `benchhand-3lhy`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-017",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 276,
+        "ref": "FR-017",
+        "text_sha256": "cab5451fb643a2d6ec240983cbf6417c06e46d1301c5882e055e40fef52422fb",
+        "text": "**FR-017**: Validate MUST report each placed part number with no BOM row as one finding, whether its occurrences are explicit or not. A part number counts as placed only through an occurrence whose role resolves to `product` or `kit`, by spec 006's role resolver; a context or tooling occurrence needs no BOM row (spec 006 plan, M1, through the cross-spec ledger). When the BOM quantity rule also sees the part number, validate reports it once. Source: IR-218, spec 006 FR-002 (the role resolution order).",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-018",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 277,
+        "ref": "FR-018",
+        "text_sha256": "d3e36a337cadb3a2ae72e0fc6dc46f92a8855de266d4c718b2a51683fb8c2a2c",
+        "text": "**FR-018**: The completeness rule of FR-016 and FR-017 MUST be one definition that the build can call, so that validate and the build give the same verdict. The build's use of it belongs to `model-build`. Source: bead `bhn-b8i`, RULE-08.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-019",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 281,
+        "ref": "FR-019",
+        "text_sha256": "49a9363f8d716ba062a356b83d149f8b47d6ad86749a460123b34f81fc9add25",
+        "text": "**FR-019**: Validate MUST port the prototype's torque-path rules. From the parts stage: - every revolute declares its torque; - a fixed joint in a drive train declares its torque; - a fixed joint that transmits names its `torque_path`; - a hardware torque path names parts that resolve; - a decision cited by a torque path exists. A drive train starts at every revolute whose torque isn't `none`, whether it is declared `transmitted` or undeclared. An undeclared revolute gets its own finding, and the fixed joints downstream of it are reported in the same run. A joint declared `none` is not the start of a drive train. One run reports every undeclared joint. Source: REQ-4, `reference/skills/cad-record/tests/test_design_rules.py:127-198`, `docs/architecture/reference-map.yaml:756-761`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-020",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 290,
+        "ref": "FR-020",
+        "text_sha256": "b82421fe8bac567b8fbc1d13de92e509497ae341a538250624343a2d81f54d6e",
+        "text": "**FR-020**: The torque-path type MUST gain `weld`, `braze` and `solder`, each needing a joining operation on the route, and the contract change is an additive minor bump. The joining operation is an operation on the route of either joined part whose kind matches the joint type: `weld`, `braze` or `solder` (owner, 2026-11-28). Source: IR-094, REQ-5.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-021",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 291,
+        "ref": "FR-021",
+        "text_sha256": "a4715948ead951c052fb9bd7ac6bb73222294d8274860f0dfbd77a35c392838d",
+        "text": "**FR-021**: Validate MUST port the axial-retainer rules. From the parts stage: - a locating fit has an `axial_retainer`, and a running fit needs none; - a clearance fit is not held by its own press-fit retainer; - a hardware retainer names parts that resolve; - a decision it cites exists. Source: REQ-4, `test_design_rules.py:87-125`, `:189-196`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-022",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 297,
+        "ref": "FR-022",
+        "text_sha256": "b1f105d8bd89a828d2779a83d9e4b582c66c86b2dc915d5d83b6187bdc58cd97",
+        "text": "**FR-022**: Validate MUST port the clearance-margin rule. An interface's margin overrides the product's, and a product with none gets 0.1 mm. A malformed margin MUST give a named finding. Validate neither applies a default to it nor raises an exception. Source: REQ-4, RULE-08, `test_design_rules.py:271-296`, `:369`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-023",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 298,
+        "ref": "FR-023",
+        "text_sha256": "78d8119e9c2ccc2e93a642ac68ca797eb2df4a47ae33538ad5589bdef30a6b31",
+        "text": "**FR-023**: Validate MUST port the visibility-binding rule. A binding's window and target parts resolve and don't overlap, and its minimum visible fraction defaults to 0.5. An unresolved, ambiguous or overlapping part is an error at every stage. Source: REQ-4, `test_design_rules.py:329-362`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-024",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 299,
+        "ref": "FR-024",
+        "text_sha256": "19a8b6ce8abdd946bbd2298d45080c7279a1817c6440ff041a071b2f34db6289",
+        "text": "**FR-024**: The clearance-margin rule MUST read its margins from a sealed version's record as well as from the working record, once version snapshots exist. Source: RV-10, `test_design_rules.py:297`, ADR-0023. It waits on the `version-snapshots` capability.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-025",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 303,
+        "ref": "FR-025",
+        "text_sha256": "d7fb6551a5357818e18643884a8904383aa1884a1b2c61b5f9c63f4fb2d03b45",
+        "text": "**FR-025**: Each new finding MUST use the `common/finding` contract. It carries a stable code, a severity, the document path, a pointer to the field and a subject where one applies. Validate returns findings in the order its rules produce them and does not sort them. Spec 008's builder puts the first actionable finding first (008 FR-008) (lead, 2026-11-28, 007-M1). Source: constitution principle V, ADR-0017.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-026",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 304,
+        "ref": "FR-026",
+        "text_sha256": "1c8699cf711041425d1b99578cf9ee7fa63e754451e7345107b1fe07ca360145",
+        "text": "**FR-026**: A malformed or missing input MUST give a named finding and never an exception. A rule whose input did not read MUST stay silent and not add a second finding for the same cause. Source: RULE-08.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-027",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 305,
+        "ref": "FR-027",
+        "text_sha256": "8d571f34cdab7960b2bce8a18d58f9c15094d40251a3a380d29486dc65f1e5c0",
+        "text": "**FR-027**: Nothing a rule skips MAY vanish silently. A row, document or reference that a rule can't judge MUST get a finding or MUST be named as skipped. A skip is named by one `info` finding, `record.check_skipped`, for each check and missing or ambiguous input. It names the check and the input, and not each row. Source: RULE-05, RULE-34.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-028",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 306,
+        "ref": "FR-028",
+        "text_sha256": "faf6a18191d3aeb509bef8e679e4881de0bbc2d1dc01cf9126710f9e83e47a70",
+        "text": "**FR-028**: Validate MUST stay a read-only library call. This spec adds no validate command. In Phase 3 it declares the descriptors of its tools, `record.validate`, `evidence.assess` and `evidence.digest`, each as a spec 011 descriptor with its input and payload contracts (lead, 2026-11-28, 005-M1). Spec 011 owns the descriptor contract and the chain: input validation, policy, audit, provenance, cache and telemetry. The three tool names are the catalogue's (lead, 2026-11-28, 007-Q4). This spec holds the cross-document record rules and the library functions the descriptors wrap. Source: owner rule 2026-11-28, `docs/specs/record-validation.md` Non-goals, open question `validate-surface`, spec 011 FR-002.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-029",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 307,
+        "ref": "FR-029",
+        "text_sha256": "3fa7cf23781620dcf5aa9e6cc898e8732b5ed0f275d202429c2bb9ac9a1f94ee",
+        "text": "**FR-029**: Each rule added here MUST keep the migrated reference records valid: they still migrate and validate with no findings. A contract change that renames or restructures a prototype field needs a migrate row and fixture in the same change; the two additive changes here need none. The `record/verification-row` 2.0.0 change (FR-005, FR-031) is a major bump but renames and restructures no prototype field: it adds `not_applicable` and two optional columns, and it narrows `waived`. No reference record holds a `waived` row, so no migrate row or fixture is needed (`reference/examples/lamp-arm/hw/verification.csv` and the other reference `verification.csv` files hold none). Source: REQ-7, `docs/design-plan.md:548`, `docs/design-plan.md:610`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-030",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 308,
+        "ref": "FR-030",
+        "text_sha256": "e0d4f19c9d9b52f7660660ef37c2201339236f15041691f48e7dbdcf797648aa",
+        "text": "**FR-030**: The tests for each rule MUST use synthetic records or the public lamp-arm fixture, never test-project geometry, and MUST port the cases of the prototype's oracle tests instead of editing them. Source: RULE-22, `AGENTS.md`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-031",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 312,
+        "ref": "FR-031",
+        "text_sha256": "7623732cebd78f2f28e39d06e202b9d3ca2dcc087998fdc3d8f3365367d17284",
+        "text": "**FR-031**: A `waived` verification row MUST carry a reason and a decision id, in the same `reason` and `decision` columns as FR-005. A `waived` row missing either MUST fail its contract. This narrows the existing `waived` result, so it is recorded as its own owner decision (2026-11-28). The breaking check rejects it as a minor bump, so it is part of the `record/verification-row` 2.0.0 change of FR-005, with a migration note in `docs/contract/versioning.md` (lead, 2026-11-28, 007-Q3). The migrated reference records hold no `waived` row, so the migrate guard of FR-029 is unaffected. Source: RULE-05, `docs/contract/versioning.md`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-032",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 316,
+        "ref": "FR-032",
+        "text_sha256": "6c2d360443c55dfb6bcaf4ca3c018c0a0edf88d714d75353bb0bd39a0f9c039b",
+        "text": "**FR-032**: The service classes and the disposition of each obligation family per class MUST be one contract-defined table. For each class it gives the obligation families that a release of that class must resolve, with the evidence levels at which they count. It also gives the levels the release may claim, whether it permits an unvalidated trial (a waived physical obligation), and whether it accepts a waiver at all. The `requirement.` and `policy.` families are always in scope. An unknown or absent class puts every obligation in scope. The table's classes MUST be exactly the record's service classes other than `unknown`. A table that doesn't read, breaks its contract, lacks `requirement.` or `policy.` in `always_in_scope`, or names other classes is refused with the error `evidence.scope_table_refused`, and every obligation stays in scope. The values port the prototype's `SERVICE_POLICY` at the reference commit. Source: IR-049, lead decision 2026-11-28 (001-Q4), ADR-0015, ADR-0017.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-033",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 317,
+        "ref": "FR-033",
+        "text_sha256": "3f2e027a39b08da43e19e12a0b0401585ed058f244d07bdcc7966e9a9d68abd1",
+        "text": "**FR-033**: The evidence assessment MUST give one scope judgement over that table: for an obligation and a class, whether the obligation is in scope. Every consumer MUST take its class list and dispositions from the table and keep no list of its own. The consumers are the flow engine's gates (spec 001, FR-020) and, later, the producers, the flow plan and the rules display. What a gate does with an out-of-scope obligation is spec 001's. Source: IR-049, IR-048, spec 001 FR-020.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-034",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 321,
+        "ref": "FR-034",
+        "text_sha256": "13c625214f25e0c0f1e498aa47f55ea890e7af39f3d5a58e8afdcb2df7c313d5",
+        "text": "**FR-034**: The ledger MUST cite a check that a seal carried by its sealed path under `.benchhand/sealed/` and the sha256 of its bundle manifest, the way it cites any sealed bundle. It MUST NOT cite the check's staged identity. The seal's result gives the sealed path to cite (spec 003, FR-057). The reader credits the citation only through the verified read of FR-039. Source: spec 003 FR-012 and FR-057, ADR-0023.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-035",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 322,
+        "ref": "FR-035",
+        "text_sha256": "369200c7f1cc6aacf2cc691a098f729186e53a126149f6d31943b071515c9117",
+        "text": "**FR-035**: The evidence assessment, and so every gate that reads it, MUST NOT credit a staged check result. A ledger entry or packet that cites a path in the staging area stays `evidence.scratch_path` until a seal carries the check (lead, 2026-11-28, 007-Q1). A sealed packet counts only for the subject it measured: an expected check whose subject is missing, or is at another location than the record's obligation with that id, refuses the whole packet as `packet.invalid`, as a level, stage or family mismatch does (lead, 2026-12-04, `bhn-e0q`). Source: spec 003 FR-012, constitution V, RULE-05.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-036",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 323,
+        "ref": "FR-036",
+        "text_sha256": "6bc9da9f1717721a8e468ecf398520015569815e38ec302a30fddf0dbbbfccc3",
+        "text": "**FR-036**: A carried check MUST NOT become stale only because its checker code changed. Staleness comes from the record's input fingerprints, as in the prototype (lead, 2026-11-28, 007-Q2). Phase 2 requires no checker-code stamp. Revisit once the provider host reports code digests in Phase 4 (spec 010). Source: spec 003 Assumptions (\"Carry forward, not rerun\"), `record/evidence/fingerprints.py`, ADR-0015.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-037",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 324,
+        "ref": "FR-037",
+        "text_sha256": "1fa3b2a097cbe67347fe7aaf936e5b35ed3047bc4ead9f9230d7fd511cf4e360",
+        "text": "**FR-037**: Validate MUST report spec 003's `version.label_collision` finding, which names both seals, from spec 003's collision check, and MUST hold no collision rule of its own. Source: spec 003 FR-024 and SC-009.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-038",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 328,
+        "ref": "FR-038",
+        "text_sha256": "c0cb7361456e4f548802185dc5116a9acdc666123fe67df7696698fdaedca964",
+        "text": "**FR-038**: The record reader MUST report a YAML error in a record document through spec 008's finding, with the document path and `line`, and `column` where the parser reports one. Source: lead 2026-11-28, 007-Q5; spec 008 plan M4; 008 B1 (`common/finding` 1.1.0).",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-039",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 332,
+        "ref": "FR-039",
+        "text_sha256": "8a4454fa702ca2698457294689aabe6731929cb60229c549d4b673be9eb832ba",
+        "text": "**FR-039**: The assessment MUST read each cited file once, as a regular file under its allowed root, and credit and digest the same bytes. It reads a manifest or packet through the fixed text cap, and streams any other cited file into its digest. It forms the acceptance inventory from those bytes, never from a fingerprint memo. A file outside its root, as a link out of it leads, or one that isn't regular MUST give a named refusal finding, with no credit and no digest. A link that resolves inside the root is followed. Validate's evidence-cell rule reads a cell's file through the same text cap and root, and gives a missing, outside or non-regular file its own finding (FR-011). Packet collection MUST rehash each check bundle against its manifest: the `result.json` bytes it parses, and each other listed file. It skips a listed binary the clone lacks. It MUST refuse a bundle that doesn't match as `packet.invalid`, with no acceptance digest (ADR-0026, amendment of 2026-12-16). The built-version reader MUST rehash the version folder against its manifest the same way before it reads the record snapshot, and MUST parse the snapshot from the bytes it hashed. It MUST refuse a version as changed, never as not built, when a listed file is missing, unreadable or changed, a manifest key names an entry in another case, the snapshot holds a file the manifest doesn't list that isn't OS or tool junk, or the version folder holds a symbolic link anywhere, the folder itself included. From freeze to release, the acceptance digest covers each version's manifests and the cited files. Source: ADR-0026; spec 003 FR-063 and FR-010; spec 011 FR-051.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-040",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 333,
+        "ref": "FR-040",
+        "text_sha256": "cc18947ff2c8a2516fb18dc89b9099c74d4422162ab66f50ce2285c347b2b689",
+        "text": "**FR-040**: A finding MUST name its subject by location, code and label: a requirement id, a part number, a column, a row number or a project-relative path. It MUST NOT carry a traceback. A finding quotes a rejected record scalar, and FR-004's criteria pair, cut at the quote bound, default 120 characters (registry entry `record.quote_max_chars`; ceiling 1,920), with control characters escaped. It is shown as written, not masked. It never quotes an object, an array or the value of a URL field, which refuses userinfo. Spec 005's FR-082 shares this rule. Source: ADR-0026, cut 10; security review S3, as history.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-041",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 334,
+        "ref": "FR-041",
+        "text_sha256": "626c03ca064ee2a7f06c89bff4e804a15937c84ae0c393ea3a0aa4dc258bfc3e",
+        "text": "**FR-041**: Validate and the assessment MUST read text through the fixed text cap (4 MiB) and the bounded YAML loader (depth 64, 1,000 alias expansions). They have no other work bounds: the matrix, BOM, part-folder and evidence-count limits are retired (ADR-0024, amendment of 2026-12-06). A record document over the cap, or past the YAML depth or alias limit, MUST give one named finding, `record.too_large`, naming the document and the limit. A manifest or packet over the cap doesn't read, and its refusal gives no digest. A cited file has no size cap, since it is streamed into its digest. The result is not a pass, and the assessment forms no partial digest. A `bom.csv` over the cap is refused as a whole, never read as absent or empty. It gives its one `record.too_large`, each check that needs the BOM is named as skipped (FR-027, FR-043), and a save never replaces it. Source: ADR-0026, cut 8; ADR-0024, amendment.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-042",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 335,
+        "ref": "FR-042",
+        "text_sha256": "b8156b32adcf41ff4113987c4adcf469bb4eb7c291d1359034fa7488de6745d6",
+        "text": "**FR-042**: The git observation (`path_judge.py`) MUST run `git` from `PATH` with argv and no shell, with a timeout of 30 s, and with `--` before every path, against the project folder. A missing executable, a timeout or a failed command counts as git unavailable, and a citation outside the managed record locations keeps its existing refusal as unmanaged. A timeout kills the child. Validate still calls no git (FR-013). Source: ADR-0026.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-043",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 339,
+        "ref": "FR-043",
+        "text_sha256": "d02e91dbb0a2ce74514d0937ae06c32cc8ad7718addc83a569c827c72abc2999",
+        "text": "**FR-043**: A completeness or stage-document check MUST run only on inputs that read. When `assembly.yaml` is missing, doesn't read, or the role resolver refuses it (spec 006 FR-055), validate runs neither completeness check of FR-016 and FR-017 and names both as skipped (FR-027). When `bom.csv` is missing or doesn't read, validate doesn't run the BOM-row check and names it as skipped. The missing or unreadable document keeps its own finding, `record.missing` from its producing stage (FR-014) or the reader's finding. A missing input never counts as empty, so it never marks every part unused or every placed part as missing. Source: critique C1, RULE-08.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-044",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 343,
+        "ref": "FR-044",
+        "text_sha256": "2b0e0587d238820f838bcf872c1603d97a9d0722a67e066d22f8c5dcd8a113e5",
+        "text": "**FR-044**: Without a `version`, `evidence.assess` and `evidence.digest` MUST resolve the latest sealed version once, before any other work. Both paths of `evidence.assess` assess that one version. Each refusal is an envelope with a named finding and a next action, and carries no digest: - no sealed version: `refused`, `evidence.no_version`; next action, seal a version; - a label with two seals: `refused`, spec 003's `version.label_collision` naming both; next action, remove the losing claim (003-Q1); - an unknown `version`: `error`, spec 008's argument finding on `version`; next action, name a sealed version; - a digest that can't form: `error`, `evidence.digest_unavailable`, with the findings that stopped it (FR-039, FR-041) first; next action, fix the named findings; - on the job path, a cited packet that doesn't resolve before the start: `refused`, `evidence.inputs_unresolved`, naming each citation, and no job starts; next action, fix the named citations. `evidence.assess` estimates its work from the version manifest alone: the number of packets and their declared bytes. Over its job threshold, default 200 packets (registry entry `evidence.job_threshold_packets`; ceiling 3,200) or default 256 MiB (registry entry `evidence.job_threshold_bytes`; ceiling 4 GiB), it runs as a spec 004 job and returns `pending`. Before the job starts, the body resolves every file the job will open and reports its path to the chain (FR-045, 011 FR-062): the ledger, each cited packet manifest and the payload paths it lists, and each evidence file the digest inventory will hash. Resolving reads the ledger and each packet manifest once, as bounded bytes under FR-039's path rules and FR-041's bounds, and credits nothing. It checks each manifest's bytes against the sha256 the ledger cites, and a mismatch gives `evidence.hash_mismatch`. It hands the job those same bytes and their digests, and the job never opens a manifest again, so no refusal for a change between the two exists. The job opens no file outside the reported set: such a file gives `evidence.input_unreported`, with no credit and no digest. The job reads each reported payload file once, through 011's step-interface opener (as spec 002 does), and records the sha256 of the bytes it read. The finished job's stamp carries, for each path, the digest of those bytes, and the assessment credits from the same bytes (011 FR-051). A file changed in place after the start is stamped and assessed as the job read it. The job's work passes the chain with the tool's own descriptor (011 FR-023), and the chain finalises its result once (011 FR-062). Each descriptor has a title and a description that says what the tool does and its precondition, as the plan's Tools table gives them. Source: critique C2; analyze check S1 and C2; spec 011 FR-002, FR-023 and FR-062; spec 004.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-045",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 352,
+        "ref": "FR-045",
+        "text_sha256": "590a2da6c68cc1945e1868ff1605e63cec752e810e654c0b7c94b9754e688792",
+        "text": "**FR-045**: Each tool MUST report to the chain every input it read (011 FR-051): - the record documents and the loaded flow definition; - the shipped service-class table, under the `package` root (011 FR-065); - for the evidence tools, the ledger, each packet manifest and payload, and each evidence file hashed into the digest inventory. A tool that returns `pending` reports all of their paths before the job starts, since the chain stamps only the inputs reported then (011 FR-062). Their digests are those of the bytes the job reads (FR-044). The chain writes the audit and provenance (FR-028). Source: security review S1; spec 011 FR-051 and FR-065.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-046",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 362,
+        "ref": "FR-046",
+        "text_sha256": "ad605f948e01cc42a342ef8d58d7cb62699aa7ffb78885ebe33e2af4e0703344",
+        "text": "**FR-046**: Validate MUST check the acceptance anchor only on a frozen record: when `product.yaml` holds `flow.frozen.evidence_sha256`. It MUST make one pass over the evidence the freeze cited, and that value MUST equal the acceptance digest of the frozen version as the record stands now. A different digest gives the error `record.evidence_anchor`. The finding MUST name cited bytes that are missing, by the project path of each file. An inventory that can't form, a frozen version that isn't built, and evidence input that is malformed or nested too deep to read also give `record.evidence_anchor`, with no digest. The prototype skips an unbuilt version, but here the check fails closed. The per-bundle seal check belongs to `version.verify`, not to validate. A record document that didn't read, or that the text cap refuses (FR-041), leaves the anchor unassessed. Validate then gives the `info` finding `record.evidence_anchor_unassessed` and never `record.evidence_anchor`, so stale and unassessed stay distinct. A `product.yaml` that didn't read keeps its own finding, and this rule stays silent (FR-026). The record_version 3 product contract requires `use_case`, so a product without it doesn't read (prototype bead `benchhand-98ve`). Validate forms the inventory and the digest with the assessment's functions, so there is one digest, and it reads them without git (FR-013). The path refusals that git decides stay with the assessment. A freeze without `evidence_sha256` gets no finding here, since a release refuses it. Source: prototype `validate.py:871-898` and `test_release.py:1368` at the reference commit, ADR-0015, ADR-0026, lead ruling 2026-12-04, beads `bhn-mol-opew.3` and `bhn-5k7`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-047",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 364,
+        "ref": "FR-047",
+        "text_sha256": "dcf9e56230842e3a9dd8ff582f3fd45c61de9c17f3f3589a4769ee345f14e684",
+        "text": "**FR-047**: The evidence reader MUST read every input of the assessment (the authored files below `design/`, the sealed history below `hw/`, the sources folder, the model sources, the guideline sets of the project and where a cited path lies) through a `FileSource` (`record/evidence/source.py`, bead `bhn-mol-opew.5`). `read_built_version` and `version_digest` read the working tree at the project root through `WorkingTree`, with the results they gave before the seam and no change to any stored digest. One result is stricter: a folder that exists and can't be listed (the sources folder, a folder of guideline sets) refuses the acceptance and is never read as empty. `read_built_version_from` and `version_digest_from` read one `FileSource` only: an edit made to the working tree before or during the assessment can't change the result. A source reports a read failure as the working tree does, so an input that does not read fails closed with the same finding and never passes. The shipped guideline sets aren't part of the project. `read_built_version` reads their directory from disk (`load_shipped`). `read_built_version_from` takes them already read and opens no directory. (Source: spec 013 FR-071; bead `bhn-mol-opew.5`.)",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-FR-048",
+      "source": {
+        "kind": "fr",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 368,
+        "ref": "FR-048",
+        "text_sha256": "fcc32d5d6d7bd21b9de2fb8f935cb7cb12653185d2d6e29f9ee5bd7edd04e55d",
+        "text": "**FR-048**: Changing the product's service class MUST stay an ordinary record edit that needs no new approval, and no approval binds the class (owner ruling, option C, 2026-12-13, bead `bhn-2khm`). A downgrade from the class of a baseline is surfaced instead, because the safety_critical waiver bans (FR-031, `record/evidence/waivers.py`) read the recorded class and a lower class lifts them. The baseline is the sealed version the freeze names, or the sealed version `flow.impact` is given as `since_version` (spec 003 `resolve_baseline`). The classes order as the contract's `service_class` does, ascending, with `unknown` lowest: a current record with no known class counts as lower than a known one. Nothing is reported when there is no baseline, when the class is the same or higher, or when the baseline's class isn't known. - Validate MUST give one `record.service_class_downgrade` finding, a warning, that names both classes. It uses the frozen version as the baseline. A frozen version that doesn't read is no baseline, so validate stays silent and the anchor check (FR-046) and `version.verify` report why (FR-026). - The change-impact payload MUST carry `service_class_downgrade`, with `before`, `after` and `waived_obligations`: each obligation that a ledger waiver covers now and that the baseline's class would have refused. A downgrade counts as an impact. A waiver that a finding's disposition holds is not listed. Expiry isn't judged, so a listed waiver may have expired. Source: owner ruling 2026-12-13; `bhn-vmhn` final delta review (reviewer 8bd61755); FR-031, FR-033, spec 013 FR-019 to FR-025.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-SC-001",
+      "source": {
+        "kind": "sc",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 393,
+        "ref": "SC-001",
+        "text_sha256": "6d0026e71177054376fe46421f58c351ae3217c615dc6bfa9de2154acadb0a56",
+        "text": "**SC-001**: Each of the seven register entries this spec closes (IR-049, IR-055, IR-056, IR-063, IR-094, IR-218, IR-226) has its named test, and that test passes.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-SC-002",
+      "source": {
+        "kind": "sc",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 394,
+        "ref": "SC-002",
+        "text_sha256": "22e01903403208a74096044ace12c0faabbf7f8f4d236694b76dd5442bc22474",
+        "text": "**SC-002**: All of the oracle cases listed for FR-019 to FR-023 are ported: 11 retention and torque cases (`:87-125` and `:127-202`), 3 clearance-margin cases, 2 visibility cases, and the two default cases at `:362` and `:369`. Each passes against a synthetic record.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-SC-003",
+      "source": {
+        "kind": "sc",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 395,
+        "ref": "SC-003",
+        "text_sha256": "1aa0b0a3fd34d7a1c742cbdb0454f0d581c8f922de1224cffe9dc41c205c157e",
+        "text": "**SC-003**: Both migrate reference records migrate and validate with zero findings after each rule lands (the migrate reference test, two parameters, passes).",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-SC-004",
+      "source": {
+        "kind": "sc",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 396,
+        "ref": "SC-004",
+        "text_sha256": "ab7c4d9228d3853bffdd03252a40ea3ae8e3df36bbc03dba8f210299b9a83a84",
+        "text": "**SC-004**: For every new rule, feeding a malformed input produces a named finding and zero exceptions.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-SC-005",
+      "source": {
+        "kind": "sc",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 397,
+        "ref": "SC-005",
+        "text_sha256": "9c8ce93a6de03cff088d456627bcb5e682fce847446b44c887ef7a7261fa3d4a",
+        "text": "**SC-005**: `just contracts-check` records one major bump, `record/verification-row` to 2.0.0 (the `not_applicable` result, the `reason` and `decision` columns and the `waived` requirement), one minor bump of `record/assembly`, and one new contract for the service-class table. A migration note covers the `waived` change.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-SC-006",
+      "source": {
+        "kind": "sc",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 398,
+        "ref": "SC-006",
+        "text_sha256": "e6bc252ec514e9f3256664d476beeca9f404300acd20bfb7f8eb95fa11506095",
+        "text": "**SC-006**: A record with a part folder that no occurrence uses, or a placed part with no BOM row, gives the same verdict from validate as from the shared completeness rule. The build's side is tested under `model-build`.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-SC-007",
+      "source": {
+        "kind": "sc",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 399,
+        "ref": "SC-007",
+        "text_sha256": "c0b58dd6ff1e4f91aa1beb65133d1c3c065bd5db677054dfa1ef7d707a47301f",
+        "text": "**SC-007**: No new finding appears on the public lamp-arm record at any stage.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-SC-008",
+      "source": {
+        "kind": "sc",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 400,
+        "ref": "SC-008",
+        "text_sha256": "cf584f0954fbd728cc96fa357d364509a43dd25e7baf21dec833ca0c8cf0050d",
+        "text": "**SC-008**: `just check` passes, with the ruff complexity limits unchanged.",
+        "spec": "007"
+      },
+      "report_only": false
+    },
+    {
+      "id": "S007-SC-009",
+      "source": {
+        "kind": "sc",
+        "file": "specs/007-record-validation-evidence/spec.md",
+        "line": 401,
+        "ref": "SC-009",
+        "text_sha256": "db51dabc5d4748fe4cb46bf20cea0b6e8d686d40987e4fb6e63bb4ff71d66222",
+        "text": "**SC-009**: A scope test over every obligation family, evidence level and service class gives the prototype's answer for each. A second test shows that each consumer in this spec takes its class list from the one table. Together they are IR-049's acceptance.",
+        "spec": "007"
+      },
+      "report_only": false
+    }
+  ]
+}
