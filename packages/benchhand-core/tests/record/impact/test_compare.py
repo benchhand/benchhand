@@ -1294,7 +1294,10 @@ def test_a_material_change_since_a_built_version_is_reported_and_nothing_is_writ
     """The prototype's stale creep obligation is one the lamp arm doesn't owe; its material-dependent support check
     stands in."""
     build(lamp_arm)
-    assert since_v1(lamp_arm).status == "unchanged"
+    before, now = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
+    assert isinstance(before, Side) and isinstance(now, Side)
+    assert input_digest(before.record) == input_digest(now.record), "nothing changed since v1"
+    assert compared(lamp_arm, before, now).status == "unchanged"
     document(lamp_arm, "manufacturing/materials.yaml", lambda data: data["profiles"][0].update(revision=2))
     result = since_v1(lamp_arm)
     assert result.status == "impact"

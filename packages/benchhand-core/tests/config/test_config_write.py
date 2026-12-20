@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.config import write as config_write
-from benchhand_core.config.write import ConfigWriteRefusedError, append_to_list, set_key
+from benchhand_core.config.write import ConfigWriteRefusedError, TomlValue, append_to_list, set_key
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage import atomic
 
@@ -433,26 +433,40 @@ def _dumps_as(monkeypatch: pytest.MonkeyPatch, written: str) -> None:
     monkeypatch.setattr(config_write.tomlkit, "dumps", lambda document: written)
 
 
-def test_an_edit_that_also_changes_a_key_on_the_same_line_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("source", "written", "edit"),
+    [
+        pytest.param(
+            "jobs = { a = 1, b = 2 }\n",
+            "jobs = { a = 3, b = 4 }\n",
+            ("jobs", "a", 3),
+            id="second-key-on-the-line",
+        ),
+        pytest.param(
+            '[jobs]\nother = ""\n',
+            '[jobs]\nother = "x"\n\n[extra]\nname = "new"\n',
+            ("extra", "name", "new"),
+            id="new-table-changes-another-value",
+        ),
+        pytest.param(
+            "jobs = { a = 1, b = 2 }\n",
+            "jobs = { a = 3, b = 2.0 }\n",
+            ("jobs", "a", 3),
+            id="integer-becomes-float",
+        ),
+    ],
+)
+def test_an_edit_that_also_changes_another_value_is_refused_and_writes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    written: str,
+    edit: tuple[str, str, TomlValue],
 ) -> None:
-    source = "jobs = { a = 1, b = 2 }\n"
     path = _write(tmp_path / "benchhand.toml", source)
-    _dumps_as(monkeypatch, "jobs = { a = 3, b = 4 }\n")
+    _dumps_as(monkeypatch, written)
     with pytest.raises(ConfigWriteRefusedError) as refused:
-        set_key(path, "jobs", "a", 3)
-    assert refused.value.finding.message == LAYOUT_REFUSAL
-    assert path.read_bytes() == source.encode()
-
-
-def test_a_new_table_whose_insertion_also_changes_another_value_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = '[jobs]\nother = ""\n'
-    path = _write(tmp_path / "benchhand.toml", source)
-    _dumps_as(monkeypatch, '[jobs]\nother = "x"\n\n[extra]\nname = "new"\n')
-    with pytest.raises(ConfigWriteRefusedError) as refused:
-        set_key(path, "extra", "name", "new")
+        set_key(path, *edit)
     assert refused.value.finding.message == LAYOUT_REFUSAL
     assert path.read_bytes() == source.encode()
 
@@ -517,18 +531,6 @@ def test_an_editor_rename_over_the_target_while_the_check_reads_it_is_not_overwr
     )
     assert path.read_bytes() == editor.encode()
     assert [entry.name for entry in tmp_path.iterdir()] == ["benchhand.toml"]
-
-
-def test_an_integer_that_becomes_a_float_on_a_shared_line_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = "jobs = { a = 1, b = 2 }\n"
-    path = _write(tmp_path / "benchhand.toml", source)
-    _dumps_as(monkeypatch, "jobs = { a = 3, b = 2.0 }\n")
-    with pytest.raises(ConfigWriteRefusedError) as refused:
-        set_key(path, "jobs", "a", 3)
-    assert refused.value.finding.message == LAYOUT_REFUSAL
-    assert path.read_bytes() == source.encode()
 
 
 def test_an_unrelated_nan_does_not_refuse_an_exact_edit(tmp_path: Path) -> None:
